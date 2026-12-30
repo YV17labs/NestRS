@@ -2,8 +2,8 @@
 //! whether the app starts all the same.
 
 use nest_rs_database::__private::{
-    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, ForeignKeyShape, TableShape, Timestamp,
-    differences,
+    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, ForeignKeyShape, HasMany, HasOne,
+    TableShape, Timestamp, differences,
 };
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
@@ -489,6 +489,56 @@ fn a_relation_points_to_a_column_that_finds_one_row() {
     ];
     let said = said.map(|(line, refuses)| (line.to_owned(), refuses));
     assert_eq!(met(&[Lamp::info()], &[Some(held)]), said);
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Shop {
+    id: i64,
+    #[column(unique)]
+    code: i64,
+    #[relation(key = code)]
+    receipts: HasMany<Receipt>,
+    #[relation(key = shop_code)]
+    by_code: HasMany<Receipt>,
+    #[relation(key = shop_code, to = code)]
+    one: HasOne<Receipt>,
+    #[relation(key = shop_code, to = code, order_by = Receipt::id.desc())]
+    latest: HasOne<Receipt>,
+    #[relation(key = other_id)]
+    others: HasOne<Receipt>,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Receipt {
+    id: i64,
+    code: i64,
+    shop_code: i64,
+    #[relation(key = shop_code, to = code)]
+    shop: BelongsTo<Shop>,
+    #[column(unique)]
+    other_id: i64,
+    #[relation(to = code)]
+    other: BelongsTo<Desk>,
+}
+
+/// The way back alone gives the key its check, its index and what a delete does.
+#[test]
+fn what_points_to_an_entity_says_so_itself() {
+    let held = TableShape::from(Shop::info());
+    let said = [
+        "Shop.receipts: no relation points to \"shop\".\"id\" by \"receipt\".\"code\": declare it in \
+         `Receipt` with a `BelongsTo<Shop>`",
+        "Shop.by_code: the relation of `Receipt` by \"receipt\".\"shop_code\" points to `code`: say \
+         `to = code`",
+        "Shop.one: \"receipt\".\"shop_code\" is not unique: mark it so, or say which row with \
+         `order_by`",
+        "Shop.others: no relation points to \"shop\".\"id\" by \"receipt\".\"other_id\": declare it \
+         in `Receipt` with a `BelongsTo<Shop>`",
+    ];
+    let said = said.map(|line| (line.to_owned(), true));
+    assert_eq!(met(&[Shop::info()], &[Some(held)]), said);
 }
 
 #[test]

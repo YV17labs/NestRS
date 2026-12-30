@@ -80,7 +80,7 @@ pub(crate) enum Node {
     All(Vec<Node>),
     Any(Vec<Node>),
     Not(Box<Node>),
-    /// That the row it points to is there, and meets a condition of its own.
+    /// That it reaches a row of another entity, which meets what is asked of it.
     Related(Box<Related>),
     /// The same condition, asked of the row a write found, as it stood.
     OfOld(Box<Node>),
@@ -238,7 +238,7 @@ impl Node {
             Self::Sure(_, slots) => slots.iter().any(Expr::can_fail),
             Self::All(nodes) | Self::Any(nodes) => nodes.iter().any(Self::can_fail),
             Self::Not(node) | Self::OfOld(node) => node.can_fail(),
-            Self::Related(related) => related.condition.can_fail(),
+            Self::Related(related) => related.can_fail(),
         }
     }
 

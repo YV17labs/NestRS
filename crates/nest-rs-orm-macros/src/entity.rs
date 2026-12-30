@@ -10,7 +10,7 @@ use syn::spanned::Spanned as _;
 use syn::{Attribute, Expr, Field, Fields, Item, ItemStruct, Token, Type, Visibility};
 
 use crate::index::{List, indexes};
-use crate::relation::{self, Relation};
+use crate::relation::{self, Declaring, Relation};
 
 /// Every key `#[entity]` takes, in the order its unknown-key refusal lists them.
 const ENTITY: Grammar = repeating(
@@ -73,8 +73,13 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         None => quote!(::core::option::Option::None),
     };
     let mut relations: Vec<Relation> = Vec::new();
+    let of = Declaring {
+        entity: &item.ident,
+        columns: &columns,
+        key: &key,
+    };
     for field in fields {
-        let read = Relation::read(field, &item.ident, &columns, &relations, &mut refusals);
+        let read = Relation::read(field, &of, &relations, &mut refusals);
         relations.extend(read);
     }
     let indexes = indexes(
@@ -94,10 +99,11 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let new = new_row(&item, &columns);
     let fills = columns.iter().filter_map(Column::fill);
     let infos = columns.iter().map(Column::info);
-    let related = relations
-        .iter()
-        .map(|relation| relation.constant(entity, &columns));
+    let related = relations.iter().map(|relation| relation.constant(entity));
+    let held = |relation: &&Relation| relation.key.is_some();
+    let (relations, inverses): (Vec<_>, Vec<_>) = relations.iter().partition(held);
     let relations = relations.iter().map(|relation| &relation.info);
+    let inverses = inverses.iter().map(|relation| &relation.info);
     let (vis, subject) = (&item.vis, quiet(entity));
     let subject_doc = format!("`{name}`, as a rule on its rows names it.");
     let deletable = match stays(&columns) {
@@ -149,6 +155,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                         tenant: #of_tenant,
                         indexes: &[#(#indexes),*],
                         relations: &[#(#relations),*],
+                        inverses: &[#(#inverses),*],
                     };
                 &INFO
             }
@@ -479,7 +486,8 @@ impl Column {
             refusals.push(syn::Error::new(
                 ident.span(),
                 format!(
-                    "#[relation] applies to a `BelongsTo<Entity>`, and `{}` is a column",
+                    "#[relation] applies to a `BelongsTo<Entity>`, a `HasMany<Entity>` or a \
+                     `HasOne<Entity>`, and `{}` is a column",
                     ident.unraw()
                 ),
             ));

@@ -153,6 +153,10 @@ mod relation;
 #[cfg(feature = "postgres")]
 mod relation_info;
 #[cfg(feature = "postgres")]
+mod relation_kind;
+#[cfg(feature = "postgres")]
+mod row_count;
+#[cfg(feature = "postgres")]
 mod row_filter;
 #[cfg(feature = "postgres")]
 mod row_reader;
@@ -261,8 +265,10 @@ pub mod __private {
         order::{Nullable, Nulls, NullsSaid, Order, OrderBy, Said, Unsaid},
         pool::DatabasePool,
         reference::Reference,
-        relation::{BelongsTo, FoundBy, Pointing, Relation, pointed, pointing, target},
-        relation_info::RelationInfo,
+        relation::{Finds, FoundBy, Relation, found, pointed, pointing, target},
+        relation_info::{InverseInfo, RelationInfo},
+        relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
+        row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_reader::RowReader,
         settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},

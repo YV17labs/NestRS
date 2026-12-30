@@ -4,13 +4,12 @@ use std::marker::PhantomData;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, NullsSaid, OrderBy, RowFilter, SoftDeletable, Statement, UnitTurn,
-    keyed,
+    Condition, Criteria, Entity, NullsSaid, OrderBy, RowCount, RowFilter, SoftDeletable, Statement,
+    UnitTurn, keyed,
 };
 
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
-use crate::row_count::RowCount;
 
 /// The rows of `E` that [`Repo`](crate::repo::Repo) lets through, narrowed, put in an order and
 /// counted off by its own methods. Whose they are is read off the unit it runs in, when it runs.

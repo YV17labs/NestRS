@@ -158,6 +158,11 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         || Repo::<Post>::scoped(Read),
         || Repo::<Post>::unscoped().limit(None),
     );
+    let authors = || Repo::<Author>::scoped(Read);
+    // 110, 120 and 130 are live, by `ada`, by `bob`, deleted, and by `eve`, of org 2; and by `mal`
+    // are 151, deleted, and 250, of org 2.
+    let posted = || Author::posts.has(any_of([110, 120, 130, 151, 250]));
+    let unposted = !Author::posts.has(any_of([110, 151, 250]));
     let last = posts().order_by(Post::id.desc()).limit(1);
     let comments = Repo::<Comment>::scoped(Read).filter(Comment::post.has(unbanned()));
     let paths = [
@@ -182,6 +187,34 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         read(&lab, "a relation of a relation", comments, (6, &[1100])).await,
         read(
             &lab,
+            "what points to it",
+            authors().filter(posted()),
+            (4, &[1]),
+        )
+        .await,
+        read(
+            &lab,
+            "none points to it",
+            authors().filter(unposted),
+            (4, &[5]),
+        )
+        .await,
+        read(
+            &lab,
+            "the latest that points to it",
+            authors().filter(Author::latest_post.has(any_of([110, 120, 130]))),
+            (4, &[1]),
+        )
+        .await,
+        read(
+            &lab,
+            "with the deleted, what points to it",
+            Repo::<Author>::with_tombstones(Read).filter(posted()),
+            (3, &[1, 2]),
+        )
+        .await,
+        read(
+            &lab,
             "with the deleted",
             Repo::<Post>::with_tombstones(Read),
             (1, &[]),
@@ -196,6 +229,13 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         )
         .await,
         read(&lab, "unscoped", every(), (1, &[])).await,
+        read(
+            &lab,
+            "unscoped, what points to it",
+            Repo::<Author>::unscoped().filter(Author::posts.has(any_of([110, 120, 151]))),
+            (2, &[]),
+        )
+        .await,
         read(
             &lab,
             "unscoped, a relation",
@@ -300,6 +340,26 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let many_key = many.split_off(2);
     let many_alone = many.pop().expect("two of them");
     let bounded = many;
+    let many_said = cases(&lab, || {
+        // 1301 is deleted and 1302 of org 2; of 130, 1300 alone is said to one of org 1.
+        let said = |of_130: &[i64]| {
+            let of = [1100, 1110, 1200, 2100].iter().chain(of_130);
+            let of = of.map(|id| Comment::id.eq(*id)).reduce(|a, b| a | b);
+            let said = Post::comments.has(of.expect("a condition"));
+            let found = any_of([110, 111, 120, 130, 210]) & said;
+            let org =
+                expression!("CASE WHEN {Post::id} = 130 THEN 2 ELSE {Post::org_id} END" as i64);
+            Repo::<Post>::update_many(found)
+                .set(Post::org_id, org)
+                .statement()
+        };
+        let sent = [said(&[1301, 1302])?, said(&[1300])?];
+        Ok(sent.into_iter().flatten().collect())
+    });
+    let mut many_said = many_said.await;
+    for held in &mut many_said {
+        held.insert_str(0, MOVED_TO_BOB);
+    }
     let insert = cases(&lab, || {
         // By `ada`, by `bob` and by `eve`.
         [1, 2, 3]
@@ -383,6 +443,7 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         path("update, a key", update_key, 7),
         path("update many", vec![many_alone], 5),
         path("update many, a key", many_key, 7),
+        path("update many, what points to them", many_said, 7),
         path("update the first", bounded, 5),
         // The author it points to, and what it leaves.
         path("insert", insert, 4),

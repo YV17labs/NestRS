@@ -1,7 +1,7 @@
 //! The accounts of two orgs, which two entities read, each by a key of its own, and what points to
 //! them by the one or the other.
 
-use nest_rs_database::__private::{BelongsTo, Timestamp};
+use nest_rs_database::__private::{BelongsTo, HasMany, Timestamp};
 use nest_rs_orm_macros::entity;
 
 #[entity]
@@ -20,6 +20,9 @@ pub(crate) struct Account {
     pub(crate) region_id: i64,
     pub(crate) region: BelongsTo<Region>,
     pub(crate) deleted_at: Option<Timestamp>,
+    pub(crate) sessions: HasMany<Session>,
+    #[relation(key = external_id, to = external_id)]
+    pub(crate) badges: HasMany<Badge>,
 }
 
 /// The same rows, by the id another system gives them.
@@ -30,6 +33,8 @@ pub(crate) struct ExternalAccount {
     #[column(tenant)]
     pub(crate) org_id: i64,
     pub(crate) deleted_at: Option<Timestamp>,
+    #[relation(key = external_id)]
+    pub(crate) badges: HasMany<Badge>,
 }
 
 #[entity]

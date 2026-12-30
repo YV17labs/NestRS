@@ -18,7 +18,7 @@ error[E0277]: this key holds a `i64`, and the row it points to is found by a `(i
 note: required by a bound in `nest_rs::database::__private::target`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |
-   | pub const fn target<R: Pointing, K: ColumnType>() -> fn() -> &'static EntityInfo
+   | pub const fn target<K: RelationKind, T: ColumnType>() -> fn() -> &'static EntityInfo
    | where
-   |     <R::To as Entity>::Key: FoundBy<K::Scalar>,
+   |     <K::To as Entity>::Key: FoundBy<T::Scalar>,
    |                             ^^^^^^^^^^^^^^^^^^ required by this bound in `target`

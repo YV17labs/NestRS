@@ -5,7 +5,9 @@ use std::sync::Arc;
 use nest_rs_authz::__private::{RowRules, install_ability};
 use nest_rs_authz::{Ability, AbilityBuilder};
 use nest_rs_core::operation_log::{Kind, Unit};
-use nest_rs_database::__private::{BelongsTo, DatabasePool, DatabaseUnitOfWork, Timestamp};
+use nest_rs_database::__private::{
+    BelongsTo, DatabasePool, DatabaseUnitOfWork, HasMany, HasOne, Timestamp,
+};
 use nest_rs_database::{
     ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, run_unit,
 };
@@ -21,6 +23,11 @@ pub(crate) struct Author {
     #[column(default)]
     pub(crate) banned: bool,
     pub(crate) deleted_at: Option<Timestamp>,
+    pub(crate) posts: HasMany<Post>,
+    #[relation(order_by = Post::id.desc())]
+    pub(crate) latest_post: HasOne<Post>,
+    #[relation(filter = Post::status.eq(PostStatus::Published))]
+    pub(crate) published_posts: HasMany<Post>,
 }
 
 #[column_enum]
@@ -45,6 +52,8 @@ pub(crate) struct Post {
     pub(crate) created_at: Timestamp,
     pub(crate) updated_at: Timestamp,
     pub(crate) deleted_at: Option<Timestamp>,
+    pub(crate) comments: HasMany<Comment>,
+    pub(crate) votes: HasMany<Vote>,
 }
 
 #[entity]
@@ -63,6 +72,10 @@ pub(crate) struct Comment {
     pub(crate) pinner: BelongsTo<Author>,
     pub(crate) body: String,
     pub(crate) deleted_at: Option<Timestamp>,
+    #[relation(key = reply_to)]
+    pub(crate) replies: HasMany<Comment>,
+    #[relation(key = reply_to, order_by = Comment::id.desc())]
+    pub(crate) latest_reply: HasOne<Comment>,
 }
 
 /// The one vote of an author on a post.

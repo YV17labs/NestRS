@@ -183,12 +183,23 @@ impl Sql {
         self.write(format_args!("\"{name}\""));
     }
 
-    /// Write `table`, the name of one more, and what its rows are called: the row whose columns
-    /// are then read. `table.rs` alone asks for it.
-    pub(crate) fn table(&mut self, table: &'static str) -> Row {
+    /// What the rows of one more table are called, whose columns may be written before its name.
+    pub(crate) fn another(&mut self) -> Row {
         self.tables += 1;
-        let row = Row::Of(self.tables);
+        Row::Of(self.tables)
+    }
+
+    /// Write `table`, a name or what stands for one, and that its rows are called `row`. `table.rs`
+    /// alone asks for it.
+    pub(crate) fn called(&mut self, table: &'static str, row: Row) {
         self.write(format_args!("{table} AS {row}"));
+    }
+
+    /// Write `table`, the name of one more, and what its rows are called: the row whose columns
+    /// are then read.
+    pub(crate) fn table(&mut self, table: &'static str) -> Row {
+        let row = self.another();
+        self.called(table, row);
         row
     }
 

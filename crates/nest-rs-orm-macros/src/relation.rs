@@ -1,5 +1,5 @@
-//! `#[relation(key = …, to = …, on_delete = …)]` — the field that points to a row of another
-//! entity, and the columns it goes by.
+//! `#[relation(key = …)]` — the field that reaches rows of another entity: the one it points to,
+//! which stands here, or those that point to it, which `inverse.rs` reads.
 
 use nest_rs_codegen::__private::{
     nth_generic_type, parse_each, site, takes_value, type_label, ungrouped_type, unknown_value,
@@ -15,9 +15,42 @@ use syn::{Expr, Field, Fields, ItemStruct, Token, Type, Visibility};
 use crate::entity::{Column, place, quiet, stays, taken};
 
 /// Every key `#[relation]` takes.
-const RELATION: Grammar = Grammar::new("relation", &["key", "to", "on_delete"]);
+const RELATION: Grammar = Grammar::new(
+    "relation",
+    &["key", "to", "filter", "order_by", "on_delete"],
+);
 
 const ON_DELETE: [&str; 3] = ["cascade", "set_null", "restrict"];
+
+/// What the field of a relation is written as.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    BelongsTo,
+    HasMany,
+    HasOne,
+}
+
+impl Kind {
+    /// The kind of `ty`, and the entity it names.
+    fn of(ty: &Type) -> Option<(Self, &Type)> {
+        let kinds = [
+            (Self::BelongsTo, "BelongsTo"),
+            (Self::HasMany, "HasMany"),
+            (Self::HasOne, "HasOne"),
+        ];
+        let mut kinds = kinds.into_iter();
+        kinds.find_map(|(kind, word)| Some((kind, nth_generic_type(ungrouped_type(ty), word, 0)?)))
+    }
+
+    /// Why it is no `Option`.
+    fn may_be_none(self) -> &'static str {
+        match self {
+            Self::BelongsTo => "its key says that it may point to no row, by being an `Option`",
+            Self::HasMany => "it answers an empty list where there is none",
+            Self::HasOne => "it answers `None` where there is none",
+        }
+    }
+}
 
 /// The fields of `item` that are relations, taken off: none is a column of its row.
 pub(crate) fn take(item: &mut ItemStruct) -> Vec<Field> {
@@ -27,15 +60,10 @@ pub(crate) fn take(item: &mut ItemStruct) -> Vec<Field> {
     let written = std::mem::take(&mut fields.named);
     let (relations, columns): (Vec<_>, Vec<_>) = written.into_iter().partition(|field| {
         let ty = in_an_option(&field.ty).unwrap_or(&field.ty);
-        target(ty).is_some()
+        Kind::of(ty).is_some()
     });
     fields.named = columns.into_iter().collect();
     relations
-}
-
-/// The entity `ty`, a relation's, names.
-fn target(ty: &Type) -> Option<&Type> {
-    nth_generic_type(ungrouped_type(ty), "BelongsTo", 0)
 }
 
 /// What `ty` holds, where it is written as an `Option`.
@@ -60,14 +88,97 @@ fn column_name(input: ParseStream<'_>, argument: &str, example: &str) -> syn::Re
     })
 }
 
+/// What `#[relation(…)]` says, each argument where it is written.
+#[derive(Default)]
+pub(crate) struct Arguments {
+    pub(crate) key: Option<Ident>,
+    pub(crate) to: Option<Ident>,
+    pub(crate) filter: Option<(Span, Expr)>,
+    pub(crate) order_by: Option<(Span, Expr)>,
+    pub(crate) on_delete: Option<(Span, &'static str)>,
+}
+
+impl Arguments {
+    /// Those of `field`: `None` where one was refused.
+    fn read(field: &mut Field, refusals: &mut Refusals) -> Option<Self> {
+        let (mut said, mut whole, mut named) = (Self::default(), true, true);
+        for attr in taken(&mut field.attrs, "relation", refusals) {
+            refusals.handle(attr.parse_args_with(|input: ParseStream<'_>| {
+                parse_each(&RELATION, input, &mut whole, |arg| {
+                    let at = arg.ident().span();
+                    match arg.key() {
+                        key @ ("key" | "to") => {
+                            let (example, of) = match key {
+                                "key" => ("author_id", &mut said.key),
+                                _ => ("code", &mut said.to),
+                            };
+                            let name = column_name(arg.value()?, key, example);
+                            named &= name.is_ok();
+                            *of = Some(name?);
+                        }
+                        "filter" => said.filter = Some((at, arg.expr()?)),
+                        "order_by" => said.order_by = Some((at, arg.expr()?)),
+                        _ => {
+                            let value = arg.expr()?;
+                            let written = value.to_token_stream().to_string();
+                            let known = ON_DELETE.into_iter().find(|known| *known == written);
+                            let known = known.ok_or_else(|| {
+                                let why =
+                                    unknown_value("relation", "on_delete", &written, &ON_DELETE);
+                                syn::Error::new_spanned(&value, why)
+                            })?;
+                            said.on_delete = Some((at, known));
+                        }
+                    }
+                    Ok(())
+                })
+            }));
+        }
+        (whole && named).then_some(said)
+    }
+}
+
+/// The entity being read, as its relations look at it.
+pub(crate) struct Declaring<'e> {
+    pub(crate) entity: &'e Ident,
+    pub(crate) columns: &'e [Column],
+    /// The places of its key's.
+    pub(crate) key: &'e [usize],
+}
+
+impl Declaring<'_> {
+    /// The place of the column `name`, which `argument` of the relation `of` names.
+    pub(crate) fn place(
+        &self,
+        name: &Ident,
+        of: &Ident,
+        argument: &str,
+        refusals: &mut Refusals,
+    ) -> Option<usize> {
+        let found = place(self.columns, name);
+        if found.is_none() {
+            refusals.push(syn::Error::new(
+                name.span(),
+                format!(
+                    "`{}` has no column `{}` for its relation `{of}` — add it, or name another \
+                     with `#[relation({argument} = ...)]`",
+                    self.entity.unraw(),
+                    name.unraw(),
+                ),
+            ));
+        }
+        found
+    }
+}
+
 pub(crate) struct Relation {
     pub(crate) name: Ident,
     vis: Visibility,
     ty: Type,
-    /// The place of its key among the entity's columns.
-    pub(crate) key: usize,
-    /// The column it finds, where one is named.
-    to: TokenStream,
+    /// The place of the column of this entity that holds its key, where one does.
+    pub(crate) key: Option<usize>,
+    /// What its constant is made of.
+    pub(crate) named: TokenStream,
     pub(crate) info: TokenStream,
 }
 
@@ -75,12 +186,11 @@ impl Relation {
     /// What `field` says, `before` being the relations read before it.
     pub(crate) fn read(
         mut field: Field,
-        entity: &Ident,
-        columns: &[Column],
+        of: &Declaring<'_>,
         before: &[Self],
         refusals: &mut Refusals,
     ) -> Option<Self> {
-        let ident = field.ident?;
+        let ident = field.ident.clone()?;
         let name = ident.unraw();
         if !taken(&mut field.attrs, "column", refusals).is_empty() {
             refusals.push(syn::Error::new(
@@ -91,123 +201,132 @@ impl Relation {
                 ),
             ));
         }
+        let (kind, _) = Kind::of(in_an_option(&field.ty).unwrap_or(&field.ty))?;
         if let Some(inner) = in_an_option(&field.ty) {
             refusals.push(syn::Error::new_spanned(
                 &field.ty,
                 format!(
-                    "relation `{name}` is written `{}` — its key says that it may point to no row, \
-                     by being an `Option`",
-                    type_label(inner)
+                    "relation `{name}` is written `{}` — {}",
+                    type_label(inner),
+                    kind.may_be_none()
                 ),
             ));
-        }
-        let mut key = Some(format_ident!("{name}_id", span = ident.span()));
-        let (mut to, mut on_delete, mut whole) = (None, "restrict", true);
-        for attr in taken(&mut field.attrs, "relation", refusals) {
-            refusals.handle(attr.parse_args_with(|input: ParseStream<'_>| {
-                parse_each(&RELATION, input, &mut whole, |arg| {
-                    match arg.key() {
-                        "key" => {
-                            key = None;
-                            key = Some(column_name(arg.value()?, "key", "author_id")?);
-                        }
-                        "to" => to = Some(column_name(arg.value()?, "to", "code")?),
-                        _ => {
-                            let value = arg.expr()?;
-                            let written = value.to_token_stream().to_string();
-                            let known = ON_DELETE.into_iter().find(|known| *known == written);
-                            on_delete = known.ok_or_else(|| {
-                                let why =
-                                    unknown_value("relation", "on_delete", &written, &ON_DELETE);
-                                syn::Error::new_spanned(&value, why)
-                            })?;
-                        }
-                    }
-                    Ok(())
-                })
-            }));
         }
         // One that was not read is refused already, and names no column to look for.
-        let key = key.filter(|_| whole)?;
-        let Some(key) = place(columns, &key) else {
-            refusals.push(syn::Error::new(
-                key.span(),
-                format!(
-                    "`{}` has no column `{}` for its relation `{name}` — add it, or name \
-                     another with `#[relation(key = ...)]`",
-                    entity.unraw(),
-                    key.unraw(),
-                ),
-            ));
-            return None;
-        };
-        if let Some(first) = before.iter().find(|first| first.key == key) {
-            refusals.push(syn::Error::new(
-                ident.span(),
-                format!(
-                    "relation `{name}` points through `{}`, as `{}` does — a key has one relation: \
-                     take one off, or give it a key of its own",
-                    columns[key].ident.unraw(),
-                    first.name.unraw(),
-                ),
-            ));
-        }
-        if on_delete == "set_null" {
-            let by = site("relation", Some("on_delete = set_null"));
-            columns[key].written_by(&by, refusals);
-        }
-        let (ty, key_ty) = (&field.ty, &columns[key].ty);
-        let at = Span::call_site().located_at(ty.span());
-        let (target, to) = match to.as_ref().zip(target(ty)) {
-            None => {
-                let target = quote_spanned!(at=>
-                    ::nest_rs_database::__private::target::<#ty, #key_ty>()
-                );
-                (target, quote_spanned!(at=> ::core::option::Option::None))
+        let said = Arguments::read(&mut field, refusals)?;
+        let (_, target) = Kind::of(&field.ty)?;
+        let (key, named, info) = match kind {
+            Kind::BelongsTo => {
+                let (key, named, info) = pointing(&field, target, said, of, before, refusals)?;
+                (Some(key), named, info)
             }
-            Some((to, target)) => {
-                let pointed = quote_spanned!(to.span()=>
-                    ::nest_rs_database::__private::pointed::<#ty, #key_ty, _>(<#target>::#to)
-                );
-                let target = quote_spanned!(at=> ::nest_rs_database::__private::pointing::<#ty>());
-                (
-                    target,
-                    quote_spanned!(at=> ::core::option::Option::Some(#pointed)),
-                )
+            _ => {
+                let (named, info) = said.inverse(&field, (kind, target), of, refusals)?;
+                (None, named, info)
             }
         };
-        let on_delete = match on_delete {
-            "cascade" if stays(columns) => quote!(OnDelete::Cascade),
-            "cascade" => quote_spanned!(at=> cascade::<#ty>()),
-            "set_null" => quote!(set_null::<#key_ty>()),
-            _ => quote!(OnDelete::Restrict),
-        };
-        let info = quote!(::nest_rs_database::__private::RelationInfo {
-            key: ::nest_rs_database::__private::place(FIELDS, #key),
-            target: #target,
-            to: #to,
-            on_delete: ::nest_rs_database::__private::#on_delete,
-        });
         Some(Self {
             name: ident,
             vis: field.vis,
             ty: field.ty,
             key,
-            to,
+            named,
             info,
         })
     }
 
     /// The constant naming it, which a condition asks something of.
-    pub(crate) fn constant(&self, entity: &Ident, columns: &[Column]) -> TokenStream {
+    pub(crate) fn constant(&self, entity: &Ident) -> TokenStream {
         let (vis, ty, name) = (&self.vis, &self.ty, quiet(&self.name));
         let doc = format!("The `{}` relation.", self.name.unraw());
-        let (key, to) = (&columns[self.key].name, &self.to);
+        let named = &self.named;
         let at = Span::call_site().located_at(ty.span());
         quote_spanned! {at=>
             #[doc = #doc]
             #vis const #name: ::nest_rs_database::__private::Relation<#entity, #ty> =
-                ::nest_rs_database::__private::Relation::__nestrs_named(#key, #to);
+                ::nest_rs_database::__private::Relation::__nestrs_named(#named);
         }
     }
+}
+
+/// What `field` says, one row of `target` being the one it points to: the place of its key, what its
+/// constant is made of, and what the entity says of it.
+fn pointing(
+    field: &Field,
+    target: &Type,
+    said: Arguments,
+    of: &Declaring<'_>,
+    before: &[Relation],
+    refusals: &mut Refusals,
+) -> Option<(usize, TokenStream, TokenStream)> {
+    let ident = field.ident.as_ref()?;
+    let (name, columns) = (ident.unraw(), of.columns);
+    if let Some((at, _)) = said.filter {
+        let why = format!(
+            "relation `{name}` is the one row its key finds — filter it where it is loaded, \
+             `.with({}::{name}.filter(...))`",
+            of.entity.unraw()
+        );
+        refusals.push(syn::Error::new(at, why));
+    }
+    if let Some((at, _)) = said.order_by {
+        let why = format!(
+            "relation `{name}` is the one row its key finds, and one row has no order — take \
+             `order_by` off"
+        );
+        refusals.push(syn::Error::new(at, why));
+    }
+    let key = said.key;
+    let key = key.unwrap_or_else(|| format_ident!("{name}_id", span = ident.span()));
+    let key = of.place(&key, &name, "key", refusals)?;
+    if let Some(first) = before.iter().find(|first| first.key == Some(key)) {
+        refusals.push(syn::Error::new(
+            ident.span(),
+            format!(
+                "relation `{name}` points through `{}`, as `{}` does — a key has one relation: \
+                 take one off, or give it a key of its own",
+                columns[key].ident.unraw(),
+                first.name.unraw(),
+            ),
+        ));
+    }
+    let on_delete = said
+        .on_delete
+        .map_or("restrict", |(_, on_delete)| on_delete);
+    if on_delete == "set_null" {
+        let by = site("relation", Some("on_delete = set_null"));
+        columns[key].written_by(&by, refusals);
+    }
+    let (ty, key_ty) = (&field.ty, &columns[key].ty);
+    let at = Span::call_site().located_at(ty.span());
+    let (points, to) = match said.to {
+        None => (
+            quote_spanned!(at=> ::nest_rs_database::__private::target::<#ty, #key_ty>()),
+            quote_spanned!(at=> ::core::option::Option::None),
+        ),
+        Some(to) => {
+            let pointed = quote_spanned!(to.span()=>
+                ::nest_rs_database::__private::pointed::<#ty, #key_ty, _>(<#target>::#to)
+            );
+            (
+                quote_spanned!(at=> ::nest_rs_database::__private::pointing::<#ty>()),
+                quote_spanned!(at=> ::core::option::Option::Some(#pointed)),
+            )
+        }
+    };
+    let on_delete = match on_delete {
+        "cascade" if stays(columns) => quote!(OnDelete::Cascade),
+        "cascade" => quote_spanned!(at=> cascade::<#ty>()),
+        "set_null" => quote!(set_null::<#key_ty>()),
+        _ => quote!(OnDelete::Restrict),
+    };
+    let near = &columns[key].name;
+    let named = quote_spanned!(at=> #near, #to, ::core::option::Option::None);
+    let info = quote!(::nest_rs_database::__private::RelationInfo {
+        key: ::nest_rs_database::__private::place(FIELDS, #key),
+        target: #points,
+        to: #to,
+        on_delete: ::nest_rs_database::__private::#on_delete,
+    });
+    Some((key, named, info))
 }

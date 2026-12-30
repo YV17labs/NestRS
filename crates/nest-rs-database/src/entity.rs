@@ -9,8 +9,9 @@ use crate::condition::{Condition, Node, Op};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::expression::Expr;
 use crate::field::{FieldInfo, place};
-use crate::relation_info::RelationInfo;
+use crate::relation_info::{InverseInfo, RelationInfo};
 use crate::row_reader::RowReader;
+use crate::sql::quoted;
 use crate::table::Table;
 use crate::timestamp::Timestamp;
 use crate::value::{Ordered, Scalar, SqlType, Value};
@@ -94,8 +95,10 @@ pub struct EntityInfo {
     /// Its indexes but its key's and its relations' keys': its columns' in their order,
     /// then its lists' as written.
     pub indexes: &'static [IndexInfo],
-    /// Its relations, in the order of its fields.
+    /// Its relations to a row it points to, in the order of its fields.
     pub relations: &'static [RelationInfo],
+    /// Those to the rows that point to it, in the same order.
+    pub inverses: &'static [InverseInfo],
 }
 
 impl EntityInfo {
@@ -114,6 +117,11 @@ impl EntityInfo {
         let ColumnInfo { field, name, .. } = &self.columns[place];
         let member = name.member.map(|member| format!(".{member}"));
         format!("{}.{field}{}", self.name, member.unwrap_or_default())
+    }
+
+    /// The column `name`, after its table, as a statement writes it.
+    pub(crate) fn column(&self, name: ColumnName) -> String {
+        format!("{}.\"{name}\"", quoted(&self.table.to_string()))
     }
 
     /// Whether its key is the column `name` alone.

@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, NullsSaid, OrderBy, SoftDeletable,
+    Condition, Entity, Insertable, NullsSaid, OrderBy, RowCount, SoftDeletable,
 };
 
 use crate::error::RepoError;
@@ -14,7 +14,6 @@ use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_update::RepoUpdate;
 use crate::repo_update_many::RepoUpdateMany;
-use crate::row_count::RowCount;
 
 const EVERYONE: RepoScope = RepoScope::Everyone;
 

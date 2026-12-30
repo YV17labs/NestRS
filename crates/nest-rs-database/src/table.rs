@@ -309,24 +309,56 @@ fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql
     });
 }
 
-/// Whether the row `related` points to is there, is one its reader may read, and meets its
-/// condition: false where it points to none. It is a live one, but where a rule bars what it finds:
-/// a soft delete of that row would else lift the bar.
+const LIFTED: &str = "a rule that bars by a relation with an order or a bound would be lifted by \
+                      deleting the row it chooses: say it of every row";
+
+/// Whether a row `related` reaches is there, one its reader may read, and meets what is asked: false
+/// where it reaches none. It is a live one, but where a rule bars what it finds: a soft delete of
+/// that row would else lift the bar.
 pub(crate) fn related(related: Related, sql: &mut Sql) {
     let Related {
         near,
         far,
         target,
-        condition,
+        mut asked,
+        test,
     } = related;
     let (entity, points) = (target(), sql.row());
     let filter = RowFilter::scoped(sql.reaches()(entity), sql.reaches());
     let filter = match sql.bars() {
+        true if asked.counts_off() => {
+            return sql.bind(Value::Refused(SqlType::Bool, LIFTED));
+        }
         true => filter.with_deleted(),
         false => filter,
     };
-    let to = |sql: &mut Sql| sql.off(points, |sql| sql.column(near));
-    stands(entity, &filter, (far, to), vec![condition], "", sql);
+    let holds = |sql: &mut Sql| sql.off(points, |sql| sql.column(near));
+    let conditions = std::mem::take(&mut asked.conditions);
+    if !asked.counts_off() {
+        return stands(entity, &filter, (far, holds), conditions, "", sql);
+    }
+    // Those it chooses, then what is asked of them.
+    let mut joint = "EXISTS (SELECT 1 FROM (SELECT ";
+    let row = sql.another();
+    sql.off(row, |sql| {
+        for column in entity.columns {
+            sql.push(joint);
+            sql.column(column.name);
+            joint = ", ";
+        }
+        sql.push(" FROM ");
+        sql.called(&texts(entity).table, row);
+        sql.push(" WHERE ");
+        holding(entity, &filter, (far, holds), conditions, sql);
+        ordered(entity, &filter, asked, sql);
+    });
+    let chosen = sql.another();
+    sql.called(")", chosen);
+    if let Some(test) = test {
+        sql.push(" WHERE ");
+        sql.off(chosen, |sql| test.write(sql));
+    }
+    sql.push(")");
 }
 
 /// Write whether a row of `entity` that `filter` reaches holds in a column what is written beside
@@ -334,7 +366,7 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
 fn stands(
     entity: &'static EntityInfo,
     filter: &RowFilter,
-    (column, holds): (ColumnName, impl FnOnce(&mut Sql)),
+    by: (ColumnName, impl FnOnce(&mut Sql)),
     conditions: Vec<Node>,
     lock: &'static str,
     sql: &mut Sql,
@@ -342,14 +374,24 @@ fn stands(
     sql.push("EXISTS (SELECT 1 FROM ");
     let row = sql.table(&texts(entity).table);
     sql.push(" WHERE ");
-    sql.off(row, |sql| {
-        sql.column(column);
-        sql.push(operator!("="));
-        holds(sql);
-        held(entity, filter, conditions, " AND ", sql);
-    });
+    sql.off(row, |sql| holding(entity, filter, by, conditions, sql));
     sql.push(lock);
     sql.push(")");
+}
+
+/// Keep to the rows `filter` reaches that hold in a column what is written beside it, and that meet
+/// each of `conditions`.
+fn holding(
+    entity: &'static EntityInfo,
+    filter: &RowFilter,
+    (column, holds): (ColumnName, impl FnOnce(&mut Sql)),
+    conditions: Vec<Node>,
+    sql: &mut Sql,
+) {
+    sql.column(column);
+    sql.push(operator!("="));
+    holds(sql);
+    held(entity, filter, conditions, " AND ", sql);
 }
 
 /// Write whether a row that `filter` reaches is the one `reference` points to, a `lock` taken of it.

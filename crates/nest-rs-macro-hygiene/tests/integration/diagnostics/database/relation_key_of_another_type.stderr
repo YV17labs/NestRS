@@ -9,9 +9,9 @@ error[E0277]: this key holds a `i64`, and the row it points to is found by a `st
 note: required by a bound in `nest_rs::database::__private::pointed`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |
-   | pub const fn pointed<R: Pointing, K: ColumnType, T: ColumnType>(to: Column<R::To, T>) -> ColumnName
-   | where
-   |     T::Scalar: FoundBy<K::Scalar>,
+   | pub const fn pointed<K: RelationKind, T: ColumnType, F: ColumnType>(
+...
+   |     F::Scalar: FoundBy<T::Scalar>,
    |                ^^^^^^^^^^^^^^^^^^ required by this bound in `pointed`
 
 error[E0277]: this key holds a `i32`, and the row it points to is found by a `i64`
@@ -25,9 +25,9 @@ error[E0277]: this key holds a `i32`, and the row it points to is found by a `i6
 note: required by a bound in `nest_rs::database::__private::target`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |
-   | pub const fn target<R: Pointing, K: ColumnType>() -> fn() -> &'static EntityInfo
+   | pub const fn target<K: RelationKind, T: ColumnType>() -> fn() -> &'static EntityInfo
    | where
-   |     <R::To as Entity>::Key: FoundBy<K::Scalar>,
+   |     <K::To as Entity>::Key: FoundBy<T::Scalar>,
    |                             ^^^^^^^^^^^^^^^^^^ required by this bound in `target`
 
 error[E0277]: `Account` is no entity
@@ -53,5 +53,5 @@ help: the following other types implement trait `nest_rs::database::__private::E
 ...
 16 | #[entity]
    | ^^^^^^^^^ `Post`
-   = note: required for `nest_rs::database::__private::BelongsTo<Account>` to implement `nest_rs::database::__private::Pointing`
+   = note: required for `nest_rs::database::__private::BelongsTo<Account>` to implement `nest_rs::database::__private::RelationKind`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

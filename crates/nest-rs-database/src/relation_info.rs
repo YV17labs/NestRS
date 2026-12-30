@@ -1,11 +1,11 @@
-//! [`RelationInfo`] — a relation, as its entity says it.
+//! [`RelationInfo`] and [`InverseInfo`] — a relation, as its entity says it.
 
 use crate::column_name::ColumnName;
 use crate::engine_error::{EngineError, ErrorClass, Names};
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::on_delete::OnDelete;
 
-/// What an entity says of one relation.
+/// What an entity says of one relation to the row it points to.
 #[derive(Debug)]
 pub struct RelationInfo {
     /// The place of its key among the entity's columns.
@@ -16,6 +16,21 @@ pub struct RelationInfo {
     pub to: Option<ColumnName>,
     /// What deleting the row it points to does.
     pub on_delete: OnDelete,
+}
+
+/// What an entity says of the rows of another that point to one of its own.
+#[derive(Debug)]
+pub struct InverseInfo {
+    /// Its field.
+    pub name: &'static str,
+    /// The entity that points here.
+    pub target: fn() -> &'static EntityInfo,
+    /// The column of it that does.
+    pub key: ColumnName,
+    /// The place of the column it points to among the entity's columns.
+    pub to: usize,
+    /// Whether one row does at most, no order saying which.
+    pub one: bool,
 }
 
 impl RelationInfo {

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::relation::Pointing;
+use crate::relation_kind::RelationKind;
 use crate::soft_deletable::Erased;
 use crate::value::Scalar;
 
@@ -44,7 +44,7 @@ impl fmt::Display for OnDelete {
 
 /// [`OnDelete::Cascade`], from an entity whose deleted rows are gone, once those of the one it
 /// points to are known to be.
-pub const fn cascade<R: Pointing<To: Erased>>() -> OnDelete {
+pub const fn cascade<R: RelationKind<To: Erased>>() -> OnDelete {
     OnDelete::Cascade
 }
 

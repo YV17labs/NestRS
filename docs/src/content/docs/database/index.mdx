@@ -87,20 +87,21 @@ describe, so your modules list no data context.
 | MCP operation | a transaction | it answered `Ok`, with no `isError: true` |
 | Queue attempt, scheduled tick, event listener | a transaction, or [the pool](#running-a-job-on-the-pool) | the method returned `Ok` |
 | [Lifecycle hook](/fundamentals/lifecycle/#a-hook-is-a-unit-of-work) | a transaction | the method returned `Ok` |
+| [A binary's `system_unit`](/fundamentals/lifecycle/#running-without-serving) | a transaction, or the pool | its work returned `Ok` |
 
 A transaction is lazy: its `BEGIN` waits for the first query, a read included,
 so a unit that a guard denies, or that never queries, costs no round trip.
 `Repo` finds its unit on its own, so one service runs unchanged under every
 edge, and nothing public hands that unit's connection out.
 
-Every unit but a job's, a tick's, a lifecycle hook's and a listener's belongs to
-a caller. `Repo` then reads under the caller's [ability](/security/), and reads
-nothing without one. An anonymous request is a request: it reads what its
+Every unit but a job's, a tick's, a lifecycle hook's, a binary's and a
+listener's belongs to a caller. `Repo` then reads under the caller's
+[ability](/security/), and reads nothing without one. An anonymous request is a request: it reads what its
 [public grant](/authz/#opening-a-read-to-visitors) names.
 
-A job, a tick and a lifecycle hook are system work: they run unscoped and read
-every row, across tenants. An event listener takes its emitter's scope and
-ability, so one fed by any of those three runs unscoped too.
+A job, a tick, a lifecycle hook and a `system_unit` are system work: they run
+unscoped and read every row, across tenants. An event listener takes its emitter's scope and
+ability, so one fed by any of those runs unscoped too.
 
 A streaming body and a DataLoader batch outlive the transaction, so they run on
 the pool, under the same ability. A task handed to `TaskContext` keeps the
@@ -424,8 +425,8 @@ Both commit on the body's `Ok`, as an edge does.
   cut in.
 - **A transaction you open yourself is yours.** Nothing waits for its commit:
   emit after it.
-- **A one-shot command runs outside every unit.** It injects
-  `Arc<DatabaseConnection>` and reads unscoped ([running without
+- **A binary's own work has no unit until it asks for one.** Outside
+  `App::system_unit` a `Repo` call fails closed ([running without
   serving](/fundamentals/lifecycle/#running-without-serving)).
 - **One database per binary.**
 

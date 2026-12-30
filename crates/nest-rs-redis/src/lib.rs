@@ -22,10 +22,10 @@
 //!   so one replica of the deployment fires it.
 //!
 //! A binding pulls its port's crate, which an app using Redis for another port
-//! does not compile. Under the `health` feature, each instance
-//! [`RedisModule`] opens reports its own readiness: a `PING`, which
-//! an app importing `HealthModule` runs on the readiness and startup probes as
-//! `redis`, or `redis:cache` for a named instance — no import of its own.
+//! does not compile. Each instance [`RedisModule`] opens reports its own
+//! readiness: a `PING`, which an app importing `HealthModule` runs on the
+//! readiness and startup probes as `redis`, or `redis:cache` for a named
+//! instance — no import of its own.
 //!
 //! An app opening a second Valkey — the queue's refuses `allkeys-*` eviction, a
 //! cache's lives by it — names it with an instance marker:
@@ -61,8 +61,7 @@ mod commands;
 mod config;
 mod connection;
 mod error;
-#[cfg(feature = "health")]
-mod health;
+mod indicator;
 mod instance;
 mod millis;
 mod module;

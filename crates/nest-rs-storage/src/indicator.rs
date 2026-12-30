@@ -1,8 +1,9 @@
 //! The store's indicator: one attempt of the boot's proof — a page of the
 //! bucket's listing under its prefix — under the crate's name.
 
-use nest_rs_core::{Container, ContainerBuilder, Module};
-use nest_rs_health::{IndicatorEntry, IndicatorFuture, ProbeKind};
+use nest_rs_core::{
+    Container, ContainerBuilder, IndicatorEntry, IndicatorFuture, Module, ProbeKind,
+};
 
 use crate::store::Store;
 

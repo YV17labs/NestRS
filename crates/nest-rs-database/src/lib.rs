@@ -127,6 +127,8 @@ mod field;
 #[cfg(feature = "postgres")]
 mod finite;
 #[cfg(feature = "postgres")]
+mod indicator;
+#[cfg(feature = "postgres")]
 mod insertable;
 #[cfg(feature = "postgres")]
 mod inventory;

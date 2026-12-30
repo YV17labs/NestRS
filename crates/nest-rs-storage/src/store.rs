@@ -761,18 +761,15 @@ impl HttpService for Witness {
 /// fails a read on any holding a byte outside visible ASCII
 /// (`.claude/upstream/object_store.md`), and a presigned `PUT`'s uploader
 /// sets them unsigned. An answer to a `GET`, a download's or a listing's,
-/// returns neither the type nor the user metadata, which `head` alone reads.
+/// returns neither the type, the cache policy nor the user metadata, which
+/// `head` alone reads.
 fn drop_unreturned(headers: &mut http::HeaderMap, method: &Method) {
-    for name in [
-        CACHE_CONTROL,
-        CONTENT_DISPOSITION,
-        CONTENT_ENCODING,
-        CONTENT_LANGUAGE,
-    ] {
+    for name in [CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LANGUAGE] {
         headers.remove(name);
     }
     if method == Method::GET {
         headers.remove(CONTENT_TYPE);
+        headers.remove(CACHE_CONTROL);
         let metadata: Vec<_> = headers
             .keys()
             .filter(|name| name.as_str().starts_with(USER_METADATA_PREFIX))

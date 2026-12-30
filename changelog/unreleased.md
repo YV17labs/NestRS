@@ -24,6 +24,14 @@ is the order to take its breaks in.
   environment it belongs to, the tenant that sent it) without encoding it into
   the key. ([Tagging an upload with user metadata](https://nestrs.dev/main/storage/#tagging-an-upload-with-user-metadata))
 
+- **`Put::with_cache_control`** stores an object under the `Cache-Control` its
+  store then serves it with, through all three calls, and
+  `ObjectMetadata::cache_control` reads it back: a rendition served from a
+  bucket is kept by the browser with no proxy adding the header. A presigned
+  `PUT` signs it, `public, max-age=31536000, immutable` included, and refuses
+  one holding a comma no space follows. (#186)
+  ([Naming a cache policy](https://nestrs.dev/main/storage/#naming-a-cache-policy))
+
 Thanks to HatemSaadallah, whose pull request (#31) brought user metadata stored
 beside an object and read back by `head`.
 
@@ -1477,6 +1485,20 @@ A developer runs it on their own machine, like every other provider
   transaction it ran in unable to commit, unless `atomic` holds the update, and on the pool
   an update under a `.when` runs in a transaction of its own.
 
+- **A write naming another tenant tells no key held there.** Over a key
+  `UNIQUE (org_id, slug)`, a create, a `Repo::update` or a `Repo::update_many` setting
+  `org_id` to an org its caller's grants do not hold met the key before the grants were
+  checked: a `409` where that org held the slug, a `403` where it did not. Where its own
+  values leave an `eq` or an `is_in` of those grants, it is now refused before it is sent,
+  with that `403`. What the statement answers above still judges the rest, and the key
+  answers first there: a rule asking anything else, a relation among them, and
+  [the types only the database compares](https://nestrs.dev/main/seaorm/#when-the-database-refuses).
+  So refused, a `Repo::update` of an absent row answers `Forbidden`, where it answered
+  `NotFound`, and a `Repo::update_many` matching no row does too, never `0`; neither leaves
+  its transaction able to commit outside an `atomic`. **Breaking** for a service matching
+  that `NotFound`, and for a `BEFORE` trigger rewriting such a value into the caller's own:
+  move that line to the entity's `before_save` (upgrading, step 34).
+
 - **A rule on a relation holds what its relation says.** Where the filter handed to
   `related` is an `any`, the relation's own `on_condition` was one more way into it, so
   the rule reached rows neither names; it now narrows the filter whole. A `has_many` to
@@ -1750,12 +1772,13 @@ A developer runs it on their own machine, like every other provider
   `invalid_client` for instance, and no longer with the description the server wrote, which
   may repeat a credential.
 - `Storage::head`, `get_bytes` and `get_stream` read an object whatever its
-  `Cache-Control`, `Content-Disposition`, `Content-Encoding` or
-  `Content-Language` holds, which a presigned `PUT`'s uploader sets unsigned:
-  one outside visible ASCII failed all three.
-- `get_bytes` and `get_stream` read an object whatever its `Content-Type` and
-  user metadata hold, which neither returns; `head`, which returns them, still
-  fails on one outside visible ASCII, as `StorageError::Head`.
+  `Content-Disposition`, `Content-Encoding` or `Content-Language` holds, which
+  a presigned `PUT`'s uploader sets unsigned: one outside visible ASCII failed
+  all three.
+- `get_bytes` and `get_stream` read an object whatever its `Content-Type`,
+  `Cache-Control` and user metadata hold, which neither returns; `head`,
+  which returns them, still fails on one outside visible ASCII, as
+  `StorageError::Head`.
 - That failure's chain says which header the object holds unread — `S3: the
   object's user metadata holds a value outside visible ASCII, which this client
   cannot read` — where it ended on `S3`, and never the value.

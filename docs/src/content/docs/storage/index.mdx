@@ -127,7 +127,7 @@ another `Content-Type`, or none, with a `403`, and nobody stores `text/html`
 under a key you serve. The type is required: accepting any is
 `Put::new("application/octet-stream")`, an opening in sight.
 
-A presigned type or value holds no space or comma
+A presigned type or user metadata value holds no space or comma
 (`text/plain;charset=utf-8`), since SigV4 would bind values you never signed.
 `expires` runs from one second to seven days, for `presign_get` too.
 
@@ -135,13 +135,15 @@ A presigned type or value holds no space or comma
 A presigned `PUT` does not bound the upload's size. `object_store` refuses
 to sign `Content-Length`, so `Put` has no length to bind: read
 `byte_size` back with `head` once the upload lands and delete what exceeds
-your bound. S3 caps a single `PUT` at 5 GiB.
+your bound. A `StorageError::Head` on an upload is a refusal too: delete the
+key. S3 caps a single `PUT` at 5 GiB.
 </Aside>
 
 ### Confirming an upload
 
-`head` reads back what was stored, its `byte_size`, `content_type`, `etag`,
-`last_modified` and `user_metadata`, or `None` while nothing landed:
+`head` reads back what was stored, its `byte_size`, `content_type`,
+`cache_control`, `etag`, `last_modified` and `user_metadata`, or `None` while
+nothing landed:
 
 ```rust title="crates/features/src/audio/service.rs (from the demo)"
 pub async fn result_ready(&self, file: Uuid) -> Result<bool, AudioError> {
@@ -155,8 +157,24 @@ A presigned `PUT` cannot forbid an entity header it did not sign. Its uploader
 can add `Content-Disposition`, `Cache-Control`, `Content-Encoding` or
 `Content-Language`, which the store keeps and your app's presigned `GET` then
 serves as sent — an `attachment` turned `inline`, a cache lifetime of the
-uploader's choosing. Treat what an upload's `GET` serves as the uploader's.
+uploader's choosing. Treat what an upload's `GET` serves as the uploader's, but
+for the [cache policy](#naming-a-cache-policy) you sign.
 </Aside>
+
+### Naming a cache policy
+
+An object whose key never holds other bytes, an image rendition say, is served
+from a browser's cache once its `Put` says so:
+
+```rust title="crates/features/src/audio/service.rs"
+let put = Put::new("image/webp").with_cache_control("public, max-age=31536000, immutable");
+storage.put_bytes(&key, bytes, &put).await?;
+```
+
+The store answers every `GET` of the object with that `Cache-Control`, with no
+proxy adding it. `presign_put` signs the policy, so the store refuses an upload
+sending another, or none, with a `403`. There, a space follows each comma:
+`private,no-store` is refused, since its uploader could split it over two lines.
 
 ### Tagging an upload with user metadata
 
@@ -177,13 +195,14 @@ never the value, before anything reaches the store:
 | Part | Refused unless |
 |---|---|
 | a name | an HTTP token, and no two differing only by case: S3 lowercases each |
-| a value, or the type | printable ASCII, not blank, not padded, no two spaces in a row |
+| a value, the type or the cache policy | printable ASCII, not blank, not padded, no two spaces in a row |
 | the whole | within S3's 2 KB, each entry its header name, `x-amz-meta-` included, plus its value |
 
 `head` returns a value as the store answers it, an RFC 2047 encoded-word
 included, and one another writer set outside visible ASCII fails `head` as
 `StorageError::Head`. A presigned `PUT` lists each entry in `headers`, so a
-browser's CORS rule lists each `x-amz-meta-<name>` in `AllowedHeaders`.
+browser's CORS rule lists each `x-amz-meta-<name>`, and `Cache-Control` where you
+sign one, in `AllowedHeaders`.
 
 A signed value binds up to the Unicode whitespace a verifier may fold: RustFS
 1.0.5 then keeps it as an encoded-word, so a comparison with what you signed

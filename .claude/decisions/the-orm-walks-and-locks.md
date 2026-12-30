@@ -30,8 +30,9 @@ of `RepoSelect::chunks`, `for_update` and `for_share`, of `advisory_lock` and of
 - **Any order but the key's.** Another moves under the loop, or needs a comparison over nulls and ties,
   which is a page's.
 - **A window beside the rows.** Each piece would count it from its own first row, and answer other
-  values than `all` in silence. It is told by the word `OVER` in what the source writes: a column of
-  that name, written by hand in an `expression!`, is refused with it.
+  values than `all` in silence. It is told by the word `OVER` in what the source writes, of the value
+  or of any it is computed from: a column of that name, written by hand in an `expression!`, is refused
+  with it.
 - **`a > $1 OR (a = $1 AND b > $2)`.** No range of an index: 99,960 rows were read and left out for 40.
 - **A cursor of the server.** It holds its connection, and the snapshot of its transaction, for as long
   as the loop runs.

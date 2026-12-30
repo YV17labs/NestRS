@@ -67,13 +67,17 @@ impl Expr {
         }
     }
 
-    /// Whether its source writes a window, which is computed over the rows a statement finds.
+    /// Whether it is computed from a window, which is over the rows a statement finds.
     pub(crate) fn is_window(&self) -> bool {
-        let Self::Literal(held) = self else {
-            return false;
-        };
         let over = |text: &&str| words(text).any(|word| word.eq_ignore_ascii_case("over"));
-        matches!(&**held, Self::Written(texts, _) if texts.iter().any(over))
+        match self {
+            Self::Value(_) | Self::Column(_) | Self::Generated(_) | Self::Given(_) => false,
+            Self::Caseless(held) | Self::Literal(held) => held.is_window(),
+            Self::Position(list, held) => list.is_window() || held.is_window(),
+            Self::Written(texts, slots) | Self::Sure(texts, slots) => {
+                texts.iter().any(over) || slots.iter().any(Self::is_window)
+            }
+        }
     }
 
     /// Say in `columns` each one it is computed from.

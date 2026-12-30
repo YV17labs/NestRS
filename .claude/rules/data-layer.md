@@ -602,6 +602,10 @@ they are comes from `RepoScope`, read off the unit, every rule set of its abilit
 is a builder of `nest-rs-orm` whose constructor stays in the crate. A write is judged by its own
 statement, and its reader asks for the answer, through `judged` or beside a count; a key a write
 gives is asked in its own statement, by `Reference::all`; a refusal names columns, never a value.
+What a statement asks of its rows goes to `RepoScope` as its `Criteria`, held to the columns its caller
+may read: a new field of one does not compile until `asks` answers for it. A group is written by
+`Statement::groups` alone, which fences what a row can fail
+(`.claude/decisions/the-orm-selects-values.md`).
 What a delete takes with it is `RepoDeletion`'s alone. The types hold the filter; review holds that
 a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`.
 

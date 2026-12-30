@@ -69,6 +69,8 @@
 
 #[cfg(feature = "postgres")]
 mod arithmetic;
+#[cfg(feature = "postgres")]
+mod asked_columns;
 mod atomic;
 #[cfg(feature = "postgres")]
 mod changeset;
@@ -181,6 +183,10 @@ mod row_reader;
 #[cfg(feature = "postgres")]
 mod row_with;
 #[cfg(feature = "postgres")]
+mod rows;
+#[cfg(feature = "postgres")]
+mod selectable;
+#[cfg(feature = "postgres")]
 mod settable;
 #[cfg(feature = "postgres")]
 mod soft_deletable;
@@ -248,6 +254,7 @@ pub mod __private {
 
     #[cfg(feature = "postgres")]
     pub use crate::{
+        asked_columns::AskedColumns,
         changeset::Changeset,
         column::Column,
         column_list::ColumnList,
@@ -304,8 +311,10 @@ pub mod __private {
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_reader::RowReader,
-        row_with::{Added, Adds, Is, Lengthens, RowWith},
-        settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},
+        row_with::{Adds, Lengthens, RowWith},
+        rows::{Extreme, Rows, Summed},
+        selectable::{Aggregated, Answered, Groupable, Grouped, Selectable},
+        settable::{Granted, InGroup, Inserting, Kept, OfRows, Settable, Whose},
         soft_deletable::{Erased, SoftDeletable},
         statement::Statement,
         stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},

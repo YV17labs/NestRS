@@ -213,6 +213,11 @@ impl EntityInfo {
         before.count()
     }
 
+    /// Whether the column `name` is one of its key's.
+    pub fn is_of_key(&self, name: ColumnName) -> bool {
+        self.key.contains(&self.place(name))
+    }
+
     /// Whether its key is the column `name` alone.
     pub(crate) fn is_key(&self, name: ColumnName) -> bool {
         matches!(self.key, [place] if self.columns[*place].name == name)

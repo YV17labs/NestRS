@@ -8,11 +8,12 @@ use std::str::FromStr;
 use nest_rs_core::Secret;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    Condition, Date, Decimal, Entity, ErrorClass, Json, Lease, LocalDateTime, Time, Timestamp,
+    Answered, Column, ColumnType, Condition, DatabasePool, Date, Decimal, Entity, ErrorClass, Json,
+    Lease, LocalDateTime, Time, Timestamp,
 };
 use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
 use nest_rs_orm_macros::{column_enum, column_type, condition, entity, expression};
-use nest_rs_testing::LogCapture;
+use nest_rs_testing::{LogCapture, printed};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -105,6 +106,27 @@ struct Kinds {
     no_at: Option<Timestamp>,
 }
 
+/// That `column`, chosen alone and computed as what its field is, answers what that field does.
+async fn answers<T>(column: Column<Kinds, T>, held: &Answered<T>, pool: &DatabasePool)
+where
+    T: ColumnType,
+    Answered<T>: PartialEq + Debug,
+{
+    let computed = expression!("{column}" as T);
+    let chosen = Repo::unscoped().select((column, computed, column));
+    let chosen = chosen.all().run(pool).await.expect("it reads");
+    let [(first, computed, last)] = &*chosen else {
+        panic!("one row: {chosen:?}");
+    };
+    assert_eq!([first, computed, last], [held; 3]);
+}
+
+macro_rules! each_answers {
+    ($pool:ident $row:ident: $($field:ident)+) => {$(
+        answers(Kinds::$field, &$row.$field, &$pool).await;
+    )+};
+}
+
 fn read<T: FromStr<Err: Debug>>(text: &str) -> T {
     text.parse().expect(text)
 }
@@ -195,6 +217,12 @@ async fn each_type_and_its_null_are_read_and_written_alike() {
     let rows = rows.expect("it reads");
     assert_eq!(rows, [written]);
     assert_eq!(rows[0].price.to_string(), "-12345.6780");
+    let row = &rows[0];
+    each_answers! { pool row:
+        id name token small medium large paid at tiny real double ip ip6 price finest day first hour
+        local digest labels days nobody tokens digests emails email state states kind preferences
+        no_id no_name no_token no_small no_medium no_large no_paid no_at
+    }
 
     let copy = NewKinds {
         no_name: Some("Zoé".into()),
@@ -362,6 +390,16 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
         "all but what the row's reader refuses: {lines:#?}"
     );
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
+
+    // Chosen without the others, it is named as they are.
+    let votes = Repo::unscoped().select((Voted::id, Voted::votes)).all();
+    let votes = votes.run(&pool).await.expect_err("another type");
+    let said = "`Voted.votes` reads bigint, and its column holds int4";
+    assert!(printed(&votes).contains(said), "{votes:?}");
+    let stage = Repo::unscoped().select((Staged::id, Staged::stage)).all();
+    let stage = stage.run(&pool).await.expect_err("another type");
+    let said = "`Staged.stage` reads \"billing\".\"state\", and its column holds another type";
+    assert!(printed(&stage).contains(said), "{stage:?}");
 
     // Neither a row nor the comparison is needed to refuse it.
     let none = Repo::unscoped().filter(Staged::stage.eq(State::Draft));
@@ -666,7 +704,7 @@ async fn a_literal_is_read_by_the_server_and_reveals_no_deleted_row() {
         assert_eq!(posts.iter().map(|post| post.id).collect::<Vec<_>>(), live);
     }
     let rank = expression!("rank() OVER (PARTITION BY {Item::paid} ORDER BY {Item::id})" as i64);
-    let items = Repo::unscoped()
+    let items = Repo::<Item>::unscoped()
         .order_by(rank.desc())
         .all_on(&mut lease)
         .await;

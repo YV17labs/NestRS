@@ -3,6 +3,8 @@
 use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr, Not};
 
+use crate::asked_columns::AskedColumns;
+use crate::entity::EntityInfo;
 use crate::expression::{Expr, written};
 use crate::relation::{Origin, Related};
 use crate::sql::{Row, Sql, operator};
@@ -242,6 +244,32 @@ impl Node {
             Self::Not(node) | Self::OfOld(node) => node.can_fail(),
             Self::Related(related) => related.can_fail(),
             Self::ReachedFrom(origin) => origin.related.can_fail(),
+        }
+    }
+
+    /// Say in `columns` those it asks of a row of `entity`, and of the ones it is related to.
+    pub(crate) fn asks(&self, entity: &'static EntityInfo, columns: &mut AskedColumns) {
+        match self {
+            Self::Compare(left, _, right) | Self::Distinct(left, right) => {
+                left.asks(entity, columns);
+                right.asks(entity, columns);
+            }
+            Self::Null(held, _) | Self::Holds(held) => held.asks(entity, columns),
+            Self::Sure(_, slots) => slots.iter().for_each(|slot| slot.asks(entity, columns)),
+            Self::All(nodes) | Self::Any(nodes) => {
+                nodes.iter().for_each(|node| node.asks(entity, columns));
+            }
+            Self::Not(node) | Self::OfOld(node) => node.asks(entity, columns),
+            Self::Related(related) => related.asks(entity, columns),
+            Self::ReachedFrom(origin) => {
+                let Origin {
+                    entity,
+                    keyed,
+                    related,
+                } = &**origin;
+                keyed.asks(entity(), columns);
+                related.asks(entity(), columns);
+            }
         }
     }
 

@@ -31,8 +31,9 @@ pub struct Comment {
 async fn refused() -> Result<(), RepoError> {
     let posts = || Repo::<Post>::scoped(Read);
     posts().with(Comment::post);
-    Repo::<Comment>::scoped(Read).with(Comment::post.with(Comment::post));
+    Repo::<Comment>::scoped(Read).with(Comment::post.with(User::posts));
     posts().with(String::new());
+    posts().with(Post::author_id);
     posts().with(Post::author.limit(3));
     posts().with(Post::author.order_by(User::name.asc()));
     posts().of(Post::author, 1);

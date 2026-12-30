@@ -42,6 +42,13 @@ impl ColumnName {
         None
     }
 
+    /// Whether `word` is it, whatever the case of either.
+    pub(crate) fn reads_as(self, word: &str) -> bool {
+        let name = (0..).map_while(|place| self.byte(place));
+        name.map(|byte| byte.to_ascii_lowercase())
+            .eq(word.bytes().map(|byte| byte.to_ascii_lowercase()))
+    }
+
     /// Whether `other` names the same column, however it is made.
     pub(crate) const fn is(self, other: Self) -> bool {
         let mut place = 0;

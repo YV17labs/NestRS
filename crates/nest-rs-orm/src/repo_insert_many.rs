@@ -9,14 +9,14 @@ use std::slice;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Changeset, ColumnName, EngineError, Entity, EntityInfo, Granted, IntoNewRow, Key, Lease,
-    RowFilter, RowReader, Settable, Statement, Timestamp, UniqueKey, Value, pointing_within,
+    Changeset, ColumnName, Criteria, EngineError, Entity, EntityInfo, Granted, IntoNewRow, Key,
+    Lease, RowFilter, RowReader, Settable, Statement, Timestamp, UniqueKey, Value, pointing_within,
 };
 
 use crate::error::RepoError;
 use crate::fresh_rows::{Alike, FreshRows};
 use crate::insertion::Insertion;
-use crate::repo_insert::RepoInsert;
+use crate::repo_insert::{Meeting, RepoInsert};
 use crate::repo_insert_many_or_existing::RepoInsertManyOrExisting;
 use crate::repo_insert_many_or_update::RepoInsertManyOrUpdate;
 use crate::repo_insert_or_update::{RepoInsertOrUpdate, brought, updating};
@@ -74,8 +74,10 @@ struct Group {
     /// Those their caller chose.
     chosen: Vec<ColumnName>,
     allowed: RowFilter,
-    /// The rows met that may be updated, and what each becomes: none where they stand as they are.
-    updates: Option<(RowFilter, Changeset)>,
+    /// The rows met that their caller reaches, where they meet any.
+    met: Option<RowFilter>,
+    /// What each row met becomes: none where they stand as they are.
+    updates: Option<Changeset>,
 }
 
 /// The rows of a call, filled, and how they are sent.
@@ -215,7 +217,7 @@ impl<E: Entity, W> RepoInsertMany<E, W> {
         for piece in &filled.pieces {
             sent.push(filled.statement(piece));
             if piece.len() > 1 {
-                sent.extend(filled.read(piece.iter())?);
+                sent.extend(filled.read(piece.iter()));
             }
         }
         Ok(sent)
@@ -244,7 +246,8 @@ impl<E: Entity, W> Filled<E, W> {
     fn statement(&self, piece: &[Fresh]) -> Statement {
         let (entity, group) = (E::info(), &self.groups[piece[0].group]);
         let allowed = group.allowed.clone();
-        let updates = group.updates.clone().map(|(met, mut changes)| {
+        let updates = group.met.clone().zip(group.updates.clone());
+        let updates = updates.map(|(met, mut changes)| {
             changes.stamp(entity, entity.updated_at, self.now);
             (met, changes)
         });
@@ -270,18 +273,15 @@ impl<E: Entity, W> Filled<E, W> {
     }
 
     /// The one reading the rows that `piece` meets, where they stand as they are.
-    fn read<'f>(
-        &self,
-        piece: impl Iterator<Item = &'f Fresh>,
-    ) -> Result<Option<Statement>, RepoError> {
-        let (entity, mut piece) = (E::info(), piece.peekable());
-        let first = piece.peek().map(|first| &self.groups[first.group]);
-        let (Some(meets), Some(Group { updates: None, .. })) = (&self.meets, first) else {
-            return Ok(None);
-        };
-        let reached = self.scope.by(meets.action).filter(entity)?;
+    fn read<'f>(&self, piece: impl Iterator<Item = &'f Fresh>) -> Option<Statement> {
+        let mut piece = piece.peekable();
+        let group = &self.groups[piece.peek()?.group];
+        let (meets, reached) = (self.meets.as_ref()?, group.met.as_ref()?);
+        if group.updates.is_some() {
+            return None;
+        }
         let keys: Option<Vec<&[Value]>> = piece.map(|fresh| fresh.key.as_deref()).collect();
-        Ok(keys.map(|keys| Statement::rows_met(entity, &reached, &meets.key, &keys)))
+        Some(Statement::rows_met(E::info(), reached, &meets.key, &keys?))
     }
 
     /// Each row of `pieces` and whether it was inserted, in the order given. Those a statement leaves
@@ -322,7 +322,7 @@ impl<E: Entity, W> Filled<E, W> {
         let (group, row) = (&self.groups[fresh.group], fresh.row.clone());
         let insert = RepoInsert::<E, W>::filled(self.scope, row.clone());
         let statement = || self.statement(slice::from_ref(fresh));
-        let Some(Meets { key, action, said }) = &self.meets else {
+        let (Some(Meets { key, said, .. }), Some(reached)) = (&self.meets, &group.met) else {
             return Ok((insert.sent(lease, statement()).await?, true));
         };
         if group.updates.is_some() {
@@ -332,8 +332,13 @@ impl<E: Entity, W> Filled<E, W> {
                 Upsertion::Updated(row) => (row, false),
             });
         }
-        let row = (group.allowed.clone(), row);
-        Ok(match insert.sent_or_read(lease, row, key, *action).await? {
+        let met = Meeting {
+            allowed: group.allowed.clone(),
+            held: Criteria::holding(&row, key),
+            row,
+            reached: reached.clone(),
+        };
+        Ok(match insert.sent_or_read(lease, met, key).await? {
             Insertion::New(row) => (row, true),
             Insertion::Existing(row) => (row, false),
         })
@@ -410,7 +415,7 @@ impl<E: Entity, W> Filled<E, W> {
         if let Some((at, new)) = refused {
             let fresh = piece.get(at);
             let refused = match updates.filter(|_| !new) {
-                Some((_, changes)) => {
+                Some(changes) => {
                     let scope = self.scope.by(Action::Update);
                     scope.outside(entity, &changes.columns())
                 }
@@ -427,7 +432,7 @@ impl<E: Entity, W> Filled<E, W> {
         if otherwise {
             return Err(entity.kept_otherwise(key).into());
         }
-        if let Some(met) = self.read(left.iter().map(|at| &piece[*at]))? {
+        if let Some(met) = self.read(left.iter().map(|at| &piece[*at])) {
             let read = |row: &mut RowReader<'_>| Ok((E::read(row)?, row.read::<i64>()?));
             for (row, at) in lease.answered(met, read).await? {
                 answers[nth(&left, at)?] = Some((row, false));
@@ -480,17 +485,20 @@ fn grouped(
         let brought = || brought(entity, key, &alike.chosen);
         said.clone().unwrap_or_else(brought)
     });
-    let updates = updates
-        .filter(|changes| !changes.is_empty())
-        .map(|changes| {
-            let met = updating(scope, entity, &changes)?;
-            Ok::<_, RepoError>((met, changes))
-        });
+    let updates = updates.filter(|changes| !changes.is_empty());
+    let met = meets.map(|Meets { key, action, .. }| {
+        let held = Criteria::holding(row, key);
+        match &updates {
+            Some(changes) => updating(scope, entity, changes, &held),
+            None => scope.by(*action).filter(entity, [&held]),
+        }
+    });
     groups.push(Group {
         columns,
         chosen: alike.chosen.clone(),
         allowed: alike.allowed.clone(),
-        updates: updates.transpose()?,
+        met: met.transpose()?,
+        updates,
     });
     Ok(groups.len() - 1)
 }

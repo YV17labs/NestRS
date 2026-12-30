@@ -83,8 +83,13 @@ impl Changeset {
 
     /// The value it sets `column` to, where it is no null.
     pub fn value(&self, column: ColumnName) -> Option<&Value> {
+        let held = self.held(column)?;
+        (!matches!(held, Value::Null(_))).then_some(held)
+    }
+
+    /// The value it sets `column` to, a null being one.
+    pub fn held(&self, column: ColumnName) -> Option<&Value> {
         match self.whole(column)? {
-            Expr::Value(Value::Null(_)) => None,
             Expr::Value(value) => Some(value),
             _ => None,
         }

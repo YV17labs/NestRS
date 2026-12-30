@@ -7,7 +7,6 @@ use nest_rs_database::__private::{
 };
 use nest_rs_orm_macros::{column_enum, column_group, entity, expression};
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Author {
     id: i64,
@@ -22,7 +21,6 @@ enum Kind {
     Note,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity(table = "article")]
 struct Post {
     id: i64,
@@ -37,7 +35,6 @@ struct Post {
     parent: BelongsTo<Post>,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Note {
     id: i64,
@@ -47,7 +44,6 @@ struct Note {
 }
 
 /// The same rows, whose relations it does not say.
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity(table = "article")]
 struct Draft {
     id: i64,
@@ -62,7 +58,6 @@ struct Signed {
 }
 
 /// The same rows once more, the key read in a group.
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity(table = "article")]
 struct Sheet {
     id: i64,

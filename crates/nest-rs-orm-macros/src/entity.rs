@@ -127,6 +127,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     };
     let idents = columns.iter().map(|column| &column.ident);
     let reads = columns.iter().map(Column::read_from);
+    let holds = columns.iter().map(Column::hold);
     Ok(quote! {
         #[derive(::core::clone::Clone, ::core::fmt::Debug)]
         #item
@@ -205,6 +206,13 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             fn fill(row: &mut ::nest_rs_database::__private::Changeset) {
                 <Self as ::nest_rs_database::__private::Entity>::constants(row);
                 #(#by_code)*
+            }
+
+            fn hold(&self, column: &str, row: &mut ::nest_rs_database::__private::Changeset) {
+                match column {
+                    #(#holds)*
+                    _ => {}
+                }
             }
         }
 
@@ -793,6 +801,17 @@ impl Column {
             |row| ::nest_rs_database::__private::ColumnType::into_value(
                 ::core::clone::Clone::clone(&row.#ident)
             )
+        }
+    }
+
+    /// What sets it in `row` as the entity holds it, where it is the column asked for.
+    fn hold(&self) -> TokenStream {
+        let (name, ident) = (&self.name, &self.ident);
+        let (ty, at) = self.ty();
+        quote_spanned! {at=>
+            #name => <#ty as ::nest_rs_database::__private::Field>::write(
+                ::core::clone::Clone::clone(&self.#ident), #name, row,
+            ),
         }
     }
 

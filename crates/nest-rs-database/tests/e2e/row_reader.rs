@@ -252,7 +252,6 @@ struct Reading {
 
 macro_rules! misread {
     ($($entity:ident { $(#[$name:meta])? $column:ident: $rust:ty })*) => {$(
-        #[expect(dead_code, reason = "it is refused, so no field of it is read")]
         #[entity(table = "reading")]
         struct $entity {
             id: i64,
@@ -451,7 +450,6 @@ enum ItemState {
     Sent,
 }
 
-#[expect(dead_code, reason = "its rows are told apart by their id")]
 #[entity]
 struct Item {
     id: i64,
@@ -610,7 +608,6 @@ async fn a_value_of_another_type_is_another_statement() {
     }
 }
 
-#[expect(dead_code, reason = "a row is told by its pin")]
 #[entity]
 struct PostTag {
     #[column(key)]

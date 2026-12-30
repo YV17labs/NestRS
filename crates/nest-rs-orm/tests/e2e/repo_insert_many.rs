@@ -204,7 +204,6 @@ async fn one_row_refused_undoes_every_piece() {
 
 /// Who writes a page.
 #[entity]
-#[expect(dead_code, reason = "a page points to one, and none is read")]
 struct Writer {
     #[column(key)]
     id: i64,
@@ -503,7 +502,6 @@ async fn a_row_is_judged_by_the_grants_of_what_it_says_itself() {
 }
 
 #[entity]
-#[expect(dead_code, reason = "a seat points to one, and none is read")]
 struct Desk {
     #[column(key)]
     id: i64,
@@ -513,7 +511,6 @@ struct Desk {
 }
 
 #[entity]
-#[expect(dead_code, reason = "what refuses one is read alone")]
 struct Seat {
     id: i64,
     #[column(default = 1)]

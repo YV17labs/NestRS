@@ -7,7 +7,6 @@ use nest_rs_database::__private::{
 use nest_rs_orm_macros::{column_group, condition, entity, expression};
 use serde::{Deserialize, Serialize};
 
-#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
 #[entity]
 struct Post {
     id: i64,
@@ -39,7 +38,6 @@ struct Layout {
     theme: String,
 }
 
-#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
 #[entity]
 struct Author {
     id: i64,
@@ -51,7 +49,6 @@ struct Author {
     posts: HasMany<Post>,
 }
 
-#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
 #[entity]
 struct Comment {
     id: i64,
@@ -61,7 +58,6 @@ struct Comment {
 }
 
 /// The one vote of an author on a post.
-#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
 #[entity]
 struct Vote {
     #[column(key)]

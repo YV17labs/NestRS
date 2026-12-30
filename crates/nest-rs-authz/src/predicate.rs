@@ -13,6 +13,7 @@
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 
+use nest_rs_database::__private::Truth;
 use sea_orm::sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, IntoIden, OptionEnum, Query};
 use sea_orm::{
     ColumnTrait, ColumnType, EntityTrait, IdenStatic, Identity, Iterable, ModelTrait, RelationDef,
@@ -413,65 +414,8 @@ impl<E: EntityTrait> Predicate<E> {
             Predicate::IsNull(col, want_null) => Truth::of(model.get(*col).is_some() != *want_null),
             Predicate::And(parts) => Truth::all(parts.iter().map(|p| p.decide(model, invented))),
             Predicate::Or(parts) => Truth::any(parts.iter().map(|p| p.decide(model, invented))),
-            Predicate::Not(inner) => inner.decide(model, invented).not(),
+            Predicate::Not(inner) => !inner.decide(model, invented),
         }
-    }
-}
-
-/// What a predicate is on one row, as far as the row shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Truth {
-    /// SQL's `TRUE`: the filter admits the row.
-    True,
-    /// SQL's `FALSE`.
-    False,
-    /// SQL's `UNKNOWN`, from a comparison with `NULL`: the filter admits the
-    /// row neither under it nor under its negation.
-    Unknown,
-    /// The row cannot show it: a relation, an invented column, or two value
-    /// types only the database compares.
-    Undecidable,
-}
-
-impl Truth {
-    fn of(holds: bool) -> Self {
-        if holds { Truth::True } else { Truth::False }
-    }
-
-    fn not(self) -> Self {
-        match self {
-            Truth::True => Truth::False,
-            Truth::False => Truth::True,
-            other => other,
-        }
-    }
-
-    /// SQL's `AND`: one `FALSE` decides it whatever the others are.
-    pub(crate) fn all(parts: impl Iterator<Item = Truth>) -> Self {
-        let mut out = Truth::True;
-        for part in parts {
-            match part {
-                Truth::False => return Truth::False,
-                Truth::Undecidable => out = Truth::Undecidable,
-                Truth::Unknown if out == Truth::True => out = Truth::Unknown,
-                _ => {}
-            }
-        }
-        out
-    }
-
-    /// SQL's `OR`: one `TRUE` decides it whatever the others are.
-    fn any(parts: impl Iterator<Item = Truth>) -> Self {
-        let mut out = Truth::False;
-        for part in parts {
-            match part {
-                Truth::True => return Truth::True,
-                Truth::Undecidable => out = Truth::Undecidable,
-                Truth::Unknown if out == Truth::False => out = Truth::Unknown,
-                _ => {}
-            }
-        }
-        out
     }
 }
 

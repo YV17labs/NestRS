@@ -18,6 +18,11 @@ impl ColumnName {
         }
     }
 
+    /// The column its field names, which opens the name of each of a group's.
+    pub const fn field(&self) -> &'static str {
+        self.column
+    }
+
     /// Whether it is one of a group's.
     pub const fn is_of_a_group(&self) -> bool {
         self.member.is_some()

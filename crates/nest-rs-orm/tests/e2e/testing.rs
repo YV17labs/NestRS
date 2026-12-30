@@ -31,7 +31,6 @@ mod blog {
     #[module(imports = [DatabaseModule])]
     pub(super) struct BlogModule;
 
-    #[expect(dead_code, reason = "what it declares is read, never a row")]
     #[entity]
     pub(super) struct Post {
         id: i64,

@@ -147,7 +147,6 @@ async fn a_row_gone_before_it_is_read_is_inserted_in_the_one_transaction() {
 }
 
 /// Another reading of `post`, whose organisation is what its caller is granted.
-#[expect(dead_code, reason = "a few of its fields tell what became of the row")]
 #[entity(table = "post")]
 struct Owned {
     id: Uuid,

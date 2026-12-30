@@ -60,6 +60,11 @@ impl Table {
             keys: OnceLock::new(),
         }
     }
+
+    /// Its name, as its entity gives it.
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
 }
 
 /// Two entities may read the rows of one.

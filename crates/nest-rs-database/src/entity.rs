@@ -58,6 +58,9 @@ pub trait Entity: Sized + Send + Sync + 'static {
     /// Set in `row` what an insert is not asked for: the key `id`, and each default the entity
     /// says.
     fn fill(row: &mut Changeset);
+
+    /// Set in `row` the columns of the field whose column is `column`, as this row holds them.
+    fn hold(&self, column: &str, row: &mut Changeset);
 }
 
 /// That a row of `E` is the one whose key is `id`.

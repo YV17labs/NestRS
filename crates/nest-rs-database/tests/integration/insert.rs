@@ -18,7 +18,6 @@ struct Address {
     floor: Option<i32>,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity(table = "blog.post")]
 struct Post {
     id: Uuid,
@@ -196,7 +195,6 @@ struct Country {
     changes: i32,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Counter {
     id: i32,
@@ -238,7 +236,6 @@ impl TryFrom<AnyId> for TicketId {
     }
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Ticket {
     id: TicketId,
@@ -256,7 +253,6 @@ fn a_key_whose_type_refuses_the_one_minted_is_not_left_to_the_database() {
 /// An entity a macro writes, whose tokens are of two places.
 macro_rules! tally {
     ($name:ident, $votes:tt) => {
-        #[expect(dead_code, reason = "its statement is read, never a row")]
         #[entity]
         struct $name {
             id: i64,

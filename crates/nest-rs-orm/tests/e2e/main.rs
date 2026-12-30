@@ -48,6 +48,7 @@ mod sales;
 mod search_path;
 mod slug;
 mod testing;
+mod truth;
 
 /// The blog of two orgs, as its entities declare it and filled alike for both.
 const BLOG: &[nest_rs_orm::__private::Migration] =

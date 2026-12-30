@@ -167,7 +167,6 @@ async fn a_generated_column_can_fail_and_a_generated_key_cannot() {
     assert!(key.ends_with(end), "{key}");
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Line {
     #[column(key, generated)]

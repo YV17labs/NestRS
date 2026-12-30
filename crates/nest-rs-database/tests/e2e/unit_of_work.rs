@@ -672,7 +672,6 @@ async fn a_conflict_met_at_the_commit_or_before_it_may_be_run_again() {
     assert_eq!(met.load(Ordering::Relaxed), 1, "one of the two starts over");
 }
 
-#[expect(dead_code, reason = "no row of it is read")]
 #[entity(table = "notes")]
 struct Note {
     id: i32,
@@ -782,7 +781,6 @@ impl TryFrom<i32> for Unread {
     }
 }
 
-#[expect(dead_code, reason = "no row of it reads")]
 #[entity(table = "notes")]
 struct UnreadNote {
     id: Unread,

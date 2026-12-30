@@ -153,10 +153,6 @@ async fn a_write_and_whatever_follows_a_first_statement_are_sent_once() {
     }
 }
 
-#[expect(
-    dead_code,
-    reason = "its statement is refused, so no row of it is read"
-)]
 #[entity]
 struct Post {
     id: i64,

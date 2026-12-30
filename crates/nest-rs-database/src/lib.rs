@@ -213,6 +213,7 @@ mod text;
 mod time;
 #[cfg(feature = "postgres")]
 mod timestamp;
+mod truth;
 #[cfg(feature = "postgres")]
 mod unique_key;
 mod unit;
@@ -250,6 +251,7 @@ pub mod __private {
         InstalledSavepoint, installed_scope, with_executor, with_job_executor,
         with_request_executor,
     };
+    pub use crate::truth::Truth;
     pub use crate::unit::run_unit_bounded;
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;

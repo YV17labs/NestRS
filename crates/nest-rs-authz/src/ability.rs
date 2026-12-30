@@ -7,13 +7,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use nest_rs_database::__private::Truth;
 use nest_rs_guards::Scope;
 use sea_orm::sea_query::Condition;
 use sea_orm::{EntityTrait, IdenStatic, Iterable, Value};
 
 use crate::action::Action;
 use crate::error::ColumnsRefusedError;
-use crate::predicate::{Predicate, Truth, no_row, nothing_invented};
+use crate::predicate::{Predicate, no_row, nothing_invented};
 #[cfg(feature = "orm")]
 use crate::row_rule::RowRuleSet;
 

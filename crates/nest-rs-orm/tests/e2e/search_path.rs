@@ -27,10 +27,6 @@ enum Stage {
 
 /// No column of it is of the very type its values are bound in, or it is of one whose operators the
 /// server has for any array or any enum.
-#[expect(
-    dead_code,
-    reason = "a row is read whole, and no test looks at all of it"
-)]
 #[entity]
 struct Parcel {
     #[column(key)]

@@ -1,18 +1,22 @@
-//! Covers `src/module.rs`: the import is what opens the pool, and binds nothing
-//! else; a boot that could not run under the framework's nets is refused.
+//! Covers `src/module.rs`: the import is what opens the pool, binds every unit of work to it
+//! and answers the probes; a boot that could not run under the framework's nets is refused, and
+//! one another driver binds its units in too.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_authn::{AUTHENTICATE_TIMEOUT, AuthError, AuthnGuard, Strategy};
 use nest_rs_config::var_name;
-use nest_rs_core::{App, BudgetPastNetError, async_trait, injectable, module};
+use nest_rs_core::{
+    App, BudgetPastNetError, ContestedDeclarationError, async_trait, injectable, module,
+};
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool};
-use nest_rs_database::UnitOfWork;
+use nest_rs_database::{BACKEND_REMEDY, UnitOfWork};
+use nest_rs_health::{HealthConfig, HealthModule, HealthService, IndicatorStatus, ProbeKind};
 use nest_rs_http::Request;
+use nest_rs_seaorm::SeaOrmDatabaseModule;
 
-use crate::postgres_peer::PostgresPeer;
-use pooled::{GuardedPoolModule, OtherModule, PoolModule};
+use crate::postgres_peer::{Login, PostgresPeer, Reply};
+use pooled::{GuardedModule, OtherModule, PoolModule, ProbedModule, SharedPoolModule};
 
 /// Away from this suite's entities: an app is held to those below its modules' folders.
 mod pooled {
@@ -26,9 +30,15 @@ mod pooled {
 
     #[module(
         imports = [DatabaseModule],
-        providers = [PoolStrategy, AuthnGuard<PoolStrategy>],
+        providers = [NamelessStrategy, AuthnGuard<NamelessStrategy>],
     )]
-    pub(super) struct GuardedPoolModule;
+    pub(super) struct GuardedModule;
+
+    #[module(imports = [PoolModule, DatabaseModule])]
+    pub(super) struct SharedPoolModule;
+
+    #[module(imports = [HealthModule, SharedPoolModule])]
+    pub(super) struct ProbedModule;
 
     #[expect(dead_code, reason = "linked, and imported by no app")]
     mod archive {
@@ -86,15 +96,17 @@ fn a_binary_linking_the_pool_opens_none_until_an_app_imports_it() {
         app.close().await;
         assert_eq!(peer.accepted(), 0);
 
+        // A second binding would fail the boot, and a second pool dial.
         let app = App::builder()
-            .module::<PoolModule>()
+            .module::<SharedPoolModule>()
             .build()
             .await
             .expect("the peer answers");
         assert!(app.container().get::<DatabasePool>().is_some());
+        assert!(app.container().get_dyn::<dyn UnitOfWork>().is_some());
         assert!(
-            app.container().get_dyn::<dyn UnitOfWork>().is_none(),
-            "it binds no unit of work"
+            app.container().get::<HealthService>().is_none(),
+            "it imports no probe of its own"
         );
         assert_eq!(peer.accepted(), 1);
         app.close().await;
@@ -116,17 +128,6 @@ fn a_boot_naming_no_database_is_refused_naming_the_variable() {
     });
 }
 
-/// A strategy that injects the pool, as one looking an identity up does.
-#[injectable]
-struct PoolStrategy {
-    #[inject]
-    #[expect(
-        dead_code,
-        reason = "injected only so the strategy's code reaches the pool"
-    )]
-    pool: Arc<DatabasePool>,
-}
-
 #[derive(Clone)]
 struct Anyone;
 
@@ -138,8 +139,13 @@ impl nest_rs_authn::PrincipalIdentity for Anyone {
     }
 }
 
+/// A strategy that names no pool: `Repo` reaches it through the unit the guard runs in.
+#[injectable]
+#[derive(Default)]
+struct NamelessStrategy;
+
 #[async_trait]
-impl Strategy for PoolStrategy {
+impl Strategy for NamelessStrategy {
     type Principal = Anyone;
 
     async fn authenticate(&self, _: &mut Request) -> Result<Anyone, AuthError> {
@@ -153,7 +159,7 @@ async fn a_wait_of_the_pools_as_long_as_the_guard_around_it_fails_the_boot() {
     let boot = |config: DatabaseConfig| {
         App::builder()
             .provide(config)
-            .module::<GuardedPoolModule>()
+            .module::<GuardedModule>()
             .build()
     };
     let config = peer.config();
@@ -187,5 +193,79 @@ async fn a_wait_of_the_pools_as_long_as_the_guard_around_it_fails_the_boot() {
     let app = boot(peer.config())
         .await
         .unwrap_or_else(|refused| panic!("the defaults sit under every net: {refused:#}"));
+    app.close().await;
+}
+
+#[tokio::test]
+async fn two_bindings_of_a_unit_of_work_fail_the_boot() {
+    let ours_first = App::builder()
+        .module::<PoolModule>()
+        .module::<SeaOrmDatabaseModule>();
+    let ours_last = App::builder()
+        .module::<SeaOrmDatabaseModule>()
+        .module::<PoolModule>();
+    for app in [ours_first, ours_last] {
+        let Err(refused) = app.build().await else {
+            panic!("one binding would run every unit, the other none");
+        };
+        let contested = refused
+            .downcast_ref::<ContestedDeclarationError>()
+            .unwrap_or_else(|| panic!("not the contest: {refused:#}"));
+        assert_eq!(contested.remedy, BACKEND_REMEDY);
+    }
+}
+
+/// What the pool's key reads on `kind`, and why where it is down.
+async fn read(health: &HealthService, kind: ProbeKind) -> (IndicatorStatus, Option<String>) {
+    let mut report = health.probe(kind).await;
+    let said = report.details.remove("database").expect("its key");
+    assert!(report.details.is_empty(), "one key: {report:#?}");
+    assert_eq!(report.status, said.status);
+    (said.status, said.error)
+}
+
+#[tokio::test]
+async fn the_probes_answer_database_and_liveness_waits_on_nothing() {
+    let peer = PostgresPeer::start().await;
+    let app = App::builder()
+        .provide(peer.config())
+        .provide(HealthConfig {
+            indicator_timeout: Duration::from_millis(200),
+            ..HealthConfig::default()
+        })
+        .module::<ProbedModule>()
+        .build()
+        .await
+        .expect("the peer answers");
+    let health = app.container().get::<HealthService>().expect("imported");
+    for kind in [ProbeKind::Readiness, ProbeKind::Startup] {
+        assert_eq!(read(&health, kind).await, (IndicatorStatus::Up, None));
+    }
+
+    peer.script(|script| {
+        script.answers_sync = false;
+        script.login = Login::Silent;
+        script.replies = vec![("", Reply::Silent)];
+    });
+    // Until its last answer is a second old, a connection is lent unasked.
+    let down = || async {
+        let (status, why) = read(&health, ProbeKind::Readiness).await;
+        assert_eq!(why.is_some(), status == IndicatorStatus::Down);
+        why.as_deref() == Some("timed out")
+    };
+    nest_rs_testing::wait_for(Duration::from_secs(30), down).await;
+    let (status, _) = read(&health, ProbeKind::Startup).await;
+    assert_eq!(status, IndicatorStatus::Down);
+    let live = health.probe(ProbeKind::Liveness).await;
+    assert_eq!(live.status, IndicatorStatus::Up);
+    assert!(live.details.is_empty(), "no reason to restart the process");
+
+    peer.script(|script| {
+        script.answers_sync = true;
+        script.login = Login::Taken;
+        script.replies.clear();
+    });
+    let up = || async { read(&health, ProbeKind::Readiness).await.0 == IndicatorStatus::Up };
+    nest_rs_testing::wait_for(Duration::from_secs(30), up).await;
     app.close().await;
 }

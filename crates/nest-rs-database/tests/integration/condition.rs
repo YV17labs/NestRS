@@ -75,6 +75,9 @@ fn a_filter_that_is_none_keeps_every_row() {
         sent(posts().filter(titled(None)).filter(titled(Some("rust")))),
         of_rust
     );
+    // Nor is it one of a select inside another, which every row then answers.
+    let within = |of: RepoSelect<Post>| sent(posts().filter(Post::id.not_in(of.select(Post::id))));
+    assert_eq!(within(posts().filter(titled(None))), within(posts()));
 }
 
 /// The server would fail on the texts it follows up to there, and on them alone.

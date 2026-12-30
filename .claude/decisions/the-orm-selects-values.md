@@ -115,7 +115,9 @@ time of fifty that read their rows.
   SQL's own `NOT IN` keeps no row once one of the values is null, and says nothing of it.
 - A column alone is trusted never to be null, since the boot holds it to its table. An `expression!` is
   not, whatever its `as` says: under a rule that opens, `not_in` would keep the row a list leaves out.
-- The select is asked with all it says, its order where a bound follows it alone.
+- The select is asked with all it says, its order where a bound follows it alone. A filter of it may be
+  `None`, in a write as in a read: what it answers is then every row it reaches, and `delete_many` of
+  those reaches as many.
 - `.aggregate(one)`, `.count()` and `.exists()` stand wherever a value does, in a comparison, a slot, a
   `having` and a `.set`. Missing where awaiting one answers `None`, and computed once however many rows
   the statement meets.

@@ -1044,9 +1044,16 @@ async fn a_row_its_caller_may_not_reach_fails_no_select_they_ask() {
     for plan in PLANS {
         set(&mut lab, plan).await;
         for (way, asked) in ways.iter().enumerate() {
-            let read = Repo::<Comment>::scoped(Read).filter(asked()).all();
-            let read = unit(lab.pool(), own(), read).await;
-            assert!(read.is_ok(), "{plan}: {way}: {read:?}");
+            let read = Repo::<Comment>::scoped(Read).filter(asked());
+            let read = unit(lab.pool(), own(), async {
+                let found = read.clone().all().await?.len();
+                Ok((found, read.for_update().all().await?.len()))
+            });
+            let read = read.await;
+            assert!(
+                matches!(read, Ok((found, locked)) if found == locked),
+                "{plan}: {way}: {read:?}"
+            );
         }
         // Nor what is looked for in one.
         for asked in [
@@ -2112,7 +2119,35 @@ const ASKED_OF_LIVE_ROWS: &[Ask] = &[
     ("a soft delete of many", |every| {
         asked!(every, Post, soft_delete_many(before_the_last()))
     }),
+    ("a select in a filter", |every| {
+        all_of(rows(every).filter(Comment::post_id.is_in(ids_before_the_last(every))))
+    }),
+    ("a select none is in", |every| {
+        all_of(rows(every).filter(Comment::pinned_by.not_in(ids_before_the_last(every))))
+    }),
+    ("a value in a filter", |every| {
+        let last = rows(every).filter(before_the_last());
+        let last = last.aggregate(Post::id.max());
+        all_of(rows(every).filter(Comment::post_id.eq(last)))
+    }),
+    ("a select beside a lock", |every| {
+        let asked = Comment::pinned_by.is_in(ids_before_the_last(every));
+        sent(rows(every).filter(asked).for_update().all())
+    }),
+    ("a select in an update", |every| {
+        let asked = Comment::post_id.is_in(ids_before_the_last(every));
+        asked!(every, Comment, update_many(asked).set(Comment::body, "New"))
+    }),
+    ("a side of a union", |every| {
+        let side = || rows(every).filter(before_the_last());
+        let both = side().union_all(side()).order_by(Post::id.asc());
+        sent(both.limit(3).all())
+    }),
 ];
+
+fn ids_before_the_last(everyone: bool) -> RepoSelect<Post, i64> {
+    rows(everyone).filter(before_the_last()).select(Post::id)
+}
 
 /// The server asks an index's own expression of each row of a page it was too coarse to tell apart,
 /// before it asks whether the row is one the index is of (`.claude/upstream/postgresql.md`).
@@ -2133,12 +2168,14 @@ async fn a_deleted_row_fails_nothing_asked_of_the_live_ones() {
             rules.can(Manage, (Author, Post, Comment));
         }))
     };
-    // What a rule asks through a relation is asked of the live rows too, whosever they are.
+    // What a rule asks by a relation or a select is asked of the live rows too, whosever they are.
     let ruled = || {
         For::Caller(ability(|rules| {
-            let posted = || Author::posts.has(before_the_last());
-            rules.can(Read, Author).when(posted());
-            rules.can(Update, Author).from(posted());
+            let posted = Author::posts.has(before_the_last());
+            rules.can(Read, Author).when(posted);
+            let posts = Repo::<Post>::unscoped().filter(before_the_last());
+            let posted = Author::id.is_in(posts.select(Post::author_id));
+            rules.can(Update, Author).from(posted);
         }))
     };
     let mut failed = Vec::new();

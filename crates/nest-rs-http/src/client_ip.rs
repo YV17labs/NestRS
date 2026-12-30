@@ -309,6 +309,7 @@ pub struct ClientIp {
     /// `true` when a trusted proxy's forwarding header supplied the address,
     /// `false` when it is the direct peer (or the default).
     pub forwarded: bool,
+    origin: ClientOrigin,
 }
 
 impl ClientIp {
@@ -317,6 +318,7 @@ impl ClientIp {
         Self {
             ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             forwarded: false,
+            origin: ClientOrigin::Unknown,
         }
     }
 }
@@ -327,13 +329,23 @@ impl From<ClientOrigin> for ClientIp {
             ClientOrigin::Forwarded(ip) => Self {
                 ip,
                 forwarded: true,
+                origin,
             },
             ClientOrigin::Peer(ip) | ClientOrigin::TrustedProxy(ip) => Self {
                 ip,
                 forwarded: false,
+                origin,
             },
             ClientOrigin::Unknown => Self::unknown(),
         }
+    }
+}
+
+/// The client's own address: the peer's, or the one a trusted proxy forwarded. `None` for
+/// a proxy that named nobody, whose own address `ip` answers, and for no peer at all.
+impl From<ClientIp> for Option<IpAddr> {
+    fn from(client: ClientIp) -> Self {
+        client.origin.peer().address
     }
 }
 
@@ -1508,5 +1520,16 @@ mod tests {
             "an address is still reported, it is just not a client's",
         );
         assert_eq!(ClientIp::from(ClientOrigin::Unknown), ClientIp::unknown());
+    }
+
+    #[test]
+    fn the_address_read_out_is_the_clients_and_never_its_proxys() {
+        let addr = ip("203.0.113.50");
+        let read_out = |origin: ClientOrigin| Option::<IpAddr>::from(ClientIp::from(origin));
+        assert_eq!(read_out(ClientOrigin::Peer(addr)), Some(addr));
+        assert_eq!(read_out(ClientOrigin::Forwarded(addr)), Some(addr));
+        assert_eq!(read_out(ClientOrigin::TrustedProxy(addr)), None);
+        assert_eq!(read_out(ClientOrigin::Unknown), None);
+        assert_eq!(Option::<IpAddr>::from(ClientIp::unknown()), None);
     }
 }

@@ -16,6 +16,7 @@ use nest_rs_core::{
 };
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool};
 use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey, EncryptionModule};
+use nest_rs_geoip::{GeoIp, GeoIpConfig, GeoIpModule};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule};
 use nest_rs_health::{HealthConfig, HealthModule};
 use nest_rs_http::{
@@ -334,6 +335,13 @@ imported_twice!(
 );
 
 imported_twice!(
+    geoip,
+    seeds = unseeded,
+    bare = [GeoIpModule],
+    pinned = [GeoIpModule::for_root(GeoIpConfig::default())],
+);
+
+imported_twice!(
     static_files,
     seeds = |app| app.provide(pinned_static_files()),
     bare = [StaticFilesModule],
@@ -585,6 +593,13 @@ mod holds {
         seeds = |app| app.provide(pinned_storage()),
         import = [StorageModule],
         types = [Storage],
+    );
+
+    holds!(
+        geoip,
+        seeds = unseeded,
+        import = [GeoIpModule],
+        types = [GeoIp],
     );
 
     holds!(

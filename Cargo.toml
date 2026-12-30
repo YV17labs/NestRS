@@ -227,6 +227,10 @@ proc-macro-crate = "3.5"
 # without an advisory, and it moves when sea-orm-macros moves.
 heck = "0.5"
 
+# The reader of a country file, private to nest-rs-geoip: over bytes in memory,
+# its `mmap` left off, since a file cut while it is mapped ends the process.
+maxminddb = "0.35"
+
 tempfile = "3.27"
 # Its defaults but `logging`, for the reason rustls's is off.
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }  # public in nest-rs-testing alone
@@ -253,6 +257,7 @@ nest-rs-throttler = { version = "=7.0.0", path = "crates/nest-rs-throttler" }
 nest-rs-config = { version = "=7.0.0", path = "crates/nest-rs-config" }
 nest-rs-config-macros = { version = "=7.0.0", path = "crates/nest-rs-config-macros" }
 nest-rs-encryption = { version = "=7.0.0", path = "crates/nest-rs-encryption" }
+nest-rs-geoip = { version = "=7.0.0", path = "crates/nest-rs-geoip" }
 nest-rs-i18n = { version = "=7.0.0", path = "crates/nest-rs-i18n" }
 nest-rs-i18n-macros = { version = "=7.0.0", path = "crates/nest-rs-i18n-macros" }
 nest-rs-events = { version = "=7.0.0", path = "crates/nest-rs-events" }

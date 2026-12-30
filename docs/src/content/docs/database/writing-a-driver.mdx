@@ -160,8 +160,8 @@ What your binding owes:
 - **Settle on the outcome you are handed.** `Settlement::Unhonoured` turns a
   success you could not keep into the edge's failure; a failure stands unless
   you answer it `UnhonouredError::IN_DOUBT`.
-- **Answer within `settle_net`.** Past it with no answer to a commit, answer
-  `UnhonouredError::IN_DOUBT`: the commit may have landed, so the unit is never
+- **Answer within `settle_net`.** Past it with no answer to a commit, or on an
+  error that does not say it was refused, answer `UnhonouredError::IN_DOUBT`: the commit may have landed, so the unit is never
   retried.
 - **Wait for the held work until the unit's deadline**, then answer and let it
   run on: a slow listener never fails a committed unit.
@@ -218,8 +218,10 @@ A block owes, worst first when it is missing:
    commit: the unit, or the outer block or attempt alone. One dropped before that
    answer leaves it as it was.
 4. Nothing is sent before the block's first statement.
-5. A block on a pool unit commits on your settle task, and the unit answers
-   `UnhonouredError::IN_DOUBT` when its body was cut before that commit answered.
+5. A block on a pool unit commits on your settle task, which then runs what it
+   held. A commit nothing confirmed is `AtomicError::Database` with
+   `UnhonouredError::IN_DOUBT` in its chain, and the unit answers the same when it
+   fails before it saw that commit confirmed.
 
 `crates/nest-rs-seaorm/src/savepoint.rs` and `turn.rs` are the reference shape.
 

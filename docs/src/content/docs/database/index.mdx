@@ -197,8 +197,10 @@ async fn transcode(&self, job: TranscodeCommand) -> anyhow::Result<()> { /* ... 
 ```
 
 `#[every]`, `#[cron]`, `#[after]` and `#[on_event]` take the same key. Such a
-method owns its consistency, and an idempotency key makes a job's retry safe. One
-that only needs a narrower boundary takes an [atomic block](#atomic-blocks).
+method owns its consistency, and an idempotency key makes a job's retry safe: a
+statement whose answer was lost may stand, and the attempt is run again all the
+same. In an atomic block it is not, since a block's commit nothing confirmed
+dead-letters the job. One that only needs a narrower boundary takes an [atomic block](#atomic-blocks).
 
 ## GraphQL: one unit per operation
 
@@ -246,6 +248,16 @@ second, and past that the unit fails *in doubt*:
 ```text frame="terminal"
 ERROR nest_rs::orm: the unit's commit did not answer within its net; its writes may have landed transport="queue" outcome="in_doubt" net_ms=16000 trace_id=… span_id=…
 ```
+
+A commit nothing confirmed, its connection lost or its server stopped as it
+answered, is in doubt too:
+
+```text frame="terminal"
+ERROR nest_rs::orm: the transaction's commit was not confirmed; its writes may have landed transport="queue" outcome="in_doubt" discarded=1 error=… trace_id=… span_id=…
+```
+
+`discarded` counts what waited for that commit: none of it ran, whether the rows
+are there or not. Look for them before you run the unit again.
 
 Nothing replays the unit: the request answers `500` without `Retry-After`, the
 job is dead-lettered, and the tick is reported `retryable=false`.
@@ -320,7 +332,9 @@ rolls the block back alone, with the events it emitted, and the request carries
 on. A block answering `Ok` over a failed or refused statement gets `AtomicError::Poisoned`,
 since nothing it wrote stands.
 
-On the pool, the block is a transaction of its own, committed on `Ok`. Nothing
+On the pool, the block is a transaction of its own, committed on `Ok`, and a
+commit [nothing confirmed](#a-deadline-cuts-the-body-never-the-commit) answers
+`AtomicError::Database` with `UnhonouredError::IN_DOUBT` in its chain. Nothing
 is sent before its first statement, and a nested block rolls back alone. The
 unit waits while a block is open, and its error type takes an `AtomicError`, as
 `ServiceError` does, so `?` works.
@@ -422,7 +436,7 @@ Both commit on the body's `Ok`, as an edge does.
 | Called `Repo` in a `TaskContext` task | the call fails closed, the task holding no connection; run that work in a unit of its own |
 | Called `Repo` in a listener of an app binding no database | the call fails closed, naming the bindings |
 | Took a `Checkpoint` on a transactional job | it does not compile, and names `transactional = false` |
-| Let a commit run past its net | the unit fails in doubt, never replayed |
+| Let a commit run past its net, or lost its connection | the unit fails in doubt, never replayed |
 | Left the binding out under a `#[crud]` host, a bound row or a GraphQL-exposed service | the boot refuses, naming `SeaOrmDatabaseModule` |
 
 ## Going further

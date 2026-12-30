@@ -1769,6 +1769,20 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- A `COMMIT` over SeaORM that nothing confirmed, its connection lost or its server stopped as it
+  answered, is told in doubt, and never run again. An `atomic` block on the pool failed as if
+  nothing it wrote stood, so a queue ran the attempt again and made its effect twice; a unit
+  said `transaction commit failed` over rows that were there. An `ERROR` Postgres answers is
+  still a refusal, but for those that do not say it was undone, a cancel (`57014`) among them. Such a job is now dead-lettered with
+  `outcome="in_doubt"`, and a block's cancelled `COMMIT` is a `RepoError::Other`, a `500`, where
+  it was a `QueryCanceled`, a `503`. Also fixed in 7.2.0.
+  ([A deadline cuts the body, never the commit](https://nestrs.dev/main/database/#a-deadline-cuts-the-body-never-the-commit))
+- What an `atomic` block on the pool held for its commit runs though its caller is cut while it
+  commits, where the row stood and its events were never sent, with no line. A commit in doubt
+  sends none, and its line counts them, under `discarded`. Also fixed in 7.2.0.
+- A job whose body went on past an `atomic` block failed by a connection lost on its `RELEASE` or
+  its `ROLLBACK TO` is retried, as after any other statement, where it was dead-lettered.
+  Also fixed in 7.2.0.
 - What a factory opened closes before all it declared it reads, and what a listed provider
   opened before all it injects, whatever the order of `imports`: a client could find its pool
   closed.

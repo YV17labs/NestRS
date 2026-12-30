@@ -106,9 +106,19 @@ driver's close within the hooks' budget.
 
 An atomic block of its own on a pool unit — a non-transactional job or tick, a
 safe route — commits inside the body, so the cut could land on its `COMMIT`.
-It too commits on the driver's task, and a failed unit whose body never saw
-that commit answered is in doubt: the one driver answer that replaces a
-failure.
+It too commits on the driver's task, which then runs what it held, and a failed
+unit whose body never saw that commit answered is in doubt: the one driver
+answer that replaces a failure.
+
+Over SeaORM, a `COMMIT` that ended badly is in doubt too, unless Postgres answered
+an `ERROR`, which undid it: it never undoes what it committed. A lost connection
+tells nothing, nor does a session or a server ending (`FATAL`, `PANIC`), a cancel
+(`57014`), which Postgres may say once the commit is made, or what a pooler says
+of the server it lost (`08`, `58`). sqlx does not say which commands the server
+completed, by which our own pool judges the same commit
+(`the-orm-opens-its-own-pool.md`). What waited for a commit in doubt is not run,
+since it would announce a fact nothing vouches for, and the line telling the
+doubt counts it.
 
 **Refused:**
 

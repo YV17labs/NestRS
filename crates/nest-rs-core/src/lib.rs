@@ -139,6 +139,7 @@ mod field_probe;
 mod handler;
 mod host_runtime;
 mod http_token;
+mod indicator_entry;
 mod injected_factory;
 mod injects;
 mod instance;
@@ -176,6 +177,7 @@ mod sentence;
 mod served_address;
 mod site;
 mod stderr_lines;
+mod system_unit;
 pub mod target;
 mod tenant;
 #[cfg(test)]
@@ -224,6 +226,7 @@ pub use exception_filter::{
 };
 pub use factory_inputs::FactoryInputs;
 pub use handler::{Handler, Posture, Reflector};
+pub use indicator_entry::{IndicatorEntry, IndicatorFuture, IndicatorRun, ProbeKind};
 pub use instance::{Instance, Instanced, Unnamed};
 pub use interceptor::{GlobalInterceptorList, GlobalInterceptors, Interceptor, Next};
 pub use job::{JOB_TIMEOUT, JobTimeoutError};
@@ -244,6 +247,7 @@ pub use request_scope::{
 pub use scope::Scoped;
 pub use secret::Secret;
 pub use served_address::ServedAddress;
+pub use system_unit::SystemUnit;
 pub use tenant::current_tenant_id;
 pub use trace_context::{
     Correlation, SpanId, TRACEPARENT_HEADER, TRACESTATE_HEADER, TraceFlags, TraceId, TraceParent,

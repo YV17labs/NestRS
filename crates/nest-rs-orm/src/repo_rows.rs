@@ -1,0 +1,77 @@
+//! [`RepoRows`] — which rows a select asks for, and whose.
+
+use nest_rs_authz::Action;
+use nest_rs_database::__private::{Criteria, EntityInfo, ReadAs, Statement, UnitTurn};
+
+use crate::error::RepoError;
+use crate::repo_scope::RepoScope;
+
+/// The rows a select asks for, whatever it answers of them.
+#[derive(Clone)]
+pub(crate) struct RepoRows {
+    entity: &'static EntityInfo,
+    pub(crate) asked: Criteria,
+    /// Whether those a soft delete stamped are among them.
+    pub(crate) deleted: bool,
+    scope: RepoScope,
+}
+
+/// What is answered of them.
+pub(crate) enum Told {
+    /// Each.
+    Rows,
+    /// What these ask of them, group by group or all together.
+    Groups(Criteria),
+    /// Whether there is one.
+    Any,
+}
+
+impl RepoRows {
+    pub(crate) fn new(entity: &'static EntityInfo, scope: RepoScope) -> Self {
+        Self {
+            entity,
+            asked: Criteria::default(),
+            // A delete erases a row a soft delete stamped too.
+            deleted: matches!(scope, RepoScope::Caller(Action::Delete)),
+            scope,
+        }
+    }
+
+    /// The statement answering `told` of those it reaches in the unit running here, and whether it
+    /// may reach one, whatever the table holds.
+    pub(crate) fn statement(self, told: Told) -> Result<(Statement, bool), RepoError> {
+        let Self { entity, asked, .. } = self;
+        let groups = match &told {
+            Told::Groups(groups) => Some(groups),
+            Told::Rows | Told::Any => None,
+        };
+        let filter = self
+            .scope
+            .filter(entity, [&asked].into_iter().chain(groups))?;
+        let filter = match self.deleted {
+            true => filter.with_deleted(),
+            false => filter,
+        };
+        let reaches = !filter.is_never();
+        let statement = match told {
+            Told::Rows => Statement::rows(entity, filter, asked),
+            Told::Groups(groups) => Statement::groups(entity, filter, asked, groups),
+            Told::Any => Statement::exists(entity, filter, asked),
+        };
+        Ok((statement, reaches))
+    }
+
+    /// Every row that statement answers, each as `read` reads it.
+    pub(crate) async fn all<R: Send + 'static>(
+        self,
+        told: Told,
+        read: ReadAs<R>,
+    ) -> Result<Vec<R>, RepoError> {
+        let mut turn = UnitTurn::to_read().await?;
+        let (statement, true) = self.statement(told)? else {
+            return Ok(Vec::new());
+        };
+        let lease = turn.lease().await?;
+        Ok(lease.answered(statement, |row| read.read(row)).await?)
+    }
+}

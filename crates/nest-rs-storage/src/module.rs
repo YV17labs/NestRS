@@ -37,10 +37,9 @@ pub type StorageSetup = ConfigSetup<StorageModule, StorageConfig>;
 
 /// The import of [`StorageModule`]'s that opens the store in the factory
 /// phase, once the config resolved — so the boot proves it before any
-/// provider is built — and, under the `health` feature, attaches its
-/// indicator; a test overriding `Storage` opens none and probes none. Its
-/// output is this crate's alone: `Storage`, which a module lists, is what the
-/// access graph gates.
+/// provider is built — and attaches its indicator; a test overriding `Storage`
+/// opens none and probes none. Its output is this crate's alone: `Storage`,
+/// which a module lists, is what the access graph gates.
 struct StorageOpening;
 
 impl StorageOpening {
@@ -66,11 +65,10 @@ impl DynamicModule for StorageOpening {
     }
 
     fn register(self, builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        #[cfg(feature = "health")]
-        if !overridden(&builder) {
-            return crate::health::register::<StorageModule>(builder);
+        if overridden(&builder) {
+            return builder;
         }
-        builder
+        crate::indicator::register::<StorageModule>(builder)
     }
 }
 

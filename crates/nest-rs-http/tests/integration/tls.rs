@@ -10,7 +10,7 @@ use std::time::Duration;
 use nest_rs_core::{App, Transport, module};
 use nest_rs_http::Result;
 use nest_rs_http::{HttpConfig, HttpTls, HttpTransport, controller, routes};
-use nest_rs_testing::{TestAuthority, TestCertificate};
+use nest_rs_testing::{LogCapture, TestAuthority, TestCertificate};
 use rustls::pki_types::ServerName;
 use rustls::pki_types::pem::PemObject;
 use tokio::io::AsyncWriteExt;
@@ -533,6 +533,7 @@ async fn a_tls_client_that_never_sends_a_client_hello_is_dropped_at_the_head_dea
     let material = Material::new("silent");
     let port = free_port();
     let cancel = serve(port, &material, None).await;
+    let logs = LogCapture::install();
     let mut silent = connect(port).await;
     // Answered over a handshake of its own: the silent socket was accepted first.
     assert_eq!(
@@ -546,6 +547,34 @@ async fn a_tls_client_that_never_sends_a_client_hello_is_dropped_at_the_head_dea
     assert!(still_open(&mut silent).await, "inside the head deadline");
     after(Duration::from_secs(2)).await;
     assert_eq!(read_to_end(&mut silent).await, "", "dropped without a byte");
+    let dropped = logs.expect_one(
+        nest_rs_http::target::HTTP,
+        "tls handshake unfinished at the head deadline; the connection is dropped",
+    );
+    assert_eq!(dropped.field("client_ip").as_deref(), Some("127.0.0.1"));
+
+    cancel.cancel();
+}
+
+/// A client that speaks no TLS is dropped before it says a request: the line
+/// of its handshake is the only one naming it.
+#[tokio::test]
+async fn a_client_whose_handshake_failed_is_named_by_its_line() {
+    let material = Material::new("plaintext");
+    let port = free_port();
+    let cancel = serve(port, &material, None).await;
+    let logs = LogCapture::install();
+    let mut plain = connect(port).await;
+    plain
+        .write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .expect("the bytes are sent");
+    read_to_end(&mut plain).await;
+    let dropped = logs.expect_one(
+        nest_rs_http::target::HTTP,
+        "tls handshake failed; the connection is dropped",
+    );
+    assert_eq!(dropped.field("client_ip").as_deref(), Some("127.0.0.1"));
 
     cancel.cancel();
 }

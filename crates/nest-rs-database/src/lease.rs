@@ -24,7 +24,7 @@ use crate::loading::Loading;
 use crate::pool::Shared;
 use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
-use crate::statement::{Kind, Statement};
+use crate::statement::{Kind, Statement, incomputable};
 use crate::target::ORM;
 
 /// One connection of the pool, lent until it is dropped.
@@ -142,9 +142,24 @@ impl Lease {
         self.checked(statement, read, one).await
     }
 
+    /// What `read` makes of the one row that `statement` answers, whatever the database holds: a
+    /// text that adds nothing up answers another number of them, and none is picked.
+    pub async fn computed<T>(
+        &mut self,
+        statement: Statement,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        let one = |rows: Vec<T>| match <[T; 1]>::try_from(rows) {
+            Ok([row]) => Ok(row),
+            Err(rows) if rows.is_empty() => Err(incomputable("nothing")),
+            Err(_) => Err(incomputable("several rows")),
+        };
+        self.checked(statement, read, one).await
+    }
+
     /// How many rows `statement` writes, and how many of them are not kept, where it asks.
     pub async fn wrote(&mut self, statement: Statement) -> Result<(u64, u64), EngineError> {
-        if !statement.tallies() {
+        if statement.width() == 0 {
             return Ok((self.run(&statement).await?, 0));
         }
         let read = |row: &mut RowReader<'_>| {

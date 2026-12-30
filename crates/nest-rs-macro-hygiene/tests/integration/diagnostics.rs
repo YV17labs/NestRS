@@ -101,7 +101,6 @@ fn an_exposed_entity_names_the_feature_its_graphql_key_needs() {
     feature = "mcp",
     feature = "oauth-resource",
     feature = "queue",
-    feature = "redis-health",
     feature = "redis-queue",
     feature = "redis-schedule",
     feature = "redis-throttler",

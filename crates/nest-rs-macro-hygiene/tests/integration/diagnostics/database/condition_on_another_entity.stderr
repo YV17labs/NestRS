@@ -43,14 +43,19 @@ error[E0277]: `nest_rs::database::__private::Column<Post, nest_rs::database::__p
    |                              |
    |                              required by a bound introduced by this call
    |
+   = help: the trait `nest_rs::database::__private::Compared<Comment, i64>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>`
    = note: a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`
-help: the trait `Compared<Comment, i64>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>`
-      but trait `Compared<Post, i64>` is implemented for it
+help: `nest_rs::database::__private::Column<E, C>` implements trait `nest_rs::database::__private::Compared<E, T>`
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
    |
-   | impl<E, C: ColumnType> Compared<E, C::Scalar> for Column<E, C> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: for that trait implementation, expected `Post`, found `Comment`
+   |         impl<E, C: ColumnType> Compared<$asked, C::Scalar> for $of<E, C> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `nest_rs::database::__private::Compared<E, <C as nest_rs::database::__private::ColumnType>::Scalar>`
+   |         `nest_rs::database::__private::Compared<nest_rs::database::__private::Rows<E>, <C as nest_rs::database::__private::ColumnType>::Scalar>`
+...
+   | of_a_row!(Column: E, Expression: E, Column: Rows<E>, Expression: Rows<E>);
+   | ------------------------------------------------------------------------- in this macro invocation
 note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::eq`
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
    |
@@ -61,4 +66,4 @@ note: required by a bound in `nest_rs::queue::__private::nest_rs_database::compa
 ...
    | comparisons!(Column, Expression);
    | -------------------------------- in this macro invocation
-   = note: this error originates in the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the macro `of_a_row` which comes from the expansion of the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)

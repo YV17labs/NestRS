@@ -577,18 +577,17 @@ declares no net. **A resource the framework opens proves itself at boot through
 rest is retried within the resource's budget, and the resource's crate says
 each attempt on its own target, naming the endpoint, never a URL; a resource
 exempt from the proof says why in its `//!`. **A resource the boot proves
-ships its indicator in its own crate**, behind a `health` feature the umbrella
-forwards weakly: the module opening the resource — imported by type, so it
-runs once per app however many modules open the resource — attaches an
-`IndicatorEntry` from its `register`, gated by construction, generic over the
-instance where the resource is, on the readiness and startup probes, never
-liveness, named for the crate subject owning the resource plus `:` and the
-instance for a named one (`seaorm`, `redis`, `redis:cache`, `storage`), and
-reading what the proof reads, one attempt per probe. An app importing
+ships its indicator in its own crate**, whatever features are on: the module
+opening the resource — imported by type, so it runs once per app however many
+modules open the resource — attaches the kernel's `IndicatorEntry` from its
+`register`, gated by construction, generic over the instance where the resource
+is, on the readiness and startup probes, never liveness, named for the crate
+subject owning the resource plus `:` and the instance for a named one (`seaorm`,
+`database`, `redis`, `redis:cache`, `storage`), and reading what the proof reads, one attempt per probe. An app importing
 `HealthModule` so checks every resource it or its features opened and writes
 nothing else; a health module it would import beside the resource is refused
 (`.claude/decisions/resource-reports-its-own-health.md`; held by each resource
-crate's `health` suites). A resource exempt from the proof ships none, for the
+crate's suites). A resource exempt from the proof ships none, for the
 reason its `//!` gives: an outage that must not stop the boot — the OTLP
 collector, an authorization server, a social provider — must not take every
 replica out of rotation either. **A loop
@@ -650,8 +649,11 @@ injecting it — the graph is the only order, never a name or a priority (held b
 `lifecycle.hook`, with a trace and a line of its own and the data context a
 tick gets: one transaction through the unit of work the driver's binding
 provides with `provide_unit_of_work`, committed on its `Ok`, bare with none
-bound (held by `nest-rs-core`'s and `nest-rs-database`'s suites). The init phases run once per `App`, whether
-`init` or `run` reaches them first; an init hook that fails or panics aborts the
+bound (held by `nest-rs-core`'s and `nest-rs-database`'s suites). The kernel's
+other unit is `lifecycle.system_unit`, what a binary runs with its services
+through `App::system_unit`, refused with none bound and out of every provider's reach
+(`decisions/repo-hands-out-no-connection.md`, 2026-12-30). The init phases run
+once per `App`, whether `init` or `run` reaches them first; an init hook that fails or panics aborts the
 boot naming it, then the shutdown phases run for every host and the resources
 close, and the app refuses its init again (`InitFailedError`).
 The shutdown phases run once every transport has stopped or been abandoned at

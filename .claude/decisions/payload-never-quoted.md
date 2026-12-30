@@ -526,3 +526,12 @@ duration, read it the same way and sent it to the metrics export.
 (`crates/nest-rs-core/src/said_errors.rs`), since a layer beside the console is handed
 an event the same way (`a-layer-beside-the-console.md`). `__private` hands out
 `SaidErrors` alone.
+
+## 2026-12-30 — the client's address and its user agent are back, by the owner's decision
+
+Reversed, from the 2026-10-18 entry and 7.0: the access line carries `client_ip`
+and `user_agent`, and the request's span `client.address`. The decision, what was
+read for it, and that only the owner reopens it are in
+`access-line-names-its-client.md`. What else this file refuses stays refused: a
+query string, a `Referer` or any other header on a line, and `url.query` on the
+span.

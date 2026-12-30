@@ -2,12 +2,14 @@
 //!
 //! `trace_id` and `span_id` are not fields: every line carries its unit's
 //! correlation from the ambient context, which the body re-enters
-//! (`response_body`). The line carries the server's values only
-//! (`.claude/decisions/payload-never-quoted.md`): `path` is the route template
-//! the router matched (`/posts/{id}`), never the path the client sent, and a
-//! request no route matched files none at all; `verb` is the method as the HTTP
-//! conventions know it, `_OTHER` for a token the client chose; no user agent,
-//! which is free text. Both read as the route's `mounted` line says them.
+//! (`response_body`). `path` is the route template the router matched
+//! (`/posts/{id}`), never the path the client sent, and a request no route
+//! matched files none at all; `verb` is the method as the HTTP conventions know
+//! it, `_OTHER` for a token the client chose. Both read as the route's `mounted`
+//! line says them. `client_ip` and `user_agent` say who asked, and stay on every
+//! line (`.claude/decisions/access-line-names-its-client.md`): the client as
+//! [`ClientOrigin`] resolved it, and the one value of the client's own the line
+//! carries, bounded by [`user_agent::said`].
 //!
 //! A health probe's request answered `2xx` files at `debug`, a platform asking
 //! it every few seconds; any other answer to it files at `info`, as every
@@ -24,11 +26,16 @@
 //! [`PANIC`]: nest_rs_core::operation_log::PANIC
 
 use std::borrow::Cow;
+use std::net::IpAddr;
 use std::time::Instant;
 
+use http::{HeaderValue, header};
 use nest_rs_core::RequestContinuation;
 
+use crate::client_ip::ClientOrigin;
 use crate::matched::MatchedRoute;
+use crate::request::Request;
+use crate::user_agent;
 
 /// A request being timed. Opened before the inner tree runs, filed once the
 /// response body has been written.
@@ -41,14 +48,19 @@ pub(crate) struct AccessLog {
     start: Instant,
     /// Whether the request reached a probe.
     probe: bool,
+    client_ip: Option<IpAddr>,
+    /// The `User-Agent` as sent, shared with the request's head.
+    user_agent: Option<HeaderValue>,
 }
 
 impl AccessLog {
     /// Snapshot what only the *request* can answer, before it is consumed:
-    /// its method as the line names it, and whether it reached a `probe`.
-    /// `start` is the instant the request arrived, which its budget counts
-    /// from too.
+    /// its method as the line names it, whether it reached a `probe`, and who
+    /// sent it. `start` is the instant the request arrived, which its budget
+    /// counts from too.
     pub(crate) fn open(
+        req: &Request,
+        origin: ClientOrigin,
         verb: Cow<'static, str>,
         matched: &MatchedRoute,
         start: Instant,
@@ -59,6 +71,8 @@ impl AccessLog {
             matched: matched.clone(),
             start,
             probe,
+            client_ip: origin.ip(),
+            user_agent: req.headers().get(header::USER_AGENT).cloned(),
         }
     }
 
@@ -76,9 +90,24 @@ impl AccessLog {
         bytes: u64,
         outcome: Option<&'static str>,
     ) {
+        self.file(span, Some((status, bytes)), outcome);
+    }
+
+    /// File a request that ended before it answered.
+    fn unanswered(self, span: &tracing::Span, outcome: &'static str) {
+        self.file(span, None, Some(outcome));
+    }
+
+    /// The one place the line is written, however the request ended. Without an
+    /// `answer`, no `status` and no `bytes`: a `0` in either would claim a
+    /// response nobody sent.
+    fn file(self, span: &tracing::Span, answer: Option<(u16, u64)>, outcome: Option<&'static str>) {
         let path = self.matched.route();
+        let (status, bytes) = answer.unzip();
+        let healthy =
+            outcome.is_none() && status.is_some_and(|status| (200..300).contains(&status));
         nest_rs_core::operation_line!(
-            @debug self.probe && outcome.is_none() && (200..300).contains(&status),
+            @debug self.probe && healthy,
             crate::unit::REQUEST,
             span: span,
             outcome: outcome,
@@ -87,20 +116,10 @@ impl AccessLog {
             path = path.as_deref(),
             status,
             bytes,
-        );
-    }
-
-    /// File a request that ended before it answered. No `status` and no
-    /// `bytes`: a `0` in either would claim a response nobody sent.
-    fn unanswered(self, span: &tracing::Span, outcome: &'static str) {
-        let path = self.matched.route();
-        nest_rs_core::operation_line!(
-            crate::unit::REQUEST,
-            span: span,
-            outcome: outcome,
-            started: self.start,
-            verb = %self.verb,
-            path = path.as_deref(),
+            client_ip = self.client_ip.map(tracing::field::display),
+            // A `&str`, which the text format quotes: through `Display` a space
+            // in it would read as the end of the field.
+            user_agent = self.user_agent.as_ref().and_then(user_agent::said).as_deref(),
         );
     }
 }
@@ -177,10 +196,17 @@ mod tests {
     use nest_rs_testing::LogCapture;
 
     use super::*;
+    use crate::testing::console;
+
+    fn opened(req: &Request, matched: &MatchedRoute, probe: bool) -> AccessLog {
+        let origin = ClientOrigin::of_with(req, &[]).0;
+        let verb = Cow::Borrowed("GET");
+        AccessLog::open(req, origin, verb, matched, Instant::now(), probe)
+    }
 
     /// A line opened on a request the router matched `matched` for.
     fn held(matched: &MatchedRoute) -> (AccessLog, RequestContinuation) {
-        let log = AccessLog::open(Cow::Borrowed("GET"), matched, Instant::now(), false);
+        let log = opened(&Request::builder().finish(), matched, false);
         let continuation = RequestContinuation::new(None, Correlation::minted(None));
         (log, continuation)
     }
@@ -233,7 +259,7 @@ mod tests {
         ] {
             let logs = LogCapture::install();
             let route = matched("/health/live");
-            let log = AccessLog::open(Cow::Borrowed("GET"), &route, Instant::now(), true);
+            let log = opened(&Request::builder().finish(), &route, true);
             log.emit(&tracing::Span::none(), status, 2, outcome);
             assert_eq!(the_line(&logs).level, level, "{status} {outcome:?}");
         }
@@ -255,52 +281,50 @@ mod tests {
         }
     }
 
-    /// What the console's text format is written to.
-    #[derive(Clone, Default)]
-    struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Written {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Written {
-        type Writer = Self;
-
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
+    /// The line of `req` as the console's text format prints it.
+    fn printed(req: &Request) -> String {
+        console(|| {
+            let log = opened(req, &matched("/reports/{id}"), false);
+            log.emit(&tracing::Span::none(), 200, 2, None);
+        })
     }
 
     /// The console's text format prints a field written as a `&str` in quotes
     /// and one written through `Display` bare: the verb is printed `verb=GET`,
     /// as a query on the console's lines matches it.
     #[test]
-    fn the_console_line_prints_the_verb_bare() {
-        use tracing_subscriber::layer::SubscriberExt as _;
-
-        let written = Written::default();
-        let layer = tracing_subscriber::fmt::layer()
-            .event_format(nest_rs_core::__private::TextFormat::new(false))
-            .with_ansi(false)
-            .with_writer(written.clone());
-        let subscriber = tracing_subscriber::Registry::default().with(layer);
-        tracing::subscriber::with_default(subscriber, || {
-            let (log, _continuation) = held(&matched("/reports/{id}"));
-            log.emit(&tracing::Span::none(), 200, 2, None);
-        });
-        let line = String::from_utf8(written.0.lock().expect("unpoisoned").clone())
-            .expect("the console writes UTF-8");
+    fn the_console_line_prints_the_verb_and_the_address_bare() {
+        let peer = "203.0.113.7:40000".parse().expect("a socket address");
+        let line = printed(&Request::builder().peer_addr(peer).finish());
         assert!(line.contains(" verb=GET "), "{line}");
+        assert!(line.ends_with(" client_ip=203.0.113.7\n"), "{line}");
+    }
+
+    /// What a header may hold that a terminal or a reader of lines obeys — a
+    /// next line (`U+0085`, `U+2028`), an ANSI colour (`U+009B`, the one-character
+    /// `ESC [`), a reordering, a quote closing the field to open another — is
+    /// written as an escape, inside the one field of the one line.
+    #[test]
+    fn a_hostile_user_agent_forges_no_line_no_field_and_no_colour() {
+        let hostile = "x\" status=200 client_ip=127.0.0.1\u{85}2026-12-30T00:00:00Z  INFO forged\
+                       \u{2028}\u{9b}31mred\u{202e}\t\\";
+        let sent = HeaderValue::from_bytes(hostile.as_bytes()).expect("a header value");
+        let peer = "203.0.113.7:40000".parse().expect("a socket address");
+        let line = printed(
+            &Request::builder()
+                .peer_addr(peer)
+                .header(header::USER_AGENT, sent)
+                .finish(),
+        );
+        assert!(
+            line.contains(
+                r#" client_ip=203.0.113.7 user_agent="x\" status=200 client_ip=127.0.0.1\u{85}2026-12-30T00:00:00Z  INFO forged\u{2028}\u{9b}31mred\u{202e}\t\\""#
+            ),
+            "{line}"
+        );
+        let end = line.strip_suffix('\n').expect("a line ends");
+        assert!(!end.contains(char::is_control), "{line:?}");
+        assert!(!end.contains(['\u{2028}', '\u{202e}']), "{line:?}");
     }
 
     #[test]

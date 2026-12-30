@@ -1,79 +1,201 @@
-//! Covers `src/module.rs`: an app runs on SeaORM's binding with the pool opened
-//! beside it, on one database, and closing the app says goodbye on it.
+//! Covers `src/module.rs`: whatever edge runs it, an app's code reaches its rows through the one
+//! pool the import opened, and closing the app says goodbye on every connection of it.
 
-use std::time::Duration;
+use nest_rs_core::operation_log;
+use nest_rs_database::__private::DatabaseConfig;
+use nest_rs_http::StatusCode;
+use nest_rs_schedule::{Scheduler, unit::TICK};
+use nest_rs_testing::{HeadlessApp, LogCapture, TestApp, TestAppBuilder, wait_for, wait_until};
 
-use nest_rs_core::operation_log::{Kind, Unit};
-use nest_rs_core::{App, module};
-use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool};
-use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, run_unit};
-use nest_rs_seaorm::__private::current_executor;
-use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule};
-use sea_orm::ConnectionTrait as _;
+use crate::harness::{LONG, asked, holding};
 
-use crate::harness::{asked, count, notes};
+/// Each edge writes a row, then answers, or fails.
+mod edges {
+    use std::sync::Arc;
 
-const UNIT: Unit =
-    nest_rs_core::__private::declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");
+    use nest_rs_core::{hooks, injectable, module};
+    use nest_rs_database::__private::DatabaseModule;
+    use nest_rs_events::{EventBus, EventsModule, listeners};
+    use nest_rs_http::{controller, routes};
+    use nest_rs_orm::__private::Repo;
+    use nest_rs_orm_macros::entity;
+    use nest_rs_schedule::scheduled;
 
-/// Away from this suite's entities: an app is held to those below its modules' folders.
-mod both {
-    use super::*;
+    #[entity]
+    pub(super) struct Mark {
+        id: i64,
+        by: String,
+    }
 
-    #[module(imports = [DatabaseModule, SeaOrmDatabaseModule])]
-    pub(super) struct BothModule;
+    #[injectable]
+    #[derive(Default)]
+    pub(super) struct MarksService;
+
+    impl MarksService {
+        async fn kept(&self, by: &str) -> anyhow::Result<()> {
+            let mark = Repo::<Mark>::unscoped()
+                .insert(NewMark { by: by.into() })
+                .await?;
+            anyhow::ensure!(mark.id > 0, "it is answered with its key");
+            Ok(())
+        }
+
+        async fn refused(&self, by: &str) -> anyhow::Result<()> {
+            self.kept(by).await?;
+            anyhow::bail!("refused once it wrote")
+        }
+    }
+
+    #[derive(Clone)]
+    struct MarkedEvent;
+
+    #[controller(path = "/marks")]
+    pub(super) struct MarksController {
+        #[inject]
+        svc: Arc<MarksService>,
+        #[inject]
+        bus: Arc<EventBus>,
+    }
+
+    #[routes]
+    impl MarksController {
+        #[post("/kept")]
+        #[public]
+        async fn kept(&self) -> anyhow::Result<String> {
+            self.bus.emit(MarkedEvent).await;
+            self.svc.kept("request").await?;
+            Ok("kept".into())
+        }
+
+        #[post("/refused")]
+        #[public]
+        async fn refused(&self) -> anyhow::Result<String> {
+            self.svc.refused("refused request").await?;
+            Ok("kept".into())
+        }
+    }
+
+    #[injectable]
+    pub(super) struct MarksListener {
+        #[inject]
+        svc: Arc<MarksService>,
+    }
+
+    #[listeners]
+    impl MarksListener {
+        #[on_event]
+        async fn keep(&self, _: MarkedEvent) -> anyhow::Result<()> {
+            self.svc.kept("listener").await
+        }
+
+        #[on_event]
+        async fn refuse(&self, _: MarkedEvent) -> anyhow::Result<()> {
+            self.svc.refused("refused listener").await
+        }
+    }
+
+    #[injectable]
+    pub(super) struct MarksTasks {
+        #[inject]
+        svc: Arc<MarksService>,
+    }
+
+    #[scheduled]
+    impl MarksTasks {
+        #[every("100ms")]
+        async fn keep(&self) -> anyhow::Result<()> {
+            self.svc.kept("tick").await
+        }
+
+        #[every("100ms")]
+        async fn refuse(&self) -> anyhow::Result<()> {
+            self.svc.refused("refused tick").await
+        }
+
+        #[every("100ms", transactional = false)]
+        async fn refuse_on_the_pool(&self) -> anyhow::Result<()> {
+            self.svc.refused("tick on the pool").await
+        }
+    }
+
+    #[injectable]
+    pub(super) struct MarksHooks {
+        #[inject]
+        svc: Arc<MarksService>,
+    }
+
+    #[hooks]
+    impl MarksHooks {
+        #[on_module_init]
+        async fn open(&self) -> anyhow::Result<()> {
+            self.svc.kept("hook").await
+        }
+
+        #[on_module_destroy]
+        async fn refuse(&self) -> anyhow::Result<()> {
+            self.svc.refused("refused hook").await
+        }
+
+        #[on_application_shutdown]
+        async fn close(&self) -> anyhow::Result<()> {
+            self.svc.kept("last hook").await
+        }
+    }
+
+    #[module(
+        imports = [DatabaseModule, EventsModule],
+        providers = [MarksService, MarksController, MarksListener, MarksTasks, MarksHooks],
+    )]
+    pub(super) struct MarksModule;
 }
 
-#[tokio::test]
-async fn an_app_runs_both_pools_on_one_database_and_closes_both() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_edge_s_unit_runs_on_the_pool() {
     const OPEN: &str = "(SELECT count(*) FROM pg_stat_activity \
                          WHERE datname = current_database() AND application_name = 'nestrs')";
     const CUT: &str = "(SELECT sessions_abandoned FROM pg_stat_database \
                         WHERE datname = current_database())";
-    let database = notes().await;
-    let app = App::builder()
-        .provide(SeaOrmConfig {
-            url: database.url().into(),
-            ..SeaOrmConfig::default()
-        })
-        .provide(DatabaseConfig {
+    const KEPT: &str = "(SELECT string_agg(DISTINCT by, ',' ORDER BY by) \
+                          = 'hook,last hook,listener,request,tick,tick on the pool' \
+                          FROM mark)::int::int8";
+    let logs = LogCapture::install_global();
+    let database = holding(
+        "CREATE TABLE mark (
+             id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, by text NOT NULL
+         )",
+    )
+    .await;
+    let on_it = |builder: TestAppBuilder| {
+        let config = DatabaseConfig {
             url: database.url().into(),
             ..DatabaseConfig::default()
-        })
-        .module::<both::BothModule>()
-        .build()
-        .await
-        .expect("both answer");
-    let unit_of_work = app.container().get_dyn::<dyn UnitOfWork>();
-    let pool = app.container().get::<DatabasePool>().expect("the pool");
-    let mut lease = pool.lease().await.expect("a connection");
+        };
+        builder.provide(config).module::<edges::MarksModule>()
+    };
+    let app = on_it(TestApp::builder()).build().await.expect("it boots");
 
-    run_unit(
-        unit_of_work.as_ref(),
-        UnitSpec::new(UNIT, ExecutorScope::Job, TransactionPolicy::PerUnit),
-        async {
-            current_executor()
-                .expect("SeaORM's binding runs the unit")
-                .execute_unprepared("INSERT INTO notes VALUES (1)")
-                .await
-                .expect("the write");
-            assert_eq!(count(&mut lease).await, 0, "it is not committed");
-            Ok(())
-        },
-        Result::is_ok,
-        Err,
-    )
-    .await
-    .expect("the unit commits");
-    assert_eq!(count(&mut lease).await, 1);
-    drop(lease);
-    assert_eq!(asked(&database, OPEN).await, 1);
-
+    let kept = app.http().post("/marks/kept").send().await;
+    assert_eq!(kept.0.status(), StatusCode::OK);
+    let refused = app.http().post("/marks/refused").send().await;
+    assert_eq!(refused.0.status(), StatusCode::INTERNAL_SERVER_ERROR);
     app.close().await;
+
+    let app = on_it(HeadlessApp::builder()).build_headless().await;
+    let app = app.expect("it boots");
+    app.init().await.expect("its hooks");
+    let scheduler = app.spawn_transport(Scheduler::new()).await;
+    let ran = |method: &str| {
+        let mut lines = logs.find(operation_log::TARGET, TICK.name()).into_iter();
+        lines.any(|line| line.field("method").as_deref() == Some(method))
+    };
+    let every = ["keep", "refuse", "refuse_on_the_pool"];
+    wait_until(LONG, || every.iter().all(|method| ran(method))).await;
+    let stopped = scheduler.expect("it schedules").shutdown().await;
+    stopped.expect("a clean stop");
+    app.close().await;
+
+    assert_eq!(asked(&database, KEPT).await, 1);
     // The server ends a session when it next schedules it: a guard, never a pace.
-    nest_rs_testing::wait_for(Duration::from_secs(30), || async {
-        asked(&database, OPEN).await == 0
-    })
-    .await;
+    wait_for(LONG, || async { asked(&database, OPEN).await == 0 }).await;
     assert_eq!(asked(&database, CUT).await, 0, "each said goodbye");
 }

@@ -1,6 +1,7 @@
-//! [`DatabaseModule`] — the import that opens the pool, proves it at boot and
-//! closes it after the hooks. It ships no health indicator: no app reaches the pool
-//! yet, and the change opening it to apps brings one.
+//! [`DatabaseModule`] — the import that opens the pool, proves it at boot, runs every unit of
+//! work on it and closes it after the hooks.
+
+use std::sync::Arc;
 
 use nest_rs_config::{ConfigModule, ConfigSetup, Namespaced};
 use nest_rs_core::{Budget, Collecting, ContainerBuilder, Module, Registering, Unnamed};
@@ -10,14 +11,17 @@ use crate::config::DatabaseConfig;
 use crate::entity_proof::prove_entities;
 use crate::inventory::imported_entities;
 use crate::pool::DatabasePool;
+use crate::unit::{UnitOfWork, provide_unit_of_work};
+use crate::unit_of_work::DatabaseUnitOfWork;
 
 /// The database: its one pool, opened and proved as the app boots, then compared with
 /// the entities of the modules the app imports, and closed once every shutdown hook ran.
 ///
-/// Imported bare it reads `<PREFIX>_DATABASE__*`. It binds nothing to the unit of
-/// work, so what runs through [`run_unit`](crate::run_unit) does not reach it. It
-/// is the framework's until the ORM that runs on it is handed to apps, so no path
-/// an app writes reaches it:
+/// Imported bare it reads `<PREFIX>_DATABASE__*`. It binds the app's unit of work, so each
+/// edge's units and each lifecycle hook run on the pool, and attaches the pool's indicator,
+/// `database`, which an app importing `HealthModule` runs on the readiness and startup probes.
+/// It is the framework's until the ORM that runs on it is handed to apps, so no path an app
+/// writes reaches it:
 ///
 /// ```compile_fail,E0432
 /// use nest_rs_database::DatabaseModule;
@@ -39,13 +43,13 @@ pub type DatabaseSetup = ConfigSetup<DatabaseModule, DatabaseConfig>;
 
 impl Module for DatabaseModule {
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
-        ConfigModule::provide_feature::<Unnamed, DatabaseConfig>(builder)
-            .provide_meta(Budget::of::<DatabasePool>(
+        let builder = ConfigModule::provide_feature::<Unnamed, DatabaseConfig>(builder)
+            .provide_meta(Budget::ambient::<DatabasePool>(
                 "the database pool",
                 DatabaseConfig::CONNECT_TIMEOUT.var_or_field(DatabaseConfig::NAMESPACE),
                 |pool| Some(pool.lease_wait()),
             ))
-            .provide_meta(Budget::of::<DatabasePool>(
+            .provide_meta(Budget::ambient::<DatabasePool>(
                 "the database's statements",
                 DatabaseConfig::STATEMENT_TIMEOUT.var_or_field(DatabaseConfig::NAMESPACE),
                 |pool| Some(pool.statement_wait()),
@@ -64,10 +68,16 @@ impl Module for DatabaseModule {
             .provide_close::<DatabasePool, _, _>(|pool| async move {
                 pool.close().await;
                 Ok(())
-            })
+            });
+        provide_unit_of_work::<(DatabasePool,), _, _>(builder, |container| async move {
+            let pool = container
+                .get::<DatabasePool>()
+                .ok_or_else(|| anyhow::anyhow!("no pool was opened to run units of work on"))?;
+            Ok(Arc::new(DatabaseUnitOfWork::new((*pool).clone())) as Arc<dyn UnitOfWork>)
+        })
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        builder
+        crate::indicator::register::<Self>(builder)
     }
 }

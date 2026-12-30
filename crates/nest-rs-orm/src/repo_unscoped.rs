@@ -3,13 +3,15 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, IntoNewRow, Is, Lengthens, Loadable, NullsSaid, OfSelect,
-    OrderBy, Relation, RelationKind, RowCount, SoftDeletable,
+    Condition, Entity, Groupable, Insertable, IntoNewRow, Lengthens, Loadable, NullsSaid, OfSelect,
+    OrderBy, Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable,
 };
 
 use crate::error::RepoError;
+use crate::repo_aggregate::RepoAggregate;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
+use crate::repo_group_by::RepoGroupBy;
 use crate::repo_insert::RepoInsert;
 use crate::repo_insert_many::RepoInsertMany;
 use crate::repo_load::RepoLoad;
@@ -63,11 +65,33 @@ impl<E: Entity> RepoUnscoped<E> {
     }
 
     /// Each live row, and beside it what `member` adds to it.
-    pub fn with<M: Lengthens<E>>(self, member: M) -> RepoSelect<E, M::Row>
-    where
-        M::Of: Is<E>,
-    {
+    pub fn with<M: Lengthens<E, E>>(self, member: M) -> RepoSelect<E, M::Row> {
         self.live().with(member)
+    }
+
+    /// `values` of each live row, in the place of the row.
+    pub fn select<V: Selectable<E>>(self, values: V) -> RepoSelect<E, V::Value> {
+        self.live().select(values)
+    }
+
+    /// What the live rows add up to.
+    pub fn aggregate<V: Selectable<Rows<E>>>(self, values: V) -> RepoAggregate<V::Value> {
+        self.live().aggregate(values)
+    }
+
+    /// The live rows, group by group.
+    pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+        self.live().group_by(keys)
+    }
+
+    /// How many live rows there are.
+    pub fn count(self) -> RepoAggregate<u64> {
+        self.live().count()
+    }
+
+    /// Whether there is a live row.
+    pub fn exists(self) -> RepoAggregate<bool> {
+        self.live().exists()
     }
 
     /// The live rows that `relation` reaches from the one whose key is `parent`, a live one too.

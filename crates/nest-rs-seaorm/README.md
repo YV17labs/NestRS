@@ -1,12 +1,12 @@
 # nest-rs-seaorm
 
-SeaORM for NestRS: the adapter that wraps sea-orm. `SeaOrmModule` opens the one pool (`<PREFIX>_SEAORM__*`); `SeaOrmDatabaseModule` imports it and binds the `nest-rs-database` port over it (`SeaOrmUnitOfWork`, the unit of work every edge runs through, and `Repo` on its ambient executor); `#[expose]` makes an entity its wire DTO, inputs and GraphQL object. The loader a route's `#[authorize(A, bind = S)]` runs lives behind the `http` feature; beside `health`, `SeaOrmModule` attaches the pool's indicator, so an app importing `HealthModule` gates the readiness and startup probes on its `SELECT 1`, as `seaorm`, with no import of its own.
+SeaORM for NestRS: the adapter that wraps sea-orm. `SeaOrmModule` opens the one pool (`<PREFIX>_SEAORM__*`); `SeaOrmDatabaseModule` imports it and binds the `nest-rs-database` port over it (`SeaOrmUnitOfWork`, the unit of work every edge runs through, and `Repo` on its ambient executor); `#[expose]` makes an entity its wire DTO, inputs and GraphQL object. The loader a route's `#[authorize(A, bind = S)]` runs lives behind the `http` feature. `SeaOrmModule` attaches the pool's indicator, so an app importing `HealthModule` gates the readiness and startup probes on its `SELECT 1`, as `seaorm`, with no import of its own.
 
 Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 
 ```sh
 cargo add nest-rs --features seaorm
-cargo add nest-rs --features seaorm,health   # the pool's readiness indicator
+cargo add nest-rs --features seaorm,health   # the probes, the pool checked
 ```
 
 Reached through the [`nest-rs`](https://crates.io/crates/nest-rs) umbrella: one dependency, one feature per capability. Adding this crate directly is supported but not the documented path — a decorator's expansion roots itself at `nest_rs::…`.

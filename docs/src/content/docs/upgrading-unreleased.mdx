@@ -2478,6 +2478,41 @@ client's sentence. Its `reason` says what it refused, and `error` the cause it w
 
 **What to search for:** `.errors()`, `.details()`, an alert reading `error` on `guard denied`
 
+## 50. Attach a resource's check from `nest_rs::core`
+
+Both entries are for a package or a module opening a resource of its own. An app that
+imports `HealthModule` and writes `#[indicators]` changes nothing.
+
+### Importing the entry
+
+What a module attaches is the kernel's, so a package attaches its check without the
+`health` feature:
+
+```diff lang="rust" title="crates/nestrs-acme/src/module.rs"
+-use nest_rs::health::{IndicatorEntry, IndicatorFuture, ProbeKind};
++use nest_rs::core::{IndicatorEntry, IndicatorFuture, ProbeKind};
+```
+
+`IndicatorRun` moved with them. `ProbeKind` is also still read from `nest_rs::health`,
+whose `HealthService::probe` takes it.
+
+**What to search for:** `IndicatorEntry`, `IndicatorFuture`, `IndicatorRun`
+
+### Dropping the `health` feature of a resource's crate
+
+`nest-rs-redis`, `nest-rs-seaorm` and `nest-rs-storage` attach their check whatever
+features are on, so none has a `health` feature:
+
+```diff lang="toml" title="Cargo.toml"
+-nest-rs-redis = { version = "7.1", features = ["queue", "health"] }
++nest-rs-redis = { version = "<the major holding these changes>", features = ["queue"] }
+```
+
+Cargo refuses to resolve a feature a crate no longer has, naming it. The umbrella's
+`health` stays, and still brings `HealthModule`.
+
+**What to search for:** `nest-rs-redis`, `nest-rs-seaorm`, `nest-rs-storage` in a `Cargo.toml`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2548,6 +2583,8 @@ client's sentence. Its `reason` says what it refused, and `error` the cause it w
 | A handler under `#[force_guards(AuthzGuard)]` answers fewer rows | [Step 48](#48-open-a-controller-further-than-the-pool-at-the-root) |
 | The build says it expected `&Value` and found `Value` | [Step 49](#49-take-a-refusals-fields-as-a-value) |
 | A denial's line holds no `error` | [Step 49](#49-take-a-refusals-fields-as-a-value) |
+| The build finds no `IndicatorEntry` in `nest_rs::health` | [Step 50](#50-attach-a-resources-check-from-nest_rscore) |
+| Cargo finds no feature `health` in `nest-rs-redis`, `nest-rs-seaorm` or `nest-rs-storage` | [Step 50](#50-attach-a-resources-check-from-nest_rscore) |
 
 ## Going further
 

@@ -40,3 +40,15 @@ nothing on any request.
 ## 2026-11-05 — the module opening the resource is the resource's own
 
 Since the bare import reads (`bare-import-reads-for-root-pins.md`), `SeaOrmModule` and `RedisModule<I>` implement `Module` by type and attach the indicator from their own `register`; `SeaOrmOpening` and `RedisOpening<I>` are gone. Storage keeps a private `StorageOpening`, which `StorageModule` imports. Each still runs once per app.
+
+## 2026-12-30 — the contract of a check is the kernel's
+
+`IndicatorEntry`, `IndicatorFuture`, `IndicatorRun` and `ProbeKind` are `nest-rs-core`'s, beside
+`Budget` and `prove`: what the module opening a resource says at boot. Correctness decided it. The
+database port opens a pool of its own, and could not attach a check of it: `nest-rs-health` stands on
+HTTP, which stands on that port. `ProbeKind` stays readable from `nest_rs::health`, whose functions
+take it; the others have one path.
+
+The `health` features of `nest-rs-redis`, `nest-rs-seaorm` and `nest-rs-storage` went with it. They
+spared a dependency there is no more, and two entries that no `HealthModule` reads cost no request
+anything. What is refused above stands.

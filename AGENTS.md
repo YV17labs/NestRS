@@ -195,6 +195,9 @@ line says what it protects. `nestrs lint` holds the second, review the rest.
   a decode failure says where, what kind and what was expected, never the value;
   a secret a field holds is a `nest_rs::core::Secret`, which prints and
   serializes `<redacted>` (`decisions/secret-redacted-by-type.md`).
+- **No HTTP access line without its client's address and user agent**, nor a
+  request's span: an attack is traced by them, and only the owner takes either
+  off (`decisions/access-line-names-its-client.md`).
 - **No discovery without module-gating**: what an `inventory` entry mounts or
   exposes serves only through an app importing its module
   (`decisions/forward-principal.md`).

@@ -6,6 +6,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::engine_error::EngineError;
+use crate::entity::EntityInfo;
+use crate::relation::Related;
+use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
 use crate::statement::Statement;
 use crate::value::Value;
@@ -65,22 +68,43 @@ impl LoadedRows {
     }
 }
 
-/// The rows read for others, those of one key a group.
-pub(crate) struct Following {
-    rows: LoadedRows,
+/// What is asked for others: the keys they hold, and the statement reading the rows of each.
+pub(crate) struct Follow {
+    entity: &'static EntityInfo,
     keys: Keys,
-    /// The places of the rows of each key, in the order they came.
-    groups: Vec<Vec<usize>>,
+    statement: Arc<Statement>,
+    sent: bool,
 }
 
-impl Following {
-    /// The rows a statement answered for `keys`, each saying last which of them it is for.
-    pub(crate) fn new(
-        statement: Arc<Statement>,
-        values: Vec<Value>,
-        apart: Vec<Self>,
-        keys: Keys,
+impl Follow {
+    /// The rows that `related` reaches from the values `held` and `filter` does.
+    pub(crate) fn new<'v>(
+        related: Related,
+        filter: &RowFilter,
+        held: impl Iterator<Item = &'v Value>,
     ) -> Self {
+        let (keys, each) = Keys::of(held);
+        Self {
+            entity: (related.target)(),
+            keys,
+            sent: !each.is_empty() && !filter.is_never(),
+            statement: Arc::new(Statement::rows_by_keys(related, filter, each)),
+        }
+    }
+
+    pub(crate) fn statement(&self) -> &Arc<Statement> {
+        &self.statement
+    }
+
+    /// Its statement: none where there is no key, or where no rule opens the entity to its reader.
+    pub(crate) fn sent(&self) -> Option<&Arc<Statement>> {
+        self.sent.then_some(&self.statement)
+    }
+
+    /// The rows its statement answered, each saying last which of the keys it is for, and what was
+    /// read apart for them.
+    pub(crate) fn answered(self, values: Vec<Value>, apart: Vec<Following>) -> Following {
+        let (keys, statement) = (self.keys, self.statement);
         let mut groups = vec![Vec::new(); keys.shared.len()];
         for (row, values) in values.chunks(statement.width().max(1)).enumerate() {
             if let Some(Value::BigInt(place)) = values.last()
@@ -90,11 +114,28 @@ impl Following {
                 group.push(row);
             }
         }
-        Self {
+        Following {
+            entity: self.entity,
             rows: LoadedRows::new(statement, values, apart),
             keys,
             groups,
         }
+    }
+}
+
+/// The rows read for others, those of one key a group.
+pub(crate) struct Following {
+    entity: &'static EntityInfo,
+    rows: LoadedRows,
+    keys: Keys,
+    /// The places of the rows of each key, in the order they came.
+    groups: Vec<Vec<usize>>,
+}
+
+impl Following {
+    /// What each of them is of.
+    pub(crate) fn entity(&self) -> &'static EntityInfo {
+        self.entity
     }
 
     /// What `read` makes of those read for the row at `row`, which is read `again` or not.
@@ -115,7 +156,7 @@ impl Following {
 
 /// The keys that rows hold.
 #[derive(Default)]
-pub(crate) struct Keys {
+struct Keys {
     /// Which of them each row holds, where it holds one.
     of: Vec<Option<usize>>,
     /// Whether several rows hold it, of each.
@@ -124,7 +165,7 @@ pub(crate) struct Keys {
 
 impl Keys {
     /// Those `held`, and each once.
-    pub(crate) fn of<'v>(held: impl Iterator<Item = &'v Value>) -> (Self, Vec<Value>) {
+    fn of<'v>(held: impl Iterator<Item = &'v Value>) -> (Self, Vec<Value>) {
         let (mut keys, mut each) = (Self::default(), Vec::new());
         let mut places = HashMap::new();
         for value in held {

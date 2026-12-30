@@ -18,13 +18,14 @@ use crate::dialer::{Dialer, retried};
 use crate::engine::{Answer, Catalog};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::EntityInfo;
-use crate::loaded_rows::{Following, Keys, LoadedRows};
+use crate::loadable::Loadable;
+use crate::loaded_rows::{Follow, Following, LoadedRows};
+use crate::loading::Loading;
 use crate::pool::Shared;
 use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
-use crate::statement::{Kind, ReadApart, Statement};
+use crate::statement::{Kind, Statement};
 use crate::target::ORM;
-use crate::value::Value;
 
 /// One connection of the pool, lent until it is dropped.
 pub struct Lease {
@@ -134,13 +135,9 @@ impl Lease {
         entity: &'static EntityInfo,
         read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
     ) -> Result<Option<T>, EngineError> {
-        let one = |mut rows: Vec<T>| {
-            if rows.len() > 1 {
-                let name = entity.name;
-                let said = format!("several rows of `{name}` hold the key it is found by");
-                return Err(EngineError::met(ErrorClass::Refused, said));
-            }
-            Ok(rows.pop())
+        let one = |mut rows: Vec<T>| match rows.len() {
+            0 | 1 => Ok(rows.pop()),
+            _ => Err(entity.several()),
         };
         self.checked(statement, read, one).await
     }
@@ -280,27 +277,56 @@ impl Lease {
         statement: &Arc<Statement>,
         read: impl FnOnce(Answer, Vec<Following>) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
-        let writes = statement.may_write();
         let run = async |lease: &mut Self| {
             let answer = lease.answer(statement).await?;
             let apart = lease.followed(statement, &answer).await;
             let read = apart.and_then(|apart| read(answer, apart));
-            read.map_err(|met| {
-                if !writes {
-                    return met;
-                }
-                if let Transaction::Open { missing, .. } = &mut lease.transaction {
-                    *missing = true;
-                }
-                let said = format!("{met}, so nothing it wrote is kept");
-                EngineError::met(met.class(), said)
-            })
+            read.map_err(|met| lease.unread(statement, met))
         };
-        let alone = writes || self.pool.dialer.config.pooler.is_some();
+        self.whole(statement, run).await
+    }
+
+    /// The rows of `loading`, each with what is read for it.
+    pub async fn load<N, L: Loadable<N>>(
+        &mut self,
+        loading: Loading<L, N>,
+    ) -> Result<L::Loaded, EngineError> {
+        let (follow, loaded) = loading.parted();
+        let statement = Arc::clone(follow.statement());
+        let run = async |lease: &mut Self| {
+            let loaded = lease.following(follow).await.and_then(loaded);
+            loaded.map_err(|met| lease.unread(&statement, met))
+        };
+        self.whole(&statement, run).await
+    }
+
+    /// What `run` answers, which sends `statement` and what goes with it, in a transaction of its
+    /// own where [`read`](Self::read) says that it needs one.
+    async fn whole<T>(
+        &mut self,
+        statement: &Statement,
+        run: impl AsyncFnOnce(&mut Self) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        let alone = statement.may_write() || self.pool.dialer.config.pooler.is_some();
         if alone && statement.bound.is_some() {
             return self.in_transaction(run).await;
         }
         run(self).await
+    }
+
+    /// `met` by what no field reads of the answer to `statement`: nothing that one may have written
+    /// is kept.
+    fn unread(&mut self, statement: &Statement, met: EngineError) -> EngineError {
+        // A refusal undid it already.
+        let Transaction::Open { missing, .. } = &mut self.transaction else {
+            return met;
+        };
+        if !statement.may_write() {
+            return met;
+        }
+        *missing = true;
+        let said = format!("{met}, so nothing it wrote is kept");
+        EngineError::met(met.class(), said)
     }
 
     /// What `statement` reads apart for the rows of its `answer`.
@@ -313,30 +339,27 @@ impl Lease {
         if let (Some(bound), Ok(values)) = (&statement.bound, &answer.values) {
             for read in &bound.apart {
                 let held = values.iter().skip(read.near).step_by(statement.width());
-                apart.push(self.following(read, Keys::of(held)).await?);
+                let target = (read.related.target)();
+                let filter = RowFilter::scoped((read.reaches)(target), read.reaches);
+                let follow = Follow::new(read.related.clone(), &filter, held);
+                apart.push(self.following(follow).await?);
             }
         }
         Ok(apart)
     }
 
-    /// The rows `read` reads for each of `keys`, and what is read apart for them: nothing is sent
-    /// where there is no key, or where no rule opens the entity to its reader.
-    fn following<'l>(
-        &'l mut self,
-        read: &'l ReadApart,
-        (keys, each): (Keys, Vec<Value>),
-    ) -> Pin<Box<dyn Future<Output = Result<Following, EngineError>> + Send + 'l>> {
+    /// What `follow` asks for, and what is read apart for it.
+    fn following(
+        &mut self,
+        follow: Follow,
+    ) -> Pin<Box<dyn Future<Output = Result<Following, EngineError>> + Send + '_>> {
         Box::pin(async move {
-            let filter = RowFilter::scoped((read.reaches)((read.related.target)()), read.reaches);
-            let sent = !each.is_empty() && !filter.is_never();
-            let statement = Statement::rows_by_keys(read.related.clone(), &filter, each);
-            let statement = Arc::new(statement);
-            let answer = match sent {
-                true => self.answer(&statement).await?,
-                false => Answer::default(),
+            let Some(statement) = follow.sent() else {
+                return Ok(follow.answered(Vec::new(), Vec::new()));
             };
-            let apart = self.followed(&statement, &answer).await?;
-            Ok(Following::new(statement, answer.values?, apart, keys))
+            let answer = self.answer(statement).await?;
+            let apart = self.followed(statement, &answer).await?;
+            Ok(follow.answered(answer.values?, apart))
         })
     }
 

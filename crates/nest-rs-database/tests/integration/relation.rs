@@ -3,7 +3,8 @@
 
 use nest_rs_database::__private::{
     BelongsTo, Condition, Criteria, Entity, ErasedCondition, HasMany, HasOne, IndexInfo, Lengthens,
-    OnDelete, ReadAs, RowFilter, Statement, TableShape, Timestamp, Value,
+    Loading, OnDelete, ReadAs, Relation, RelationKind, RowFilter, Statement, TableShape, Timestamp,
+    Value,
 };
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
@@ -135,7 +136,6 @@ fn a_condition_names_each_column_it_reads_once() {
     assert_eq!(named, ["votes", "author_id"]);
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Seller {
     id: i64,
@@ -337,4 +337,53 @@ fn a_row_is_joined_by_a_column_one_row_alone_holds() {
     );
     let bid = beside::<Bid>(RowFilter::unscoped(), Bid::offer.with(Offer::seller));
     assert_eq!(refused(&bid), None);
+}
+
+/// What loading `relation` into `rows` sends, its reader held to an offer dearer than 1.
+fn loading<K: RelationKind>(rows: Vec<Seller>, relation: Relation<Seller, K>) -> Option<Statement> {
+    let filter = RowFilter::scoped(Offer::price.gt(1).into(), |_| ErasedCondition::always());
+    Loading::new(rows, relation, &filter).statement().cloned()
+}
+
+fn sellers(codes: &[&str]) -> Vec<Seller> {
+    let seller = |(id, code): (i64, &&str)| Seller {
+        id,
+        code: (*code).to_owned(),
+    };
+    (1..).zip(codes).map(seller).collect()
+}
+
+/// The keys come in one array, each once, and each row says which it is for: by its place, since one
+/// a join row will reach holds none. A bound is each key's own.
+#[test]
+fn what_a_relation_reaches_from_every_row_is_one_statement() {
+    let keys = |statement: &Statement| match &statement.values()[0] {
+        Value::List(_, keys) => keys.len(),
+        other => panic!("a list of keys: {other:?}"),
+    };
+    let whole = loading(sellers(&["a", "b", "a"]), Seller::offers).expect("keys");
+    assert_eq!(
+        plain(&whole),
+        concat!(
+            r#"SELECT t1."id", t1."price", t1."seller_code", t1."deleted_at", nestrs_from.place "#,
+            r#"FROM ROWS FROM (unnest($1::text[])) WITH ORDINALITY AS nestrs_from (key, place) "#,
+            r#"JOIN "offer" AS t1 ON t1."seller_code" = nestrs_from.key "#,
+            r#"WHERE t1."deleted_at" IS NULL AND t1."price" > $2::int4 AND t1."price" > $3::int4"#,
+        )
+    );
+    assert_eq!(keys(&whole), 2);
+    let first = loading(sellers(&["a", "b", "a"]), Seller::cheapest).expect("keys");
+    assert_eq!(
+        plain(&first),
+        concat!(
+            r#"SELECT nestrs_rows.*, nestrs_from.place "#,
+            r#"FROM ROWS FROM (unnest($1::text[])) WITH ORDINALITY AS nestrs_from (key, place) "#,
+            r#"CROSS JOIN LATERAL (SELECT t1."id", t1."price", t1."seller_code", t1."deleted_at" "#,
+            r#"FROM "offer" AS t1 WHERE t1."seller_code" = nestrs_from.key "#,
+            r#"AND t1."deleted_at" IS NULL AND t1."price" > $2::int4 "#,
+            r#"ORDER BY t1."price" ASC, t1."id" ASC LIMIT $3::int8) AS nestrs_rows"#,
+        )
+    );
+    assert_eq!(keys(&first), 2);
+    assert!(loading(Vec::new(), Seller::offers).is_none());
 }

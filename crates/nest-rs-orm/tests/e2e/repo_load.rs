@@ -1,0 +1,278 @@
+//! Covers `src/repo_load.rs`: a relation read into rows already held answers what `with` does.
+
+use nest_rs_authz::Read;
+use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{BelongsTo, Value};
+use nest_rs_database::TransactionPolicy;
+use nest_rs_orm::__private::{Repo, RepoError};
+use nest_rs_orm_macros::{condition, entity};
+use nest_rs_testing::LogCapture;
+
+use crate::BLOG;
+use crate::blog::{Author, Comment, Failed, For, Post, ability, unit, unit_under};
+use crate::lab::Lab;
+use crate::repo_select::{MORE_AUTHORS, of, of_all, posts_of, reads};
+
+fn author(id: i64) -> Author {
+    Author {
+        id,
+        org_id: 1,
+        name: "held".to_owned(),
+        banned: false,
+        deleted_at: None,
+    }
+}
+
+#[tokio::test]
+async fn a_parent_given_twice_is_answered_whole_each_time() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(MORE_AUTHORS).await;
+    let logs = LogCapture::install();
+    let kept = unit(lab.pool(), of_all(1), async {
+        let given = [5, 1, 6, 1].map(author).to_vec();
+        let posts = Author::posts.order_by(Post::id.desc());
+        let read = Repo::<Author>::load(given, posts.with(Post::comments)).await?;
+        let read: Vec<_> = read
+            .iter()
+            .map(|(author, posts)| {
+                let of = |(post, said): &(Post, Vec<Comment>)| {
+                    (post.id, said.iter().map(|it| it.id).collect::<Vec<_>>())
+                };
+                (author.id, posts.iter().map(of).collect::<Vec<_>>())
+            })
+            .collect();
+        let ada = || (1, vec![(112, vec![]), (110, vec![1100])]);
+        assert_eq!(
+            read,
+            [(5, vec![(150, vec![1500])]), ada(), (6, vec![]), ada()]
+        );
+        assert_eq!(reads(&logs), 2);
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+#[tokio::test]
+async fn a_relation_loaded_is_the_one_read_with_the_rows() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(MORE_AUTHORS).await;
+    let logs = LogCapture::install();
+    let kept = unit(lab.pool(), of_all(1), async {
+        let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.asc());
+        let names = |posts: Vec<(Post, Option<Author>)>| -> Vec<(i64, Option<String>)> {
+            let name = |(post, by): (Post, Option<Author>)| (post.id, by.map(|by| by.name));
+            posts.into_iter().map(name).collect()
+        };
+        // One has no author, and those of three are deleted or of org 2.
+        let loaded = Repo::<Post>::load(posts().all().await?, Post::author).await?;
+        assert_eq!(
+            names(loaded),
+            names(posts().with(Post::author).all().await?)
+        );
+
+        let authors = || Repo::<Author>::scoped(Read).order_by(Author::id.asc());
+        let last = || Author::posts.order_by(Post::id.desc()).limit(1);
+        let with = authors().with(Author::latest_post).with(last()).all();
+        // Beside what was loaded already.
+        let first = Repo::<Author>::load(authors().all().await?, Author::latest_post);
+        let loaded = Repo::<Author>::load(first.await?, last()).await?;
+        let told = |rows: Vec<(Author, Option<Post>, Vec<Post>)>| -> Vec<_> {
+            let of = |(author, latest, last): (Author, Option<Post>, Vec<Post>)| {
+                (author.id, latest.map(|it| it.id), posts_of(&last))
+            };
+            rows.into_iter().map(of).collect()
+        };
+        let loaded = told(loaded);
+        assert_eq!(loaded[0], (1, Some(112), vec![112]));
+        assert_eq!(loaded, told(with.await?));
+
+        let (ada, posts) = Repo::<Author>::load(author(1), Author::posts).await?;
+        assert_eq!((ada.id, posts.len()), (1, 2));
+
+        // One with no key, none at all, and what its caller reads nothing of.
+        let before = reads(&logs);
+        let mut lone = Repo::<Post>::unscoped()
+            .filter(Post::id.eq(100))
+            .all()
+            .await?;
+        let lone = lone.pop().expect("one by nobody");
+        assert_eq!(
+            Repo::<Post>::load(lone, Post::author)
+                .await?
+                .1
+                .map(|by| by.id),
+            None
+        );
+        assert!(
+            Repo::<Author>::load(Vec::<Author>::new(), Author::posts)
+                .await?
+                .is_empty()
+        );
+        let sent = Repo::<Post>::load(Vec::<Post>::new(), Post::votes).statement()?;
+        assert!(sent.is_none(), "{sent:?}");
+        assert_eq!(reads(&logs) - before, 1);
+        Ok(())
+    });
+    kept.await.expect("what stands");
+    let voted = unit(lab.pool(), of(1), async {
+        let post = Repo::<Post>::find_by_id(110).await?.expect("its own");
+        let everyones = Repo::<Post>::unscoped().load(post, Post::comments).await?;
+        let mute = Repo::<Post>::load(everyones, Post::comments);
+        assert!(
+            mute.statement()?.is_none(),
+            "none of its rules reads a comment"
+        );
+        Ok(())
+    });
+    voted.await.expect("what stands");
+    let job = unit(lab.pool(), For::Job, async {
+        let theirs = Repo::<Author>::unscoped()
+            .load(author(1), Author::posts)
+            .await?;
+        assert_eq!(theirs.1.len(), 4);
+        Repo::<Author>::load(author(1), Author::posts)
+            .await
+            .map(drop)
+    });
+    let Err(Failed::Repo(RepoError::Other { .. })) = job.await else {
+        panic!("a job works for no one");
+    };
+}
+
+/// A key is sent once however many rows hold it, and however many there are they are one value.
+#[tokio::test]
+async fn parents_sharing_a_key_bind_it_once() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "INSERT INTO post (id, org_id, author_id, slug, title, created_at, updated_at)
+         SELECT 1000 + n, 1, 1, 'm' || n, 'More', now(), now() FROM generate_series(1, 50) n",
+    )
+    .await;
+    let kept = unit(lab.pool(), of(1), async {
+        let more = || {
+            Repo::<Post>::scoped(Read)
+                .filter(Post::title.eq("More"))
+                .all()
+        };
+        let sent = Repo::<Post>::load(more().await?, Post::author).statement()?;
+        let sent = sent.expect("a key");
+        let Value::List(_, keys) = &sent.values()[0] else {
+            panic!("a list of keys: {sent}");
+        };
+        assert_eq!(keys.len(), 1);
+        let read = Repo::<Post>::load(more().await?, Post::author).await?;
+        assert_eq!(read.len(), 50);
+        let ada = |(_, by): &(Post, Option<Author>)| by.as_ref().is_some_and(|by| by.name == "ada");
+        assert!(read.iter().all(ada));
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+#[tokio::test]
+async fn a_hundred_thousand_parents_are_one_value() {
+    let lab = Lab::holding(BLOG).await;
+    let kept = unit(lab.pool(), of(1), async {
+        let given: Vec<Author> = (1..=100_000).map(author).collect();
+        let load = Repo::<Author>::load(given, Author::posts);
+        let read = load.await?;
+        assert_eq!(read.len(), 100_000);
+        let posted = read.iter().filter(|(_, posts)| !posts.is_empty());
+        let posted: Vec<_> = posted
+            .map(|(author, posts)| (author.id, posts_of(posts)))
+            .collect();
+        // Those of `bob`, `eve` and `dan` are org 1's all the same.
+        let own = |id| (id, vec![100 + 10 * id]);
+        assert_eq!(posted, [1, 2, 3, 4, 5].map(own));
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+#[entity]
+struct Shop {
+    id: i64,
+    code: String,
+}
+
+#[entity]
+struct Till {
+    id: i64,
+    shop_code: String,
+    #[relation(key = shop_code, to = code)]
+    shop: BelongsTo<Shop>,
+}
+
+/// No boot compared these two with their tables.
+#[tokio::test]
+async fn a_key_that_finds_several_rows_is_refused_and_none_is_picked() {
+    let mut lab = Lab::new().await;
+    lab.execute(
+        "CREATE TABLE shop (id bigint PRIMARY KEY, code text NOT NULL);
+         INSERT INTO shop VALUES (1, 'a'), (2, 'b'), (3, 'b')",
+    )
+    .await;
+    let till = |shop_code: &str| Till {
+        id: 1,
+        shop_code: shop_code.to_owned(),
+    };
+    let (a, b) = (till("a"), till("b"));
+    let load = |till: Till| {
+        unit(lab.pool(), For::Job, async {
+            let loaded = Repo::<Till>::unscoped().load(till, Till::shop);
+            loaded
+                .await
+                .map(|(till, shop)| (till.id, shop.map(|shop| (shop.id, shop.code))))
+        })
+    };
+    assert_eq!(load(a).await.expect("one"), (1, Some((1, "a".to_owned()))));
+    let Err(Failed::Repo(met)) = load(b).await else {
+        panic!("two of one code");
+    };
+    let said = nest_rs_core::error_message(&met);
+    assert!(
+        said.contains("several rows of `Shop` hold the key it is found by"),
+        "{said}"
+    );
+}
+
+/// What a condition's SQL calls may write, and is undone with what a statement after it is refused.
+#[tokio::test]
+async fn a_load_that_may_write_is_kept_whole_or_not_at_all() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "CREATE TABLE note (post_id bigint);
+         CREATE FUNCTION noted(id bigint) RETURNS boolean LANGUAGE plpgsql AS \
+         $$ BEGIN INSERT INTO note VALUES (id); RETURN true; END $$",
+    )
+    .await;
+    let logs = LogCapture::install();
+    let pool = lab.pool();
+    let load = |said: &'static str| {
+        let comments = Post::comments.filter(condition!("1 / pg_catalog.length({said}) >= 0"));
+        let posts = Author::posts.filter(condition!("noted({Post::id})"));
+        let caller = For::Caller(ability(|rules| {
+            rules.tenant(1).can(Read, (Post, Comment));
+        }));
+        unit_under(TransactionPolicy::Pool, pool.clone(), caller, async move {
+            let read = Repo::<Author>::load(author(1), posts.with(comments)).await?;
+            Ok(posts_of(
+                &read.1.into_iter().map(|it| it.0).collect::<Vec<_>>(),
+            ))
+        })
+    };
+    let Err(Failed::Repo(_)) = load("").await else {
+        panic!("a division by zero");
+    };
+    let refused = logs.find(ORM, "statement");
+    let begun = refused
+        .iter()
+        .filter(|line| line.field("text").as_deref() == Some("BEGIN"));
+    assert_eq!(begun.count(), 1);
+    let kept: Vec<(i64,)> = lab.rows("SELECT post_id FROM note").await;
+    assert_eq!(kept, []);
+    assert_eq!(load("a").await.expect("rows"), [110]);
+    let kept: Vec<(i64,)> = lab.rows("SELECT post_id FROM note").await;
+    // The server may ask it of a post before it looks whose it is.
+    assert!(kept.contains(&(110,)), "{kept:?}");
+}

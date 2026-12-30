@@ -16,7 +16,7 @@ use crate::countries::{COUNTRIES, Country, Customer, NewCustomer};
 use crate::lab::Lab;
 
 /// One who reads and deletes the posts of `org`.
-fn of(org: i64) -> For {
+pub(crate) fn of(org: i64) -> For {
     For::Caller(ability(|rules| {
         let mut org = rules.tenant(org);
         org.can((Read, Delete), Post);
@@ -222,13 +222,13 @@ async fn a_row_is_read_with_each_it_points_to_and_what_these_do() {
 }
 
 /// How many reads were sent so far.
-fn reads(logs: &LogCapture) -> usize {
+pub(crate) fn reads(logs: &LogCapture) -> usize {
     let sent = logs.find(ORM, "statement");
     let sent = sent.iter().filter_map(|line| line.field("text"));
     sent.filter(|text| text.starts_with("SELECT ")).count()
 }
 
-fn posts_of(posts: &[Post]) -> Vec<i64> {
+pub(crate) fn posts_of(posts: &[Post]) -> Vec<i64> {
     posts.iter().map(|post| post.id).collect()
 }
 
@@ -469,6 +469,10 @@ async fn what_a_relation_reaches_is_live_whatever_the_select_reads() {
             with.collect::<Vec<_>>(),
             [(111, Some("ada")), (120, None), (121, None)]
         );
+        let loaded = Repo::<Post>::load(three().all().await?, Post::author);
+        let loaded = loaded.await?;
+        let loaded = loaded.iter().map(|(_, by)| by.as_ref().map(|it| &*it.name));
+        assert_eq!(loaded.collect::<Vec<_>>(), [Some("ada"), None, None]);
         let kept = three().filter(Post::author.exists()).all().await?;
         assert_eq!(kept.iter().map(|post| post.id).collect::<Vec<_>>(), [111]);
         Ok(())
@@ -498,7 +502,7 @@ async fn meeting<E: Entity, const N: usize>(
 
 /// `zoe` has no post, and `yan` one deleted and one of another org: to one of org 1, neither has
 /// any. `ada` has two, the last of which is not the one published.
-const MORE_AUTHORS: &str = "\
+pub(crate) const MORE_AUTHORS: &str = "\
     INSERT INTO author (id, org_id, name) VALUES (6, 1, 'zoe'), (7, 1, 'yan');
     INSERT INTO post (id, org_id, author_id, slug, title, created_at, updated_at, deleted_at) VALUES
         (112, 1, 1, 'p112', 'Post 112', now(), now(), NULL),
@@ -553,7 +557,7 @@ async fn rows_are_kept_by_what_points_to_them() {
 }
 
 /// One who reads all of `org`.
-fn of_all(org: i64) -> For {
+pub(crate) fn of_all(org: i64) -> For {
     For::Caller(ability(|rules| {
         rules.tenant(org).can(Read, (Author, Post, Comment));
     }))

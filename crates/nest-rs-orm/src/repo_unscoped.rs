@@ -3,13 +3,15 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, Is, Lengthens, NullsSaid, OrderBy, RowCount, SoftDeletable,
+    Condition, Entity, Insertable, Is, Lengthens, Loadable, NullsSaid, OrderBy, Relation,
+    RelationKind, RowCount, SoftDeletable,
 };
 
 use crate::error::RepoError;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_insert::RepoInsert;
+use crate::repo_load::RepoLoad;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_update::RepoUpdate;
@@ -65,6 +67,16 @@ impl<E: Entity> RepoUnscoped<E> {
         M::Of: Is<E>,
     {
         self.live().with(member)
+    }
+
+    /// `rows`, one or a list of them, and beside each what `relation` adds to it.
+    pub fn load<L, K, R>(self, rows: L, relation: Relation<E, K, R>) -> RepoLoad<E, L, K, R>
+    where
+        L: Loadable<K::Added<R>, Of = E>,
+        K: RelationKind,
+        R: Send + 'static,
+    {
+        RepoLoad::new(EVERYONE, rows, relation)
     }
 
     /// Every live row.

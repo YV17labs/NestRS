@@ -81,7 +81,7 @@ impl<'r> RowReader<'r> {
     pub(crate) fn one<R: 'static>(&mut self, read: &ReadAs<R>) -> Result<Option<R>, EngineError> {
         let Some(RelatedAt::Joined { values, within }) = self.bound.related.get(self.related)
         else {
-            return Ok(self.many(read)?.pop());
+            return Ok(self.apart(read, true)?.pop());
         };
         self.related += 1;
         // Its key is never null, which it was found by.
@@ -94,12 +94,22 @@ impl<'r> RowReader<'r> {
 
     /// The rows the next relation reaches, each as `read` reads it.
     pub(crate) fn many<R: 'static>(&mut self, read: &ReadAs<R>) -> Result<Vec<R>, EngineError> {
+        self.apart(read, false)
+    }
+
+    /// The same, refused where they are several and there is `one` alone.
+    fn apart<R: 'static>(&mut self, read: &ReadAs<R>, one: bool) -> Result<Vec<R>, EngineError> {
         let related = self.bound.related.get(self.related);
         let (Some(RelatedAt::Apart(place)), row) = (related, self.row) else {
             return Err(self.bound.unreadable(self.place, "nothing"));
         };
         self.related += 1;
-        self.apart[*place].of(row, self.again, |row| read.read(row))
+        let apart = &mut self.apart[*place];
+        let rows = apart.of(row, self.again, |row| read.read(row))?;
+        if one && rows.len() > 1 {
+            return Err(apart.entity().several());
+        }
+        Ok(rows)
     }
 
     /// Whether the next `count` columns are all null, read past where they are.

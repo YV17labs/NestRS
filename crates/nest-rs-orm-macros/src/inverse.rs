@@ -68,7 +68,7 @@ impl Arguments {
             })),
             false => quote_spanned!(at=> ::core::option::Option::None),
         };
-        let near = &of.columns[to].name;
+        let near = of.columns[to].near(at);
         let named = quote_spanned!(at=>
             #near, ::core::option::Option::Some(#key), #declared
         );

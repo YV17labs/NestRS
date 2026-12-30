@@ -144,6 +144,14 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
 
+        impl ::nest_rs_database::__private::RowOf for #entity {
+            type Of = Self;
+
+            fn row(&self) -> &Self {
+                self
+            }
+        }
+
         impl ::nest_rs_database::__private::Entity for #entity {
             type Key = #key_type;
 
@@ -702,6 +710,17 @@ impl Column {
                 filled: #filled,
                 given: #given,
             }
+        }
+    }
+
+    /// Its name, and how a row says what it holds: what a relation goes by.
+    pub(crate) fn near(&self, at: Span) -> TokenStream {
+        let (name, ident) = (&self.name, &self.ident);
+        quote_spanned! {at=>
+            #name,
+            |row| ::nest_rs_database::__private::ColumnType::into_value(
+                ::core::clone::Clone::clone(&row.#ident)
+            )
         }
     }
 

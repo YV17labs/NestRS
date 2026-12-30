@@ -108,17 +108,7 @@ impl Sql {
         Self {
             collection,
             text: head.to_owned(),
-            bound: Binding {
-                entity,
-                values: Vec::new(),
-                written: Vec::new(),
-                readings: Vec::new(),
-                related: Vec::new(),
-                apart: Vec::new(),
-                beside: Vec::new(),
-                calls: false,
-                references: Vec::new(),
-            },
+            bound: Binding::of(entity),
             row: Row::Of(1),
             tables: 1,
             reaches: live_alone,

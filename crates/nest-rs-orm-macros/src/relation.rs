@@ -320,7 +320,7 @@ fn pointing(
         "set_null" => quote!(set_null::<#key_ty>()),
         _ => quote!(OnDelete::Restrict),
     };
-    let near = &columns[key].name;
+    let near = columns[key].near(at);
     let named = quote_spanned!(at=> #near, #to, ::core::option::Option::None);
     let info = quote!(::nest_rs_database::__private::RelationInfo {
         key: ::nest_rs_database::__private::place(FIELDS, #key),

@@ -133,7 +133,11 @@ mod lease;
 #[cfg(feature = "postgres")]
 mod literal;
 #[cfg(feature = "postgres")]
+mod loadable;
+#[cfg(feature = "postgres")]
 mod loaded_rows;
+#[cfg(feature = "postgres")]
+mod loading;
 #[cfg(feature = "postgres")]
 mod local_date_time;
 #[cfg(feature = "postgres")]
@@ -265,6 +269,8 @@ pub mod __private {
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
         lease::Lease,
         literal::{Literal, Slot},
+        loadable::{Loadable, RowOf},
+        loading::Loading,
         local_date_time::LocalDateTime,
         minted::{Minted, counted},
         module::{DatabaseModule, DatabaseSetup},

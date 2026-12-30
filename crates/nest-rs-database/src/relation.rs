@@ -14,7 +14,7 @@ use crate::read_as::ReadAs;
 use crate::relation_kind::{RelationKind, ToMany};
 use crate::row_count::RowCount;
 use crate::row_with::{Is, Lengthens};
-use crate::value::ColumnType;
+use crate::value::{ColumnType, Value};
 
 /// A key a column holding a `T` finds.
 #[diagnostic::on_unimplemented(
@@ -74,6 +74,8 @@ where
 pub struct Relation<E, K: RelationKind, R = <K as RelationKind>::To> {
     /// The column of `E` it goes by.
     near: ColumnName,
+    /// What a row of `E` holds in it.
+    held: fn(&E) -> Value,
     /// The one it goes by of the entity it reaches: its key, where none is said.
     far: Option<ColumnName>,
     declared: Option<fn(&mut Criteria)>,
@@ -84,16 +86,18 @@ pub struct Relation<E, K: RelationKind, R = <K as RelationKind>::To> {
 }
 
 impl<E, K: RelationKind> Relation<E, K> {
-    /// The one through the columns `near` and `far`, of whose rows `declared` asks more: `#[entity]`
-    /// alone writes it, having checked them.
+    /// The one through the columns `near`, which `held` reads off a row, and `far`, of whose rows
+    /// `declared` asks more: `#[entity]` alone writes it, having checked them.
     #[doc(hidden)]
     pub const fn __nestrs_named(
         near: &'static str,
+        held: fn(&E) -> Value,
         far: Option<ColumnName>,
         declared: Option<fn(&mut Criteria)>,
     ) -> Self {
         Self {
             near: ColumnName::new(near),
+            held,
             far,
             declared,
             asked: Criteria::new(),
@@ -107,6 +111,7 @@ impl<E, K: RelationKind, R> Clone for Relation<E, K, R> {
     fn clone(&self) -> Self {
         Self {
             near: self.near,
+            held: self.held,
             far: self.far,
             declared: self.declared,
             asked: self.asked.clone(),
@@ -159,6 +164,7 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
         let read = member.lengthen(self.read, &mut self.asked);
         Relation {
             near: self.near,
+            held: self.held,
             far: self.far,
             declared: self.declared,
             asked: self.asked,
@@ -198,6 +204,11 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
         let mut related = self.clone().related();
         related.asked.with.clear();
         related
+    }
+
+    /// What a row holds in the column it goes by.
+    pub(crate) fn held(&self) -> fn(&E) -> Value {
+        self.held
     }
 
     /// What it asks for, and how each of its rows is read.

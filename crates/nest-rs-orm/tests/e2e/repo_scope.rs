@@ -7,7 +7,9 @@ use std::ops::Range;
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{BelongsTo, Condition, Entity, Statement, Timestamp, Value};
+use nest_rs_database::__private::{
+    BelongsTo, Condition, Entity, HasMany, Relation, Statement, Timestamp, Value,
+};
 use nest_rs_orm::__private::{
     Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
     unqualified,
@@ -41,6 +43,13 @@ fn told(statement: &Statement) -> String {
             Value::Label(_, label) => format!("'{label}'"),
             Value::Timestamp(at) => format!("'{at}'"),
             Value::Null(_) => "NULL".to_owned(),
+            Value::List(_, keys) => {
+                let keys = keys.iter().map(|key| match key {
+                    Value::BigInt(key) => key.to_string(),
+                    other => panic!("no path is reached from {other:?}"),
+                });
+                format!("'{{{}}}'", keys.collect::<Vec<_>>().join(","))
+            }
             other => panic!("no path binds {other:?}"),
         };
         text = text.replace(&format!("${}::", place + 1), &format!("{value}::"));
@@ -92,6 +101,29 @@ async fn read<E: Entity, R: Send + 'static>(
     Path {
         said,
         cases: cases(lab, || Ok(vec![select.statement()?])).await,
+        filters,
+        answers,
+    }
+}
+
+/// The posts `relation` reaches from each author, whoever may read them, and what it adds to these.
+async fn loaded<R: Send + 'static>(
+    lab: &Lab,
+    said: &'static str,
+    relation: Relation<Author, HasMany<Post>, R>,
+    (filters, answers): (usize, &'static [i64]),
+) -> Path {
+    let authors = unit(lab.pool(), For::Job, async {
+        Repo::<Author>::unscoped().with_tombstones().all().await
+    });
+    let authors = authors.await.expect("every author");
+    Path {
+        said,
+        cases: cases(lab, || {
+            let sent = Repo::<Author>::load(authors, relation).statement()?;
+            Ok(sent.into_iter().collect())
+        })
+        .await,
         filters,
         answers,
     }
@@ -150,6 +182,9 @@ fn any_of<const N: usize>(ids: [i64; N]) -> Condition<Post> {
 }
 
 const POSTS: &[i64] = &[100, 110, 120, 130, 140, 150];
+
+/// Those of someone's.
+const POSTS_BY: &[i64] = &[110, 120, 130, 140, 150];
 
 #[tokio::test]
 async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
@@ -241,6 +276,21 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             "unscoped, joined",
             Repo::<Post>::unscoped().with(Post::author),
             (2, &[]),
+        )
+        .await,
+        loaded(&lab, "loaded", Author::posts, (2, POSTS_BY)).await,
+        loaded(
+            &lab,
+            "loaded, bounded",
+            Author::posts.order_by(Post::id.desc()).limit(1),
+            (2, POSTS_BY),
+        )
+        .await,
+        loaded(
+            &lab,
+            "loaded, and joined there",
+            Author::posts.with(Post::author),
+            (4, POSTS_BY),
         )
         .await,
         read(

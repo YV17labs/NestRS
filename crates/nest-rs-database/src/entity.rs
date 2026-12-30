@@ -111,6 +111,15 @@ impl EntityInfo {
         )
     }
 
+    /// That several of its rows hold what one alone is found by: never what they hold.
+    pub(crate) fn several(&self) -> EngineError {
+        let said = format!(
+            "several rows of `{}` hold the key it is found by",
+            self.name
+        );
+        EngineError::met(ErrorClass::Refused, said)
+    }
+
     /// The field the column at `place` is read into, alone or with the rest of its group:
     /// `Customer.shipping.city`.
     pub(crate) fn field(&self, place: usize) -> String {

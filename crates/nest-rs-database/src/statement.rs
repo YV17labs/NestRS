@@ -67,6 +67,21 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
+    /// Nothing yet, of a statement whose rows are read into `entity`.
+    pub(crate) fn of(entity: &'static EntityInfo) -> Self {
+        Self {
+            entity,
+            values: Vec::new(),
+            written: Vec::new(),
+            readings: Vec::new(),
+            related: Vec::new(),
+            apart: Vec::new(),
+            beside: Vec::new(),
+            calls: false,
+            references: Vec::new(),
+        }
+    }
+
     /// What each value of a row it answers is, in their order.
     pub(crate) fn answers(&self) -> impl Iterator<Item = SqlType> {
         let columns = self.readings.iter().flat_map(|read| read.entity.columns);

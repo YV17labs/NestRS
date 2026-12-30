@@ -45,8 +45,7 @@ async fn the_generated_migrate_binary_empties_no_deployed_database_unasked() {
         (output.status.success(), stderr)
     };
 
-    // First, so the build ends before the database opens, whose reaper drops one
-    // older than five minutes. Nothing listens there: a refusal opens no connection.
+    // Nothing listens there: a refusal opens no connection.
     let (_, refused) = migrate("fresh", "", "postgres://127.0.0.1:1/acme");
     assert!(
         refused.contains("migrate fresh --in production"),

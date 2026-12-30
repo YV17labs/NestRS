@@ -20,7 +20,8 @@ names any of it until apps are handed the ORM.
   and nothing else: a second draft of the same entities writes nothing.
 - It never says that the two agree. What it compares and the boot does not is a default and the order
   of an enum's labels; what no entity has the words for, on a table or a column at hand, is listed as
-  not compared: a length, a precision, an index's method, `NULLS NOT DISTINCT`, an expression.
+  not compared: a length, a precision, a default its field does not say, an index's method,
+  `NULLS NOT DISTINCT`, an expression.
 - No file is written while a question stands, an answer is refused, two entities disagree, the server
   is lost or a signal came. The command dates the files after the last listed, lists them and writes
   them at once, or none.

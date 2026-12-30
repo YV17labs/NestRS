@@ -3,7 +3,7 @@
 //!
 //! Drawn away, for a draft leaves them to the developer or never sees them: a cast that alters a
 //! value, a computed column, a default no constant says, a constant taken off a column that stays
-//! required, and two names that collide.
+//! required, or whose name a group's member takes, and two names that collide.
 
 use std::any::TypeId;
 use std::sync::Mutex;

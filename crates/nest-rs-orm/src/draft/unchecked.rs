@@ -2,7 +2,7 @@
 
 use nest_rs_database::__private::{Leftover, leftovers};
 
-use super::columns::{is_computed, name};
+use super::columns::{is_computed, is_given, literal, name};
 use super::drafting::Drafting;
 use super::names::Name;
 use super::object::Object;
@@ -55,6 +55,18 @@ impl Drafting {
             if let Some(length) = held.length() {
                 lines.push(format!(
                     "{column} is {length}, a limit its field does not say"
+                ));
+            }
+            let mut read = entities.iter().flat_map(|entity| {
+                let places = 0..entity.columns.len();
+                places.map(move |place| (*entity, place))
+            });
+            let given = read
+                .all(|(entity, place)| name(entity, place) != held.name || is_given(entity, place));
+            if let Some(default) = held.default.as_deref().filter(|_| given && held.filled) {
+                lines.push(format!(
+                    "{column} has the default {}, which its field does not say",
+                    literal(default)
                 ));
             }
             let mut added = self.unfilled.iter();

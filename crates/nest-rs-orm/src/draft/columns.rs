@@ -335,6 +335,11 @@ pub(super) fn is_computed(entity: &EntityInfo, place: usize) -> bool {
     matches!(filling(entity, place), Filling::Computed)
 }
 
+/// Whether each insert gives the column of `entity` at `place`: nothing else fills it.
+pub(super) fn is_given(entity: &EntityInfo, place: usize) -> bool {
+    matches!(filling(entity, place), Filling::Nothing)
+}
+
 /// What fills the column of `entity` at `place`, a plain one that stood, as the developer is to
 /// write it.
 pub(super) fn give(reading: &Reading, table: &Name, entity: &EntityInfo, place: usize) -> Piece {

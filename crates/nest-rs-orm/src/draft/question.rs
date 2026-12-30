@@ -1,7 +1,7 @@
 //! [`Question`] — what the entities do not say and the draft does not guess.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use nest_rs_core::__private::LineSafe;
@@ -101,12 +101,13 @@ impl Asking<'_> {
 
     /// A table no entity says beside each one that is missing.
     fn tables(&self) -> Vec<Asked> {
-        let missing = self.differences.iter();
-        let missing = missing.filter(|met| matches!(met.what, Differing::NoTable(_)));
-        // Two entities may read one table.
-        let missing: BTreeMap<_, _> = missing
-            .map(|met| (self.reading.table_of(met.entity), met.entity.name))
-            .collect();
+        let mut missing = BTreeMap::new();
+        for met in self.differences {
+            if let Differing::NoTable(_) = met.what {
+                let table = self.reading.table_of(met.entity);
+                missing.entry(table).or_insert(met.entity.name);
+            }
+        }
         let standing = self.reading.standing.tables.iter();
         let unsaid = standing.filter(|table| self.reading.entities_of(&table.name).is_empty());
         let unsaid = unsaid.filter(|_| !missing.is_empty());
@@ -220,7 +221,8 @@ impl Asking<'_> {
         }
         // Those of its type first.
         gone.sort_by_key(|(other, ..)| *other);
-        gone.dedup();
+        let mut seen = BTreeSet::new();
+        gone.retain(|(_, name, _)| seen.insert(name.clone()));
         let alike = gone.iter().filter(|(other, ..)| !other).count();
         let refuses = held.required && !held.filled;
         let names: Vec<_> = gone.iter().map(|(_, name, _)| name.clone()).collect();

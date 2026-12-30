@@ -1231,8 +1231,14 @@ fn written(bench: &mut Bench, files: &[DraftFile]) -> bool {
 }
 
 /// Whether `question` says that `way` keeps each column of a table and the type of one: what
-/// another rename changes besides may be left to write.
+/// another rename changes besides may be left to write. A member of a group keeps the default of a
+/// column that takes its name, which no field says.
 fn is_whole(question: &Question, way: &[Answer]) -> bool {
+    let of_a_group =
+        |answer: &Answer| matches!(answer, Answer::Rename(_, new) if new.starts_with('g'));
+    if way.iter().any(of_a_group) {
+        return false;
+    }
     let way: Vec<_> = way.iter().map(ToString::to_string).collect();
     let asked = question.to_string();
     let mut lines = asked.lines().map(str::trim_start);

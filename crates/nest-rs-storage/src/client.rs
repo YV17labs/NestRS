@@ -2166,7 +2166,7 @@ mod tests {
     /// `head` cannot read.
     #[tokio::test]
     async fn an_object_whose_headers_are_not_read_is_still_listed_and_deleted() {
-        for name in ["x-amz-meta-zzqx", "content-type"] {
+        for name in ["x-amz-meta-zzqx", "content-type", "cache-control"] {
             let storage = Storage::dialing(
                 s3_at("https://s3.test", Surface::Closed),
                 AnsweringRaw(name, CAFE),
@@ -2191,12 +2191,15 @@ mod tests {
     #[tokio::test]
     async fn an_object_answered_with_a_tab_in_a_header_it_reads_returns_it_as_sent() {
         type Read = fn(&ObjectMetadata) -> Option<&str>;
-        let cases: [(&str, &[u8], Read); 2] = [
+        let cases: [(&str, &[u8], Read); 3] = [
             ("x-amz-meta-k", b"a\tb", |meta| {
                 meta.user_metadata.get("k").map(String::as_str)
             }),
             ("content-type", b"text/csv;\tq=1", |meta| {
                 meta.content_type.as_deref()
+            }),
+            ("cache-control", b"private,\tno-cache", |meta| {
+                meta.cache_control.as_deref()
             }),
         ];
         for (name, sent, read) in cases {

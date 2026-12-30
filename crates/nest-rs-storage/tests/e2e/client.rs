@@ -560,18 +560,23 @@ async fn an_object_is_served_under_the_cache_policy_its_upload_names_whichever_c
 async fn a_presigned_put_lands_under_the_cache_policy_it_signs_and_no_other() {
     const SIGNED: &str = "public, max-age=31536000, immutable";
     const RESPACED: &str = "public,  max-age=31536000,   immutable";
+    const UNICODE_SPACED: &str = "public,\u{a0}max-age=31536000, immutable";
     let s = storage().await;
     let http = reqwest::Client::new();
     let signed = Put::new("image/webp").with_cache_control(SIGNED);
-    let sendings: [(&[&str], Option<&str>); 6] = [
-        (&[SIGNED], Some(SIGNED)),
-        (&[RESPACED], Some(RESPACED)),
-        (&["no-store"], None),
-        (&[SIGNED, "no-store"], None),
-        (&["public", "max-age=31536000", "immutable"], None),
-        (&[], None),
+    let sendings: [(&[&str], Result<&str, Outcome>); 7] = [
+        (&[SIGNED], Ok(SIGNED)),
+        (&[RESPACED], Ok(RESPACED)),
+        (&["no-store"], Err(mismatch())),
+        (&[SIGNED, "no-store"], Err(mismatch())),
+        (
+            &["public", "max-age=31536000", "immutable"],
+            Err(mismatch()),
+        ),
+        (&[], Err(mismatch())),
+        (&[UNICODE_SPACED], Err(invalid())),
     ];
-    for (lines, kept) in sendings {
+    for (lines, recorded) in sendings {
         let key = unique("policy.webp");
         let _deleting = deleting(&key);
         let mut put = s
@@ -580,20 +585,21 @@ async fn a_presigned_put_lands_under_the_cache_policy_it_signs_and_no_other() {
             .expect("presign_put");
         put.headers.retain(|(name, _)| name != "cache-control");
         let upload = lines.iter().fold(sent(&http, &put), |upload, line| {
-            upload.header("cache-control", *line)
+            upload.header("cache-control", line.as_bytes())
         });
         let (status, code) = answered(upload).await;
-        let answer = match kept {
-            Some(_) => (StatusCode::OK, None),
-            None => (StatusCode::FORBIDDEN, Some("SignatureDoesNotMatch")),
-        };
-        assert_eq!((status, code.as_deref()), answer, "{lines:?}");
         let stored = s.head(&key).await.expect("head");
-        assert_eq!(
-            stored.and_then(|meta| meta.cache_control).as_deref(),
-            kept,
-            "{lines:?}"
-        );
+        match recorded {
+            Ok(policy) => {
+                assert_eq!((status, code), (StatusCode::OK, None), "{lines:?}");
+                let stored = stored.expect("the upload landed");
+                assert_eq!(stored.cache_control.as_deref(), Some(policy), "{lines:?}");
+            }
+            Err(refusal) => {
+                assert_eq!((status, code), (refusal.status, refusal.code), "{lines:?}");
+                assert_eq!(stored, None, "{lines:?}");
+            }
+        }
     }
 }
 

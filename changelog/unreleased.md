@@ -28,7 +28,8 @@ is the order to take its breaks in.
   store then serves it with, through all three calls, and
   `ObjectMetadata::cache_control` reads it back: a rendition served from a
   bucket is kept by the browser with no proxy adding the header. A presigned
-  `PUT` signs it, `public, max-age=31536000, immutable` included. (#186)
+  `PUT` signs it, `public, max-age=31536000, immutable` included, and refuses
+  one holding a comma no space follows. (#186)
   ([Naming a cache policy](https://nestrs.dev/main/storage/#naming-a-cache-policy))
 
 Thanks to HatemSaadallah, whose pull request (#31) brought user metadata stored

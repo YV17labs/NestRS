@@ -135,7 +135,8 @@ A presigned type or user metadata value holds no space or comma
 A presigned `PUT` does not bound the upload's size. `object_store` refuses
 to sign `Content-Length`, so `Put` has no length to bind: read
 `byte_size` back with `head` once the upload lands and delete what exceeds
-your bound. S3 caps a single `PUT` at 5 GiB.
+your bound. A `StorageError::Head` on an upload is a refusal too: delete the
+key. S3 caps a single `PUT` at 5 GiB.
 </Aside>
 
 ### Confirming an upload
@@ -171,8 +172,9 @@ storage.put_bytes(&key, bytes, &put).await?;
 ```
 
 The store answers every `GET` of the object with that `Cache-Control`, with no
-proxy adding it. `presign_put` signs the policy, its spaces and commas included,
-so the store refuses an upload sending another, or none, with a `403`.
+proxy adding it. `presign_put` signs the policy, so the store refuses an upload
+sending another, or none, with a `403`. There, a space follows each comma:
+`private,no-store` is refused, since its uploader could split it over two lines.
 
 ### Tagging an upload with user metadata
 

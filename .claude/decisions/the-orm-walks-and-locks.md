@@ -116,11 +116,19 @@ began.
 
 **Known limits, and what closes each:**
 
+- A row whose primary key changes while it is waited for is missed by a write that locks first
+  (`soft_delete_many`, and the `.order_by(…).limit(n)` of an update, a delete, a soft delete or a
+  restore): it is left as it was, and not counted. A lock answers it under its new key. This ORM sets no
+  key of a stored row, so only SQL written elsewhere does that. Telling it takes a look, by its key,
+  for each row locked, on every such write: 144 milliseconds against 105 for 30,000 rows of 300,000.
+  A count of the rows locked beside those written is cheaper, and lies where a trigger keeps a row.
 - The other table is read as it was when the statement began: an author banned while the write waits
   does not hold it, and `Author::posts.has(…)` reads the posts there were. Lock the row that decides.
 - A subquery written by hand in a `condition!` may be joined as above: end it in `IS TRUE`.
-- A deleted post moved, while a restore of both its authors waits for it, from one to the other: it
-  stays deleted. Restore it by its key.
+- A row that one statement of a write would have found before the change, and another only since, is
+  missed by both: each looks as it begins. A deleted post moved from one author to the other, while a
+  restore of both waits for it, stays deleted. A reply cut from a comment a `soft_delete_many` deletes,
+  as it comes to meet the condition itself, stays live. Ask for it by its key.
 
 ## A name
 

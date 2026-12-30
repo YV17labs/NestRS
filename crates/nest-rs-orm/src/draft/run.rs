@@ -34,12 +34,13 @@ use crate::scratch_database::ScratchDatabase;
 /// ```
 ///
 /// It takes a name, `--into <folder>`, and an answer to each question of a former run:
-/// `--rename <old>=<new>`, `--keep <what>`, `--drop <what>` or `--reorder <what>`. The folder takes a file for each
-/// migration, `000000_add_slug.sql` first, not dated yet, and stdout what each settles.
+/// `--rename <old>=<new>`, `--keep <what>`, `--drop <what>` or `--reorder <what>`. The folder takes
+/// a file for each migration, `000000_add_slug.sql` first, not dated yet, and stdout what each
+/// settles. A line says how far it is every two seconds.
 ///
-/// The list is applied on a scratch database of the server `<PREFIX>_DATABASE__URL` names, made for it
-/// and dropped after it. The database that URL names is neither read nor changed. In staging and in
-/// production it refuses before it dials.
+/// The list is applied on a scratch database of the server `<PREFIX>_DATABASE__URL` names, made for
+/// it and dropped after it: nothing of it stays there. The database that URL names is neither read
+/// nor changed. In staging and in production it refuses before it dials.
 ///
 /// | Code | When |
 /// |---|---|
@@ -94,7 +95,7 @@ async fn whole(
     }
     let config = DatabaseConfig::load();
     let config = config.map_err(|met| Ended::unwritten(error_message(&met)))?;
-    let database = ScratchDatabase::create(config, list).await;
+    let database = ScratchDatabase::alone(config, list).await;
     let database = database.map_err(nothing)?;
     let outcome = drafted(&database, &entities, &command.name, &command.answers).await?;
     let code = match &outcome {

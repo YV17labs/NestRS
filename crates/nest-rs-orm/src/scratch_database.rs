@@ -57,9 +57,31 @@ pub struct ScratchDatabase {
     keeper: Option<JoinHandle<()>>,
 }
 
+/// What makes a scratch database where no template of its list stands.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Made {
+    /// The template it makes first, which stays for the next of the day.
+    ByATemplate,
+    /// The list itself.
+    Alone,
+}
+
 impl ScratchDatabase {
     /// One holding what `list` makes, on the server `server` names, whatever database it says.
     pub async fn create(server: DatabaseConfig, list: &'static [Migration]) -> Result<Self, Ended> {
+        Self::open(server, list, Made::ByATemplate).await
+    }
+
+    /// The same, which leaves no template of `list` on the server: its asker is the only one.
+    pub async fn alone(server: DatabaseConfig, list: &'static [Migration]) -> Result<Self, Ended> {
+        Self::open(server, list, Made::Alone).await
+    }
+
+    async fn open(
+        server: DatabaseConfig,
+        list: &'static [Migration],
+        made: Made,
+    ) -> Result<Self, Ended> {
         // One session holds the database from its first to its last, on a runtime of its own:
         // a test stops its clock, or drops this past its runtime.
         let mut runtime = tokio::runtime::Builder::new_current_thread();
@@ -73,7 +95,7 @@ impl ScratchDatabase {
             // No one hears the runner. Under `Dispatch::none()`, which tracing never registers,
             // a line first reached here could stay silent in the whole process.
             let _silent = tracing::subscriber::set_default(NoSubscriber::new());
-            runtime.block_on(keep(server, list, lent, done));
+            runtime.block_on(keep(server, list, made, lent, done));
         });
         let config = config.await.map_err(|met| none(error_message(&met)))??;
         Ok(Self {
@@ -110,11 +132,12 @@ fn refused(met: sqlx::Error) -> Ended {
 async fn keep(
     server: DatabaseConfig,
     list: &'static [Migration],
+    made: Made,
     lent: oneshot::Sender<Result<DatabaseConfig, Ended>>,
     done: oneshot::Receiver<Infallible>,
 ) {
     let wait = Waits::default().lock;
-    let cloned = timeout(wait, clone_template(&server, list)).await;
+    let cloned = timeout(wait, clone_template(&server, list, made)).await;
     let cloned = cloned.unwrap_or_else(|_| {
         Err(none(format!(
             "still not made after {wait:?}, here or in another process"
@@ -139,6 +162,7 @@ async fn keep(
 async fn clone_template(
     server: &DatabaseConfig,
     list: &'static [Migration],
+    made: Made,
 ) -> Result<(PgConnection, DatabaseConfig), Ended> {
     let postgres = dialer(on(server, "postgres"))?;
     let opened = postgres.open().await;
@@ -154,7 +178,12 @@ async fn clone_template(
     let template = template_name(&day, &postgres.user(), list);
     let clone = format!("{template}_{number}");
     lock(&mut session, &clone).await?;
-    if !copy(&mut session, &template, &clone).await? {
+    if copy(&mut session, &template, &clone).await? {
+        return Ok((session, on(server, &clone)));
+    }
+    if made == Made::Alone {
+        build(&mut session, server, list, &clone).await?;
+    } else {
         let making = format!("{template}_making");
         lock(&mut session, &making).await?;
         // Another process may have made it meanwhile.
@@ -177,19 +206,30 @@ async fn make(
 ) -> Result<(), Ended> {
     // One whose maker was killed.
     drop_database(session, making).await?;
-    run(session, format!("CREATE DATABASE {making}")).await?;
-    let dialer = dialer(on(server, making))?;
-    if !list.is_empty()
-        && let Err(refused) = apply_all(list, dialer).await
-    {
-        drop(drop_database(session, making).await);
-        return Err(refused);
-    }
+    build(session, server, list, making).await?;
     let whole = format!(
         "ALTER DATABASE {making} ALLOW_CONNECTIONS false; \
          ALTER DATABASE {making} RENAME TO {template}"
     );
     run(session, whole).await
+}
+
+/// Make the database `name` of what `list` makes, or none.
+async fn build(
+    session: &mut PgConnection,
+    server: &DatabaseConfig,
+    list: &'static [Migration],
+    name: &str,
+) -> Result<(), Ended> {
+    run(session, format!("CREATE DATABASE {name}")).await?;
+    let dialer = dialer(on(server, name))?;
+    if !list.is_empty()
+        && let Err(refused) = apply_all(list, dialer).await
+    {
+        drop(drop_database(session, name).await);
+        return Err(refused);
+    }
+    Ok(())
 }
 
 /// The template of `list` that serves on `day`, named for all that makes it: the record's own

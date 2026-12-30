@@ -11,9 +11,10 @@ use nest_rs_core::{
 };
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool};
 use nest_rs_database::{BACKEND_REMEDY, UnitOfWork};
-use nest_rs_health::{HealthConfig, HealthModule, HealthService, IndicatorStatus, ProbeKind};
+use nest_rs_health::{HealthModule, HealthService, IndicatorStatus, ProbeKind};
 use nest_rs_http::Request;
 use nest_rs_seaorm::SeaOrmDatabaseModule;
+use nest_rs_testing::__private::StillClock;
 
 use crate::postgres_peer::{Login, PostgresPeer, Refusal, Reply};
 use pooled::{GuardedModule, OtherModule, PoolModule, ProbedModule, SharedPoolModule};
@@ -261,15 +262,12 @@ async fn the_probes_answer_database_and_liveness_waits_on_nothing() {
             max_connections: 1,
             ..peer.config()
         })
-        .provide(HealthConfig {
-            indicator_timeout: Duration::from_millis(200),
-            ..HealthConfig::default()
-        })
         .module::<ProbedModule>()
         .build()
         .await
         .expect("the peer answers");
     let health = app.container().get::<HealthService>().expect("imported");
+    let clock = StillClock::hold();
     for kind in [ProbeKind::Readiness, ProbeKind::Startup] {
         assert_eq!(read(&health, kind).await, (IndicatorStatus::Up, None));
     }
@@ -281,14 +279,12 @@ async fn the_probes_answer_database_and_liveness_waits_on_nothing() {
         script.replies = vec![("", Reply::Silent)];
     });
     // Until its last answer is a second old, a connection is lent unasked.
-    let down = || async {
-        let (status, why) = read(&health, ProbeKind::Readiness).await;
-        assert_eq!(why.is_some(), status == IndicatorStatus::Down);
-        why.as_deref() == Some("timed out")
-    };
-    nest_rs_testing::wait_for(Duration::from_secs(30), down).await;
-    let (status, _) = read(&health, ProbeKind::Startup).await;
-    assert_eq!(status, IndicatorStatus::Down);
+    clock.advance(Duration::from_secs(1)).await;
+    for kind in [ProbeKind::Readiness, ProbeKind::Startup] {
+        let (status, why) = clock.elapse(read(&health, kind)).await;
+        assert_eq!(status, IndicatorStatus::Down);
+        assert_eq!(why.as_deref(), Some("timed out"));
+    }
     let live = health.probe(ProbeKind::Liveness).await;
     assert_eq!(live.status, IndicatorStatus::Up);
     assert!(live.details.is_empty(), "no reason to restart the process");
@@ -298,7 +294,7 @@ async fn the_probes_answer_database_and_liveness_waits_on_nothing() {
         script.login = Login::Taken;
         script.replies.clear();
     });
-    let up = || async { read(&health, ProbeKind::Readiness).await.0 == IndicatorStatus::Up };
-    nest_rs_testing::wait_for(Duration::from_secs(30), up).await;
+    let back = read(&health, ProbeKind::Readiness).await;
+    assert_eq!(back, (IndicatorStatus::Up, None));
     app.close().await;
 }

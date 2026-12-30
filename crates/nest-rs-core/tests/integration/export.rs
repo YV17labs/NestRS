@@ -3,8 +3,6 @@
 //! The environment and the global subscriber are process-wide, so each case
 //! runs in a [`ChildProcess`] of its own.
 
-use std::time::Duration;
-
 use nest_rs_core::logging::{LogSettings, install_console_with};
 use nest_rs_core::{App, UnservedExportError, module};
 
@@ -109,7 +107,7 @@ fn said_under(role: &str, set: &[(&str, &str)]) -> String {
         }
     }
     let mut child = ChildProcess::spawn_with(CHILD_TEST, role, &env);
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "the child ran: {printed:#?}");
     printed
         .into_iter()

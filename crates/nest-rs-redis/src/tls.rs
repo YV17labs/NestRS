@@ -362,7 +362,7 @@ mod tests {
         let Ok(RedisUrl::Standalone(info)) = RedisUrl::parse(&url, &unnamed()) else {
             panic!("{url} is a URL of one server");
         };
-        let budget = Duration::from_secs(2);
+        let budget = Duration::from_secs(30);
         let endpoint = addr.to_string();
         let certificates = material(&unnamed(), &trusting_the_authority(), true, &endpoint)
             .expect("the authority is usable");

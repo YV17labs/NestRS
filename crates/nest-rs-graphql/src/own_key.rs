@@ -490,7 +490,7 @@ mod tests {
 
     use super::*;
     use crate::operation_units::selected_operation;
-    use crate::testing::thread_cpu_time;
+    use nest_rs_testing::__private::thread_cpu_time;
 
     #[derive(SimpleObject)]
     struct Fine {

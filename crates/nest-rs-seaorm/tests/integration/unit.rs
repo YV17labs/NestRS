@@ -22,6 +22,7 @@ use nest_rs_http::StatusCode;
 use nest_rs_http::{HttpConfig, HttpModule, controller, routes};
 use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmUnitOfWork, ServiceError};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{CapturedEvent, LogCapture, TestApp, wait_until};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use tokio::sync::Notify;
@@ -461,8 +462,8 @@ async fn a_unit_that_gave_up_on_its_block_is_in_doubt_until_the_block_answers() 
 #[tokio::test]
 async fn a_block_answers_as_its_units_time_ends_while_what_it_held_runs() {
     let (binding, _root) = binding_on(|_| Reply::Done).await;
-    let clock = crate::StillClock::hold();
-    let started = Arc::new(Notify::new());
+    let clock = StillClock::hold();
+    let started = Arc::new(AtomicBool::new(false));
     let running = Arc::clone(&started);
     let job = run_unit_bounded(
         Some(&binding),
@@ -476,7 +477,7 @@ async fn a_block_answers_as_its_units_time_ends_while_what_it_held_runs() {
             let block = atomic(async {
                 write().await?;
                 after_commit(async move {
-                    running.notify_one();
+                    running.store(true, Ordering::Relaxed);
                     std::future::pending::<()>().await;
                 })
                 .await;
@@ -488,11 +489,8 @@ async fn a_block_answers_as_its_units_time_ends_while_what_it_held_runs() {
         |why| Err(why.to_string()),
         || Err("the job timed out".to_owned()),
     );
-    let told = tokio::select! {
-        told = job => told,
-        never = clock.run_from(&started) => match never {},
-    };
-    assert_eq!(told, Ok("posted"));
+    let ready = || started.load(Ordering::Relaxed);
+    assert_eq!(clock.elapse_once(ready, job).await, Ok("posted"));
 }
 
 /// The server undid all of it with the connection, so a body that swallowed a

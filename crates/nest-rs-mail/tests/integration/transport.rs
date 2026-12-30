@@ -362,7 +362,7 @@ async fn a_provider_nobody_reaches_took_nothing() {
     assert_eq!(asked.elapsed().as_secs(), CONNECT.as_secs());
     tokio::time::resume();
 
-    drop(listener);
+    let (_app, mailer) = mailer_at(&authority, "https://127.0.0.1:1".to_owned()).await;
     let refused = mailer.send(shipped()).await.expect_err("nothing listens");
     for failed in [unanswered, refused] {
         assert_eq!(kind(&failed), "unavailable", "{failed:?}");

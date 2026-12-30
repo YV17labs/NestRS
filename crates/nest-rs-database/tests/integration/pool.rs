@@ -10,7 +10,7 @@ use nest_rs_testing::LogCapture;
 use tokio::task::JoinHandle;
 
 use crate::postgres_peer::{Login, PostgresPeer, Refusal, pool_on};
-use crate::still_clock::StillClock;
+use nest_rs_testing::__private::StillClock;
 
 const STILL_OUT: &str = "pool closed with connections still checked out";
 

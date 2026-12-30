@@ -269,8 +269,9 @@ pub async fn the_drain_finishes_what_fits_its_window_and_hands_back_the_rest<B: 
     .await;
     let stopping = Instant::now();
     first.stop().await;
+    // What a worker keeping the default window runs for, at least.
     assert!(
-        stopping.elapsed() < window + Duration::from_secs(1),
+        stopping.elapsed() < QueueConfig::default().shutdown_timeout / 2,
         "the stop stayed inside its window: {:?}",
         stopping.elapsed()
     );

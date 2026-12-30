@@ -63,6 +63,11 @@ impl<'r> RowReader<'r> {
         value.ok_or_else(|| self.bound.unreadable(place, "nothing"))
     }
 
+    /// What it holds in its key, asked before it is read: a walk's alone tells it.
+    pub fn key(&self) -> impl Iterator<Item = &Value> {
+        self.bound.key.iter().filter_map(|place| self.held(*place))
+    }
+
     /// Taken, unless another row reads it too.
     fn next(&mut self) -> Option<Value> {
         let value = self.values.get_mut(self.place);

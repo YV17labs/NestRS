@@ -93,35 +93,6 @@ pub(crate) fn postgres_message(tag: u8, body: &[u8]) -> Vec<u8> {
     message
 }
 
-/// Tokio's clock, moving when a test says so alone though it waits on real sockets: a runtime that
-/// always has a task to run never moves it.
-pub(crate) struct StillClock(tokio::task::JoinHandle<()>);
-
-impl StillClock {
-    pub(crate) fn hold() -> Self {
-        tokio::time::pause();
-        Self(tokio::spawn(async {
-            loop {
-                tokio::task::yield_now().await;
-            }
-        }))
-    }
-
-    /// Move it, a millisecond at a time, once `met` is told.
-    pub(crate) async fn run_from(&self, met: &Notify) -> std::convert::Infallible {
-        met.notified().await;
-        loop {
-            tokio::time::advance(std::time::Duration::from_millis(1)).await;
-        }
-    }
-}
-
-impl Drop for StillClock {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
 /// What a [`postgres_double`] meets a statement with.
 pub(crate) enum Reply {
     /// It ran.

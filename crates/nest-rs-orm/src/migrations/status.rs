@@ -1,15 +1,14 @@
 //! What a run would do, printed: `status`, and `up` and `down` with `--dry-run`. None of
 //! it takes the lock or writes anything.
 
-use std::io::Write as _;
-
-use nest_rs_core::__private::{LineSafe, flush_console};
+use nest_rs_core::__private::LineSafe;
 use nest_rs_core::error_message;
 
-use super::ended::Ended;
 use super::migration::{Migration, Part};
 use super::plan;
 use super::run::Run;
+use crate::ended::Ended;
+use crate::process;
 
 impl Run {
     pub(crate) async fn status(&mut self) -> Result<(), Ended> {
@@ -90,12 +89,9 @@ fn as_it_runs(migration: &Migration, part: &Part) -> String {
     }
 }
 
-/// On stdout, after the lines the console still holds.
 fn print(text: &str) -> Result<(), Ended> {
-    flush_console();
-    let mut out = std::io::stdout().lock();
-    let written = out.write_all(text.as_bytes()).and_then(|()| out.flush());
-    written.map_err(|met| Ended::failed("migration run failed").with("error", error_message(&met)))
+    process::print(text)
+        .map_err(|met| Ended::failed("migration run failed").with("error", error_message(&met)))
 }
 
 #[cfg(test)]

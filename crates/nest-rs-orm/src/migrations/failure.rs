@@ -5,9 +5,9 @@ use nest_rs_core::error_message;
 use nest_rs_database::__private::target::ORM;
 use sqlx::postgres::{PgDatabaseError, PgErrorPosition, PgSeverity};
 
-use super::ended::Ended;
 use super::migration::{Migration, Part};
 use super::sqlstate;
+use crate::ended::Ended;
 
 impl Ended {
     /// `migration` failed as `met` in `part`, `at` the statement that was running, where one

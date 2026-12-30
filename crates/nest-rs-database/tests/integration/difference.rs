@@ -443,7 +443,6 @@ fn two_entities_of_a_table_say_one_thing_of_what_a_delete_does_to_it() {
     );
 }
 
-/// A migration in two releases adds the key first, so it is said, and the app starts.
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Desk {
@@ -500,7 +499,6 @@ fn a_relation_points_to_a_column_that_finds_one_row() {
     assert_eq!(met(&[Lamp::info()], &[Some(held)]), said);
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Shop {
     id: i64,
@@ -550,9 +548,57 @@ fn what_points_to_an_entity_says_so_itself() {
     assert_eq!(met(&[Shop::info()], &[Some(held)]), said);
 }
 
+#[entity]
+struct Team {
+    id: i64,
+    #[relation(filter = Member::plays.exists())]
+    members: HasMany<Member>,
+    #[relation(filter = Member::team.has(Team::members.exists()))]
+    latest: HasMany<Member>,
+}
+
+#[entity]
+struct Member {
+    id: i64,
+    team_id: i64,
+    team: BelongsTo<Team>,
+    #[relation(order_by = Play::id.asc(), filter = Play::member.has(Member::team.has(Team::members.exists())))]
+    plays: HasMany<Play>,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Play {
+    id: i64,
+    member_id: i64,
+    member: BelongsTo<Member>,
+}
+
+/// Asked, each would overflow the stack, which ends the process.
+#[test]
+fn relations_that_ask_for_one_another_without_end_are_refused_by_their_names() {
+    let of = |entity: &'static EntityInfo| met(&[entity], &[Some(TableShape::from(entity))]);
+    let line = |of: &str, ring: &str| {
+        let line = format!(
+            "{of}: what it asks never ends, {ring}: ask one of them of its rows' columns alone"
+        );
+        (line, true)
+    };
+    let ring = "Team.members asks Member.plays asks Team.members";
+    assert_eq!(
+        of(Team::info()),
+        // The second leads there.
+        [line("Team.members", ring), line("Team.latest", ring)]
+    );
+    let ring = "Member.plays asks Team.members asks Member.plays";
+    assert_eq!(of(Member::info()), [line("Member.plays", ring)]);
+}
+
+/// A migration in two releases adds the key first, so it is said, and the app starts.
 #[test]
 fn a_foreign_key_no_relation_says_is_told_but_the_tenants() {
     let key = |columns: &[&str]| ForeignKeyShape {
+        name: None,
         columns: columns
             .iter()
             .map(|&key| (key.into(), "id".into()))

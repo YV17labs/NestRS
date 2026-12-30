@@ -607,5 +607,7 @@ An entity belongs to the innermost module whose folder holds it, and the boot co
 the modules an app imports with their tables, so a schema that is not theirs refuses it
 (`.claude/decisions/the-boot-holds-entities-to-the-schema.md`). What an entity comes to say of its
 table goes in `TableShape`, from the entity and from the catalog, and `differences` compares it:
-never a check of its own, which review holds. No text of an expression leaves the catalog, since
-it may hold a value.
+never a check of its own, which review holds; the draft of a migration answers each of its
+differences in a `match` of its own
+(`.claude/decisions/a-migration-is-drafted-from-the-entities.md`). No text of an expression leaves
+the catalog of an app's database, since it may hold a value.

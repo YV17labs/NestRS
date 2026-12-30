@@ -9,6 +9,8 @@ pub struct User {
     pub id: i64,
     #[column(unique)]
     pub code: String,
+    #[column(unique)]
+    pub marks: Vec<i64>,
 }
 
 pub struct Account;
@@ -23,6 +25,9 @@ pub struct Post {
     pub editor_id: i64,
     #[relation(to = code)]
     pub editor: BelongsTo<User>,
+    pub marks: Vec<i64>,
+    #[relation(key = marks, to = marks)]
+    pub marked: BelongsTo<User>,
 }
 
 fn main() {}

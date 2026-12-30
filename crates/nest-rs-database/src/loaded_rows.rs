@@ -71,8 +71,11 @@ impl LoadedRows {
 /// What is asked for others: the keys they hold, and the statement reading the rows of each.
 pub(crate) struct Follow {
     entity: &'static EntityInfo,
-    /// Where each row it answers holds the key it is reached by.
+    /// The place of the column a row of it is reached by.
     far: usize,
+    /// Where each row it answers says the key it is reached from: in that column, or after all of
+    /// its own where it was chosen for that key.
+    from: usize,
     keys: Keys,
     statement: Arc<Statement>,
     sent: bool,
@@ -86,11 +89,15 @@ impl Follow {
         held: impl Iterator<Item = &'v Value>,
     ) -> Self {
         let (keys, entity) = (Keys::of(held), (related.target)());
+        let (far, chosen) = (entity.place(related.far), related.asked.counts_off());
+        let sent = !keys.each.is_empty() && !filter.is_never();
+        let statement = Statement::rows_by_keys(related, filter, keys.each.clone());
         Self {
             entity,
-            far: entity.place(related.far),
-            sent: !keys.each.is_empty() && !filter.is_never(),
-            statement: Arc::new(Statement::rows_by_keys(related, filter, keys.each.clone())),
+            far,
+            from: if chosen { statement.width() - 1 } else { far },
+            sent,
+            statement: Arc::new(statement),
             keys,
         }
     }
@@ -116,7 +123,7 @@ impl Follow {
         let mut groups = vec![Vec::new(); keys.each.len()];
         for (row, values) in values.chunks(statement.width().max(1)).enumerate() {
             // The server found it equal to a key: one Rust does not is of no row rather than lost.
-            let place = places.get(&key(&values[self.far]));
+            let place = places.get(&key(&values[self.from]));
             let place = place.ok_or_else(|| self.entity.unreadable(self.far, UNEQUAL))?;
             groups[*place].push(row);
         }

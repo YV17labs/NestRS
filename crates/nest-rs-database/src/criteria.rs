@@ -74,12 +74,8 @@ impl Criteria {
 
     /// The rows that `relation` reaches from the one whose key is `parent` too, in the order it says
     /// them where no other is said.
-    pub fn of<P: Entity, K: RelationKind, R: 'static>(
-        &mut self,
-        relation: &Relation<P, K, R>,
-        parent: P::Key,
-    ) {
-        let mut related = relation.asking();
+    pub fn of<P: Entity, K: RelationKind>(&mut self, relation: Relation<P, K>, parent: P::Key) {
+        let mut related = relation.related();
         let asked = &mut related.asked;
         self.closing.extend(asked.orders.iter().cloned());
         if !asked.counts_off() {
@@ -128,7 +124,7 @@ impl Criteria {
     pub(crate) fn any(&mut self) {
         self.orders.clear();
         self.closing.clear();
-        if self.offset.is_none() && self.limit != Some(0) {
+        if self.limit != Some(0) {
             self.limit = None;
         }
     }

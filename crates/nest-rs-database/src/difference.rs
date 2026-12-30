@@ -4,6 +4,7 @@ use std::fmt;
 
 use nest_rs_core::__private::LineSafe;
 
+use crate::declared::Declared;
 use crate::entity::EntityInfo;
 use crate::on_delete::OnDelete;
 use crate::relation_info::{InverseInfo, RelationInfo};
@@ -23,7 +24,10 @@ pub struct Difference {
 }
 
 /// How an entity and its table differ.
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "tier 2, matched whole by nest-rs-orm's draft"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Differing {
     /// There is no such table: in none of these schemas, where its name says none.
@@ -73,6 +77,8 @@ pub enum Differing {
     /// Several rows of its entity may point to one by this column, after its table, and the relation
     /// of this name says neither that there is one nor which.
     SeveralRows(&'static str, String),
+    /// What the relation of this name declares never ends, these asking for one another.
+    Endless(&'static str, String),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
     /// The table has this foreign key, and no relation says its column's.
@@ -224,6 +230,8 @@ fn ill_pointed(
         let by = target.column(inverse.key);
         met.push(Differing::SeveralRows(inverse.name, by));
     }
+    let endless = (inverse.declared)().and_then(Declared::endless);
+    met.extend(endless.map(|ring| Differing::Endless(inverse.name, ring)));
     met.into_iter().map(|met| (None, met)).collect()
 }
 
@@ -311,27 +319,18 @@ fn compared(
         }
     }
     for (at, index) in said.indexes.iter().enumerate() {
-        let mut keys = said.foreign_keys.iter().map(|key| &key.columns[0].0);
-        let of_relation = !index.unique && keys.any(|key| index.columns == [Some(key.clone())]);
-        let live_alone = |held: &IndexShape| {
-            held.live
-                .as_deref()
-                .is_some_and(|by| of_relation || place(by).is_none())
-        };
-        let serving = held.indexes.iter().filter(|held| held.serves(index));
-        let (live, whole): (Vec<_>, Vec<_>) = serving.partition(|held| live_alone(held));
-        if whole
-            .iter()
-            .any(|held| !index.unique || held.live == index.live)
-        {
+        let mut indexes = held.indexes.iter();
+        if indexes.any(|held| answers(said, index, held)) {
             continue;
         }
+        let mut serving = held.indexes.iter().filter(|held| held.serves(index));
+        let live = serving.any(|held| live_alone(said, index, held));
         let alone = match &*index.columns {
             [Some(column)] => place(column),
             _ => None,
         };
         // The first is the key, which finds the one row a statement names.
-        let what = if at == 0 || live.is_empty() {
+        let what = if at == 0 || !live {
             Differing::NoIndex(index.clone())
         } else {
             Differing::LiveIndex(index.clone())
@@ -349,6 +348,22 @@ fn compared(
         met.push((place(&key.columns[0].0), what));
     }
     met
+}
+
+/// Whether `held` does, for each row it finds, what `index`, one that `said` says, does.
+pub(crate) fn answers(said: &TableShape, index: &IndexShape, held: &IndexShape) -> bool {
+    held.serves(index)
+        && !live_alone(said, index, held)
+        && (!index.unique || held.live == index.live)
+}
+
+/// Whether `held` leaves out rows found by `index`, one that `said` says.
+fn live_alone(said: &TableShape, index: &IndexShape, held: &IndexShape) -> bool {
+    let key = |key: &ForeignKeyShape| index.columns == [Some(key.columns[0].0.clone())];
+    let of_relation = !index.unique && said.foreign_keys.iter().any(key);
+    let known = |by: &String| said.columns.iter().any(|column| column.name == *by);
+    let live = held.live.as_ref();
+    live.is_some_and(|by| of_relation || !known(by))
 }
 
 /// Where a table named with no schema was looked for: the path the role may use of `schemas`.
@@ -374,7 +389,7 @@ impl IndexShape {
 
 impl ForeignKeyShape {
     /// Whether it points where `said` does, whatever column it holds besides.
-    fn serves(&self, said: &Self) -> bool {
+    pub fn serves(&self, said: &Self) -> bool {
         said.columns.iter().all(|pair| self.columns.contains(pair))
             && said.tables.iter().any(|table| self.tables.contains(table))
     }
@@ -410,9 +425,9 @@ impl fmt::Display for Difference {
         let column = self.column.map(|place| &entity.columns[place]);
         let at = self.column.map(|place| entity.field(place));
         let at = at.unwrap_or_else(|| match &self.what {
-            Differing::NoRelationBack(BackShape { name, .. }) | Differing::SeveralRows(name, _) => {
-                format!("{}.{name}", entity.name)
-            }
+            Differing::NoRelationBack(BackShape { name, .. })
+            | Differing::SeveralRows(name, _)
+            | Differing::Endless(name, _) => format!("{}.{name}", entity.name),
             _ => entity.name.to_owned(),
         });
         let held = column.map(|column| column.name.to_string());
@@ -515,6 +530,10 @@ impl fmt::Display for Difference {
             Differing::SeveralRows(_, by) => write!(
                 f,
                 "{by} is not unique: mark it so, or say which row with `order_by`"
+            ),
+            Differing::Endless(_, ring) => write!(
+                f,
+                "what it asks never ends, {ring}: ask one of them of its rows' columns alone"
             ),
             Differing::NoForeignKey(key) => write!(f, "no {key}"),
             Differing::UnknownForeignKey(key) => write!(

@@ -129,7 +129,8 @@ impl Statement {
     }
 
     /// The one reading the rows that `related` reaches from each of `keys` and `filter` does, and
-    /// what it adds to each: a row says which of the keys it is reached from by what it holds.
+    /// what it adds to each. A row says which of the keys it is reached from by what it holds, and,
+    /// where it was chosen for one, after all it holds.
     pub(crate) fn rows_by_keys(related: Related, filter: RowFilter, keys: Vec<Value>) -> Self {
         let Related {
             far,
@@ -144,13 +145,18 @@ impl Statement {
             return Self::rows(entity, filter, asked);
         }
         // A bound is each key's own, so its rows are looked for key by key.
-        let mut sql = Sql::starting(entity, entity.table.name, "SELECT nestrs_rows.* FROM ");
+        let mut sql = Sql::starting(
+            entity,
+            entity.table.name,
+            "SELECT nestrs_rows.*, nestrs_from.key FROM ",
+        );
         unnested([Value::List(&column.sql, keys)], &mut sql);
         sql.push(" AS nestrs_from (key) CROSS JOIN LATERAL (SELECT ");
         let joins = selecting(entity, &filter, &mut asked, &mut sql);
         sql.push(&texts(entity).from);
         finding(entity, &filter, (joins, Some(far)), asked, &mut sql);
         sql.push(") AS nestrs_rows");
+        sql.answers(column.sql);
         sql.ended(Kind::Read, "SELECT")
     }
 
@@ -286,6 +292,8 @@ struct Join {
     related: Related,
     /// What the row it is related to is called.
     near: Row,
+    /// The key of that row, where it is a joined one, which may be absent.
+    beneath: Option<ColumnName>,
     /// What it is called.
     row: Row,
 }
@@ -308,7 +316,12 @@ impl Joins {
             let (target, starts) = ((related.target)(), self.values);
             let (near, row) = (sql.row(), sql.another());
             let within = mem::take(&mut related.asked.with);
-            self.rows.push(Join { related, near, row });
+            self.rows.push(Join {
+                related,
+                near,
+                beneath: (at > 0).then(|| entity.columns[entity.key[0]].name),
+                row,
+            });
             self.values += target.columns.len();
             sql.joined(|sql| {
                 sql.off(row, |sql| self.add(within, (target, starts), sql));
@@ -339,6 +352,12 @@ impl Join {
         if !entity.is_unique(&[far]) {
             sql.bind(Value::Refused(SqlType::Bool, SEVERAL));
             sql.push(" AND ");
+        }
+        // The key it holds is none where it is absent, and Postgres may take it for the one the
+        // filter of that row asks for: `.claude/upstream/postgresql.md`.
+        if let Some(key) = self.beneath {
+            sql.off(self.near, |sql| sql.column(key));
+            sql.push(" IS NOT NULL AND ");
         }
         let holds = |sql: &mut Sql| sql.off(self.near, |sql| sql.column(held));
         let filter = reachable(entity, sql);

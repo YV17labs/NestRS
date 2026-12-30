@@ -76,6 +76,16 @@ async fn main() -> Result<()> {
 }
 "#;
 
+/// The binary `g migration` runs where the migrations are files of SQL: it links the crates whose
+/// entities it reads.
+pub(crate) const DRAFT_BIN: &str = r#"use features as _;
+
+#[nest_rs::main]
+async fn main() -> std::process::ExitCode {
+    nest_rs::orm::draft(migrations::MIGRATIONS).await
+}
+"#;
+
 /// The create-table migration. Render it through the **table**'s [`Names`]
 /// ([`crate::naming::migration_subject`]), never the migration's — the enum
 /// reaches the DDL verbatim — with its `.col(…)` lines as `{{columns}}` and

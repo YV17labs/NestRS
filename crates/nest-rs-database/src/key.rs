@@ -36,8 +36,12 @@ macro_rules! told_apart {
         fn hash<H: Hasher>(value: &Value, state: &mut H) {
             match value {
                 $(Value::$kind(held) => held.hash(state),)+
-                // Any other is told by comparing alone.
-                _ => text(value).hash(state),
+                // The zero below zero is the other one.
+                Value::Real(held) => (held + 0.0).to_bits().hash(state),
+                Value::Double(held) => (held + 0.0).to_bits().hash(state),
+                Value::Text(_) | Value::Label(..) => text(value).hash(state),
+                // No row is found by one.
+                Value::Null(_) | Value::List(..) | Value::Refused(..) => {}
             }
         }
 
@@ -91,6 +95,9 @@ impl Ord for Key<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::hash_map::DefaultHasher;
+    use std::slice;
+
     use crate::decimal::Decimal;
     use crate::value::SqlType;
 
@@ -130,5 +137,32 @@ mod tests {
             [label("draft"), Value::Int(10)],
         );
         assert!(Key(&two) < Key(&ten));
+    }
+
+    fn hashed(value: Value) -> u64 {
+        let mut state = DefaultHasher::new();
+        Key(slice::from_ref(&value)).hash(&mut state);
+        state.finish()
+    }
+
+    /// Of one hash, the keys of a load would each be compared with every other.
+    #[test]
+    fn two_keys_of_any_type_are_told_apart_by_their_hashes() {
+        let time = |text: &str| Value::Time(text.parse().expect("a time"));
+        let local = |text: &str| Value::LocalDateTime(text.parse().expect("a time"));
+        for (one, other) in [
+            (time("21:15:00"), time("21:15:01")),
+            (local("2026-12-30T21:15:00"), local("2026-12-30T21:15:01")),
+            (Value::Bool(true), Value::Bool(false)),
+            (Value::Real(1.5), Value::Real(2.5)),
+            (Value::Double(1.5), Value::Double(-1.5)),
+            (Value::Text("a".into()), Value::Text("b".into())),
+        ] {
+            assert_ne!(hashed(one.clone()), hashed(other), "{:?}", one.sql());
+        }
+        assert_eq!(hashed(Value::Double(0.0)), hashed(Value::Double(-0.0)));
+        assert_eq!(hashed(Value::Real(0.0)), hashed(Value::Real(-0.0)));
+        let label = Value::Label(SqlType::Text, "calm");
+        assert_eq!(hashed(label), hashed(Value::Text("calm".into())));
     }
 }

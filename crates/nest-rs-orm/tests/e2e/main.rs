@@ -22,6 +22,9 @@ mod blog;
 mod child;
 #[path = "../harness/countries.rs"]
 mod countries;
+mod draft;
+mod ended;
+#[path = "../harness/lab.rs"]
 mod lab;
 mod migrations;
 mod relay;

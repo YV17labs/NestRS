@@ -95,7 +95,7 @@ fn refusal(database: &str, catalog: &Catalog, met: &[Difference]) -> Option<anyh
     } else {
         anyhow::anyhow!(
             "The database at {database} is not what this app's entities say; run `migrate up`, \
-             or correct what follows:\n  {}",
+             or draft what follows with `nestrs g migration <name>`:\n  {}",
             refused.join("\n  ")
         )
     })

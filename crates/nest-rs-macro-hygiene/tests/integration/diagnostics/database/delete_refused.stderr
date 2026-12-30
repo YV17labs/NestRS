@@ -16,10 +16,10 @@ help: the trait `nest_rs_database::__private::Erased` is implemented for `Tag`
 15 | #[entity]
    | ^^^^^^^^^
 note: required by a bound in `nest_rs_database::__private::cascade`
-  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+  --> $WORKSPACE/crates/nest-rs-database/src/on_delete.rs
    |
-   | pub const fn cascade<R: Pointing<To: Erased>>() -> OnDelete {
-   |                                      ^^^^^^ required by this bound in `cascade`
+   | pub const fn cascade<R: RelationKind<To: Erased>>() -> OnDelete {
+   |                                          ^^^^^^ required by this bound in `cascade`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Tag` has no `deleted_at`: a deleted row of it is gone

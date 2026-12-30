@@ -17,6 +17,14 @@ pub struct LinkedEntity(pub fn() -> &'static EntityInfo);
 
 nest_rs_core::inventory::collect!(LinkedEntity);
 
+/// Every entity linked into the binary, by name.
+pub fn linked_entities() -> Vec<&'static EntityInfo> {
+    let linked = nest_rs_core::inventory::iter::<LinkedEntity>();
+    let mut linked: Vec<_> = linked.map(|LinkedEntity(info)| info()).collect();
+    linked.sort_unstable_by_key(|entity| (entity.name, entity.origin));
+    linked
+}
+
 /// The entities of the modules `container`'s app imports, by name. One that no module's
 /// folder holds is said at `warn`: nothing tells whose it is.
 pub(crate) fn imported_entities(
@@ -24,8 +32,7 @@ pub(crate) fn imported_entities(
 ) -> Result<Vec<&'static EntityInfo>, UngatedDiscoveryError> {
     let folders = ModuleFolders::of(container, "#[entity]")?;
     let (mut imported, mut of_none) = (Vec::new(), Vec::new());
-    for LinkedEntity(info) in nest_rs_core::inventory::iter::<LinkedEntity>() {
-        let entity = info();
+    for entity in linked_entities() {
         match folders.imports(entity.origin) {
             Some(true) => imported.push(entity),
             Some(false) => {}
@@ -37,7 +44,6 @@ pub(crate) fn imported_entities(
         let origins = of_none.join(", ");
         tracing::warn!(target: ORM, origins, "entities in no module's folder are not compared");
     }
-    imported.sort_unstable_by_key(|entity| (entity.name, entity.origin));
     Ok(imported)
 }
 

@@ -57,8 +57,9 @@ mod relation;
 ///   an `i32` or an `i64` is the database's, by an identity column. None is an `Option` nor a
 ///   `Secret`: a row is found by its key, which closes every order.
 /// - `default`, `default = PostStatus::Draft` — an insert may leave the column out: the
-///   table's own default fills it, or the value does, computed at each insert. A group
-///   takes a value alone, `default = Address { … }`.
+///   table's own default fills it, or the value does, computed at each insert. A constant is
+///   also the default a drafted migration writes. A group takes a value alone,
+///   `default = Address { … }`, which none is drafted for.
 /// - `granted` — an insert leaves the column out: what its caller is granted fills it, where
 ///   their grants hold it to one value, and `.set` says it where they do not.
 /// - `tenant` — the row belongs to the tenant this column names, which an insert leaves out as

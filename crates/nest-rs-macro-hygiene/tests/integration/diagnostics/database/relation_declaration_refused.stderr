@@ -1,10 +1,23 @@
+error[E0425]: cannot find value `asked` in this scope
+  --> tests/integration/diagnostics/database/relation_declaration_refused.rs:22:39
+   |
+22 |     #[relation(filter = Post::rank.eq(asked))]
+   |                                       ^^^^^ not found in this scope
+   |
+help: an identifier with the same name is defined here, but is not accessible due to macro hygiene
+  --> tests/integration/diagnostics/database/relation_declaration_refused.rs:7:1
+   |
+ 7 | #[entity]
+   | ^^^^^^^^^
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0599]: no associated function or constant named `writer_id` found for struct `Post` in the current scope
   --> tests/integration/diagnostics/database/relation_declaration_refused.rs:12:22
    |
 12 |     #[relation(key = writer_id)]
    |                      ^^^^^^^^^ associated function or constant not found in `Post`
 ...
-25 | pub struct Post {
+27 | pub struct Post {
    | --------------- associated function or constant `writer_id` not found for this struct
 
 error[E0277]: this key holds a `std::string::String`, and the row it points to is found by a `i64`
@@ -15,6 +28,7 @@ error[E0277]: this key holds a `std::string::String`, and the row it points to i
    |
    = help: the trait `nest_rs::database::__private::Finds<i64>` is not implemented for `std::string::String`
    = note: a relation's key has the type of the column it points to, or is an `Option` of it
+   = note: it is one value, and neither a list nor a document is
 note: required by a bound in `nest_rs::database::__private::found`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |
@@ -77,13 +91,14 @@ note: required by a bound in `nest_rs::database::__private::Criteria::order_by`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: this key holds a `i64`, and the row it points to is found by a `(i64, std::string::String)`
-  --> tests/integration/diagnostics/database/relation_declaration_refused.rs:39:9
+  --> tests/integration/diagnostics/database/relation_declaration_refused.rs:41:9
    |
-39 |     pub uses: HasMany<Use>,
+41 |     pub uses: HasMany<Use>,
    |         ^^^^ a key of another type
    |
    = help: the trait `nest_rs::database::__private::Finds<(i64, std::string::String)>` is not implemented for `i64`
    = note: a relation's key has the type of the column it points to, or is an `Option` of it
+   = note: it is one value, and neither a list nor a document is
 note: required by a bound in `nest_rs::database::__private::found`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |

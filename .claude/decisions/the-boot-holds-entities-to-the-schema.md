@@ -129,6 +129,16 @@ The limit on the app's search path narrows to what the app writes itself, its ow
 triggers: a statement of the ORM names the schema of each operator and function it calls
 (`the-orm-holds-every-row-to-its-caller.md`).
 
+## 2026-12-29 — the draft of a migration is written from the same comparison
+
+`nestrs g migration` drafts from `differences` (`a-migration-is-drafted-from-the-entities.md`), so a new
+variant of `Differing` does not compile without what the draft writes for it, and the boot's refusal
+names that command. A `NOT ENFORCED` foreign key no longer counts as one that holds: Postgres checks
+nothing by it. Whether one was validated is still not compared, since it holds every new row.
+
+The texts of defaults, of indexes and of keys do leave a catalog now, that of a draft's scratch
+database alone, which holds what committed files made and no row of anyone's.
+
 ## 2026-12-30 — what a relation goes by
 
 Three more refuse the boot, each naming the relation and the line that corrects it: a `HasMany` or

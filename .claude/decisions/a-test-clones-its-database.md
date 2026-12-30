@@ -77,3 +77,10 @@ flushes new files.
   hand.
 - Postgres alone. MariaDB has no template, and its engine will bring its own way under the
   same call.
+
+## 2026-12-29 — the database of a moment is lent to the draft
+
+Making a database under a name nobody holds, holding it by a lock and sweeping what a killed process
+left now stand in `scratch_database.rs`, outside `test-support`: a draft applies the migrations to one
+(`a-migration-is-drafted-from-the-entities.md`). Both are named
+`nestrs_scratch_…`, and whoever ends sweeps what nobody holds, whichever made it.

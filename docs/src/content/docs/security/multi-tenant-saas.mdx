@@ -189,9 +189,9 @@ read:
    under, and nothing public widens one — no function installs an executor of
    its own, and a unit opened or work re-entered inside a request runs as that
    request. A test runs a service through `TestApp::unit`.
-3. **Grep for `ExecutorScope::Job`** in feature code. A job unit is an
-   edge's — a queue attempt, a tick — and one a feature opens on a task of its
-   own reads unscoped.
+3. **Grep for `ExecutorScope::Job` and `system_unit`** in feature code. A job
+   unit is an edge's — a queue attempt, a tick — and a system unit a command's;
+   one a feature opens reads unscoped.
 4. **Grep for `Arc<DatabaseConnection>`** outside the framework crates.
    Each injection should be a contextless path (an indicator's check), never
    a request handler, a lifecycle hook or a command, which run in a unit of work.

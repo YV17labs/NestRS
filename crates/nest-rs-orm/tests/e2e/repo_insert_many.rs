@@ -241,7 +241,7 @@ struct Step {
     previous: BelongsTo<Step>,
 }
 
-/// Triggers keep one page out, and give another away; `pages` counts those that stand.
+/// Triggers keep one page out, and give others away; `pages` counts those that stand.
 const PAGES: &str = "\
 CREATE TABLE writer (id bigint PRIMARY KEY, org_id bigint NOT NULL, deleted_at timestamptz);
 INSERT INTO writer VALUES (1, 1, NULL), (2, 1, now()), (3, 2, NULL);
@@ -253,7 +253,7 @@ CREATE FUNCTION pages() RETURNS bigint LANGUAGE plpgsql AS
 CREATE UNIQUE INDEX page_slug ON page (slug) WHERE deleted_at IS NULL;
 CREATE FUNCTION edited() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
     IF NEW.slug = 'out' THEN RETURN NULL; END IF;
-    IF NEW.slug = 'away' THEN NEW.org_id := 2; END IF;
+    IF NEW.slug LIKE 'away%' THEN NEW.org_id := 2; END IF;
     RETURN NEW; END $$;
 CREATE TRIGGER edited BEFORE INSERT ON page FOR EACH ROW EXECUTE FUNCTION edited();
 CREATE TABLE step (id bigint PRIMARY KEY, after bigint REFERENCES step)";
@@ -297,7 +297,7 @@ async fn a_call_does_what_a_loop_of_inserts_does() {
     // How many pages stand before it, written where a title is `counted`.
     let count = || expression!("pages()::text" as String);
     let counted = |page: &NewPage| page.title == "counted";
-    let cases: [(&str, Vec<NewPage>, bool); 14] = [
+    let cases: [(&str, Vec<NewPage>, bool); 15] = [
         ("each alone", pages([|_| {}, |_| {}, |_| {}]), true),
         (
             "a parent, then its child",
@@ -341,6 +341,15 @@ async fn a_call_does_what_a_loop_of_inserts_does() {
         (
             "one given away",
             pages([|_| {}, |page| page.slug = "away".into(), |_| {}]),
+            true,
+        ),
+        (
+            "two given away",
+            pages([
+                |_| {},
+                |page| page.slug = "away".into(),
+                |page| page.slug = "away too".into(),
+            ]),
             true,
         ),
         (

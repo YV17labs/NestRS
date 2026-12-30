@@ -1,12 +1,13 @@
 //! Covers `src/repo_insert_many_or_existing.rs`: many rows, and the ones they meet.
 
+use nest_rs_authz::{Create, Read};
 use nest_rs_database::__private::{Decimal, NewRow, Timestamp, target::ORM};
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, RepoInsertManyOrExisting};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
-use crate::blog::{Failed, For, NewPost, Post, PostStatus, unit};
+use crate::blog::{Author, Failed, For, NewPost, Post, PostStatus, ability, unit};
 use crate::lab::Lab;
 use crate::repo_insert::{TAKEN, ada};
 
@@ -133,6 +134,22 @@ async fn a_row_met_out_of_reach_is_a_key_held_whose_place_is_told() {
         .rows("SELECT count(*) FROM post WHERE title = 'New'")
         .await;
     assert_eq!(kept, [(0,)]);
+}
+
+/// Who creates any post of org 1, and reads those of 1 alone: 120 is by another.
+#[tokio::test]
+async fn a_row_met_is_answered_to_who_may_read_it_never_to_who_may_create_it() {
+    let lab = Lab::holding(BLOG).await;
+    let member = For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, Author);
+        org.can(Create, Post);
+        org.can(Read, Post).when(Post::author_id.eq(1));
+    }));
+    let met = unit(lab.pool(), member, async {
+        posts([("a", 1), ("p120", 1), ("b", 1)]).await
+    });
+    assert_eq!(held(met.await), Some(1));
 }
 
 /// The author 2 is deleted, and 3 of another org.

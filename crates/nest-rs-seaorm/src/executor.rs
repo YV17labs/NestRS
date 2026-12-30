@@ -293,12 +293,17 @@ impl LazyTransaction {
             armed: self.is_opened(),
         };
         self.settled.store(true, Ordering::Relaxed);
-        let work = self.take_after_commit();
-        let outcome = Self::settle(self, success).await;
+        let mut work = self.take_after_commit();
+        let outcome = Self::settle(self, success, work.len()).await;
         abandoned.armed = false;
         let committed = match outcome {
             FinalizeOutcome::Committed => true,
             FinalizeOutcome::NoTransaction => success,
+            // Nothing vouches for the fact it would announce: said with the doubt.
+            FinalizeOutcome::InDoubt => {
+                work.clear();
+                false
+            }
             _ => false,
         };
         (
@@ -320,7 +325,8 @@ impl LazyTransaction {
             .is_some_and(|held| !held.is_empty())
     }
 
-    async fn settle(self: Arc<Self>, success: bool) -> FinalizeOutcome {
+    /// Settle the transaction, `held` works waiting for its commit.
+    async fn settle(self: Arc<Self>, success: bool, held: usize) -> FinalizeOutcome {
         let transport = self.transport;
         let escaped_outcome = if success {
             "rollback_and_fail"
@@ -402,6 +408,7 @@ impl LazyTransaction {
                         target: crate::target::ORM,
                         transport,
                         outcome = "in_doubt",
+                        discarded = held,
                         error = %nest_rs_core::error_message(&err),
                         "the transaction's commit was not confirmed; its writes may have landed",
                     );

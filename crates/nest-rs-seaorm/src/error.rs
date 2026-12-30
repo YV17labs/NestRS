@@ -17,7 +17,7 @@ use nest_rs_core::DecodeError;
 use nest_rs_database::{AtomicError, Unhonoured};
 use ref_cast::RefCast;
 use sea_orm::sqlx::error::{DatabaseError, ErrorKind};
-use sea_orm::sqlx::postgres::PgDatabaseError;
+use sea_orm::sqlx::postgres::{PgDatabaseError, PgSeverity};
 use sea_orm::{DbErr, RuntimeErr, SqlxError};
 use validator::ValidationErrors;
 
@@ -605,14 +605,25 @@ pub(crate) fn is_cancelled(err: &DbErr) -> bool {
     server_error(err).is_some_and(|server| server.code().as_deref() == Some(CANCELLED))
 }
 
-/// Whether a `COMMIT` that met `err` was not made: a conflict (class 40) or a
-/// constraint (class 23), which Postgres says before it commits. Nothing else
-/// tells: a lost connection, nor another code, which a server stopped (`57P01`,
-/// `57P02`) or at its bound (`57014`) answers for a commit it made.
+/// The codes no `ERROR` met at a `COMMIT` proves it refused by: a connection
+/// lost (`08`), a transaction whose end is not known (`40003`), an operator, a
+/// stop or a bound (`57`), the system or the server itself (`58`, `XX`). Postgres
+/// says a cancel (`57014`) once the `COMMIT` is done, and a pooler that lost its
+/// server answers one of the others in its place.
+const PROVES_NO_REFUSAL: [&str; 5] = ["08", "40003", "57", "58", "XX"];
+
+/// Whether a `COMMIT` that met `err` was not made: an `ERROR` undoes the
+/// transaction, which Postgres never does to one it committed. A connection lost
+/// proves nothing, nor does a server or a session ending (`FATAL`, `PANIC`).
 pub(crate) fn is_refused_commit(err: &DbErr) -> bool {
     server_error(err)
-        .and_then(DatabaseError::code)
-        .is_some_and(|code| code.starts_with("40") || code.starts_with("23"))
+        .and_then(<dyn DatabaseError>::try_downcast_ref::<PgDatabaseError>)
+        .is_some_and(|server| {
+            matches!(server.severity(), PgSeverity::Error)
+                && !PROVES_NO_REFUSAL
+                    .iter()
+                    .any(|unproven| server.code().starts_with(unproven))
+        })
 }
 
 /// The error the database server answered, when `err` carries one.

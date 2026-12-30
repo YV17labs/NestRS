@@ -213,24 +213,33 @@ fn committing(
     }
 }
 
-fn refused(code: &'static str) -> Reply {
-    Reply::Refused(vec![(b'S', "ERROR"), (b'C', code), (b'M', "refused")])
-}
-
-/// Postgres refuses a conflict and a constraint before it commits; any other end
-/// of a `COMMIT`, a code included, may come once the commit was made.
+/// An `ERROR` undoes the transaction its `COMMIT` ends; a cancel, a lost server a
+/// pooler answers for, a session or a server ending and a connection lost may each
+/// come once the commit was made.
 #[tokio::test]
 async fn a_commit_nothing_vouches_for_is_in_doubt_for_a_unit_and_for_a_block_on_the_pool() {
     for (code, in_doubt, retryable) in [
         (None, true, false),
-        (Some("57P01"), true, false),
-        (Some("57P02"), true, false),
-        (Some("57014"), true, false),
-        (Some("40001"), false, true),
-        (Some("40P01"), false, true),
-        (Some("23503"), false, false),
+        (Some(("FATAL", "57P01")), true, false),
+        (Some(("FATAL", "57P02")), true, false),
+        (Some(("PANIC", "53100")), true, false),
+        (Some(("ERROR", "57014")), true, false),
+        (Some(("ERROR", "08006")), true, false),
+        (Some(("ERROR", "40003")), true, false),
+        (Some(("ERROR", "58000")), true, false),
+        (Some(("ERROR", "XX000")), true, false),
+        (Some(("ERROR", "40001")), false, true),
+        (Some(("ERROR", "40P01")), false, true),
+        (Some(("ERROR", "23503")), false, false),
+        // What a deferred trigger raises.
+        (Some(("ERROR", "P0001")), false, false),
     ] {
-        let reply = move || code.map_or(Reply::Lost, refused);
+        let reply = move || match code {
+            None => Reply::Lost,
+            Some((severity, code)) => {
+                Reply::Refused(vec![(b'S', severity), (b'C', code), (b'M', "refused")])
+            }
+        };
 
         let logs = LogCapture::install();
         let told = job_on(TransactionPolicy::PerUnit, committing(reply), write())
@@ -258,17 +267,44 @@ async fn a_commit_nothing_vouches_for_is_in_doubt_for_a_unit_and_for_a_block_on_
     }
 }
 
+const NOT_CONFIRMED: &str =
+    "the transaction's commit was not confirmed; its writes may have landed";
+
 /// Whose commit the one in-doubt line names.
 fn said_in_doubt(logs: &LogCapture) -> Option<String> {
-    let said = logs.find(
-        nest_rs_seaorm::target::ORM,
-        "the transaction's commit was not confirmed; its writes may have landed",
-    );
+    let said = logs.find(nest_rs_seaorm::target::ORM, NOT_CONFIRMED);
     assert!(said.len() < 2, "{said:?}");
     let line = said.first()?;
     assert_eq!(line.level, "error");
     assert_eq!(line.field("outcome").as_deref(), Some("in_doubt"));
     line.field("transport")
+}
+
+/// An event announces a fact, and a commit in doubt vouches for none: what waited
+/// for it is not run, and the line telling the doubt counts it.
+#[tokio::test]
+async fn what_waited_for_a_commit_in_doubt_is_counted_where_the_doubt_is_told() {
+    let holding = || async {
+        write().await?;
+        after_commit(async { panic!("nothing vouches for the commit it waits for") }).await;
+        Ok::<_, ServiceError>(())
+    };
+    for policy in [TransactionPolicy::PerUnit, TransactionPolicy::Pool] {
+        let logs = LogCapture::install();
+        let told = job_on(policy, committing(|| Reply::Lost), async {
+            match policy {
+                TransactionPolicy::Pool => atomic(holding()).await,
+                _ => holding().await,
+            }
+        })
+        .await;
+        assert_eq!(told, Err(Some(Unhonoured::IN_DOUBT)), "{policy:?}");
+        let orm = nest_rs_seaorm::target::ORM;
+        let line = logs.expect_one(orm, NOT_CONFIRMED);
+        assert_eq!(line.field("discarded").as_deref(), Some("1"));
+        let denied = "after-commit work discarded: the boundary committed nothing";
+        assert!(logs.find(orm, denied).is_empty(), "{policy:?}");
+    }
 }
 
 /// A `COMMIT` still unanswered at the settle net, a statement's bound and a second,

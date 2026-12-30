@@ -226,12 +226,11 @@ impl JobError {
         }
     }
 
-    /// Whether the attempt's commit did not answer in time, so what it wrote
+    /// Whether the attempt's commit was not confirmed, so what it wrote
     /// may have landed
     /// ([`Unhonoured::IN_DOUBT`](nest_rs_database::Unhonoured::IN_DOUBT)).
     pub(crate) fn is_in_doubt(&self) -> bool {
-        nest_rs_core::__private::find_in_chain::<nest_rs_database::Unhonoured>(&*self.source)
-            .is_some_and(|why| *why == nest_rs_database::Unhonoured::IN_DOUBT)
+        nest_rs_database::__private::is_in_doubt(&*self.source)
     }
 
     /// Attach structured detail to a failure — what a rejected pipe knows about
@@ -322,6 +321,26 @@ mod tests {
         ] {
             let printed = nest_rs_testing::printed(&refused);
             assert!(!printed.contains(marked), "{printed}");
+        }
+    }
+
+    /// The commit of an atomic block, below whatever the job made of it: a
+    /// disposition it chose, or a detail of its own that hides the cause from an answer.
+    #[test]
+    fn a_job_holding_a_commit_in_doubt_is_in_doubt_though_it_asks_for_a_retry() {
+        use nest_rs_core::__private::OpaqueCause;
+        use nest_rs_database::{AtomicError, Unhonoured};
+
+        for (why, in_doubt) in [
+            (Unhonoured::IN_DOUBT, true),
+            (Unhonoured::retryable("a conflict"), false),
+        ] {
+            let block = || AtomicError::Database(Box::new(why));
+            let context = nest_rs_core::anyhow::Error::new(block()).context("the ledger failed");
+            let opaque = OpaqueCause::because("the ledger failed", block());
+            for met in [JobError::retry(context), JobError::retry(opaque)] {
+                assert_eq!(met.is_in_doubt(), in_doubt, "{met:?}");
+            }
         }
     }
 

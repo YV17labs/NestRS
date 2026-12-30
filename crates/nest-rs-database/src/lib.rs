@@ -82,6 +82,7 @@ pub mod __private {
     //! Called by this framework's sibling crates. Not API: may change in any
     //! release.
 
+    pub use crate::error::{is_in_doubt, said_above_doubt};
     pub use crate::executor::{
         installed_scope, with_executor, with_job_executor, with_request_executor,
     };

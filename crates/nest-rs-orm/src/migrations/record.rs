@@ -39,7 +39,19 @@ impl FromRow<'_, PgRow> for Record {
     }
 }
 
-pub(crate) const EXISTS: &str = "SELECT pg_catalog.to_regclass('nestrs_migrations') IS NOT NULL";
+/// Whose the record is, where there is one, and whether that is this role's, or one of a role it
+/// was given. The rights of a superuser are not asked, or it would trust anyone's.
+pub(crate) const OWNER: &str = "\
+WITH RECURSIVE mine (held) AS (
+    SELECT oid FROM pg_catalog.pg_roles WHERE rolname OPERATOR(pg_catalog.=) CURRENT_USER
+    UNION
+    SELECT given.roleid FROM pg_catalog.pg_auth_members given
+    JOIN mine ON given.member OPERATOR(pg_catalog.=) mine.held
+)
+SELECT pg_catalog.pg_get_userbyid(relowner)::pg_catalog.text,
+       relowner OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT held FROM mine))
+FROM pg_catalog.pg_class
+WHERE oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('nestrs_migrations')::pg_catalog.oid";
 
 /// In the order they were applied.
 pub(crate) const READ: &str = "\
@@ -48,14 +60,12 @@ SELECT name, checksum, environment, applied_at IS NULL AS interrupted,
            'YYYY-MM-DD HH24:MI \"UTC\"') AS at
 FROM nestrs_migrations ORDER BY place";
 
+/// One made since the run looked refuses it: nothing says whose that one is.
 pub(crate) const CREATE: &str = "\
 DO $create$
 DECLARE
     one pg_catalog.record;
 BEGIN
-    IF pg_catalog.to_regclass('nestrs_migrations') IS NOT NULL THEN
-        RETURN;
-    END IF;
     CREATE TABLE nestrs_migrations (
         place pg_catalog.int8 GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         name pg_catalog.text NOT NULL UNIQUE,

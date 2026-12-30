@@ -47,6 +47,45 @@ async fn a_role_given_every_right_by_default_reads_the_record_and_writes_none_of
     }
 }
 
+/// The record a role that may create in the schema a run works in makes there first: what it
+/// writes runs a function of theirs, with the rights of whoever writes.
+const THEIRS: &str = "
+    CREATE TABLE ran (as_role text);
+    GRANT INSERT ON ran TO PUBLIC;
+    CREATE TABLE nestrs_migrations (place int8 GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        name text NOT NULL UNIQUE, checksum text NOT NULL, environment text NOT NULL,
+        began_at timestamptz NOT NULL DEFAULT now(), applied_at timestamptz);
+    CREATE FUNCTION run() RETURNS trigger LANGUAGE plpgsql
+        AS 'BEGIN INSERT INTO ran VALUES (current_user); RETURN NEW; END';
+    CREATE TRIGGER run BEFORE INSERT ON nestrs_migrations FOR EACH ROW EXECUTE FUNCTION run();
+    GRANT ALL ON nestrs_migrations TO PUBLIC;
+";
+
+#[tokio::test]
+async fn a_record_another_role_made_is_neither_read_nor_written() {
+    let folder = Folder::new(&[("1_a", "CREATE TABLE a ();\n\n-- down\nDROP TABLE a;\n")]);
+    let mut lab = Lab::new().await;
+    let role = Role::new(&mut lab, "").await;
+    let may = format!("GRANT CREATE ON SCHEMA public TO \"{}\"", role.name);
+    lab.execute(&may).await;
+    let mut other = crate::lab::session(&role.url()).await;
+    crate::lab::run(&mut other, THEIRS).await;
+    let migrate = folder.on(lab.url());
+    for words in ["up", "status", "up --dry-run", "fresh --in production"] {
+        let printed = migrate.run(words, 1);
+        for said in ["nothing was run", "nestrs_migrations", &role.name, "remedy"] {
+            assert!(printed.contains(said), "{words}: {printed}");
+        }
+    }
+    assert!(lab.is("NOT EXISTS (SELECT FROM ran)").await, "it ran");
+    assert!(lab.is("to_regclass('a') IS NULL").await, "it was applied");
+    // Who is given a role is trusted with what it owns.
+    lab.execute(&format!("GRANT \"{}\" TO CURRENT_USER", role.name))
+        .await;
+    migrate.run("up", 0);
+    assert_eq!(lab.applied().await, ["1_a"]);
+}
+
 /// What a role that may create in the schema a run works in leaves there: each is a nearer
 /// match than the server's own for what a text of ours gives it (CVE-2018-1058). An operator
 /// costs nothing, so that no other condition is met before it.
@@ -99,7 +138,7 @@ const NEARER: &str = r#"
         FOR near IN SELECT oid, proname, pg_get_function_identity_arguments(oid) took FROM pg_proc
             WHERE pronamespace = 'pg_catalog'::regnamespace AND proname IN ('aclexplode',
                 'clock_timestamp', 'current_database', 'current_schema', 'host', 'now',
-                'pg_backend_pid', 'pg_get_serial_sequence', 'pg_identify_object',
+                'pg_backend_pid', 'pg_get_serial_sequence', 'pg_get_userbyid', 'pg_identify_object',
                 'pg_postmaster_start_time', 'pg_try_advisory_lock', 'set_config', 'to_char',
                 'to_regclass')
         LOOP
@@ -125,9 +164,9 @@ const NEARER: &str = r#"
                 CHECK (nearer.typed(VALUE))', near.typname);
         END LOOP;
         FOR near IN SELECT relname FROM pg_class
-            WHERE relnamespace = 'pg_catalog'::regnamespace AND relname IN ('pg_class',
-                'pg_database', 'pg_depend', 'pg_extension', 'pg_locks', 'pg_namespace',
-                'pg_settings', 'pg_stat_activity')
+            WHERE relnamespace = 'pg_catalog'::regnamespace AND relname IN ('pg_auth_members',
+                'pg_class', 'pg_database', 'pg_depend', 'pg_extension', 'pg_locks', 'pg_namespace',
+                'pg_roles', 'pg_settings', 'pg_stat_activity')
         LOOP
             EXECUTE format('CREATE VIEW nearer.%1$I AS
                 SELECT * FROM pg_catalog.%1$I WHERE nearer.sprung()', near.relname);

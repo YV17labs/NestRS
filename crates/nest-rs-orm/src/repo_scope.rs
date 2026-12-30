@@ -194,32 +194,33 @@ impl RepoScope {
         entity: &'static EntityInfo,
         missing: &[(Reference, bool)],
     ) -> RepoError {
-        let columns = |live_alone: bool| {
-            let mut columns: Vec<String> = Vec::new();
-            for (key, stands) in missing {
-                let column = key.column().to_string();
-                if (*stands || !live_alone) && !columns.contains(&column) {
-                    columns.push(column);
-                }
+        let mut columns: Vec<String> = Vec::new();
+        for (key, stands) in missing {
+            let column = key.column().to_string();
+            if *stands {
+                let target = key.target();
+                let hint = key.reaches_none().then(|| {
+                    format!(
+                        "no rule of the caller's reads `{}`: grant `Read` on it in the \
+                         `AbilityFactory`",
+                        target.name
+                    )
+                });
+                tracing::warn!(
+                    target: ORM,
+                    entity = %entity.table,
+                    action = self.action(),
+                    columns = column,
+                    points_to = %target.table,
+                    hint,
+                    "access denied — a key the write gives points outside the caller's scope",
+                );
             }
-            columns
-        };
-        for (key, _) in missing.iter().filter(|(key, _)| key.reaches_none()) {
-            denying_all_rows(Action::Read, key.target());
+            if !columns.contains(&column) {
+                columns.push(column);
+            }
         }
-        let hidden = columns(true);
-        if !hidden.is_empty() {
-            tracing::warn!(
-                target: ORM,
-                entity = %entity.table,
-                action = self.action(),
-                columns = hidden.join(","),
-                "access denied — a key the write gives points outside the caller's scope",
-            );
-        }
-        RepoError::UnknownReference {
-            columns: columns(false),
-        }
+        RepoError::UnknownReference { columns }
     }
 
     /// What it reaches rows by, as a line says it.

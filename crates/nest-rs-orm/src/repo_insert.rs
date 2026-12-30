@@ -14,7 +14,7 @@ use crate::insertion::Insertion;
 use crate::repo_insert_or_existing::RepoInsertOrExisting;
 use crate::repo_insert_or_update::RepoInsertOrUpdate;
 use crate::repo_scope::RepoScope;
-use crate::repo_write::{RepoWrite, judged, unknown, written};
+use crate::repo_write::{LOST, RepoWrite, judged, unwritten};
 
 /// One row of `E` to insert: what its caller gives, and beside it its key, its dates, its defaults
 /// and, in the columns marked `granted` or `tenant` alone, the one value their grants hold each to.
@@ -44,8 +44,8 @@ use crate::repo_write::{RepoWrite, judged, unknown, written};
 /// assert_eq!(
 ///     post.statement().unwrap().text(),
 ///     concat!(
-///         r#"INSERT INTO "post" AS t1 ("id", "title", "version", "created_at") "#,
-///         "VALUES (DEFAULT, $1::pg_catalog.text, $2::pg_catalog.int4, $3::pg_catalog.timestamptz) ",
+///         r#"INSERT INTO "post" AS t1 ("title", "version", "created_at") "#,
+///         "VALUES ($1::pg_catalog.text, $2::pg_catalog.int4, $3::pg_catalog.timestamptz) ",
 ///         r#"RETURNING t1."id", t1."title", t1."version", t1."created_at""#,
 ///     )
 /// );
@@ -112,7 +112,7 @@ impl<E: Entity, W> RepoInsert<E, W> {
         for (column, value) in self.scope.pinned(entity) {
             row.fill(column, value);
         }
-        row.put_given(self.given.clone());
+        row.put_given(entity, self.given.clone());
         let said = row.columns();
         let unsaid = entity.columns.iter().filter(|column| column.granted);
         let unsaid: Vec<_> = unsaid
@@ -154,19 +154,39 @@ impl<E: Entity, W> RepoInsert<E, W> {
     }
 
     /// The row `insert` writes, or why it wrote none.
-    pub(crate) async fn sent(&self, lease: &mut Lease, insert: Statement) -> Result<E, RepoError> {
-        let entity = E::info();
-        let again = || self.statement().map(Some);
-        let new = written(lease, self.scope, entity, insert, again, |lease, insert| {
-            Box::pin(lease.one(insert, entity, judged::<E>))
-        });
-        if let Some(new) = new.await? {
+    pub(crate) async fn sent(
+        &self,
+        lease: &mut Lease,
+        mut insert: Statement,
+    ) -> Result<E, RepoError> {
+        let (entity, asked) = (E::info(), insert.take_references());
+        if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
             return self.kept(new);
+        }
+        if !asked.is_empty() {
+            unwritten(lease, self.scope, entity, asked, None).await?;
+            return Err(lease.lost(LOST).into());
         }
         let name = entity.name;
         Err(RepoError::other(format!(
-            "a trigger of its table kept the row of `{name}` out, so nothing it wrote is kept"
+            "a trigger of its table kept the row of `{name}` out, or an expression it gives answers \
+             none: nothing it wrote is kept"
         )))
+    }
+
+    /// Whether the live row holding what it gives `key` is out of the reach of `reached`.
+    pub(crate) async fn meets_out_of(
+        &self,
+        reached: RowFilter,
+        key: &[ColumnName],
+        lease: &mut Lease,
+    ) -> Result<bool, RepoError> {
+        let (_, row) = self.row()?;
+        let mut held = Criteria::default();
+        held.holding(&row, key);
+        let hidden = Statement::hidden(E::info(), reached, held);
+        let hidden = lease.answered(hidden, |row| row.read::<bool>()).await?;
+        Ok(hidden.contains(&true))
     }
 
     async fn run(self) -> Result<E, RepoError> {
@@ -201,10 +221,8 @@ impl<E: Entity, W> RepoInsert<E, W> {
                 if let Some(met) = lease.one(met, entity, E::read).await? {
                     return Ok(Insertion::Existing(met));
                 }
-                unknown(lease, self.scope, entity, asked).await?;
-                let hidden = Statement::hidden(entity, reached.clone(), held.clone());
-                let hidden = lease.answered(hidden, |row| row.read::<bool>()).await?;
-                if hidden.contains(&true) {
+                unwritten(lease, self.scope, entity, asked, None).await?;
+                if self.meets_out_of(reached.clone(), key, lease).await? {
                     break;
                 }
             }

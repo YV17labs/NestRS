@@ -37,8 +37,6 @@ struct Texts {
     /// The table, as a statement of its own reads it.
     from: String,
     insert: String,
-    /// An insert, up to the columns it names.
-    into: String,
     /// Whether an upsert inserted the row it answers.
     inserted: String,
     update: String,
@@ -84,8 +82,6 @@ impl fmt::Display for Table {
 fn texts(entity: &'static EntityInfo) -> &'static Texts {
     entity.table.texts.get_or_init(|| {
         let columns: Vec<String> = entity.columns.iter().map(selected).collect();
-        let names = entity.columns.iter().map(|column| column.name);
-        let names: Vec<String> = names.map(|name| format!("\"{name}\"")).collect();
         let table = quoted(entity.table.name);
         let key = entity.key.iter().map(|place| entity.columns[*place].name);
         let (key, met): (Vec<String>, Vec<String>) = key
@@ -98,11 +94,7 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
         Texts {
             columns: columns.join(", "),
             from: format!(" FROM {table} AS {ROW}"),
-            insert: format!(
-                "INSERT INTO {table} AS {ROW} ({}) VALUES (",
-                names.join(", ")
-            ),
-            into: format!("INSERT INTO {table} AS {ROW} ("),
+            insert: format!("INSERT INTO {table} AS {ROW}"),
             inserted: format!("old.\"{}\" IS NULL", entity.columns[entity.key[0]].name),
             update: format!("UPDATE {table} AS {ROW} SET "),
             delete: format!("DELETE FROM {table} AS {ROW}"),
@@ -395,13 +387,10 @@ fn holding(
 }
 
 /// Write whether a row that `filter` reaches is the one `reference` points to, a `lock` taken of it.
-fn pointed(reference: &Reference, filter: &RowFilter, lock: &'static str, sql: &mut Sql) {
-    let value = |sql: &mut Sql| {
-        sql.writes(Some(reference.place));
-        sql.bind(reference.value.clone());
-        sql.writes(None);
-    };
-    let found = (reference.by.1.found_by().name, value);
+fn found_by(reference: &Reference, filter: &RowFilter, lock: &'static str, sql: &mut Sql) {
+    let found = (reference.by.1.found_by().name, |sql: &mut Sql| {
+        reference.value(sql)
+    });
     stands(reference.target(), filter, found, Vec::new(), lock, sql);
 }
 
@@ -409,29 +398,62 @@ fn pointed(reference: &Reference, filter: &RowFilter, lock: &'static str, sql: &
 /// first, and answer what stands before anything else it asks.
 fn asking(references: &[Reference], mut joint: &'static str, sql: &mut Sql) -> &'static str {
     for reference in references {
-        // What a soft delete takes of a row that others point to conflicts with it, and what an
-        // update of it takes does not.
+        // What a soft delete takes of a row conflicts with it, and what an update of it takes does
+        // not.
         let lock = reference.target().deleted_at.map(|_| " FOR KEY SHARE");
         sql.push(joint);
-        pointed(reference, &reference.reaches(), lock.unwrap_or(""), sql);
+        if reference.kept {
+            sql.push("(");
+            sql.column(reference.column());
+            sql.push(operator!("="));
+            reference.value(sql);
+            sql.push(" OR ");
+        }
+        found_by(reference, &reference.reaches(), lock.unwrap_or(""), sql);
+        if reference.kept {
+            sql.push(")");
+        }
         joint = " AND ";
     }
     joint
 }
 
 impl Statement {
-    /// The one answering, of each of `references`, keys given to a row of `entity`, whether it
-    /// points to a row it may, then whether it points to a live one.
-    pub fn referenced(entity: &'static EntityInfo, references: &[Reference]) -> Self {
+    /// The one answering whether there is a row an update of `entity` looked for, `sought` being
+    /// the ones it reaches and what it asks of them; then, of each of `references`, the keys it
+    /// gives, whether it may, and whether it points to a live row.
+    pub fn referenced(
+        entity: &'static EntityInfo,
+        sought: Option<(RowFilter, Criteria)>,
+        references: &[Reference],
+    ) -> Self {
         let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
-        let mut joint = "";
-        for reference in references {
-            for filter in [reference.reaches(), RowFilter::unscoped()] {
-                sql.push(joint);
-                sql.answers(SqlType::Bool);
-                pointed(reference, &filter, "", &mut sql);
-                joint = ", ";
+        sql.answers(SqlType::Bool);
+        if let Some((filter, asked)) = &sought {
+            sql.push("EXISTS (SELECT 1");
+            sql.push(&texts(entity).from);
+            let conditions = asked.conditions.clone();
+            held(entity, filter, conditions, " WHERE ", &mut sql);
+            if asked.is_ordered() {
+                ordered(entity, filter, asked.clone(), &mut sql);
             }
+            sql.push(")");
+        } else {
+            sql.push("false");
+        }
+        for reference in references {
+            sql.push(", ");
+            sql.answers(SqlType::Bool);
+            if let Some((filter, asked)) = sought.as_ref().filter(|_| reference.kept) {
+                let holds = (reference.column(), |sql: &mut Sql| reference.value(sql));
+                let conditions = asked.conditions.clone();
+                stands(entity, filter, holds, conditions, "", &mut sql);
+                sql.push(" OR ");
+            }
+            found_by(reference, &reference.reaches(), "", &mut sql);
+            sql.push(", ");
+            sql.answers(SqlType::Bool);
+            found_by(reference, &RowFilter::unscoped(), "", &mut sql);
         }
         sql.ended(Kind::Read, "SELECT")
     }
@@ -474,7 +496,7 @@ impl Statement {
         let (said, mut unsaid) = (row.said(entity), Vec::from_iter(entity.columns));
         unsaid.retain(|column| column.nullable && !said.contains(&column.field));
         let mut references = Reference::all(entity, &filter, &row, None);
-        for reference in Reference::all(entity, &met, &changes, Some(&row)) {
+        for reference in Reference::all(entity, &met, &changes, Some((&row, key))) {
             if !references.contains(&reference) {
                 references.push(reference);
             }
@@ -513,7 +535,10 @@ impl Statement {
         asked: Criteria,
         changes: Changeset,
     ) -> Self {
-        let references = Reference::all(entity, &filter, &changes, None);
+        let mut references = Reference::all(entity, &filter, &changes, None);
+        for reference in &mut references {
+            reference.kept = true;
+        }
         let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
         sets(entity, changes, &mut sql);
         let (filter, left) = filter.split();
@@ -564,8 +589,8 @@ impl Statement {
     }
 
     /// The one saying that the live rows of `entity` that `filter` reaches and `asked` asks for are
-    /// deleted since `at`. Where other rows point to them, by one of the columns `pointed`, it
-    /// answers these of each, once no transaction is left writing one more.
+    /// deleted since `at`, once no transaction is left writing one more that points to them. It
+    /// answers of each the columns `pointed`, by which others may.
     pub fn soft_delete(
         entity: &'static EntityInfo,
         filter: RowFilter,
@@ -574,9 +599,8 @@ impl Statement {
         pointed: &[Pointed],
     ) -> Self {
         let mut sql = Sql::starting(entity, entity.table.name, "");
-        // An update's own lock lets a row pointing to them in, which nothing would delete.
-        let lock = (!pointed.is_empty() || asked.is_ordered()).then_some(LOCKED);
-        let apart = found(entity, filter, asked, &[], lock, false, &mut sql);
+        // An update's own lock lets a row pointing to them in, by an entity of another binary too.
+        let apart = found(entity, filter, asked, &[], Some(LOCKED), false, &mut sql);
         sql.push(&texts(entity).update);
         sets(entity, stamped(entity, Value::Timestamp(at), at), &mut sql);
         kept_to(entity, apart, &[], " FROM", &mut sql);
@@ -828,57 +852,50 @@ fn inserting(
     references: Vec<Reference>,
 ) -> Sql {
     let texts = texts(entity);
-    let given = entity.columns.iter().enumerate().map(|(place, column)| {
+    let given = entity.columns.iter().enumerate();
+    let given = given.filter_map(|(place, column)| {
         let met = key.contains(&column.name);
         let deleted = !key.is_empty() && entity.deleted_at == Some(place);
-        let refused = |why| Some(Expr::Value(Value::Refused(SqlType::Text, why)));
-        match row.take(column.name).next() {
+        let refused = |why| Expr::Value(Value::Refused(SqlType::Text, why));
+        let given = match row.take(column.name).next() {
             Some(change) if deleted && !change.is_null() => refused(DELETED),
             Some(change) if met && change.is_null() => refused(NULL),
-            Some(change) => Some(change.to),
+            Some(change) => change.to,
             None if met => refused(NOT_GIVEN),
-            None => None,
-        }
+            None => return None,
+        };
+        Some((place, given))
     });
-    let given: Vec<Option<Expr>> = given.collect();
-    let mut joint = "";
-    let mut sql;
-    if references.is_empty() {
-        sql = Sql::starting(entity, entity.table.name, &texts.insert);
-        for (place, given) in given.into_iter().enumerate() {
-            sql.push(joint);
-            sql.writes(Some(place));
-            match given {
-                Some(given) => given.write(&mut sql),
-                None => sql.push("DEFAULT"),
-            }
-            joint = ", ";
-        }
-        sql.push(")");
-    } else {
-        // A row of `VALUES` takes no condition, and a `SELECT` no `DEFAULT`.
-        sql = Sql::starting(entity, entity.table.name, &texts.into);
-        for (column, given) in entity.columns.iter().zip(&given) {
-            if given.is_none() {
-                continue;
-            }
-            sql.push(joint);
-            sql.name(column.name);
-            joint = ", ";
-        }
-        joint = ") SELECT ";
-        for (place, given) in given.into_iter().enumerate() {
-            let Some(given) = given else { continue };
-            sql.push(joint);
-            sql.writes(Some(place));
-            given.write(&mut sql);
-            joint = ", ";
-        }
-        sql.writes(None);
-        // An aggregate a caller's SQL calls answers a row whatever a `WHERE` says.
-        asking(&references, " HAVING ", &mut sql);
-        sql.points(references);
+    let given: Vec<(usize, Expr)> = given.collect();
+    let mut sql = Sql::starting(entity, entity.table.name, &texts.insert);
+    let mut joint = " (";
+    for (place, _) in &given {
+        sql.push(joint);
+        sql.name(entity.columns[*place].name);
+        joint = ", ";
     }
+    // A row of `VALUES` takes no condition.
+    joint = match references.is_empty() {
+        true => ") VALUES (",
+        false => ") SELECT ",
+    };
+    if given.is_empty() {
+        sql.push(" DEFAULT VALUES");
+    }
+    let closed = !given.is_empty() && references.is_empty();
+    for (place, given) in given {
+        sql.push(joint);
+        sql.writes(Some(place));
+        given.write(&mut sql);
+        joint = ", ";
+    }
+    sql.writes(None);
+    if closed {
+        sql.push(")");
+    }
+    // An aggregate a caller's SQL calls answers a row whatever a `WHERE` says.
+    asking(&references, " HAVING ", &mut sql);
+    sql.points(references);
     if !key.is_empty() {
         joint = " ON CONFLICT (";
         for column in key {

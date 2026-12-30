@@ -1,7 +1,5 @@
 //! [`RepoWrite`] — one write of the unit of work running here.
 
-use std::pin::Pin;
-
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
     Criteria, EngineError, Entity, EntityInfo, Lease, Reference, RowFilter, RowReader, Statement,
@@ -68,64 +66,44 @@ pub(crate) async fn unfound(
     RepoError::NotFound
 }
 
-/// A statement on its way. Boxed: an async closure within the one [`RepoWrite::run`] takes is not
-/// known to be `Send`.
-pub(crate) type Sending<'l, T> =
-    Pin<Box<dyn Future<Output = Result<Option<T>, EngineError>> + Send + 'l>>;
-
-/// What `send` makes of `write`, a statement writing `entity`. Where it wrote no row, one of the keys
-/// it gives may be at fault, which is said. Where none is by then, one may have come back since the
-/// write, and the statement `again` builds is sent in its place, once.
-pub(crate) async fn written<T>(
-    lease: &mut Lease,
-    scope: RepoScope,
-    entity: &'static EntityInfo,
-    mut write: Statement,
-    again: impl FnOnce() -> Result<Option<Statement>, RepoError>,
-    send: impl for<'l> Fn(&'l mut Lease, Statement) -> Sending<'l, T>,
-) -> Result<Option<T>, RepoError> {
-    let mut again = Some(again);
-    loop {
-        let asked = write.take_references();
-        let written = send(lease, write).await?;
-        if written.is_some() || asked.is_empty() {
-            return Ok(written);
-        }
-        unknown(lease, scope, entity, asked).await?;
-        write = match again.take().map(|again| again()).transpose()?.flatten() {
-            Some(write) => write,
-            None => return Ok(None),
-        };
-    }
-}
-
-/// Why a write of `entity` that wrote no row did not, where one of `asked`, the keys it gives, points
-/// to no row it may. A read of their own tells, which a write that wrote never pays for.
-pub(crate) async fn unknown(
+/// Why a write of `entity` that wrote no row did not, `asked` being the keys it gave and `sought`
+/// the rows an update looked for: one of these keys points to no row it may, or all of them do and a
+/// row is there. Where none is, nothing is said. A read of its own tells, which a write that wrote
+/// never pays for.
+pub(crate) async fn unwritten(
     lease: &mut Lease,
     scope: RepoScope,
     entity: &'static EntityInfo,
     asked: Vec<Reference>,
+    sought: Option<(RowFilter, Criteria)>,
 ) -> Result<(), RepoError> {
     if asked.is_empty() {
         return Ok(());
     }
-    let read = Statement::referenced(entity, &asked);
-    let stand = |row: &mut RowReader<'_>| {
+    let read = Statement::referenced(entity, sought, &asked);
+    let told = |row: &mut RowReader<'_>| {
+        let found: bool = row.read()?;
         let each = asked.iter().map(|_| Ok((row.read()?, row.read()?)));
-        each.collect::<Result<Vec<(bool, bool)>, EngineError>>()
+        let each = each.collect::<Result<Vec<(bool, bool)>, EngineError>>()?;
+        Ok((found, each))
     };
-    let stand = lease.answered(read, stand).await?.pop().unwrap_or_default();
+    let (found, stand) = lease.answered(read, told).await?.pop().unwrap_or_default();
     let missing = asked.into_iter().zip(stand);
     let missing = missing.filter_map(|(key, (reached, live))| (!reached).then_some((key, live)));
     match missing.collect::<Vec<_>>() {
-        missing if missing.is_empty() => Ok(()),
+        missing if missing.is_empty() && !found => Ok(()),
+        missing if missing.is_empty() => Err(lease.lost(LOST).into()),
         missing => Err(match scope {
             RepoScope::Everyone => missing[0].0.missing().into(),
             RepoScope::Caller(_) => scope.unknown(entity, &missing),
         }),
     }
 }
+
+/// Why nothing was written though every key the write gives may be: it is not sent twice, or what
+/// its triggers did would be done twice.
+pub(crate) const LOST: &str = "the row, or one it points to, came into reach only since, or a trigger of its \
+                               table kept its row: run it again, nothing it wrote is kept";
 
 /// `key` as a line names a row by it: a `Uuid` and a number do, and anything else is the row's own
 /// words, which no line says.

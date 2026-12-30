@@ -4,14 +4,17 @@
 use std::collections::HashMap;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::Create;
+use nest_rs_authz::{Create, Read, Update};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{Condition, Statement, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoInsert, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
-use crate::blog::{Author, Comment, Failed, For, NewComment, NewPost, Post, PostStatus, ability};
+use crate::blog::{
+    Author, Comment, Failed, For, GROUPS, Lot, NewComment, NewLot, NewPost, Post, PostStatus,
+    ability, coded, forbidden,
+};
 use crate::unserved;
 
 fn new() -> NewPost {
@@ -43,7 +46,7 @@ async fn sent(of: For, insert: Insert) -> Result<Statement, Failed> {
 }
 
 /// What `statement` gives the org, the author and the status of its row, in the words of the
-/// database: where it asks for the row a key points to, it names the columns it gives alone.
+/// database, or that it leaves one to it.
 fn filled(statement: &Statement) -> Vec<String> {
     let (into, past) = statement
         .text()
@@ -57,7 +60,7 @@ fn filled(statement: &Statement) -> Vec<String> {
     let (_, named) = into.split_once('(').expect("its columns");
     let named = named.trim_end_matches(')').split(", ");
     let given: HashMap<&str, &str> = named.zip(given.split(", ")).collect();
-    let given = |column: &str| given.get(column).copied().unwrap_or("DEFAULT");
+    let given = |column: &str| given.get(column).copied().unwrap_or("left");
     let told = |column: &str| match given(column).strip_prefix('$') {
         Some(bound) => {
             let (at, _) = bound.split_once("::").expect("its type");
@@ -88,7 +91,7 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
     let written = written.expect("a statement");
     // What a grant asks of a column marked neither `granted` nor `tenant` is judged, and the
     // table's own default, which nobody said is `published`, stands.
-    assert_eq!(filled(&written), ["7", "3", "DEFAULT"]);
+    assert_eq!(filled(&written), ["7", "3", "left"]);
     let written = unqualified(written.text());
     let judged = written.rsplit_once(r#"t1."deleted_at", "#);
     assert_eq!(
@@ -120,7 +123,7 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
     );
     assert_eq!(
         filled(&whole.await.expect("a statement")),
-        ["7", "3", "DEFAULT"]
+        ["7", "3", "left"]
     );
     // Nor does one fill a key, nor a column with a default of its own.
     let ticket = |granted: Condition<Ticket>| {
@@ -129,7 +132,8 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
         unserved(caller, async move { new().statement() })
     };
     let sent = ticket(Ticket::id.eq(9)).await.expect("a statement");
-    assert!(sent.text().contains("VALUES (DEFAULT, "), "{}", sent.text());
+    let named = sent.text().contains(r#" ("title", "priority") VALUES"#);
+    assert!(named, "{}", sent.text());
     let refused = ticket(Ticket::priority.eq(2)).await.map(drop);
     assert!(
         matches!(refused, Err(Failed::Repo(RepoError::Forbidden { .. }))),
@@ -171,6 +175,43 @@ async fn a_column_no_one_value_is_granted_of_is_refused_by_name_unless_it_is_sai
         let decided = Repo::insert(new()).set(Post::author_id, 4);
         let decided = sent(of_seven(rules), decided).await.expect("a statement");
         assert_eq!(filled(&decided)[1], "4");
+    }
+}
+
+/// What its caller leaves out of a group marked `granted` is a grant's to say, never a null: by each
+/// verb that inserts, none of which asks the server.
+#[tokio::test]
+async fn a_member_of_a_granted_group_nobody_decides_is_refused_by_name() {
+    for (place, [left_out, _]) in GROUPS.into_iter().enumerate() {
+        let lot = || Repo::<Lot>::insert(NewLot { slug: "a".into() });
+        let anyone = of_seven(|rules| drop(rules.can((Create, Read, Update), Lot)));
+        let refused = unserved(anyone, async {
+            assert_eq!(forbidden(coded(lot(), place).await), [left_out]);
+            let read = coded(lot(), place).or_existing(Lot::slug).await;
+            assert_eq!(forbidden(read), [left_out]);
+            let updated = coded(lot(), place).or_update(Lot::slug).await;
+            assert_eq!(forbidden(updated), [left_out]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+
+        let refused = unserved(For::Job, async {
+            let lot = || Repo::<Lot>::unscoped().insert(NewLot { slug: "a".into() });
+            let insert = coded(lot(), place).statement()?;
+            let read = coded(lot(), place).or_existing(Lot::slug).statement()?;
+            let updated = coded(lot(), place).or_update(Lot::slug).statement()?;
+            for sent in [insert, read, updated] {
+                let mut refused = sent.values().iter().filter_map(|value| match value {
+                    Value::Refused(_, why) => Some(*why),
+                    _ => None,
+                });
+                let why = refused.next().expect("one nobody decides");
+                assert!(why.contains("say it with `.set`"), "{why}");
+                assert_eq!(refused.next(), None);
+            }
+            Ok(())
+        });
+        refused.await.expect("statements none of which is sent");
     }
 }
 

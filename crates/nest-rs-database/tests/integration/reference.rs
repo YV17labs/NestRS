@@ -5,7 +5,7 @@ use nest_rs_database::__private::{
     BelongsTo, Changeset, Criteria, Entity as _, EntityInfo, ErasedCondition, RowFilter, Statement,
     Timestamp, UniqueKey as _, Value,
 };
-use nest_rs_orm_macros::{column_enum, entity, expression};
+use nest_rs_orm_macros::{column_enum, column_group, entity, expression};
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
@@ -52,6 +52,21 @@ struct Note {
 struct Draft {
     id: i64,
     author_id: Option<i64>,
+    slug: String,
+}
+
+/// What a sheet says of who signed it.
+#[column_group]
+struct Signed {
+    id: Option<i64>,
+}
+
+/// The same rows once more, the key read in a group.
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity(table = "article")]
+struct Sheet {
+    id: i64,
+    author: Signed,
     slug: String,
 }
 
@@ -125,7 +140,8 @@ fn an_insert_asks_each_policy_for_the_row_its_key_points_to() {
 }
 
 /// Where none is asked for, an insert is the one a table with no key would have.
-const ALONE: &str = r#"INSERT INTO "article" AS t1 ("id", "author_id", "slug", "kind", "parent_id") VALUES (DEFAULT, $1::int8, $2::text, DEFAULT, DEFAULT)"#;
+const ALONE: &str =
+    r#"INSERT INTO "article" AS t1 ("author_id", "slug") VALUES ($1::int8, $2::text)"#;
 
 #[test]
 fn a_key_is_asked_of_each_policy_that_does_not_hold_it_and_else_to_be_live() {
@@ -186,6 +202,12 @@ fn a_key_is_asked_for_by_an_entity_that_does_not_say_its_relation() {
     let asked = insert.take_references();
     let asked: Vec<_> = asked.iter().map(|key| key.column().to_string()).collect();
     assert_eq!(asked, ["author_id"]);
+    // `author_id` is the member `id` of its group `author`, and one column all the same.
+    let mut sheet = Changeset::default();
+    sheet.set(Sheet::author.id, 7);
+    sheet.set(Sheet::slug, "a");
+    let insert = Statement::insert(Sheet::info(), open(), sheet);
+    assert!(text(&insert).contains(OF_ONE), "{}", text(&insert));
 }
 
 #[test]
@@ -195,6 +217,21 @@ fn a_row_that_points_to_itself_is_asked_for_nothing() {
         row.set(Post::id, id);
         row.set(Post::parent_id, 3);
         let text = text(&insert(open(), row));
+        assert_eq!(text.contains(r#"FROM "article" AS t2"#), asks, "{text}");
+    }
+}
+
+/// The row it meets holds the key it is met by, whichever side of the upsert says so.
+#[test]
+fn an_upsert_of_a_row_that_points_to_itself_asks_for_nothing_where_its_key_meets_it() {
+    for (key, asks) in [(Post::id.columns(), false), (Post::slug.columns(), true)] {
+        let mut row = post(None);
+        row.set(Post::id, 3);
+        row.set(Post::parent_id, 3);
+        let mut changes = Changeset::default();
+        changes.set_if_some(Post::parent_id, Some(Post::parent_id.given()));
+        let upsert = Statement::insert_or_update(Post::info(), open(), row, &key, open(), changes);
+        let text = text(&upsert);
         assert_eq!(text.contains(r#"FROM "article" AS t2"#), asks, "{text}");
     }
 }
@@ -222,11 +259,16 @@ fn an_update_asks_for_the_row_its_key_points_to_before_the_one_it_changes() {
     };
     let update = Statement::update(Post::info(), open(), found(), given(7));
     let written = format!(
+        r#"UPDATE "article" AS t1 SET "author_id" = $1::int8 WHERE (t1."author_id" = $2::int8 OR {}) AND t1."slug" = $6::text"#,
+        of(3)
+    );
+    assert_eq!(text(&update), written);
+    // Of many, some may hold it and others not: all of them are given it, or none.
+    let many = Statement::update_many(Post::info(), open(), found(), given(7));
+    let written = format!(
         r#"UPDATE "article" AS t1 SET "author_id" = $1::int8 WHERE {} AND t1."slug" = $5::text"#,
         of(2)
     );
-    assert_eq!(text(&update), written);
-    let many = Statement::update_many(Post::info(), open(), found(), given(7));
     assert_eq!(text(&many), written);
 
     let mut first = found();
@@ -309,16 +351,31 @@ fn what_is_out_of_reach_is_told_from_what_is_not_there_by_a_read_of_its_own() {
         "{}",
         text(&insert)
     );
-    let read = Statement::referenced(Post::info(), &insert.take_references());
+    let read = Statement::referenced(Post::info(), None, &insert.take_references());
     assert_eq!(
         text(&read),
         concat!(
-            r#"SELECT EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = $1::int8 "#,
+            r#"SELECT false, EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = $1::int8 "#,
             r#"AND t2."deleted_at" IS NULL AND (t2."org_id" = $2::int8 AND t2."name" = $3::text)), "#,
             r#"EXISTS (SELECT 1 FROM "author" AS t3 WHERE t3."id" = $4::int8 "#,
             r#"AND t3."deleted_at" IS NULL), "#,
             r#"EXISTS (SELECT 1 FROM "article" AS t4 WHERE t4."id" = $5::int8), "#,
             r#"EXISTS (SELECT 1 FROM "article" AS t5 WHERE t5."id" = $6::int8)"#,
+        )
+    );
+    // Of an update, whether the row is there, and holds the key it is given already.
+    let mut update = Statement::update(Post::info(), RowFilter::unscoped(), found(), given(7));
+    let sought = Some((RowFilter::unscoped(), found()));
+    let read = Statement::referenced(Post::info(), sought, &update.take_references());
+    let live = r#"t3."id" = $4::int8 AND t3."deleted_at" IS NULL)"#;
+    assert_eq!(
+        text(&read),
+        format!(
+            "{}{}{live}, {}{}",
+            r#"SELECT EXISTS (SELECT 1 FROM "article" AS t1 WHERE t1."slug" = $1::text), "#,
+            r#"EXISTS (SELECT 1 FROM "article" AS t2 WHERE t2."author_id" = $2::int8 AND t2."slug" = $3::text) OR EXISTS (SELECT 1 FROM "author" AS t3 WHERE "#,
+            r#"EXISTS (SELECT 1 FROM "author" AS t4 WHERE "#,
+            r#"t4."id" = $5::int8 AND t4."deleted_at" IS NULL)"#,
         )
     );
 }

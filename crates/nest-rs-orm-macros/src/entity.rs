@@ -669,13 +669,16 @@ impl Column {
         let (ty, at) = self.ty();
         let generated = self.generated.is_some();
         let granted = self.granted.is_some() || self.tenant.is_some();
-        let filled = if self.id {
-            quote_spanned! {at=> ::nest_rs_database::__private::counted(
+        let by_its_table = |asked: &str| {
+            let asked = Ident::new(asked, at);
+            quote_spanned! {at=> ::nest_rs_database::__private::#asked(
                 <#ty as ::nest_rs_database::__private::Field>::MEMBERS
             )}
-        } else {
-            let by_default = matches!(self.default, Some((_, None)));
-            (generated || by_default).to_token_stream()
+        };
+        let filled = match self.default {
+            _ if self.id => by_its_table("counted"),
+            Some((_, None)) => by_its_table("left_to_its_table"),
+            _ => generated.to_token_stream(),
         };
         let given = self.filler().is_none();
         quote_spanned! {at=>

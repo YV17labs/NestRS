@@ -11,8 +11,8 @@ use nest_rs_database::__private::{
 use nest_rs_database::{
     ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, run_unit,
 };
-use nest_rs_orm::__private::RepoError;
-use nest_rs_orm_macros::{column_enum, entity};
+use nest_rs_orm::__private::{RepoError, RepoInsert};
+use nest_rs_orm_macros::{column_enum, column_group, entity};
 
 #[entity]
 pub(crate) struct Author {
@@ -102,6 +102,67 @@ pub(crate) struct Report {
     pub(crate) post_id: i64,
     pub(crate) post: BelongsTo<Post>,
     pub(crate) deleted_at: Option<Timestamp>,
+}
+
+#[column_group]
+#[derive(PartialEq)]
+pub(crate) struct Owner {
+    pub(crate) region: String,
+    pub(crate) code: Option<String>,
+}
+
+#[column_group]
+#[derive(PartialEq)]
+pub(crate) struct Zone {
+    pub(crate) name: Option<String>,
+    pub(crate) code: Option<String>,
+}
+
+/// One whose every group is its caller's to be granted: one with a member no null stands in, one
+/// with none, and one that may be none.
+#[entity]
+#[derive(PartialEq)]
+pub(crate) struct Lot {
+    pub(crate) id: i64,
+    #[column(unique)]
+    pub(crate) slug: String,
+    #[column(granted)]
+    pub(crate) owner: Owner,
+    #[column(granted)]
+    pub(crate) zone: Zone,
+    #[column(granted)]
+    pub(crate) site: Option<Owner>,
+}
+
+/// The two columns of each group of a [`Lot`].
+pub(crate) const GROUPS: [[&str; 2]; 3] = [
+    ["owner_region", "owner_code"],
+    ["zone_name", "zone_code"],
+    ["site_region", "site_code"],
+];
+
+/// `insert`, saying of the group at `place` its code alone, and each other whole.
+pub(crate) fn coded<W>(insert: RepoInsert<Lot, W>, place: usize) -> RepoInsert<Lot, W> {
+    let owner = || Owner {
+        region: "eu".into(),
+        code: Some("a".into()),
+    };
+    let zone = Zone {
+        name: Some("eu".into()),
+        code: Some("a".into()),
+    };
+    let insert = match place {
+        0 => insert.set(Lot::owner.code, Some("b".to_owned())),
+        _ => insert.set(Lot::owner, owner()),
+    };
+    let insert = match place {
+        1 => insert.set(Lot::zone.code, Some("b".to_owned())),
+        _ => insert.set(Lot::zone, zone),
+    };
+    match place {
+        2 => insert.set(Lot::site.code, Some("b".to_owned())),
+        _ => insert.set(Lot::site, Some(owner())),
+    }
 }
 
 /// The ability `rules` write.

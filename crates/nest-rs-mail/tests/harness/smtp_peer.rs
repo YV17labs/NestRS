@@ -100,6 +100,8 @@ impl SmtpPeer {
         let served = Arc::clone(&state);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
+                // Its reply else waits for the client to acknowledge its handshake.
+                stream.set_nodelay(true).expect("a socket's option");
                 let session = {
                     let mut sessions = lock(&served.sessions);
                     sessions.push(Vec::new());
@@ -191,13 +193,13 @@ impl State {
     /// What to answer `verb`: its next scripted reply, else `usual`. `None`
     /// closes the connection.
     async fn answer(&self, verb: &str, usual: &str) -> Option<String> {
+        let step = lock(&self.script)
+            .get_mut(verb)
+            .and_then(VecDeque::pop_front);
         if lock(&self.held).iter().any(|held| held == verb) {
             // Closed, never handed a permit: its one answer is the release.
             self.released.acquire().await.map(drop).ok();
         }
-        let step = lock(&self.script)
-            .get_mut(verb)
-            .and_then(VecDeque::pop_front);
         match step {
             None => Some(usual.to_owned()),
             Some(Step::Reply(reply)) => Some(reply),

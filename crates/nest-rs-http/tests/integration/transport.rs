@@ -18,6 +18,7 @@ use nest_rs_http::{
     DetachedWork, HttpConfig, HttpEndpointMeta, HttpModule, HttpTransport, Method, SseStream,
     StatusCode, controller, routes,
 };
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{HeadlessApp, LogCapture, TestApp};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
@@ -311,12 +312,11 @@ pub(crate) async fn after(span: Duration) {
 }
 
 /// Whether the server still holds `stream` open: no end is read within a
-/// tenth of a second.
-pub(crate) async fn still_open(stream: &mut TcpStream) -> bool {
+/// tenth of a second of `clock`.
+pub(crate) async fn still_open(clock: &StillClock, stream: &mut TcpStream) -> bool {
     let mut byte = [0_u8; 1];
-    tokio::time::timeout(Duration::from_millis(100), stream.read(&mut byte))
-        .await
-        .is_err()
+    let read = tokio::time::timeout(Duration::from_millis(100), stream.read(&mut byte));
+    clock.elapse(read).await.is_err()
 }
 
 /// Everything left on the socket, up to the server's close.

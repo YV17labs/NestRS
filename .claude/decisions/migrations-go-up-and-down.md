@@ -103,3 +103,56 @@ next one.
 One limit more: an interrupted `DROP INDEX CONCURRENTLY` leaves an invalid index, and the `CREATE INDEX`
 of its way down then meets that name. Write `DROP INDEX` where an index
 leaves, as a draft does.
+
+## 2026-12-30 — a migration may stand for others
+
+A file that opens with `-- replaces <name>` lines stands for those migrations: a list squashed to one,
+or the whole of what SeaORM applied. `up` records it where the database holds them all, runs it where
+it holds none, and refuses the run in between.
+
+| Decided | By |
+|---|---|
+| One line in the file for a squash and for an arrival: no command that takes a database over | elegance |
+| A database in between is refused, not caught up: only the release before holds those migrations | correctness |
+| So is one that holds none of them and a name no file here knows: it stopped inside a squash that was squashed since | correctness |
+| One of them interrupted is not held | correctness |
+| One SeaORM took further than any file here says is refused: once the file is recorded, nothing would name the rest | correctness |
+| `seaql_migrations` is read only where it is asked for, and where this role owns it, as our record is | security |
+| It is never written, nor dropped but by `fresh`: the release before may come back | correctness |
+| Such a file cannot be undone: the names it replaces would stay recorded, and the next `up` would record it over an emptied database (run) | correctness |
+| Each name replaced has a row that says by which file, written with that file's own, run or recorded. A release before finds each held and runs none; one cut before its end refuses it. By the file's name alone, that release ran its list again over what the file made (run) | correctness |
+| No command counts such a row, in the release after, whichever squashes come next: a squash writes what those it takes the place of stood for | correctness |
+
+`nestrs g migration <name> --squash` writes that file, from the list applied on a scratch database, or
+from the database SeaORM made where nothing is listed.
+
+| Decided | By |
+|---|---|
+| `pg_dump` writes the schema, never the draft: a draft says what entities say, and the triggers, checks and views a hand wrote would be lost in silence | correctness |
+| The dump is cut statement by statement: by line, a row holding one that starts with `SET ` lost it (run) | correctness |
+| Every row of a list's database is written, since a migration wrote it. None is of a database the command did not make: it may be someone's, and the file is committed. Each table that holds some and each sequence no column owns is named, with the command that adds them | security |
+| How to sign in elsewhere is never written: no user mapping, no subscription, and nothing a foreign server, wrapper, table or column takes in `OPTIONS (…)`, since each wrapper has its own names for a secret. The command names each, never its value | security |
+| Another role's object stays that role's: a `SECURITY DEFINER` function given to whoever migrates would run with more rights | security |
+| The role that dumped is the one that migrates, `CURRENT_USER` in the file: what it owns, gives, and has a policy name. Left out, a right taken from it or a default it gives would be lost (run) | correctness |
+| The file runs under an empty `search_path`, as it was dumped: under the app's, a view of the server's `concat` read the app's (run) | correctness |
+| A carriage return is spelled `\r` in every text, a function's body included: a file's Windows line ends are made ours when it is read. A name that holds one is refused | correctness |
+| The materialized views an arriving database had filled are refreshed in the order of the dump: a dump of a schema leaves each unfilled, and a query of it is refused | correctness |
+| A list edited while it is dumped refuses the file, which would drop what was added | correctness |
+| `pg_dump` is as recent as the server, the minor included: 18.6 on an 18.7 writes as the app's own what that server came to keep beside each column (run) | correctness |
+| The password goes by the environment, never by a word of the process, and no `PG…` variable of the shell reaches the tool | security |
+
+**Known limits:**
+
+- An older release over SeaORM reads `seaql_migrations` alone: on a database the file made, it runs its
+  list. Roll it back only on a database SeaORM made.
+- The whole list or none is squashed, and a large table of rows makes a large file: load it by a job.
+- A SeaORM record of another name than `seaql_migrations` is not read: rename it in the old release first.
+- A role the file names, an owner or who is given a right, must be there: a dump makes none. Migrating
+  as no superuser takes being given each role that owns something.
+- The tablespace of a table is not written: it is the server's, not the schema's.
+- A right another role than the owner gave is given by the owner.
+- What a function, a view or a row a migration wrote says is written as it is, a secret included: a
+  `dblink` that signs in by its own text, say.
+- A large object is left out, and said.
+- A `CHECK` whose function names a table without its schema fails under the empty path, as it does for
+  `pg_restore`: qualify it first.

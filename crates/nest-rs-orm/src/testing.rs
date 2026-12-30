@@ -55,7 +55,7 @@ impl TestDatabase {
         Self::create_with(DatabaseConfig::load()?, list).await
     }
 
-    /// One on the server `server` names, whatever database it says.
+    /// One on the server `server` names.
     pub async fn create_with(server: DatabaseConfig, list: &'static [Migration]) -> Result<Self> {
         let made = ScratchDatabase::create(server, list).await;
         made.map(Self).context("no database of the test's own")

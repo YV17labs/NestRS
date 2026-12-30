@@ -873,6 +873,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 
+    use nest_rs_testing::__private::StillClock;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
@@ -1123,7 +1124,6 @@ mod tests {
             endpoint: Some(endpoint.into()),
             access_key: "AKIATEST".into(),
             secret_key: "test-secret".into(),
-            operation_timeout: Duration::from_secs(2),
             tls,
             ..StorageConfig::default()
         }
@@ -1692,36 +1692,32 @@ mod tests {
         );
     }
 
+    const RETRYING: &str = "object store unreachable — retrying within the operation budget";
+    const NOT_OBTAINED: &str =
+        "object store credentials not obtained — retrying within the operation budget";
+
     #[tokio::test]
     async fn a_store_failing_in_ways_that_may_clear_is_retried_then_said_unreachable() {
         let authority = nest_rs_testing::TestAuthority::new();
         let (endpoint, heard) = store_presenting(&authority, 500).await;
         let logs = nest_rs_testing::LogCapture::install();
-        let budget = Duration::from_millis(400);
-        let refused = Store::open(&StorageConfig {
+        let budget = Duration::from_secs(2);
+        let config = StorageConfig {
             operation_timeout: budget,
             ..reaching(&endpoint, "s3://bucket", authority.client_tls())
-        })
-        .await
-        .expect_err("a store answering 500 is never proved");
+        };
+        let refused = StillClock::hold()
+            .retried(
+                || logs.find(crate::TARGET, RETRYING).len(),
+                Store::open(&config),
+            )
+            .await
+            .expect_err("a store answering 500 is never proved");
         assert!(
             matches!(refused, StorageError::Unreachable { budget: within, .. } if within == budget),
             "{refused:?}"
         );
         assert!(heard.lines().len() > 1, "retried");
-        assert!(
-            !logs
-                .find(
-                    crate::TARGET,
-                    "object store unreachable — retrying within the operation budget",
-                )
-                .is_empty()
-                || !logs
-                    .find(crate::TARGET, "object store proof timed out")
-                    .is_empty(),
-            "{:#?}",
-            logs.events()
-        );
     }
 
     /// The store a probe reads, built without the boot's proof.
@@ -1839,12 +1835,18 @@ mod tests {
         )
         .await;
         let logs = nest_rs_testing::LogCapture::install();
-        let refused = Store::open(&StorageConfig {
-            operation_timeout: Duration::from_millis(400),
+        let clock = StillClock::hold();
+        let config = StorageConfig {
+            operation_timeout: Duration::from_secs(2),
             ..reaching(&endpoint, "s3://bucket", authority.client_tls())
-        })
-        .await
-        .expect_err("a store cutting every answer short is never proved");
+        };
+        let refused = clock
+            .retried(
+                || logs.find(crate::TARGET, RETRYING).len(),
+                Store::open(&config),
+            )
+            .await
+            .expect_err("a store cutting every answer short is never proved");
         assert!(
             matches!(refused, StorageError::Unreachable { .. }),
             "{refused:?}"
@@ -1866,17 +1868,17 @@ mod tests {
         let chain = nest_rs_core::error_message(&failed);
         assert!(chain.contains("the answer was interrupted"), "{chain}");
 
-        let failed = Store::built(&StorageConfig {
-            operation_timeout: Duration::from_millis(100),
+        // Twice what the call's ten retries wait.
+        let store = Store::built(&StorageConfig {
+            operation_timeout: Duration::from_secs(60),
             ..reaching(&endpoint, "s3://bucket", authority.client_tls())
         })
-        .expect("the store builds")
-        .objects
-        .list(None)
-        .next()
-        .await
-        .expect("an answer")
-        .expect_err("nor does a call read it as refused");
+        .expect("the store builds");
+        let failed = clock
+            .elapse(store.objects.list(None).next())
+            .await
+            .expect("an answer")
+            .expect_err("nor does a call read it as refused");
         let chain = nest_rs_core::error_message(&failed);
         assert!(chain.contains("the answer was interrupted"), "{chain}");
     }
@@ -1886,7 +1888,7 @@ mod tests {
     /// past every `SafeLink`.
     #[tokio::test]
     async fn a_refused_boot_prints_nothing_of_the_stores_document_or_the_request() {
-        let authority = nest_rs_testing::TestAuthority::new();
+        let (clock, authority) = (StillClock::hold(), nest_rs_testing::TestAuthority::new());
         for (status, code, said) in [
             (403, "SignatureDoesNotMatch", "cannot be opened"),
             (403, "InvalidAccessKeyId", "cannot be opened"),
@@ -1895,15 +1897,14 @@ mod tests {
             (500, "InternalError", "was not reached"),
         ] {
             let (endpoint, _) = store_refusing(&authority, status, error_document(code)).await;
-            let Err(refused) = nest_rs_core::App::builder()
-                .provide(StorageConfig {
-                    operation_timeout: Duration::from_millis(300),
-                    ..reaching(&endpoint, "s3://bucket", authority.client_tls())
-                })
+            let logs = nest_rs_testing::LogCapture::install();
+            let boot = nest_rs_core::App::builder()
+                .provide(reaching(&endpoint, "s3://bucket", authority.client_tls()))
                 .module::<crate::StorageModule>()
-                .build()
-                .await
-            else {
+                .build();
+            // Only a failure that may clear is asked again, until the budget is spent.
+            let asked_again = || !logs.find(crate::TARGET, RETRYING).is_empty();
+            let Err(refused) = clock.elapse_once(asked_again, boot).await else {
                 panic!("{code}: the boot is refused");
             };
             let printed = format!("Error: {refused:?}");
@@ -2313,6 +2314,7 @@ mod tests {
     async fn an_sts_refusal_naming_a_code_that_may_clear_is_retried_within_the_budget() {
         let authority = nest_rs_testing::TestAuthority::new();
         let certificate = authority.server(&["127.0.0.1"]);
+        let clock = StillClock::hold();
         for code in ["Throttling", "ThrottlingException", "IDPCommunicationError"] {
             let s3 = nest_rs_testing::HttpsPeer::answering(
                 &certificate,
@@ -2339,21 +2341,21 @@ mod tests {
                 ..chained_at(&s3, &authority)
             };
             let logs = nest_rs_testing::LogCapture::install();
-            proven_reading(
-                &config,
-                &[
-                    ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
-                    ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
-                    ("AWS_ENDPOINT_URL_STS", &sts.url("")),
-                ],
-            )
-            .await
-            .unwrap_or_else(|refused| panic!("{code}: proved on the second fetch: {refused:?}"));
+            let sts_url = sts.url("");
+            let named = [
+                ("AWS_WEB_IDENTITY_TOKEN_FILE", token.path()),
+                ("AWS_ROLE_ARN", "arn:aws:iam::1:role/workload"),
+                ("AWS_ENDPOINT_URL_STS", &sts_url),
+            ];
+            let retries = || logs.find(crate::TARGET, NOT_OBTAINED).len();
+            clock
+                .retried(retries, proven_reading(&config, &named))
+                .await
+                .unwrap_or_else(|refused| {
+                    panic!("{code}: proved on the second fetch: {refused:?}")
+                });
             assert_eq!(sts.requests().len(), 2, "{code}: one retry");
-            let retrying = logs.expect_one(
-                crate::TARGET,
-                "object store credentials not obtained — retrying within the operation budget",
-            );
+            let retrying = logs.expect_one(crate::TARGET, NOT_OBTAINED);
             let said = retrying.field("error").unwrap_or_default();
             assert!(
                 said.contains("signing as web_identity")
@@ -2612,17 +2614,11 @@ mod tests {
             attempt: 2,
             error: &connect,
         });
-        let line = logs.expect_one(
-            crate::TARGET,
-            "object store credentials not obtained — retrying within the operation budget",
-        );
+        let line = logs.expect_one(crate::TARGET, NOT_OBTAINED);
         assert_eq!(line.level, "warn");
         assert_eq!(line.field("signing").as_deref(), Some("instance_metadata"));
         assert_eq!(line.field("attempt").as_deref(), Some("1"));
-        let unreachable = logs.expect_one(
-            crate::TARGET,
-            "object store unreachable — retrying within the operation budget",
-        );
+        let unreachable = logs.expect_one(crate::TARGET, RETRYING);
         assert_eq!(unreachable.field("attempt").as_deref(), Some("2"));
         assert_eq!(unreachable.field("signing"), None);
     }

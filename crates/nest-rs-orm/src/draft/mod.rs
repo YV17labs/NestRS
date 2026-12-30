@@ -23,6 +23,7 @@ mod rehearsal;
 mod renames;
 mod retype;
 mod run;
+mod squash;
 mod standing;
 mod tables;
 mod unchecked;

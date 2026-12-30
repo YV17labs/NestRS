@@ -57,11 +57,17 @@ impl fmt::Debug for Material {
 /// Read `path` if it is a regular file (symlinks followed — a Kubernetes secret
 /// mount is one) of at most a mebibyte: the one reader for a value a deployment
 /// names by path.
+pub fn read_material(path: &Path) -> io::Result<Vec<u8>> {
+    read_bounded(path, MAX_MATERIAL_BYTES)
+}
+
+/// Read `path` as [`read_material`] does, of at most `most` bytes: for a file that is no
+/// value, whose reader knows how large it may be.
 ///
 /// Opening a FIFO blocks forever, so on unix the file is opened **non-blocking**
 /// and its kind checked on the handle, closing the look-then-open race; other
 /// platforms only narrow it, checking the path before opening and the handle after.
-pub fn read_material(path: &Path) -> io::Result<Vec<u8>> {
+pub fn read_bounded(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;
@@ -77,18 +83,30 @@ pub fn read_material(path: &Path) -> io::Result<Vec<u8>> {
         }
         std::fs::File::open(path)?
     };
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(not_a_regular_file());
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_MATERIAL_BYTES + 1).read_to_end(&mut bytes)?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_MATERIAL_BYTES {
-        return Err(io::Error::new(
+    bounded(file, metadata.len(), most)
+}
+
+/// What `file` holds, `declared` bytes by its own account: held to `most` on that account,
+/// before a byte is read, and again as they come, since a file may declare none, or grow.
+fn bounded(file: impl Read, declared: u64, most: u64) -> io::Result<Vec<u8>> {
+    let too_large = || {
+        io::Error::new(
             io::ErrorKind::FileTooLarge,
-            format!(
-                "the file is larger than {MAX_MATERIAL_BYTES} bytes, which no configuration value is"
-            ),
-        ));
+            format!("the file is larger than {most} bytes"),
+        )
+    };
+    if declared > most {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(usize::try_from(declared).unwrap_or_default())?;
+    file.take(most + 1).read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > most {
+        return Err(too_large());
     }
     Ok(bytes)
 }
@@ -163,11 +181,46 @@ mod tests {
         let _ = swapper.join();
         outcome.expect("every read returns while the path is swapped to a FIFO");
     }
+
+    /// A file no byte of which may be read.
+    struct Unread;
+
+    impl Read for Unread {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("a byte was read"))
+        }
+    }
+
+    #[test]
+    fn a_file_declaring_more_than_its_ceiling_is_refused_unread() {
+        let refused = bounded(Unread, 5, 4).expect_err("over the ceiling");
+        assert_eq!(refused.kind(), io::ErrorKind::FileTooLarge);
+        assert_eq!(refused.to_string(), "the file is larger than 4 bytes");
+    }
+
+    #[test]
+    fn a_file_is_read_up_to_its_ceiling_whatever_it_declares() {
+        assert_eq!(
+            bounded(&b"four"[..], 4, 4).expect("at the ceiling"),
+            b"four"
+        );
+        for declared in [0, 4] {
+            let refused = bounded(&b"fives"[..], declared, 4).expect_err("over the ceiling");
+            assert_eq!(refused.kind(), io::ErrorKind::FileTooLarge, "{declared}");
+        }
+    }
+
+    #[test]
+    fn a_file_takes_the_memory_it_declares_and_no_more() {
+        let file = vec![7; 100_000];
+        let read = bounded(&file[..], 100_000, 1_000_000).expect("under the ceiling");
+        assert_eq!((read.len(), read.capacity()), (100_000, 100_000));
+    }
 }
 
 fn not_a_regular_file() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "not a regular file — a directory, a device or a pipe cannot hold the material",
+        "not a regular file — a directory, a device or a pipe",
     )
 }

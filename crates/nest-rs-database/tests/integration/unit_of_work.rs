@@ -25,7 +25,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio::time::{Instant, timeout};
 
 use crate::postgres_peer::{MARKED, PostgresPeer, Refusal, Reply, pool_on};
-use crate::still_clock::StillClock;
+use nest_rs_testing::__private::StillClock;
 
 const MESSAGE: Unit =
     nest_rs_core::__private::declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");

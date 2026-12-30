@@ -64,7 +64,7 @@ impl CorrelationProcessor {
 
 #[module(
     imports = [
-        RedisModule::for_root(crate::at_default_budget(crate::redis_config())),
+        RedisModule::for_root(crate::redis_config()),
         RedisQueueModule,
         QueueModule,
     ],

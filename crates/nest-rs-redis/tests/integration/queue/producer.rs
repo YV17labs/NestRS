@@ -5,7 +5,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use nest_rs_queue::{JobProducer, QueueName};
 use nest_rs_redis::{RedisConfig, RedisConnection, RedisQueueProducer};
@@ -68,7 +67,6 @@ async fn the_bindings_producer_loads_its_scripts_at_boot() {
     let server = ForgetfulRedis::start(0).await;
     let redis = RedisConfig {
         url: format!("rediss://{}/", server.addr).into(),
-        connect_timeout: Duration::from_secs(2),
         tls: crate::harness::tls::trusting_the_test_authority(),
         ..RedisConfig::default()
     };
@@ -118,7 +116,6 @@ impl ForgetfulRedis {
     async fn connect(&self) -> RedisConnection {
         RedisConnection::connect(&RedisConfig {
             url: format!("rediss://{}/", self.addr).into(),
-            connect_timeout: Duration::from_secs(2),
             tls: crate::harness::tls::trusting_the_test_authority(),
             ..RedisConfig::default()
         })

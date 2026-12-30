@@ -7,6 +7,7 @@ use nest_rs_database::__private::{
 };
 use nest_rs_orm::__private::{Repo, RepoAggregate, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
+use nest_rs_testing::__private::{assert_linear, thread_cpu_time};
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
@@ -52,6 +53,28 @@ fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (St
     let past = statement.text().strip_prefix(head.text());
     let past = past.expect("the select of its live rows");
     (unqualified(past), statement.values().to_vec())
+}
+
+/// A filter that a request leaves out is no filter, and those beside it stand.
+#[test]
+fn a_filter_that_is_none_keeps_every_row() {
+    let sent = |select: RepoSelect<Post>| {
+        let statement = select.statement().unwrap();
+        (statement.text().to_owned(), statement.values().to_vec())
+    };
+    let titled = |title: Option<&'static str>| title.map(|title| Post::title.eq(title));
+    let posts = || Repo::<Post>::unscoped().limit(None);
+    assert_eq!(sent(posts().filter(titled(None))), sent(posts()));
+    assert_eq!(
+        sent(Repo::unscoped().filter(titled(None)).limit(None)),
+        sent(posts())
+    );
+    let of_rust = sent(posts().filter(Post::title.eq("rust")));
+    assert_eq!(sent(posts().filter(titled(Some("rust")))), of_rust);
+    assert_eq!(
+        sent(posts().filter(titled(None)).filter(titled(Some("rust")))),
+        of_rust
+    );
 }
 
 /// The server would fail on the texts it follows up to there, and on them alone.
@@ -399,13 +422,16 @@ fn a_value_is_given_owned_or_borrowed() {
 
 #[test]
 fn a_condition_said_in_thousands_of_calls_costs_no_more_for_each() {
-    let each = || (0..65_536).map(|id| Post::id.eq(id));
-    let began = std::time::Instant::now();
-    let any = each().fold(Condition::never(), |held, one| held | one);
-    let all = each().fold(Condition::always(), |held, one| held & one);
-    let took = began.elapsed();
-    drop((any, all));
-    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    let cost = |calls| {
+        let each = || (0_i64..).take(calls).map(|id| Post::id.eq(id));
+        let began = thread_cpu_time();
+        let any = each().fold(Condition::never(), |held, one| held | one);
+        let all = each().fold(Condition::always(), |held, one| held & one);
+        let cost = thread_cpu_time() - began;
+        drop((any, all));
+        cost
+    };
+    assert_linear(4_096, cost);
 }
 
 /// Which plan a server takes of it no answer tells: it joins an `EXISTS`, and an `= ANY`.

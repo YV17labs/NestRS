@@ -1,7 +1,6 @@
 //! No statement the framework writes calls what another role left on the app's
 //! search path (CVE-2018-1058): those of `src/queue/outbox.rs`, of
-//! `src/schedule/lock.rs` and of `src/unique_key.rs`, and the one
-//! `nest-rs-testing` finds stale databases with. The threat model's page says
+//! `src/schedule/lock.rs` and of `src/unique_key.rs`. The threat model's page says
 //! how an operator takes the right to leave anything there back.
 
 use std::time::Duration;
@@ -17,7 +16,7 @@ use nest_rs_testing::{EphemeralDatabase, HeadlessApp, LogCapture};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, Statement};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 
-use crate::harness::{ConfinedRole, NoMigrations, documented_sql};
+use crate::harness::{ConfinedRole, documented_sql};
 
 /// The framework's two tables.
 struct FrameworkTables;
@@ -40,8 +39,6 @@ const UPGRADED: &str = "
 
 /// A nearer match than the server's own for what each statement would give it
 /// without its casts, noting that it ran, then answering as the server's does.
-/// `LIKE` answers `false`: on `true`, every database of the server is one the
-/// reaper drops.
 const TRAPS: &str = "
     CREATE FUNCTION unnest(int2[]) RETURNS SETOF int2 LANGUAGE sql AS
         $$ INSERT INTO sprung VALUES ('unnest(int2[])'); SELECT pg_catalog.unnest($1) $$;
@@ -51,11 +48,8 @@ const TRAPS: &str = "
         $$ INSERT INTO sprung VALUES ('bigint * interval'); SELECT $1::float8 * $2 $$;
     CREATE FUNCTION times(numeric, integer) RETURNS numeric LANGUAGE sql AS
         $$ INSERT INTO sprung VALUES ('numeric * integer'); SELECT $1 * $2::numeric $$;
-    CREATE FUNCTION alike(name, name) RETURNS boolean LANGUAGE sql AS
-        $$ INSERT INTO sprung VALUES ('name LIKE name'); SELECT false $$;
     CREATE OPERATOR * (LEFTARG = bigint, RIGHTARG = interval, FUNCTION = times);
-    CREATE OPERATOR * (LEFTARG = numeric, RIGHTARG = integer, FUNCTION = times);
-    CREATE OPERATOR ~~ (LEFTARG = name, RIGHTARG = name, FUNCTION = alike);";
+    CREATE OPERATOR * (LEFTARG = numeric, RIGHTARG = integer, FUNCTION = times);";
 
 #[module(imports = [SeaOrmDatabaseModule, ScheduleModule, SeaOrmScheduleModule])]
 struct EveryStatementModule;
@@ -174,13 +168,6 @@ async fn no_statement_of_the_framework_calls_what_another_role_left_on_the_path(
     ran.extend(sprung(&db, "the outbox's claim and settle").await);
     app.close().await;
 
-    let refused = EphemeralDatabase::create_with::<NoMigrations>(&role.url())
-        .await
-        .err()
-        .expect("the role may create no database, asked once the stale ones are found");
-    let refused = format!("{refused:#}");
-    assert!(refused.contains("42501"), "{refused}");
-    ran.extend(sprung(&db, "the reaper").await);
     assert_eq!(ran, [""; 0]);
 
     let page = "security/threat-model.mdx";

@@ -4,8 +4,8 @@ use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
     Condition, Criteria, Entity, Expr, Groupable, Lengthens, Listed, NullsSaid, OfSelect, OneValue,
-    OrderBy, ReadAs, Relation, RelationKind, RowCount, RowLock, Rows, Selectable, SoftDeletable,
-    Statement, Subquery, UnionRow, Values, Writable, keyed,
+    OrderBy, ReadAs, Relation, RelationKind, RowCondition, RowCount, RowLock, Rows, Selectable,
+    SoftDeletable, Statement, Subquery, UnionRow, Values, Writable, keyed,
 };
 
 use crate::error::RepoError;
@@ -270,9 +270,30 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         self
     }
 
-    /// The rows that meet `condition` too, whatever the filters before it.
-    pub fn filter(mut self, condition: Condition<E>) -> Self {
-        self.rows.asked.filter(condition);
+    /// The rows that meet `condition` too, whatever the filters before it; `None` for all of them,
+    /// which is a filter a request leaves out.
+    ///
+    /// ```
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     author_id: i64,
+    ///     draft: bool,
+    /// }
+    ///
+    /// # async fn read(author: Option<i64>) -> Result<(), RepoError> {
+    /// let posts = Repo::<Post>::unscoped().filter(Post::draft.eq(false));
+    /// let posts = posts.filter(author.map(|id| Post::author_id.eq(id))).all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn filter(mut self, condition: impl RowCondition<E>) -> Self {
+        if let Some(condition) = condition.condition() {
+            self.rows.asked.filter(condition);
+        }
         self
     }
 

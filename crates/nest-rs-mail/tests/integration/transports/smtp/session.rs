@@ -1,11 +1,10 @@
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nest_rs_mail::{MailConfig, MailError, MailMessage, Mailer, mail};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{TestAuthority, printed, wait_until};
-use tokio::task::JoinSet;
 
-use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
+use super::{SHORT, booted, certificate, dialling, heard, signing_in, verbs};
 use crate::WELCOME;
 use crate::smtp_peer::{CONNECT, LINE, MESSAGE, SmtpPeer};
 
@@ -102,10 +101,9 @@ async fn credentials_go_by_plain_and_by_login_where_the_server_takes_no_plain() 
 
 #[tokio::test]
 async fn every_exchange_is_cut_at_its_own_bound() {
-    let authority = Arc::new(TestAuthority::new());
+    let (clock, authority) = (StillClock::hold(), TestAuthority::new());
     let connect = SHORT;
     let command = SHORT + Duration::from_millis(100);
-    let mut cut = JoinSet::new();
     for (verb, step, implicit, bound) in [
         (CONNECT, "EHLO", false, command),
         ("EHLO", "EHLO", true, command),
@@ -116,31 +114,28 @@ async fn every_exchange_is_cut_at_its_own_bound() {
         ("RCPT", "RCPT", true, command),
         ("DATA", "DATA", true, command),
     ] {
-        let authority = Arc::clone(&authority);
-        cut.spawn(async move {
-            let certificate = certificate(&authority);
-            let peer = if implicit {
-                SmtpPeer::implicit_tls(&certificate).await
-            } else {
-                SmtpPeer::starttls(&certificate).await
-            };
-            peer.falls_silent(verb);
-            let config = MailConfig {
-                connect_timeout: connect,
-                command_timeout: command,
-                ..signing_in(dialling(&peer, &authority))
-            };
-            let (_app, mailer) = booted(config).await;
-            let (refused, said) = refused(&mailer).await;
-            assert!(matches!(refused, MailError::Unavailable(_)), "{said}");
-            assert!(
-                said.contains(&format!("did not answer {step} within {bound:?}")),
-                "{verb}: {said}"
-            );
-            assert!(peer.messages().is_empty());
-        });
+        let certificate = certificate(&authority);
+        let peer = if implicit {
+            SmtpPeer::implicit_tls(&certificate).await
+        } else {
+            SmtpPeer::starttls(&certificate).await
+        };
+        peer.falls_silent(verb);
+        let config = MailConfig {
+            connect_timeout: connect,
+            command_timeout: command,
+            ..signing_in(dialling(&peer, &authority))
+        };
+        let (_app, mailer) = booted(config).await;
+        let refused = clock.elapse_once(|| peer.taken(verb), refused(&mailer));
+        let (refused, said) = refused.await;
+        assert!(matches!(refused, MailError::Unavailable(_)), "{said}");
+        assert!(
+            said.contains(&format!("did not answer {step} within {bound:?}")),
+            "{verb}: {said}"
+        );
+        assert!(peer.messages().is_empty());
     }
-    cut.join_all().await;
 }
 
 /// A bound for each answer would outlast the whole send's, which would then answer
@@ -156,8 +151,13 @@ async fn an_exchange_of_several_answers_is_cut_at_one_bound() {
         peer.answers("AUTH", "334 VXNlcm5hbWU6");
         peer.falls_silent("AUTH");
     };
-    let authority = TestAuthority::new();
-    for (step, scripted) in [("EHLO", greeting), ("AUTH", signing)] {
+    let (clock, authority) = (StillClock::hold(), TestAuthority::new());
+    let connected: fn(&SmtpPeer) -> bool = |peer| peer.connections() == 1;
+    let signing_in_heard: fn(&SmtpPeer) -> bool = |peer| heard(peer, "AUTH") > 0;
+    for (step, scripted, held) in [
+        ("EHLO", greeting, connected),
+        ("AUTH", signing, signing_in_heard),
+    ] {
         let peer = SmtpPeer::plaintext().await;
         peer.extensions(&["AUTH LOGIN"]);
         scripted(&peer);
@@ -168,8 +168,10 @@ async fn an_exchange_of_several_answers_is_cut_at_one_bound() {
             ..signing_in(dialling(&peer, &authority))
         };
         let (_app, mailer) = booted(config).await;
-        let ((refused, said), ()) = tokio::join!(refused(&mailer), async {
-            tokio::time::sleep(SHORT * 3 / 4).await;
+        let cut = clock.elapse_once(|| peer.taken(step), refused(&mailer));
+        let ((refused, said), ()) = tokio::join!(cut, async {
+            clock.until(|| held(&peer)).await;
+            clock.pass(SHORT * 3 / 4).await;
             peer.release();
         });
         assert!(!refused.is_permanent(), "{said}");
@@ -230,12 +232,8 @@ async fn a_refusal_says_its_code_and_none_of_the_server_s_words() {
 async fn a_server_that_is_not_there_is_said_unreachable() {
     let authority = TestAuthority::new();
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
-    let port = {
-        let gone = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        gone.local_addr().expect("its address").port()
-    };
     let config = MailConfig {
-        url: format!("smtps://127.0.0.1:{port}"),
+        url: "smtps://127.0.0.1:1".into(),
         ..dialling(&peer, &authority)
     };
     let (_app, mailer) = booted(config).await;
@@ -268,12 +266,6 @@ async fn told_goodbye(peer: &SmtpPeer) {
             .is_some_and(|verb| verb == "QUIT")
     })
     .await;
-}
-
-/// How many recipients `peer` was asked to take.
-fn named(peer: &SmtpPeer) -> usize {
-    let heard = verbs(peer).concat();
-    heard.iter().filter(|verb| *verb == "RCPT").count()
 }
 
 #[tokio::test]
@@ -316,6 +308,8 @@ async fn one_recipient_refused_for_good_refuses_the_mail_for_good() {
 async fn a_refusal_heard_stands_whatever_cuts_the_asking_short() {
     let authority = TestAuthority::new();
     type Scripted = fn(&SmtpPeer);
+    /// The one of `next` whose server answers nothing more.
+    const SILENT: usize = 2;
     let next: [(Scripted, usize, &str); 4] = [
         (
             |peer| peer.answers("RCPT", "421 4.7.0 too many errors"),
@@ -338,6 +332,7 @@ async fn a_refusal_heard_stands_whatever_cuts_the_asking_short() {
             "refused recipient 1 of 3 with 550 5.1.1, recipient 2 of 3 with 450\n",
         ),
     ];
+    let clock = StillClock::hold();
     for (at, (scripted, asked, sentence)) in next.into_iter().enumerate() {
         let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
         peer.answers("RCPT", "550 5.1.1 never");
@@ -347,10 +342,11 @@ async fn a_refusal_heard_stands_whatever_cuts_the_asking_short() {
             ..dialling(&peer, &authority)
         };
         let (_app, mailer) = booted(config).await;
-        let (refused, said) = refused_three(&mailer).await;
+        let silent = || at == SILENT && peer.taken("RCPT");
+        let (refused, said) = clock.elapse_once(silent, refused_three(&mailer)).await;
         assert!(refused.is_permanent(), "{at}: {said}");
         assert!(said.contains(sentence), "{at}: {said}");
-        assert_eq!(named(&peer), asked, "{at}");
+        assert_eq!(heard(&peer, "RCPT"), asked, "{at}");
         assert!(peer.messages().is_empty(), "{at}");
     }
 }
@@ -666,13 +662,16 @@ async fn a_mail_accepted_late_is_accepted() {
     let authority = TestAuthority::new();
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     peer.hold(MESSAGE);
+    peer.answers(MESSAGE, "250 2.0.0 queued");
     let config = MailConfig {
         command_timeout: SHORT,
         ..dialling(&peer, &authority)
     };
     let (_app, mailer) = booted(config).await;
+    let clock = StillClock::hold();
     let sending = tokio::spawn(async move { mailer.send(three()).await });
-    tokio::time::sleep(SHORT * 2).await;
+    clock.until(|| peer.taken(MESSAGE)).await;
+    clock.pass(SHORT * 2).await;
     peer.release();
     sending.await.expect("joined").expect("accepted late");
     assert_eq!(peer.messages().len(), 1);

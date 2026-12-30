@@ -7,10 +7,13 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::Context as _;
 use nest_rs_core::{App, AppLifecycle, AppState, StopCause, hooks, injectable, module, target};
 use nest_rs_testing::{HeadlessApp, LogCapture, TestApp};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
 
 static LOG: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
@@ -1037,15 +1040,20 @@ async fn a_socket_harness_close_stops_its_transport_then_runs_the_hooks() {
         .build_ws()
         .await
         .expect("boots on a local port");
-    let addr = app.addr();
+    let mut held = TcpStream::connect(app.addr()).await.expect("it listens");
+    held.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .expect("asked");
+    held.readable().await.expect("answered");
 
     app.close().await;
 
     assert_eq!(WS_RELEASED.load(Ordering::SeqCst), 1);
-    assert!(
-        tokio::net::TcpStream::connect(addr).await.is_err(),
-        "the transport no longer listens"
-    );
+    let mut left = Vec::new();
+    tokio::time::timeout(Duration::from_secs(60), held.read_to_end(&mut left))
+        .await
+        .expect("the transport let its connection go")
+        .expect("closed");
 }
 
 mod the_harness_init_fails {

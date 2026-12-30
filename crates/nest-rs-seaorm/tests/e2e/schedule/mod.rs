@@ -7,11 +7,11 @@
 mod lock;
 mod module;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nest_rs_testing::EphemeralDatabase;
-use sea_orm::DatabaseConnection;
 use sea_orm::sqlx::postgres::PgConnectOptions;
+use sea_orm::{DatabaseConnection, DbErr, RuntimeErr, SqlxError};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -236,9 +236,16 @@ pub(crate) async fn pool_pinged_never_at(url: String, statement: Duration) -> Da
         .test_before_acquire(false)
         .connect_timeout(Duration::from_secs(1))
         .statement_timeout(statement);
-    sea_orm::Database::connect(options)
-        .await
-        .expect("the pool of one connection opens")
+    // A process held up spends that second on the dial alone.
+    let opened_by = Instant::now() + WITHIN;
+    loop {
+        match sea_orm::Database::connect(options.clone()).await {
+            Ok(pool) => return pool,
+            Err(DbErr::Conn(RuntimeErr::SqlxError(met)))
+                if matches!(*met, SqlxError::PoolTimedOut) && Instant::now() < opened_by => {}
+            Err(refused) => panic!("the pool of one connection opens: {refused}"),
+        }
+    }
 }
 
 /// [`pool_pinged_never_at`] reaching `database` through `double`.

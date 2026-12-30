@@ -3,17 +3,18 @@
 //! `HELLO` nothing answers is asked again on a real connection.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use nest_rs_config::ClientTls;
 use nest_rs_redis::{RedisConfig, RedisConnection, RedisError};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::LogCapture;
 use tokio::net::TcpListener;
 
 use crate::harness::connection::answer_each_command;
-use crate::harness::no_attempt_retried;
 use crate::harness::tls::{self, TlsProxy, config, trusting_the_test_authority};
+use crate::harness::{RETRYING, no_attempt_retried};
 use crate::{HELLO, is_hello};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -69,7 +70,7 @@ async fn a_certificate_the_client_does_not_accept_fails_the_boot_at_once() {
 /// connection at the next command. The boot asks again at a quarter of its
 /// budget, hears the drop, dials again and opens — where a `HELLO` asked once
 /// waits out the budget and calls the server unreachable.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_first_hello_nothing_answers_is_asked_again_and_the_boot_opens_on_a_dial_of_its_own() {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -77,9 +78,12 @@ async fn a_first_hello_nothing_answers_is_asked_again_and_the_boot_opens_on_a_di
     let addr = listener.local_addr().expect("the server's address");
     let accepted = Arc::new(AtomicUsize::new(0));
     let accepting = Arc::clone(&accepted);
+    let unanswered = Arc::new(AtomicBool::new(false));
+    let leaving = Arc::clone(&unanswered);
     let serving = tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
             let id = accepting.fetch_add(1, Ordering::SeqCst);
+            let leaving = Arc::clone(&leaving);
             tokio::spawn(async move {
                 let Some(client) = tls::accept(client).await else {
                     return;
@@ -91,7 +95,10 @@ async fn a_first_hello_nothing_answers_is_asked_again_and_the_boot_opens_on_a_di
                     }
                     hellos += 1;
                     match (id, hellos) {
-                        (0, 1) => Some(b""),
+                        (0, 1) => {
+                            leaving.store(true, Ordering::SeqCst);
+                            Some(b"")
+                        }
                         (0, _) => None,
                         _ => Some(HELLO),
                     }
@@ -101,12 +108,19 @@ async fn a_first_hello_nothing_answers_is_asked_again_and_the_boot_opens_on_a_di
         }
     });
 
-    let opened = RedisConnection::connect(&RedisConfig {
+    let budget = Duration::from_secs(4);
+    let config = RedisConfig {
         url: format!("rediss://{addr}/").into(),
-        connect_timeout: Duration::from_secs(4),
+        connect_timeout: budget,
         tls: trusting_the_test_authority(),
-    })
-    .await;
+    };
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
+    let retries = || logs.find(nest_rs_redis::TARGET, RETRYING).len();
+    let opening = clock.retried(retries, RedisConnection::connect(&config));
+    let (opened, ()) = tokio::join!(opening, async {
+        clock.until(|| unanswered.load(Ordering::SeqCst)).await;
+        clock.advance(budget / 4 + Duration::from_millis(1)).await;
+    });
     serving.abort();
 
     opened.unwrap_or_else(|refused| panic!("the boot opens on a dial of its own: {refused}"));

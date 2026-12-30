@@ -87,6 +87,23 @@ impl Lab {
         session(self.url()).await
     }
 
+    /// Tell each session opened from here on the plan its statements ran by, as a notice.
+    pub(crate) async fn tell_plans(&mut self) {
+        let database = database_of(self.url()).to_owned();
+        for (setting, value) in [
+            ("session_preload_libraries", "auto_explain"),
+            ("auto_explain.log_min_duration", "0"),
+            ("auto_explain.log_analyze", "on"),
+            ("auto_explain.log_timing", "off"),
+            ("auto_explain.log_level", "notice"),
+        ] {
+            self.execute(&format!(
+                "ALTER DATABASE {database} SET {setting} = '{value}'"
+            ))
+            .await;
+        }
+    }
+
     pub(crate) async fn execute(&mut self, statements: &str) {
         let ran = self
             .session
@@ -146,10 +163,10 @@ impl Lab {
         .await;
     }
 
-    /// The names recorded, in the order they were applied.
+    /// The names recorded, in the order they were applied, but for those another file replaced.
     pub(crate) async fn applied(&mut self) -> Vec<String> {
         let names: Vec<(String,)> = self
-            .rows("SELECT name FROM nestrs_migrations ORDER BY place")
+            .rows("SELECT name FROM nestrs_migrations WHERE replaced_by IS NULL ORDER BY place")
             .await;
         names.into_iter().map(|(name,)| name).collect()
     }

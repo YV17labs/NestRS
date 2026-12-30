@@ -18,6 +18,7 @@ use nest_rs_core::{Scoped, module};
 use nest_rs_graphql::async_graphql;
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, operations, resolver};
 use nest_rs_pipes::{Piped, Trim};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{LogCapture, TestApp};
 use tokio::sync::broadcast;
 
@@ -457,7 +458,7 @@ fn the_socket_lifetime_ceiling_defaults_on_and_is_disabled_only_by_zero() {
 
 // Over a real upgrade: the close is the socket's, and the in-process driver has none.
 
-use nest_rs_testing::ws::{WsApp, WsFrame, WsRead, WsSocket, WsSocketBuilder};
+use nest_rs_testing::ws::{WsApp, WsFrame, WsSocket, WsSocketBuilder};
 use nest_rs_ws::CloseCode;
 
 use crate::next_message;
@@ -523,24 +524,6 @@ async fn a_frame_that_does_not_decode_closes_the_socket_without_quoting_it() {
     assert!(reason.len() <= 123, "{}", reason.len());
 }
 
-/// Tokio's clock, paused and held still while the test waits on a real
-/// socket: it does not auto-advance while a blocking task runs (`time::pause`,
-/// *Preventing auto-advance*), so no timer fires whatever the machine's load.
-/// Held 60 s at most, so a wait that needed the clock to move meets its timers
-/// then and fails rather than hang; dropped, it lets the clock go.
-struct Frozen {
-    _thaw: std::sync::mpsc::Sender<()>,
-}
-
-impl Frozen {
-    fn clock() -> Self {
-        tokio::time::pause();
-        let (thaw, frozen) = std::sync::mpsc::channel::<()>();
-        tokio::task::spawn_blocking(move || frozen.recv_timeout(Duration::from_secs(60)));
-        Self { _thaw: thaw }
-    }
-}
-
 #[tokio::test]
 async fn a_subscription_is_completed_then_closed_going_away_at_the_signal() {
     let logs = LogCapture::install();
@@ -549,7 +532,7 @@ async fn a_subscription_is_completed_then_closed_going_away_at_the_signal() {
     subscribe(&mut socket, "subscription { ticks { seq } }").await;
     running(&state).await;
 
-    let frozen = Frozen::clock();
+    let clock = StillClock::hold();
     let asked = tokio::time::Instant::now();
     let stopping = tokio::spawn(app.shutdown());
     let completed = next_message(&mut socket).await;
@@ -576,7 +559,7 @@ async fn a_subscription_is_completed_then_closed_going_away_at_the_signal() {
         "a socket with nothing in flight does not spend the window: the way down ran on a \
          clock held still",
     );
-    drop(frozen);
+    drop(clock);
     let line = logs.expect_one(
         nest_rs_core::operation_log::TARGET,
         nest_rs_graphql::unit::SUBSCRIPTION.name(),
@@ -1227,29 +1210,23 @@ struct InitTimeoutApp;
 /// neither before it nor at the 3 s default.
 #[tokio::test]
 async fn a_socket_that_sends_no_connection_init_is_closed_4408() {
+    const CLOSING: &str = "closing subscription socket: no connection_init within the wait";
     let logs = LogCapture::install();
     let (app, _) = ticks_app::<InitTimeoutApp>().await;
+    let clock = StillClock::hold();
     let mut socket = graphql_ws(&app).connect().await;
 
-    // The wait of a second began at the upgrade, on the real clock: the 200 ms left out are
-    // what a loaded machine may take to reach this line.
-    tokio::time::pause();
-    socket.expect_silence(Duration::from_millis(800)).await;
-    // A paused clock can jump past the close before the client's socket is
-    // polled: the close is read on the real clock, well inside the 3 s default.
-    tokio::time::resume();
-    let read = socket.read_within(Duration::from_secs(1)).await;
+    let waited = clock
+        .advance_until(|| !logs.find(nest_rs_graphql::TARGET, CLOSING).is_empty())
+        .await;
+    assert_eq!(waited.as_secs(), 1, "{waited:?}");
+    let (code, reason) = socket.expect_close().await;
+    drop(clock);
 
-    let WsRead::Frame(WsFrame::Close(Some((code, reason)))) = read else {
-        panic!("no Close just past the pinned wait: {read:?}");
-    };
     assert_eq!(u16::from(code), 4408);
     assert_eq!(reason, "Connection initialisation timeout");
     app.shutdown().await.expect("the transport stops cleanly");
-    assert_names_its_mount(&logs.expect_one(
-        nest_rs_graphql::TARGET,
-        "closing subscription socket: no connection_init within the wait",
-    ));
+    assert_names_its_mount(&logs.expect_one(nest_rs_graphql::TARGET, CLOSING));
 }
 
 /// graphql-ws `PROTOCOL.md`, *Subscribe*: an id already running closes the

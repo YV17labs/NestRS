@@ -11,12 +11,13 @@ use nest_rs_mail::{
     MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt, MailTransport,
     Mailer, mail,
 };
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{HeadlessApp, LogCapture, TestAppBuilder, TestAuthority, printed};
 use tokio::task::JoinHandle;
 
 use crate::module::{AcmeMailTransport, block_on, refused_at_boot};
 use crate::smtp_peer::{CONNECT, MESSAGE, SmtpPeer};
-use crate::transports::smtp::{SHORT, certificate, dialling, signing_in, verbs};
+use crate::transports::smtp::{SHORT, certificate, dialling, heard, signing_in, verbs};
 use crate::{Newsletter, Recorder, WELCOME, newsletter, over, sending};
 
 /// The mailer standing in for the default one.
@@ -161,7 +162,11 @@ async fn a_mail_waiting_on_a_server_that_proves_unusable_moves_on() {
         .await
         .expect("boots");
     let mailer = mailer::<Unnamed>(&app);
-    let (first, second) = tokio::join!(mailer.send(welcome()), mailer.send(welcome()));
+    let clock = StillClock::hold();
+    let (first, second, ()) = tokio::join!(mailer.send(welcome()), mailer.send(welcome()), async {
+        clock.until(|| own.taken(CONNECT)).await;
+        clock.advance(SHORT + Duration::from_millis(1)).await;
+    });
     first.expect("the second server takes it");
     second.expect("the second server takes it");
     assert_eq!(backup.messages().len(), 2);
@@ -188,7 +193,9 @@ async fn a_bound_running_out_on_a_server_or_waiting_for_it_rests_nothing() {
         .expect("boots");
     let mailer = mailer::<Unnamed>(&app);
     let sent = async || mailer.send(welcome()).await.map(drop);
-    let (on_it, waiting, checking) = tokio::join!(sent(), sent(), mailer.check());
+    let clock = StillClock::hold();
+    let asked = async { tokio::join!(sent(), sent(), mailer.check()) };
+    let (on_it, waiting, checking) = clock.elapse_once(|| heard(&own, "DATA") > 0, asked).await;
     for cut in [on_it, waiting, checking] {
         assert!(matches!(cut, Err(MailError::Unanswered { .. })), "{cut:?}");
     }

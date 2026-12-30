@@ -1006,7 +1006,7 @@ mod tests {
     /// where a copy per reference cost several times that.
     #[test]
     fn reading_a_directive_copies_no_variable() {
-        use crate::testing::thread_cpu_time;
+        use nest_rs_testing::__private::thread_cpu_time;
 
         let references = "@skip(if: $v) ".repeat(2_000);
         let document =

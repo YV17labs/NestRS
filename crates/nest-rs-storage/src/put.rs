@@ -265,7 +265,8 @@ fn signed_on_one_line(policy: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::time::Duration;
+
+    use nest_rs_testing::__private::{assert_linear, thread_cpu_time};
 
     use super::*;
 
@@ -711,26 +712,18 @@ mod tests {
         assert_eq!(read("\u{a0}a"), None);
     }
 
-    /// Comparing every pair of 100 000 names takes minutes; one pass, well under a second.
     #[test]
-    fn a_hundred_thousand_entries_are_refused_in_one_pass_over_their_names() {
-        let entries = || (0..100_000).map(|at| (format!("a{at}"), "v"));
-        let cases = [
-            (
-                Put::new("text/csv").with_user_metadata(entries()),
-                PAST_LIMIT,
-            ),
-            (
-                Put::new("text/csv").with_user_metadata(entries().chain([("A0".to_owned(), "v")])),
-                DUPLICATE_NAME,
-            ),
-        ];
-        for (put, reason) in cases {
-            let (send, receive) = std::sync::mpsc::channel();
-            std::thread::spawn(move || send.send(refusal(&put)));
-            let refused = receive
-                .recv_timeout(Duration::from_secs(10))
-                .expect("refused within ten seconds");
+    fn entries_past_every_limit_are_refused_in_one_pass_over_their_names() {
+        let entries = |count| (0..count).map(|at| (format!("a{at}"), "v"));
+        let past_limit = |count| Put::new("text/csv").with_user_metadata(entries(count));
+        let duplicate = |count| {
+            let twice = entries(count).chain([("A0".to_owned(), "v")]);
+            Put::new("text/csv").with_user_metadata(twice)
+        };
+        let cost = |put: &Put, reason| {
+            let before = thread_cpu_time();
+            let refused = refusal(put);
+            let cost = thread_cpu_time() - before;
             assert!(
                 matches!(
                     refused,
@@ -739,7 +732,10 @@ mod tests {
                 ),
                 "{refused:?}"
             );
-        }
+            cost
+        };
+        assert_linear(2_000, |count| cost(&past_limit(count), PAST_LIMIT));
+        assert_linear(2_000, |count| cost(&duplicate(count), DUPLICATE_NAME));
     }
 
     #[test]

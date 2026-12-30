@@ -98,6 +98,9 @@ impl<E: Entity> RepoSelect<E> {
     /// or of an expression, or a tuple of two to eight of them. What each is where there is no row,
     /// [`Rows`] says.
     ///
+    /// They are one answer: a text that adds nothing up, and so answers each row or none, is an
+    /// error.
+    ///
     /// ```
     /// use nest_rs_database::__private::Decimal;
     /// use nest_rs_orm::__private::{Repo, RepoError};

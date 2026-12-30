@@ -1,7 +1,7 @@
 //! What a table that stands has and an entity has no word for, or says and the draft leaves: nothing
 //! compares it, and the developer is told.
 
-use nest_rs_database::__private::{Leftover, leftovers};
+use nest_rs_database::__private::{ColumnSize, Leftover, leftovers};
 
 use super::columns::{Fills, fills, is_computed, literal, name};
 use super::drafting::Drafting;
@@ -91,11 +91,10 @@ impl Drafting {
         let columns = table.columns.iter();
         for held in columns.filter(|held| !left.contains(&Leftover::Column(held.name.clone()))) {
             let column = said(Object::Column, &held.name);
-            if let Some(length) = held.length() {
-                lines.push(format!(
-                    "{column} is {length}, a limit its field does not say"
-                ));
-            }
+            lines.extend(
+                self.unsaid_size(table, held)
+                    .map(|size| format!("{column} is {size}")),
+            );
             let default = held.default.as_deref().filter(|_| held.filled);
             if let Some(default) = default.map(literal) {
                 let otherwise = self.filled_otherwise(table, held, default);
@@ -127,6 +126,25 @@ impl Drafting {
             }
         }
         lines
+    }
+
+    /// The bound of the column `held`, where no field says one and no line of its own does.
+    fn unsaid_size(&self, table: &StandingTable, held: &StandingColumn) -> Option<String> {
+        let shape = self.reading.column_shape(&table.name, &held.name)?;
+        let size = shape.size;
+        let entities = self.reading.entities_of(&table.name).iter();
+        let columns = entities.flat_map(|entity| entity.columns);
+        let mut read = columns.filter(|column| column.name.to_string() == held.name);
+        let rounds = size.is_some_and(|size| size.rounds(None));
+        if read.any(|column| column.size.is_some() || (rounds && !column.generated)) {
+            return None;
+        }
+        // One of its domain's is none of its type.
+        let bound = held.length().map(ToOwned::to_owned);
+        let bound = bound.or_else(|| size.map(|size| size.to_string()))?;
+        let word = size.and_then(ColumnSize::word);
+        let word = word.map_or(String::new(), |word| format!(": `#[column({word})]`"));
+        Some(format!("{bound}, a limit its field does not say{word}"))
     }
 
     /// What the fields of the column `held` say of its `default`, where it is not what they fill it

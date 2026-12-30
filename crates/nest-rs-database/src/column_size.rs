@@ -84,6 +84,25 @@ impl ColumnSize {
         }
     }
 
+    /// Whether a column of it holds each value one of `other` does, as it is: `other` is none where
+    /// nothing bounds that one.
+    pub fn holds(self, other: Option<Self>) -> bool {
+        match (self, other) {
+            (Self::Length(most), Some(Self::Length(other))) => other <= most,
+            (
+                Self::Digits { precision, scale },
+                Some(Self::Digits {
+                    precision: whole,
+                    scale: places,
+                }),
+            ) => {
+                let before = |precision, scale| i64::from(precision) - i64::from(scale);
+                places <= scale && before(whole, places) <= before(precision, scale)
+            }
+            _ => false,
+        }
+    }
+
     /// It as `#[column]` says it, `length = 200`: none of a scale under zero, or past its precision.
     pub fn word(self) -> Option<String> {
         match self {

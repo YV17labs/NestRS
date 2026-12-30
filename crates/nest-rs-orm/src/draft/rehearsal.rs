@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use nest_rs_core::error_message;
 use nest_rs_database::__private::{
-    Catalog, DirectDialer, EntityInfo, TableShape, catalog, text_in_sql,
+    Catalog, ColumnShape, DirectDialer, EntityInfo, TableShape, catalog, text_in_sql,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _, Row as _};
@@ -78,6 +78,12 @@ impl Reading {
         let whole = table.to_string();
         let mut shapes = self.catalog.tables.iter().flatten();
         shapes.find(|shape| shape.name == whole)
+    }
+
+    /// What it sees of `column` there.
+    pub(super) fn column_shape(&self, table: &Name, column: &str) -> Option<&ColumnShape> {
+        let mut columns = self.shape(table)?.columns.iter();
+        columns.find(|held| held.name == column)
     }
 
     /// Say of each column whether the table fills it. The boot takes one a trigger may fill for

@@ -19,7 +19,7 @@ use super::columns;
 use super::file::files;
 use super::foreign_keys::{self, may_point};
 use super::indexes;
-use super::joined::{self, Retyped, joined};
+use super::joined::{self, Joined, joined};
 use super::labels::{self, Said};
 use super::names::Name;
 use super::object::Object;
@@ -385,7 +385,10 @@ impl Drafting {
                 pieces.push(piece);
                 (pieces, words)
             }
-            Differing::Type(_) => return Ok(self.retyped(met, types)),
+            Differing::Rounds(_) if is_unsized(&met) => (Vec::new(), "nothing drafted".into()),
+            Differing::Type(_) | Differing::Rounds(_) | Differing::Size(_) => {
+                return Ok(self.retyped(met, types));
+            }
             Differing::Nullable(true) => {
                 let column = columns::name(entity, place);
                 let unfilled = self.is_unfilled(&table, &column);
@@ -475,8 +478,6 @@ impl Drafting {
             | Differing::Unwritable(_)
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
-            | Differing::Rounds(_)
-            | Differing::Size(_)
             | Differing::UnknownDeletedAt(..)
             | Differing::UnknownForeignKey(_)
             | Differing::UnknownTenant(_)
@@ -494,7 +495,8 @@ impl Drafting {
         })
     }
 
-    /// What gives the column of `met` its field's type, and each one a foreign key joins to it.
+    /// What gives the column of `met` its field's type, and each one a foreign key joins to it; or its
+    /// size, which no key asks of the others.
     fn retyped(&self, met: Difference, types: &BTreeMap<Name, Said>) -> Step {
         let reading = &self.reading;
         let of = |met: &Difference| {
@@ -504,7 +506,10 @@ impl Drafting {
                 columns::name(met.entity, place),
             )
         };
-        let joined = joined(reading, of(&met));
+        let joined = match met.what {
+            Differing::Type(_) => joined(reading, of(&met)),
+            _ => Joined::default(),
+        };
         let mut also = self.differences();
         also.retain(|other| {
             let typed = matches!(other.what, Differing::Type(_));
@@ -514,20 +519,14 @@ impl Drafting {
         let changes = [&met].into_iter().chain(&also);
         // Two entities may read one column.
         let changes = changes.filter(|met| seen.insert(of(met)));
-        let changes = changes.filter_map(|met| match &met.what {
-            Differing::Type(held) => Some(Retyped {
-                entity: met.entity,
-                place: met.column?,
-                held,
-            }),
-            _ => None,
-        });
+        let changes = changes.filter_map(|met| Some((met.entity, met.column?)));
         let changes: Vec<_> = changes.collect();
-        let sql = changes.iter().map(|one| one.entity.columns[one.place].sql);
+        let sql = changes
+            .iter()
+            .map(|(entity, place)| entity.columns[*place].sql);
         let mut pieces = self.made_for(None, sql, types);
         let (changed, words) = joined::change(reading, &joined.keys, &changes);
         pieces.extend(changed);
-        drop(changes);
         Step {
             settles: met,
             also,
@@ -582,10 +581,9 @@ impl Drafting {
             | Differing::Unwritable(_)
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
-            | Differing::Rounds(_)
-            | Differing::Size(_)
             | Differing::UnknownForeignKey(_)
             | Differing::UnknownDeletedAt(_, false) => Stage::Kept,
+            Differing::Size(_) if is_unsized(met) => Stage::Kept,
             _ if self.is_read(met) => Stage::Kept,
             Differing::Nullable(false) => {
                 let place = met.column.unwrap_or_default();
@@ -607,7 +605,9 @@ impl Drafting {
                 Stage::Computed
             }
             Differing::NoColumn => Stage::Column,
-            Differing::Type(_) | Differing::View => Stage::Type,
+            Differing::Type(_) | Differing::Rounds(_) | Differing::Size(_) | Differing::View => {
+                Stage::Type
+            }
             Differing::Nullable(true) => {
                 let column = columns::name(entity, met.column.unwrap_or_default());
                 match self.is_unfilled(&self.reading.table_of(entity), &column) {
@@ -747,6 +747,13 @@ fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
 
 fn key(met: &Difference) -> Key {
     (met.entity.id, met.to_string())
+}
+
+/// Whether the field of `met` says no size: a word taken off, or one never written, which the
+/// developer tells apart.
+fn is_unsized(met: &Difference) -> bool {
+    let said = met.column.and_then(|place| met.entity.columns[place].size);
+    said.is_none()
 }
 
 fn refused(met: &Difference) -> Ended {

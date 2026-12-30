@@ -6,8 +6,8 @@
     reason = "an entity is declared for its table, and no test reads a row of one"
 )]
 
-use nest_rs_database::__private::{BelongsTo, Entity as _, HasMany, HasOne, Timestamp};
-use nest_rs_orm_macros::{column_enum, entity};
+use nest_rs_database::__private::{BelongsTo, Decimal, Entity as _, HasMany, HasOne, Timestamp};
+use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
 
 use super::Bench;
@@ -300,4 +300,60 @@ async fn a_relation_that_is_to_be_corrected_drafts_nothing() {
             assert!(ended.contains(line), "{line}: {ended}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_new_table_and_a_new_column_have_the_sizes_their_fields_say() {
+    #[column_group]
+    struct Place {
+        #[column(length = 2)]
+        country: String,
+        city: String,
+    }
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        #[column(length = 200)]
+        name: String,
+        #[column(precision = 10, scale = 2)]
+        price: Decimal,
+        notes: String,
+        made_in: Place,
+    }
+    #[entity(table = "article")]
+    struct Priced {
+        id: Uuid,
+        #[column(length = 12)]
+        code: Option<String>,
+    }
+    let mut bench = Bench::new("").await;
+    let (files, _) = bench.drawn(&[Article::info()]).await;
+    let [file] = &files[..] else {
+        panic!("one file: {files:#?}");
+    };
+    assert_eq!(
+        file.sql,
+        "CREATE TABLE article (
+    id uuid PRIMARY KEY,
+    name varchar(200) NOT NULL,
+    price numeric(10,2) NOT NULL,
+    notes text NOT NULL,
+    made_in_country varchar(2) NOT NULL,
+    made_in_city text NOT NULL
+);
+
+-- down
+DROP TABLE article;
+"
+    );
+    bench.up();
+    let entities = [Article::info(), Priced::info()];
+    let (files, said) = bench.drawn(&entities).await;
+    assert_eq!(
+        said,
+        [r#"Priced.code: no column "code"; added as varchar(12), may be null"#]
+    );
+    let added = "ALTER TABLE article ADD COLUMN code varchar(12);";
+    assert!(files[0].sql.starts_with(added), "{}", files[0].sql);
+    bench.holds(1, &entities).await;
 }

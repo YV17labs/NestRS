@@ -46,6 +46,7 @@ pub(super) struct StandingColumn {
     pub(super) name: String,
     /// Its type whole: its length, its collation.
     pub(super) sql: String,
+    pub(super) domain: bool,
     pub(super) default: Option<String>,
     /// Whether it is filled where a row is written without it, whatever a trigger does.
     pub(super) filled: bool,
@@ -234,6 +235,7 @@ THEN json_build_object(
                     'sql', format_type(a.atttypid, a.atttypmod)
                         || CASE WHEN a.attcollation <> t.typcollation
                             THEN ' COLLATE ' || a.attcollation::regcollation::text ELSE '' END,
+                    'domain', t.typtype = 'd',
                     'default', CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, c.oid) END,
                     'filled', a.attidentity <> '' OR a.attgenerated <> ''
                         OR coalesce(pg_get_expr(d.adbin, c.oid), t.typdefault, 'NULL::')

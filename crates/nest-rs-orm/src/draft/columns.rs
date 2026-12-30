@@ -1,6 +1,6 @@
 //! A column: what a statement says of it, and each change of one that stands.
 
-use nest_rs_database::__private::{EntityInfo, SqlType, text_in_sql};
+use nest_rs_database::__private::{ColumnInfo, EntityInfo, SqlType, text_in_sql};
 
 use super::foreign_keys::{inline, may_point};
 use super::names::{Name, Names, Suffix, derived, free};
@@ -55,16 +55,20 @@ pub(super) fn named(entity: &EntityInfo, places: &[usize]) -> Vec<String> {
     places.iter().map(|place| name(entity, *place)).collect()
 }
 
-/// `sql` as a statement writes it.
-pub(super) fn written_type(reading: &Reading, sql: SqlType) -> String {
-    match sql {
-        SqlType::Enum(name, _) => {
-            let of = reading.standing.type_of(name);
-            reading.names().of_type(&of)
+/// The type of `column` as a statement writes it.
+pub(super) fn written_type(reading: &Reading, column: &ColumnInfo) -> String {
+    fn of(reading: &Reading, sql: SqlType) -> String {
+        match sql {
+            SqlType::Enum(name, _) => {
+                let of = reading.standing.type_of(name);
+                reading.names().of_type(&of)
+            }
+            SqlType::Array(item) => format!("{}[]", of(reading, *item)),
+            sql => sql.to_string(),
         }
-        SqlType::Array(item) => format!("{}[]", written_type(reading, *item)),
-        sql => sql.to_string(),
     }
+    let sized = column.size.map(|size| size.to_string());
+    sized.unwrap_or_else(|| of(reading, column.sql))
 }
 
 /// What a column is said to be, in a `CREATE TABLE` or an `ADD COLUMN`.
@@ -82,7 +86,7 @@ pub(super) fn definition(
     required: bool,
 ) -> Definition {
     let column = &entity.columns[place];
-    let sql = written_type(reading, column.sql);
+    let sql = written_type(reading, column);
     let column_name = name(entity, place);
     let head = format!("{} {sql}", Names(&reading.standing).one(&column_name));
     let null = if required { " NOT NULL" } else { "" };
@@ -124,7 +128,7 @@ pub(super) fn add(
 ) -> (Piece, String) {
     let column = &entity.columns[place];
     let (of, column_name) = (reading.names().relation(table), name(entity, place));
-    let (filling, sql) = (filling(entity, place), written_type(reading, column.sql));
+    let (filling, sql) = (filling(entity, place), written_type(reading, column));
     let bare = matches!(filling, Filling::Nothing);
     let later = bare && !column.nullable;
     let mut defined = definition(reading, entity, place, !column.nullable && !later);
@@ -392,7 +396,7 @@ pub(super) fn give(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
             )
         };
     }
-    let sql = written_type(reading, entity.columns[place].sql);
+    let sql = written_type(reading, &entity.columns[place]);
     let alter = format!("ALTER TABLE {of} ALTER COLUMN {written}");
     Piece {
         rehearsed: Some(vec![format!("{alter} SET DEFAULT coalesce(NULL::{sql});")]),

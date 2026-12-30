@@ -7,13 +7,15 @@
     reason = "an entity is declared for its table, and no test reads a row of one"
 )]
 
-use nest_rs_database::__private::{BelongsTo, Entity, EntityInfo, LocalDateTime, Timestamp};
+use nest_rs_database::__private::{
+    BelongsTo, Decimal, Entity, EntityInfo, LocalDateTime, Timestamp,
+};
 use nest_rs_orm::__private::{Answer, DraftFile, Outcome, Question};
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
 
 use super::Bench;
-use super::drawn::{Drawn, Draws, apart, gap};
+use super::drawn::{Drawn, Draws, apart, gap, is_sized};
 
 /// A table that stands, and what an entity says of it.
 struct Change {
@@ -765,6 +767,219 @@ async fn a_text_of_a_length_is_undone_to_that_length() {
 }
 
 #[tokio::test]
+async fn a_column_is_made_the_size_its_field_says() {
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        #[column(length = 16)]
+        name: String,
+        #[column(length = 4)]
+        code: String,
+        #[column(length = 9)]
+        note: String,
+        #[column(precision = 12, scale = 2)]
+        price: Decimal,
+        #[column(precision = 10, scale = 1)]
+        rate: Decimal,
+    }
+    let files = Change {
+        said: &[
+            "Article.name: the column is varchar(8), and the field says varchar(16); made \
+             varchar(16)",
+            "Article.code: the column is varchar(8), and the field says varchar(4); made \
+             varchar(4), where every value fits",
+            "Article.note: the column has no bound, and the field says varchar(9); made \
+             varchar(9), where every value fits",
+            "Article.price: the column is numeric(10,2), and the field says numeric(12,2); made \
+             numeric(12,2)",
+            "Article.rate: the column is numeric(10,2), and the field says numeric(10,1); to \
+             write: by itself, its last places are rounded",
+        ],
+        written: &[("-- ALTER TABLE", "ALTER TABLE")],
+        first: Some(("22001", "UPDATE article SET code = 'abc  '")),
+        holds: "(SELECT name = 'a name' AND code = 'abc ' AND note = 'a note' AND price = 1.25 \
+                AND rate = 1.3 FROM article)",
+        ..Change::of::<Article>(
+            "CREATE TABLE article (id uuid PRIMARY KEY, name varchar(8) NOT NULL, \
+             code varchar(8) NOT NULL, note text NOT NULL, price numeric(10,2) NOT NULL, \
+             rate numeric(10,2) NOT NULL);",
+            "INSERT INTO article VALUES \
+             (gen_random_uuid(), 'a name', 'longer', 'a note', 1.25, 1.25);",
+        )
+    }
+    .drafted()
+    .await;
+    let rewrites = "-- rewrites every row of article, which no one reads nor writes meanwhile\n";
+    let fits = "-- fails if a value does not fit; nothing is changed\n";
+    let cut = "-- the spaces a text ends with, past its length, are cut\n";
+    let made =
+        |column: &str, to: &str| format!("ALTER TABLE article ALTER COLUMN {column} TYPE {to};\n");
+    assert_eq!(
+        files,
+        [
+            format!(
+                "{}\n-- down\n{rewrites}{fits}{cut}{}",
+                made("name", "varchar(16)"),
+                made("name", "character varying(8)")
+            ),
+            format!(
+                "{rewrites}{fits}{cut}{}\n-- down\n{}",
+                made("code", "varchar(4)"),
+                made("code", "character varying(8)")
+            ),
+            format!(
+                "{rewrites}{fits}{cut}{}\n-- down\n{}",
+                made("note", "varchar(9)"),
+                made("note", "text")
+            ),
+            format!(
+                "{}\n-- down\n{rewrites}{fits}{}",
+                made("price", "numeric(12,2)"),
+                made("price", "numeric(10,2)")
+            ),
+            format!(
+                "-- to write: how each numeric(10,2) becomes numeric(10,1). By itself, its last \
+                 places are rounded\n-- ALTER TABLE article ALTER COLUMN rate TYPE numeric(10,1) \
+                 USING rate::numeric(10,1);\n\n-- down\n{rewrites}{fits}{}",
+                made("rate", "numeric(10,2)")
+            ),
+        ]
+    );
+}
+
+/// `kept` says which file each table and each index was in.
+#[tokio::test]
+async fn a_column_that_grows_leaves_its_rows_its_indexes_and_its_keys_where_they_are() {
+    #[entity(table = "publisher")]
+    struct Publisher {
+        id: i64,
+        #[column(unique, length = 16)]
+        code: String,
+    }
+    #[entity(table = "coupon")]
+    struct Coupon {
+        id: i64,
+        #[column(length = 12)]
+        publisher_code: String,
+        #[relation(key = publisher_code, to = code)]
+        publisher: BelongsTo<Publisher>,
+    }
+    let files = Change {
+        entities: vec![Coupon::info(), Publisher::info()],
+        said: &[
+            "Coupon.publisher_code: the column is varchar(8), and the field says varchar(12); \
+             made varchar(12)",
+            "Publisher.code: the column is varchar(8), and the field says varchar(16); made \
+             varchar(16)",
+        ],
+        holds: "(SELECT bool_and(c.relfilenode = k.relfilenode) FROM kept k JOIN pg_class c \
+                USING (oid)) AND (SELECT count(*) = 1 AND bool_and(convalidated) \
+                FROM pg_constraint WHERE contype = 'f')",
+        undone: false,
+        ..Change::of::<Publisher>(
+            "CREATE TABLE publisher (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+                 code varchar(8) NOT NULL UNIQUE);
+             CREATE TABLE coupon (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+                 publisher_code varchar(8) NOT NULL REFERENCES publisher (code) \
+                 ON DELETE RESTRICT);
+             CREATE INDEX coupon_publisher_code_idx ON coupon (publisher_code);",
+            "INSERT INTO publisher (code) VALUES ('a'); \
+             INSERT INTO coupon (publisher_code) VALUES ('a'); \
+             CREATE TABLE kept AS SELECT oid, relfilenode FROM pg_class \
+             WHERE relname ~ '^(publisher|coupon)' AND relkind IN ('r', 'i');",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(files.len(), 2, "{files:#?}");
+    let whole = files.concat();
+    assert!(!whole.contains("CONSTRAINT"), "{whole}");
+}
+
+#[tokio::test]
+async fn a_column_of_a_domain_is_written_again_whatever_its_size() {
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        #[column(length = 16)]
+        code: String,
+        #[column(length = 4)]
+        tag: String,
+    }
+    let files = Change {
+        said: &[
+            "Article.code: the column is varchar(8), and the field says varchar(16); made \
+             varchar(16)",
+            "Article.tag: the column is varchar(8), and the field says varchar(4); made \
+             varchar(4), where every value fits",
+        ],
+        ..Change::of::<Article>(
+            "CREATE DOMAIN code AS varchar(8);
+             CREATE DOMAIN tag AS varchar(8) CHECK (value <> '');
+             CREATE TABLE article (id uuid PRIMARY KEY, code code NOT NULL, tag tag NOT NULL);",
+            "INSERT INTO article VALUES (gen_random_uuid(), 'a', 'b');",
+        )
+    }
+    .drafted()
+    .await;
+    let rewrites = "-- rewrites every row of article, which no one reads nor writes meanwhile\n";
+    let fits = "-- fails if a value does not fit; nothing is changed\n\
+                -- the spaces a text ends with, past its length, are cut\n";
+    assert_eq!(
+        files,
+        [
+            format!(
+                "{rewrites}ALTER TABLE article ALTER COLUMN code TYPE varchar(16);\n\n-- down\n\
+                 {rewrites}{fits}ALTER TABLE article ALTER COLUMN code TYPE code;\n"
+            ),
+            format!(
+                "{rewrites}{fits}ALTER TABLE article ALTER COLUMN tag TYPE varchar(4);\n\n\
+                 -- down\n{rewrites}ALTER TABLE article ALTER COLUMN tag TYPE tag;\n"
+            ),
+        ]
+    );
+}
+
+/// More places are written again and undone by no one; one its field does not say is left.
+#[tokio::test]
+async fn a_column_that_rounds_is_given_the_places_its_field_says_and_none_it_does_not() {
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        #[column(precision = 12, scale = 4)]
+        price: Decimal,
+        rate: Decimal,
+        code: String,
+    }
+    let files = Change {
+        said: &[
+            "Article.price: the column is numeric(10,2), and the field says numeric(12,4): what \
+             it is given past that would be rounded in silence; made numeric(12,4); no `down` \
+             passes it",
+            "Article.rate: the column is numeric(10,2), and the field does not say so: what it is \
+             given past that would be rounded in silence. Write `#[column(precision = 10, scale = \
+             2)]`, or widen the column; nothing drafted",
+        ],
+        undone: false,
+        ..Change::of::<Article>(
+            "CREATE TABLE article (id uuid PRIMARY KEY, price numeric(10,2) NOT NULL, \
+             rate numeric(10,2) NOT NULL, code varchar(8) NOT NULL);",
+            "INSERT INTO article VALUES (gen_random_uuid(), 1.25, 1.25, 'a');",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "-- rewrites every row of article, which no one reads nor writes meanwhile\n\
+             ALTER TABLE article ALTER COLUMN price TYPE numeric(12,4);\n\n\
+             -- cannot be undone: from numeric(12,4) to numeric(10,2), its last places are rounded\n"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn an_enum_becomes_another_or_a_text() {
     #[column_enum(type = "grade")]
     enum Grade {
@@ -1226,6 +1441,26 @@ async fn an_entity_of_a_view_is_left_and_two_that_disagree_draft_nothing() {
         "nothing was written\n      why        two entities of \"sheet\" say two things: \
          Sheet.views: the column is integer, and the field reads bigint"
     );
+
+    #[entity(table = "sheet")]
+    struct Named {
+        id: Uuid,
+        #[column(length = 9)]
+        name: String,
+    }
+    #[entity(table = "sheet")]
+    struct Titled {
+        id: Uuid,
+        #[column(length = 20)]
+        name: String,
+    }
+    let bench = Bench::new("CREATE TABLE sheet (id uuid PRIMARY KEY, name text NOT NULL);").await;
+    let ended = bench.asked(&[Named::info(), Titled::info()], "").await;
+    assert_eq!(
+        ended.expect_err("two lengths of one column").to_string(),
+        "nothing was written\n      why        two entities of \"sheet\" say two things: \
+         Titled.name: the column is varchar(9), and the field says varchar(20)"
+    );
 }
 
 /// What a round drew, read where it fails.
@@ -1280,12 +1515,19 @@ fn written(bench: &mut Bench, files: &[DraftFile]) -> bool {
 }
 
 /// Whether `question` says that `way` keeps each column of a table and the type of one: what
-/// another rename changes besides may be left to write. A member of a group keeps the default of a
-/// column that takes its name, which no field says.
+/// another rename changes besides may be left to write, and a size no field says stays. A member of
+/// a group keeps the default of a column that takes its name, which no field says.
 fn is_whole(question: &Question, way: &[Answer]) -> bool {
     let of_a_group =
         |answer: &Answer| matches!(answer, Answer::Rename(_, new) if new.starts_with('g'));
-    if way.iter().any(of_a_group) {
+    let resized = |answer: &Answer| match answer {
+        Answer::Rename(old, new) => old.contains('.') && is_sized(old) != is_sized(new),
+        _ => false,
+    };
+    if way
+        .iter()
+        .any(|answer| of_a_group(answer) || resized(answer))
+    {
         return false;
     }
     let way: Vec<_> = way.iter().map(ToString::to_string).collect();

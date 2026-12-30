@@ -1,6 +1,9 @@
 //! [`Cast`] — what a change of its type does to the values a column holds.
 
-use nest_rs_database::__private::SqlType;
+use nest_rs_database::__private::{ColumnSize, SqlType};
+
+/// A type, in the word the boot has for it, and how much a column of it holds at most.
+pub(super) type Typed<'a> = (&'a str, Option<ColumnSize>);
 
 /// How the values of a type come through another.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,8 +23,6 @@ pub(super) enum Cast {
 enum Kind<'a> {
     /// A text, and what is said of two it finds equal that no other does.
     Text(Option<&'static str>),
-    /// A text of so many letters at most.
-    Bounded,
     /// The app's own type of labels.
     Labels,
     Integer(usize),
@@ -39,9 +40,8 @@ impl<'a> Kind<'a> {
             return Self::Integer(size);
         }
         match word {
-            "text" | "name" => Self::Text(None),
+            "text" | "varchar" | "name" => Self::Text(None),
             "character" => Self::Text(Some("a space at its end was ignored, and no longer is")),
-            "varchar" => Self::Bounded,
             _ if word.starts_with('"') => Self::Labels,
             _ if word.rsplit('.').next() == Some("citext") => {
                 Self::Text(Some("`Ann` and `ann` were equal, and no longer are"))
@@ -51,7 +51,7 @@ impl<'a> Kind<'a> {
     }
 
     fn is_text(self) -> bool {
-        matches!(self, Self::Text(_) | Self::Bounded)
+        matches!(self, Self::Text(_))
     }
 }
 
@@ -62,8 +62,26 @@ fn item(word: &str) -> (&str, bool) {
 }
 
 impl Cast {
-    /// From one type to another, each in the word the boot has for it.
-    pub(super) fn between(from: &str, to: &str) -> Self {
+    /// From one type to another.
+    pub(super) fn between(from: Typed<'_>, to: Typed<'_>) -> Self {
+        let held = match Kind::of(from.0) {
+            Kind::Integer(size) => Some(ColumnSize::Digits {
+                precision: [5, 10, 19][size],
+                scale: 0,
+            }),
+            _ => from.1,
+        };
+        match (Self::of_words(from.0, to.0), to.1) {
+            (Self::Keeps, Some(to)) if to.rounds(held) => {
+                Self::Loses("its last places are rounded")
+            }
+            (Self::Keeps, Some(to)) if !to.holds(held) => Self::Fails,
+            (does, _) => does,
+        }
+    }
+
+    /// From one to another, whatever the size of each.
+    fn of_words(from: &str, to: &str) -> Self {
         let ((from, list), (to, lists)) = (item(from), item(to));
         if list != lists {
             return Self::Loses("a value may change");
@@ -74,12 +92,9 @@ impl Cast {
         match (Kind::of(from), Kind::of(to)) {
             (Kind::Text(Some(why)), Kind::Text(None)) => Self::Loosens(why),
             (from, Kind::Text(_)) if from.is_text() => Self::Keeps,
-            (from, Kind::Bounded) if from.is_text() => Self::Fails,
             (from, Kind::Labels) if from.is_text() => Self::Fails,
             (Kind::Labels, Kind::Labels) => Self::Fails,
-            (Kind::Labels | Kind::Integer(_), Kind::Bounded) => Self::Fails,
             (Kind::Labels | Kind::Integer(_), Kind::Text(_)) => Self::Keeps,
-            (Kind::Other("numeric" | "boolean" | "uuid"), Kind::Bounded) => Self::Fails,
             (Kind::Other("numeric" | "boolean" | "uuid"), Kind::Text(_)) => Self::Keeps,
             (from, Kind::Integer(_)) if from.is_text() => Self::Loses("007 becomes 7"),
             (from, Kind::Other("uuid")) if from.is_text() => Self::Fails,
@@ -122,11 +137,37 @@ impl Cast {
         }
     }
 
-    /// Whether the table is written again for it: a text of no length takes another as it is. `to`
-    /// is its type whole.
-    pub(super) fn rewrites(from: &str, to: &str) -> bool {
-        let taken = Kind::of(from).is_text() && from != "character";
-        !(taken && ["text", "character varying"].contains(&to))
+    /// Whether the table is written again for it: a text takes another as it is, and so does a number
+    /// one of as many places, where it holds all the other does.
+    pub(super) fn rewrites(from: Typed<'_>, to: Typed<'_>) -> bool {
+        let scale = |size| match size {
+            Some(ColumnSize::Digits { scale, .. }) => Some(scale),
+            _ => None,
+        };
+        let padded = |word| ["character", "name"].contains(&word);
+        let as_it_is = match (Kind::of(from.0), Kind::of(to.0)) {
+            (Kind::Text(_), Kind::Text(_)) => !padded(from.0) && !padded(to.0),
+            (Kind::Other("numeric"), Kind::Other("numeric")) => {
+                to.1.is_none() || scale(to.1) == scale(from.1)
+            }
+            _ => false,
+        };
+        !as_it_is || to.1.is_some_and(|to| !to.holds(from.1))
+    }
+
+    /// Whether the statement may be refused for a value.
+    pub(super) fn may_fail(self, from: Typed<'_>, to: Typed<'_>) -> bool {
+        match self {
+            Self::Fails => true,
+            Self::Loosens(_) => to.1.is_some_and(|to| !to.holds(from.1)),
+            Self::Keeps | Self::Loses(_) => false,
+        }
+    }
+
+    /// Whether it cuts, in silence, the spaces a text ends with past the length it is given.
+    pub(super) fn cuts(from: Typed<'_>, to: Typed<'_>) -> bool {
+        let shorter = |to: &ColumnSize| matches!(to, ColumnSize::Length(_)) && !to.holds(from.1);
+        Kind::of(from.0).is_text() && to.1.as_ref().is_some_and(shorter)
     }
 
     /// The end of the statement that casts `column` to `written`, the statement's word for `to`,
@@ -135,7 +176,7 @@ impl Cast {
         let ((of, list), (item, _)) = (item(from), item(to));
         let text = if list { "::text[]" } else { "::text" };
         match (Kind::of(of), Kind::of(item)) {
-            (_, Kind::Text(_) | Kind::Bounded) => String::new(),
+            (_, Kind::Text(_)) => String::new(),
             (Kind::Labels, Kind::Labels) => format!(" USING {column}{text}::{written}"),
             (from, _) if from.is_text() => format!(" USING {column}::{written}"),
             _ => String::new(),
@@ -159,6 +200,8 @@ impl Cast {
             SqlType::Timestamp | SqlType::LocalDateTime if zoned => {
                 format!(" USING {column} AT TIME ZONE 'UTC'")
             }
+            // A cast to a length would cut in silence.
+            SqlType::Text => format!(" USING {column}::text"),
             _ => format!(" USING {column}::{written}"),
         }
     }
@@ -198,11 +241,7 @@ mod tests {
                 "text",
                 Cast::Loosens("two its collation found equal no longer are"),
             ),
-            (state, "varchar", Cast::Fails),
-            ("integer", "varchar", Cast::Fails),
-            ("uuid", "varchar", Cast::Fails),
             ("text", "public.citext", Cast::Keeps),
-            ("text", "varchar", Cast::Fails),
             ("text", "uuid", Cast::Fails),
             ("text", state, Cast::Fails),
             (state, "\"other_state\"", Cast::Fails),
@@ -239,22 +278,121 @@ mod tests {
             ),
         ];
         for (from, to, does) in cases {
-            assert_eq!(Cast::between(from, to), does, "{from} to {to}");
+            assert_eq!(
+                Cast::between((from, None), (to, None)),
+                does,
+                "{from} to {to}"
+            );
+        }
+    }
+
+    const fn length(most: u32) -> Option<ColumnSize> {
+        Some(ColumnSize::Length(most))
+    }
+
+    const fn digits(precision: u32, scale: i32) -> Option<ColumnSize> {
+        Some(ColumnSize::Digits { precision, scale })
+    }
+
+    #[test]
+    fn a_size_that_holds_the_other_keeps_each_value_and_one_that_rounds_is_said() {
+        let rounded = Cast::Loses("its last places are rounded");
+        let folded = "`Ann` and `ann` were equal, and no longer are";
+        for (from, to, does) in [
+            (("varchar", length(8)), ("text", length(16)), Cast::Keeps),
+            (("varchar", length(8)), ("text", None), Cast::Keeps),
+            (("varchar", length(8)), ("text", length(4)), Cast::Fails),
+            (("text", None), ("text", length(4)), Cast::Fails),
+            (("text", None), ("varchar", None), Cast::Keeps),
+            (("uuid", None), ("varchar", length(40)), Cast::Fails),
+            (("\"state\"", None), ("varchar", length(40)), Cast::Fails),
+            (("citext", None), ("text", length(4)), Cast::Loosens(folded)),
+            (
+                ("numeric", digits(10, 2)),
+                ("numeric", digits(12, 4)),
+                Cast::Keeps,
+            ),
+            (("numeric", digits(10, 2)), ("numeric", None), Cast::Keeps),
+            (
+                ("numeric", digits(10, 2)),
+                ("numeric", digits(9, 2)),
+                Cast::Fails,
+            ),
+            (
+                ("numeric", digits(10, 2)),
+                ("numeric", digits(10, 3)),
+                Cast::Fails,
+            ),
+            (
+                ("numeric", digits(10, 2)),
+                ("numeric", digits(20, 1)),
+                rounded,
+            ),
+            (("numeric", None), ("numeric", digits(10, 2)), rounded),
+            (("bigint", None), ("numeric", digits(21, 2)), Cast::Keeps),
+            (("bigint", None), ("numeric", digits(20, 2)), Cast::Fails),
+            (("integer", None), ("numeric", digits(20, -2)), rounded),
+        ] {
+            assert_eq!(Cast::between(from, to), does, "{from:?} to {to:?}");
         }
     }
 
     #[test]
-    fn a_table_is_written_again_but_for_a_text_that_takes_another_as_it_is() {
-        for (from, to, rewrites) in [
-            ("varchar", "text", false),
-            ("text", "character varying", false),
-            ("text", "character varying(8)", true),
-            ("character", "text", true),
-            ("varchar[]", "text[]", true),
-            ("integer", "text", true),
+    fn a_text_that_loosens_may_be_refused_too_and_the_spaces_past_its_length_are_cut() {
+        let folded = ("public.citext", None);
+        for (from, to, fails, cuts) in [
+            (folded, ("text", None), false, false),
+            (folded, ("text", length(4)), true, true),
+            (("varchar", length(8)), ("text", length(9)), false, false),
+            (("varchar", length(8)), ("text", length(4)), true, true),
+            (("\"state\"", None), ("varchar", length(4)), true, false),
+            (
+                ("numeric", digits(9, 2)),
+                ("numeric", digits(8, 2)),
+                true,
+                false,
+            ),
         ] {
-            assert_eq!(Cast::rewrites(from, to), rewrites, "{from} to {to}");
+            let does = Cast::between(from, to);
+            assert_eq!(does.may_fail(from, to), fails, "{from:?} to {to:?}");
+            assert_eq!(Cast::cuts(from, to), cuts, "{from:?} to {to:?}");
         }
+    }
+
+    #[test]
+    fn a_table_is_written_again_but_for_what_takes_another_as_it_is() {
+        for (from, to, rewrites) in [
+            (("varchar", None), ("text", None), false),
+            (("text", None), ("varchar", None), false),
+            (("public.citext", None), ("text", None), false),
+            (("text", None), ("text", length(8)), true),
+            (("varchar", length(8)), ("text", length(16)), false),
+            (("varchar", length(8)), ("text", None), false),
+            (("varchar", length(16)), ("text", length(8)), true),
+            (("character", None), ("text", None), true),
+            (("name", None), ("text", None), true),
+            (("text", None), ("character", None), true),
+            (("varchar[]", None), ("text[]", None), true),
+            (("integer", None), ("text", None), true),
+            (
+                ("numeric", digits(10, 2)),
+                ("numeric", digits(12, 2)),
+                false,
+            ),
+            (("numeric", digits(10, 2)), ("numeric", None), false),
+            (("numeric", digits(10, 2)), ("numeric", digits(12, 4)), true),
+            (("numeric", digits(12, 2)), ("numeric", digits(10, 2)), true),
+            (("numeric", None), ("numeric", digits(10, 2)), true),
+            (("integer", None), ("numeric", digits(10, 2)), true),
+        ] {
+            assert_eq!(Cast::rewrites(from, to), rewrites, "{from:?} to {to:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_left_to_write_is_never_cast_to_its_length() {
+        let how = Cast::to_correct("doc", "jsonb", SqlType::Text, "varchar(4)");
+        assert_eq!(how, " USING doc::text");
     }
 
     #[test]

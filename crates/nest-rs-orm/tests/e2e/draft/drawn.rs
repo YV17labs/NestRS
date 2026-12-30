@@ -2,15 +2,16 @@
 //! the dump of what a database holds.
 //!
 //! Drawn away, for a draft leaves them to the developer or never sees them: a cast that alters a
-//! value, a computed column, a default no constant says, a constant taken off a column that stays
-//! required, or whose name a group's member takes, and two names that collide.
+//! value, a size taken off a column, a computed column, a default no constant says, a constant
+//! taken off a column that stays required, or whose name a group's member takes, and two names that
+//! collide.
 
 use std::any::TypeId;
 use std::sync::Mutex;
 
 use nest_rs_database::__private::{
-    Changeset, ColumnInfo, EntityInfo, FieldInfo, IndexInfo, MemberInfo, OnDelete, RelationInfo,
-    SqlType, Table, Value, columns,
+    Changeset, ColumnInfo, ColumnSize, EntityInfo, FieldInfo, IndexInfo, MemberInfo, OnDelete,
+    RelationInfo, SqlType, Table, Value, columns,
 };
 use sqlx::postgres::PgConnectOptions;
 
@@ -98,6 +99,8 @@ struct Column {
     nullable: bool,
     /// Which constant fills it.
     says: Says,
+    /// Whether its size is the larger of the two its type has, where [`is_sized`] says it has one.
+    large: bool,
     /// The place of the table it points to, whether by its second entity, and what deleting there
     /// does.
     points: Option<(usize, bool, OnDelete)>,
@@ -189,10 +192,11 @@ impl Drawn {
 
     fn column(&mut self, draws: &mut Draws) -> Column {
         Column {
-            name: self.name("c"),
+            name: self.name(if draws.chance(50) { "cs" } else { "c" }),
             kind: self.kind(draws),
             nullable: draws.chance(50),
             says: Says::One,
+            large: draws.chance(50),
             points: None,
         }
     }
@@ -200,7 +204,7 @@ impl Drawn {
     /// The columns of a group, whose names open with its own.
     fn group(&mut self, draws: &mut Draws) -> [Column; 2] {
         let group = self.name("g");
-        ["a", "b"].map(|member| {
+        ["a", "bs"].map(|member| {
             let member = self.name(&format!("{group}_{member}"));
             Column {
                 name: member,
@@ -215,6 +219,7 @@ impl Drawn {
             kind: Kind::Plain(kind),
             nullable: false,
             says: Says::One,
+            large: false,
             points: None,
         };
         let key = if draws.chance(75) { 1 } else { 2 };
@@ -232,7 +237,8 @@ impl Drawn {
             columns.extend(self.group(draws));
         }
         // One of its own, which none of another table is taken for.
-        columns.push(keyed(self.name("by"), KEYS[draws.under(4)]));
+        let by = if draws.chance(50) { "bys" } else { "by" };
+        columns.push(keyed(self.name(by), KEYS[draws.under(4)]));
         let table = Drawing {
             id: self.named,
             schema: SCHEMAS[draws.under(3)],
@@ -309,12 +315,13 @@ impl Drawn {
         };
         let nullable = draws.chance(50);
         let on_delete = self.on_delete(draws, nullable);
-        let name = self.name("r");
+        let name = self.name(if draws.chance(50) { "rs" } else { "r" });
         self.tables[from].columns.push(Column {
             name,
             kind,
             nullable,
             says: Says::One,
+            large: draws.chance(50),
             points: Some((to, by_second, on_delete)),
         });
     }
@@ -360,7 +367,7 @@ impl Drawn {
         let one = draws.of(&columns);
         let place = |name: &str| table.columns.iter().position(|column| column.name == name);
         let said = |what: &str, of: &str| Some(format!("{what} {}.{of}", table.name));
-        match draws.under(26) {
+        match draws.under(28) {
             0 => {
                 self.add_table(draws);
                 Some("add a table".into())
@@ -508,6 +515,14 @@ impl Drawn {
                 labels.rotate_left(1);
                 Some(format!("other order of {name}: {labels:?}"))
             }
+            26 | 27 => {
+                let sized = |column: &&Column| size(column).is_some();
+                let columns: Vec<_> = table.columns.iter().filter(sized).collect();
+                let name = draws.of(&columns)?.name;
+                let column = &mut self.tables[at].columns[place(name)?];
+                column.large = !column.large;
+                said("another size of", name)
+            }
             _ => None,
         }
     }
@@ -639,6 +654,7 @@ impl Drawn {
                     field,
                     filled: column.name == "id" && sql != SqlType::Uuid,
                     given: column.name != "id" && constant(field, sql).is_none(),
+                    size: size(column),
                     ..info(column.name, sql, column.nullable)
                 }
             })
@@ -690,6 +706,25 @@ impl Drawn {
             constants: slot.constants,
         }
     }
+}
+
+/// Whether the column `name` says a size, where its type has one: another column takes its place
+/// alone where it does too, for a draft leaves a size no field says.
+pub(super) fn is_sized(name: &str) -> bool {
+    name.trim_end_matches(char::is_numeric).ends_with('s')
+}
+
+/// Of two lengths, each holds the other's defaults; of two precisions, each rounds as the other.
+fn size(column: &Column) -> Option<ColumnSize> {
+    let of = match column.kind {
+        Kind::Plain(SqlType::Text) => [ColumnSize::Length(8), ColumnSize::Length(16)],
+        Kind::Plain(SqlType::Numeric) => [10, 12].map(|precision| ColumnSize::Digits {
+            precision,
+            scale: 2,
+        }),
+        _ => return None,
+    };
+    is_sized(column.name).then_some(of[usize::from(column.large)])
 }
 
 fn info(name: &'static str, sql: SqlType, nullable: bool) -> ColumnInfo {

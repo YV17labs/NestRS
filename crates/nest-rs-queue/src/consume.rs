@@ -884,8 +884,8 @@ async fn run(
                 target: TARGET,
                 outcome = "in_doubt",
                 error = %said,
-                "job dead-lettered: its commit did not answer in time, and what it wrote may \
-                 have landed",
+                "job dead-lettered: its commit was not confirmed, and what it wrote may have \
+                 landed",
             );
             (
                 nest_rs_core::operation_log::ERROR,

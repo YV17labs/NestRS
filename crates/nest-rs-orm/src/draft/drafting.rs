@@ -273,7 +273,7 @@ impl Drafting {
     }
 
     /// Drop each index of `table` that `index`, which was just built, does the work of: one on the
-    /// same columns that no entity says any more.
+    /// same columns that no entity says any more and no answer keeps.
     async fn replace(
         &mut self,
         table: &Name,
@@ -301,7 +301,12 @@ impl Drafting {
         standing.indexes.iter().find(|held| {
             let mut same: Vec<_> = held.columns.iter().collect();
             same.sort_unstable();
-            same == columns && held.plain && left.contains(&Leftover::Index(held.name.clone()))
+            same == columns
+                && held.plain
+                && left.contains(&Leftover::Index(held.name.clone()))
+                && !self
+                    .answers
+                    .keeps(&Object::Index(table.clone(), held.name.clone()))
         })
     }
 

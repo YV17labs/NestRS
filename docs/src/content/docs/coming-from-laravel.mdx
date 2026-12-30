@@ -100,6 +100,8 @@ before the body: a post the caller may not update answers `403`.
 | `trans_choice()` | [`t!("…", count = n)`](/i18n/#counting), one text per plural form |
 | `App::setLocale()` | [the client's `Accept-Language`](/i18n/#answering-in-the-clients), the token's claim, or an interceptor |
 | `lang:publish`, `lang/vendor/` | [`[nest_rs]`](/i18n/#wording-the-frameworks-sentences) in a language's file |
+| `Location::get()` from `stevebauman/location` | [`GeoIp::country_of`](/geoip/), over a file the deployment names |
+| `Location::fake()` | [`countries`](/geoip/#testing) on the test's app |
 | `make:mail` | [`nestrs g mail`](/cli/#adding-a-mail) |
 | a mailable returned from a route, `render()` | [`preview`](/mail/templates/#looking-at-a-mail), from a test |
 | a mailable's `text:` view | [read off the HTML](/mail/templates/#the-plain-text-version), or `text = "…"` |

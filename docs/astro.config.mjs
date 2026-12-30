@@ -334,6 +334,7 @@ export default defineConfig({
             { autogenerate: { directory: 'ws' } },
             { autogenerate: { directory: 'mcp' } },
             { autogenerate: { directory: 'i18n' } },
+            { autogenerate: { directory: 'geoip' } },
           ],
         },
         {

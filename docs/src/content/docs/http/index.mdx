@@ -522,7 +522,7 @@ async fn whoami(&self, ip: ClientIp) -> String {
 }
 ```
 
-It is a best guess for geolocation hints and sampling keys, never an
+It is a best guess for sampling keys and [the country a client is in](/geoip/), never an
 authentication or authorization input, and it never fails:
 
 | The peer | `ClientIp` answers |

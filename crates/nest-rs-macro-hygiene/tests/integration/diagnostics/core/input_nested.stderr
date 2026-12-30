@@ -1,0 +1,17 @@
+error: #[input]: the rules of `Option<Address>` run already: take `nested` off
+  --> tests/integration/diagnostics/core/input_nested.rs:14:16
+   |
+14 |     #[validate(nested)]
+   |                ^^^^^^
+
+error: #[input]: the rules of `Vec<Address>` run already: take `nested` off
+  --> tests/integration/diagnostics/core/input_nested.rs:16:33
+   |
+16 |     #[validate(length(min = 1), nested = true)]
+   |                                 ^^^^^^^^^^^^^
+
+error: #[input]: the rules of what each field holds run already: take `nest_all_fields` off
+  --> tests/integration/diagnostics/core/input_nested.rs:21:12
+   |
+21 | #[validate(nest_all_fields)]
+   |            ^^^^^^^^^^^^^^^

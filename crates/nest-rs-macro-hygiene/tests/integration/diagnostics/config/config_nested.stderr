@@ -1,0 +1,11 @@
+error: #[config]: nothing has a context to give a rule, and none of its rules would run: write the rule as a function of the field alone, and judge the rest in a service
+ --> tests/integration/diagnostics/config/config_nested.rs:8:12
+  |
+8 | #[validate(context = Limits)]
+  |            ^^^^^^^^^^^^^^^^
+
+error: #[config]: the rules of `String` run already: take `nested` off
+  --> tests/integration/diagnostics/config/config_nested.rs:11:16
+   |
+11 |     #[validate(nested)]
+   |                ^^^^^^

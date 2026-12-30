@@ -6,7 +6,7 @@ use quote::quote;
 
 /// A `Result<(), nest_rs_pipes::PipeError>` expression over `argument`, a
 /// reference to a decoded argument of a concrete type: the rules of every
-/// value the argument carries run, through the shapes `nest-rs-pipes`' `rules`
+/// value the argument carries run, through the shapes `nest-rs-core`'s `rules`
 /// module reaches, and a type held to none compiles to nothing. Each edge
 /// renders the error as its own.
 ///

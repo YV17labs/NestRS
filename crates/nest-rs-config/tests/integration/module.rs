@@ -197,6 +197,7 @@ struct KilnDoorInjected;
 #[config(namespace = "kiln_batch", from_env = "manual")]
 #[derive(Clone, Debug, Default)]
 struct KilnBatchConfig<P> {
+    #[validate(skip)]
     pieces: Vec<P>,
 }
 

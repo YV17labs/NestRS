@@ -1,22 +1,21 @@
 //! Validation at the edge, with no wrapper: every edge's tail probes each
 //! value it decoded, once its guards and class gate admitted the caller and
 //! before any pipe runs over it, and runs the rules of every value it carries,
-//! through the shapes [`rules`](crate::rules) reaches.
+//! through the shapes `nest-rs-core`'s `rules` module reaches.
 //!
 //! The probe is autoref specialization, resolved where the expansion names a
 //! concrete type: `(&ValidateProbe(&arg)).maybe_validate()` runs the rules the
-//! argument is held to (`rules`), and is a compile-time no-op for a type held
+//! argument is held to, and is a compile-time no-op for a type held
 //! to none. The two traits must be in scope at the call site; the expansion
 //! imports them.
 
 use std::collections::BTreeMap;
 
-use nest_rs_core::__private::{said_errors, sentence};
+use nest_rs_core::__private::{Rules, UNNAMED_LIST, said_errors, sentence};
 use serde_json::{Map, Value};
 use validator::{ValidationError, ValidationErrors, ValidationErrorsKind};
 
 use crate::PipeError;
-use crate::rules::Rules;
 
 /// A `validator` failure as the refusal every edge renders: `validation failed`,
 /// its fields under `details`, none of the submitted values
@@ -106,12 +105,6 @@ fn object(errors: &ValidationErrors) -> Value {
             .collect(),
     })
 }
-
-/// The key `validator` files a list's failures under when the list is validated
-/// as a value, an argument or an item of another list, where no field names it
-/// (`.claude/upstream/validator.md`), and the key `rules` files its own walks
-/// under.
-pub(crate) const UNNAMED_LIST: &str = "_tmp_validator";
 
 /// The failing items of a list validated as a value. The key is read as a list
 /// only alone and over a list, so no failure beside it is dropped.

@@ -252,7 +252,7 @@ mod tests {
     fn each_single_value_extractor_answers_for_a_pointer_or_a_tuple_it_carries() {
         use std::sync::Arc;
 
-        use nest_rs_pipes::__private::{DeclaredRules as _, NoRules as _, ValidateProbe};
+        use nest_rs_pipes::__private::{DeclaredRules as _, ValidateProbe};
 
         let blank = || Greeting { msg: String::new() };
         let kept = || Greeting { msg: "hi".into() };
@@ -284,6 +284,10 @@ mod tests {
             assert_eq!(err.details().as_ref(), Some(&second), "{extractor}");
         }
         for (extractor, refused) in [
+            (
+                "Json",
+                (&ValidateProbe(&Json(Box::new(blank())))).maybe_validate(),
+            ),
             ("Json", (&ValidateProbe(&Json(shared()))).maybe_validate()),
             ("Path", (&ValidateProbe(&Path(shared()))).maybe_validate()),
             ("Query", (&ValidateProbe(&Query(shared()))).maybe_validate()),
@@ -293,19 +297,13 @@ mod tests {
                 (&ValidateProbe(&Header(shared()))).maybe_validate(),
             ),
         ] {
-            assert!(refused.is_err(), "{extractor}'s shared value must fail");
+            assert!(refused.is_err(), "{extractor}'s pointed-to value must fail");
         }
         assert!(
             (&ValidateProbe(&Json(("draft".to_owned(), kept()))))
                 .maybe_validate()
                 .is_ok(),
             "a value keeping its rules passes"
-        );
-        assert!(
-            (&ValidateProbe(&Json(Box::new(blank()))))
-                .maybe_validate()
-                .is_ok(),
-            "a box around one value is held to no rule"
         );
     }
 

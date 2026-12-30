@@ -5,9 +5,10 @@
 //! GraphQL's `ID`, a UUID of any version: it names another row, or a key another
 //! system drew (`.claude/decisions/a-column-reads-in-one-type.md`).
 
-use nest_rs_codegen::__private::nth_generic_type;
+use nest_rs_codegen::__private::{held_rules, nth_generic_type};
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
+use syn::{ItemStruct, parse_quote};
 
 use crate::attr::{
     ResourceField, ResourceModel, graphql_crate_attr, graphql_object_derive, is_uuid,
@@ -65,6 +66,15 @@ fn input_struct(
     let graphql_derives = graphql_object_derive(model, "InputObject");
     let graphql_crate = graphql_crate_attr(model);
 
+    let item: ItemStruct = parse_quote! {
+        pub struct #name {
+            #(#decls),*
+        }
+    };
+    let root = quote!(::nest_rs_seaorm::__private);
+    let validate =
+        held_rules("expose", &root, &item).unwrap_or_else(syn::Error::into_compile_error);
+
     quote! {
         #[derive(
             ::core::fmt::Debug,
@@ -75,11 +85,11 @@ fn input_struct(
             ::nest_rs_seaorm::__private::schemars::JsonSchema,
         )]
         #[serde(crate = "::nest_rs_seaorm::__private::serde")]
-        #[validate(crate = ::nest_rs_seaorm::__private::validator)]
+        #[validate(crate = #root::validator, context = #root::NoContext)]
         #[schemars(crate = "::nest_rs_seaorm::__private::schemars")]
         #graphql_crate
-        pub struct #name {
-            #(#decls),*
-        }
+        #item
+
+        #validate
     }
 }

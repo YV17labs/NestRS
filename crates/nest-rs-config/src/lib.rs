@@ -86,7 +86,9 @@ pub use tls::{ClientTls, TlsIdentity, TlsNames, TlsSetting};
 /// names a `fn(&ConfigService, Field, T) -> Result<T>`, handed the field's
 /// binding. Every other field is bound too, as the associated [`Field`] named for
 /// it (`ReportsConfig::RECIPIENTS`), so a sentence naming a field or a check of a
-/// value set in code reads its key and path, never types them. On the struct,
+/// value set in code reads its key and path, never types them. Its `#[validate(…)]`
+/// rules run as an [`input`](macro@nest_rs_core::input)'s do, those of what a field
+/// holds among them. On the struct,
 /// `validate = "manual"` leaves the `Validate` derive to a hand-written impl, and
 /// `from_env = "manual"` the whole `impl Config`, for an overlay whose fields
 /// depend on each other, or a generic config's, whose bounds the derive does not
@@ -165,6 +167,8 @@ pub mod __private {
     pub use crate::unclaimed::__private::{RetiredKey, RetiredKeys};
 
     pub use nest_rs_core::__private::InjectedFactory;
+    // What `#[config]` holds its nested values to their rules by.
+    pub use nest_rs_core::__private::{HeldRules, HeldRun, NoContext, NothingHeld, Rules, beneath};
     pub use nest_rs_core::ProviderResidency;
     pub use nest_rs_core::inventory;
     pub use validator;

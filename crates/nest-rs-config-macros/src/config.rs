@@ -1,3 +1,4 @@
+use nest_rs_codegen::__private::held_rules;
 use nest_rs_codegen::Grammar;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
@@ -22,12 +23,19 @@ pub(crate) fn config(args: TokenStream, input: TokenStream) -> TokenStream {
     let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
     let namespace_lit = args.namespace.value();
 
+    let root = quote!(::nest_rs_config::__private);
+    let validate = (!args.manual_validate).then(|| held_rules("config", &root, &item));
+    let validate = match validate.transpose() {
+        Ok(validate) => validate,
+        Err(err) => return err.to_compile_error().into(),
+    };
+
     // Without `crate = ` the derive emits `::validator::`, which the call site
     // would have to depend on.
     let derive = (!args.manual_validate).then(|| {
         quote! {
             #[derive(::nest_rs_config::__private::validator::Validate)]
-            #[validate(crate = ::nest_rs_config::__private::validator)]
+            #[validate(crate = #root::validator, context = #root::NoContext)]
         }
     });
 
@@ -55,6 +63,8 @@ pub(crate) fn config(args: TokenStream, input: TokenStream) -> TokenStream {
     quote! {
         #derive
         #item
+
+        #validate
 
         impl #impl_generics ::nest_rs_config::Namespaced for #name #ty_generics #where_clause {
             const NAMESPACE: &'static str = #namespace_lit;

@@ -169,6 +169,7 @@ mod proof;
 mod remedy;
 mod request_scope;
 mod row_probe;
+mod rules;
 #[cfg(feature = "logging")]
 mod said_errors;
 mod scope;
@@ -367,6 +368,10 @@ pub mod __private {
     };
     pub use crate::request_scope::AnswerContext;
     pub use crate::row_probe::{CrossesAWire, Holds, RowProbe, RowProbeFallback};
+    pub use crate::rules::{
+        Declared, HeldRules, HeldRun, NoContext, NothingHeld, Rules, Through, UNNAMED_LIST,
+        beneath, check_each,
+    };
     #[cfg(feature = "logging")]
     pub use crate::said_errors::SaidErrors;
     pub use crate::secret::reveal_secrets;

@@ -2,7 +2,7 @@
 
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, interceptor};
 use nest_rs::http::{HeaderValue, HttpView, Response, header};
-use nest_rs::i18n::{Locale, UriLocale};
+use nest_rs::i18n::{Locale, SavedLocale, UriLocale};
 use nest_rs::prelude::*;
 use nest_rs::testing::{TestApp, TestResponse};
 
@@ -59,7 +59,7 @@ struct EarlyPolishInterceptor;
 /// Reads the language off the address: `/polish/greeting`.
 #[interceptor(stage = unit, view = HttpView)]
 #[derive(Layer)]
-struct AddressInterceptor;
+pub(super) struct AddressInterceptor;
 
 #[async_trait]
 impl Interceptor<HttpView> for AddressInterceptor {
@@ -68,6 +68,24 @@ impl Interceptor<HttpView> for AddressInterceptor {
         if let Some(locale) = first.and_then(Locale::matching) {
             cx.attach(UriLocale(locale));
         }
+        next.run(cx).await
+    }
+}
+
+/// Reads the language its reader saved, off a header here, as the documentation's example does.
+#[interceptor(stage = unit, view = HttpView)]
+#[derive(Layer)]
+pub(super) struct SavedInterceptor;
+
+#[async_trait]
+impl Interceptor<HttpView> for SavedInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
+        let saved = cx
+            .view()
+            .request()
+            .header("x-language")
+            .and_then(Locale::matching);
+        cx.attach(SavedLocale(saved));
         next.run(cx).await
     }
 }
@@ -81,7 +99,7 @@ macro_rules! speaks_polish {
                 cx: &mut UnitContext<'_, HttpView>,
                 next: Next<'_>,
             ) -> Outcome {
-                cx.attach(Locale::matching("pl").expect("the app speaks it"));
+                cx.attach(SavedLocale(Locale::matching("pl")));
                 next.run(cx).await
             }
         }
@@ -96,6 +114,9 @@ struct PolishModule;
 
 #[module(providers = [GreetingController, EarlyPolishInterceptor])]
 struct EarlyPolishModule;
+
+#[module(providers = [GreetingController, SavedInterceptor])]
+struct SavedModule;
 
 #[controller(path = "/")]
 struct AddressController;
@@ -184,9 +205,33 @@ async fn a_language_the_app_chose_wins_over_the_clients_and_no_cache_serves_it_a
     }
 }
 
+/// Whoever saved none is answered as they asked, and no cache keeps that answer either: the
+/// same header may come from somebody who did.
+#[tokio::test]
+async fn a_saved_language_decides_and_one_that_was_not_leaves_the_clients() {
+    let app = TestApp::for_module::<SavedModule>().await.expect("boots");
+    for (saved, asked, tag, greeting) in [
+        (Some("pl"), Some("fr"), "pl", "Cześć."),
+        (None, Some("fr"), "fr", "Bonjour."),
+        (Some("de"), Some("fr"), "fr", "Bonjour."),
+        (None, None, "en", "Hello."),
+    ] {
+        let mut request = app.http().get("/greeting");
+        for (name, value) in [("x-language", saved), ("accept-language", asked)] {
+            if let Some(value) = value {
+                request = request.header(name, value);
+            }
+        }
+        let resp = request.send().await;
+        resp.assert_header("content-language", tag);
+        resp.assert_header_all("vary", ["*"]);
+        resp.assert_text(greeting).await;
+    }
+}
+
 /// Its address tells the languages apart, so a cache keeps one answer each.
 #[tokio::test]
-async fn a_language_the_address_names_wins_over_the_clients_and_varies_on_nothing() {
+async fn a_language_the_address_names_wins_over_any_other_and_varies_on_nothing() {
     let app = TestApp::for_module::<AddressModule>().await.expect("boots");
     let resp = asked(&app, "/pl/greeting", Some("fr")).await;
     resp.assert_header("content-language", "pl");
@@ -198,7 +243,11 @@ async fn a_language_the_address_names_wins_over_the_clients_and_varies_on_nothin
     resp.assert_header_all("vary", ["accept-language"]);
 
     let app = TestApp::for_module::<AddressAndChoiceModule>().await;
-    let resp = asked(&app.expect("boots"), "/fr/greeting", Some("fr")).await;
+    let app = app.expect("boots");
+    let resp = asked(&app, "/fr/greeting", Some("fr")).await;
+    resp.assert_header("content-language", "fr");
+    resp.assert_header_is_not_exist("vary");
+    let resp = asked(&app, "/any/greeting", Some("fr")).await;
     resp.assert_header("content-language", "pl");
     resp.assert_header_all("vary", ["*"]);
 }

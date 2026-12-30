@@ -8,7 +8,7 @@ use nest_rs::core::{Ambient, Problem, UnitContext, UnitView, code};
 use nest_rs::graphql::async_graphql::SimpleObject;
 use nest_rs::guards::{Denial, Guard, GuardFor};
 use nest_rs::http::{FromRequest, Json, Path, Request, RequestBody};
-use nest_rs::i18n::UriLocale;
+use nest_rs::i18n::{SavedLocale, UriLocale};
 use nest_rs::mcp::{McpAccess, McpError, McpModule, mcp, tools};
 use nest_rs::pipes::{ArgumentKind, GlobalPipe, GlobalPipes, ParseArray, PipeError, Piped};
 use nest_rs::prelude::*;
@@ -57,7 +57,7 @@ struct AccountGuard;
 #[async_trait]
 impl Guard for AccountGuard {
     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
-        cx.attach(locale("fr"));
+        cx.attach(SavedLocale(Some(locale("fr"))));
         Ok(())
     }
 }
@@ -78,6 +78,21 @@ impl Guard for AddressGuard {
 }
 
 impl<V: UnitView> GuardFor<V> for AddressGuard {}
+
+/// The same, of an address in Polish.
+#[injectable]
+#[derive(nest_rs::core::Layer)]
+struct PolishAddressGuard;
+
+#[async_trait]
+impl Guard for PolishAddressGuard {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        cx.attach(UriLocale(locale("pl")));
+        Ok(())
+    }
+}
+
+impl<V: UnitView> GuardFor<V> for PolishAddressGuard {}
 
 /// Reads any credential as one that does not verify.
 #[injectable]
@@ -141,6 +156,12 @@ impl RefusalController {
     #[public]
     #[use_guards(AddressGuard, ClosedGuard)]
     async fn address_closed(&self) {}
+
+    /// Refused by a guard after one that read an account, whose language is another.
+    #[get("/pl/closed")]
+    #[public]
+    #[use_guards(PolishAddressGuard, AccountGuard, ClosedGuard)]
+    async fn address_account_closed(&self) {}
 
     #[get("/fr/shut")]
     #[public]
@@ -331,7 +352,7 @@ impl GlobalPipe for VariablesPipe {
 }
 
 #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [
-    VariablesPipe, GlobalPipes<(VariablesPipe,)>, ShutGuard, ClosedGuard, AccountGuard, AddressGuard, ForgedStrategy, AuthnGuard<ForgedStrategy>,
+    VariablesPipe, GlobalPipes<(VariablesPipe,)>, ShutGuard, ClosedGuard, AccountGuard, AddressGuard, PolishAddressGuard, ForgedStrategy, AuthnGuard<ForgedStrategy>,
     RefusalController, OrdersResolver, RefusalResolver, RefusalGateway, RefusalTool,
 ])]
 struct RefusalModule;
@@ -553,13 +574,14 @@ async fn a_denial_speaks_the_accounts_language_on_every_edge() {
 #[tokio::test]
 async fn a_denial_speaks_the_language_of_its_address_and_varies_on_nothing() {
     let app = app().await;
-    for (path, said) in [
-        ("/fr/shut", "accès refusé"),
-        ("/fr/closed", "La boutique est fermée."),
+    for (path, language, said) in [
+        ("/fr/shut", "fr", "accès refusé"),
+        ("/fr/closed", "fr", "La boutique est fermée."),
+        ("/pl/closed", "pl", "Sklep jest zamknięty."),
     ] {
-        let asked = app.http().get(path).header(POLISH.0, POLISH.1);
+        let asked = app.http().get(path).header(POLISH.0, "fr-CA");
         let resp = asked.send().await;
-        resp.assert_header("content-language", "fr");
+        resp.assert_header("content-language", language);
         resp.assert_header_is_not_exist("vary");
         let body = resp.0.into_body().into_string().await.expect("a body");
         assert_eq!(detail_of(&body), said, "{path}");

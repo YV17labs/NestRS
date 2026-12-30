@@ -63,6 +63,14 @@ fn a_sentence_is_said_in_the_language_its_call_names() {
     }
 }
 
+/// The CLDR counts 1 below zero as 1, which a form written "an item" is not.
+#[test]
+fn a_number_below_zero_takes_the_form_every_sentence_says() {
+    let left = |count: i64, tag| t!("orders.items", count, locale = locale(tag));
+    assert_eq!(left(-1, "en"), "-1 items in your cart.");
+    assert_eq!(left(-1, "fr"), "-1 articles dans votre panier.");
+}
+
 #[test]
 fn a_value_holding_a_name_is_said_as_it_is() {
     let [_, confirmed, _] = said(Some(locale("en")), "%{id} {id} %{count}", 1);

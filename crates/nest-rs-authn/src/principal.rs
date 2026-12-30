@@ -59,8 +59,8 @@ pub trait PrincipalIdentity {
     /// The language this principal is spoken to in, a BCP 47 tag as OpenID Connect's
     /// `locale` claim holds one, or `None` (the default) for one naming none.
     ///
-    /// Where the app speaks it, it wins over the language its client asks for; a tag
-    /// naming none of the app's leaves the client's.
+    /// Where the app speaks it, it wins over the language its client asks for, and gives way
+    /// to one the request's address names; a tag naming none of the app's leaves the client's.
     ///
     /// Said by the type and not by a value: what the guard answers a caller it finds no
     /// principal for depends on the account too, and says so to a cache.

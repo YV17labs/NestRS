@@ -8,31 +8,36 @@ now says a sentence of `locales/<locale>.toml` in the language its reader reads,
 
 - **The call is the check.** `t!` reads every file of its crate's `locales/`: a language lacking
   the sentence, a value one of them forgets, in one plural form as in all, and a form a language
-  takes (Unicode CLDR) do not compile. A form one number takes may leave a value out, `0`, `1`,
-  English's `one`, Hebrew's `two`: refusing it refused correct grammar. A form several take
-  says it, or 21 read "a thing" in Russian. No policy for a missing sentence is left to choose at
-  run time.
+  takes (Unicode CLDR) do not compile. A form one number takes may leave that number out, `0`,
+  `1`, English's `one`, Hebrew's `two`: refusing it refused correct grammar. A form several take
+  says it, or 21 read "a thing" in Russian, and -1 reads `other`, never "a thing". Every other
+  value is said in every form but `0` and `1`: whoever had one item was not told whose. No policy
+  for a missing sentence is left to choose at run time.
 - **A language is only ever one of the app's own.** `Locale` has no constructor taking a text:
   a header, a claim and a job's baggage are matched against the files, and anything else is
   never held, echoed or logged. Security, and the reason `Locale` lives in core, hidden, beside
   `TenantId`.
-- **Which language**: the one a layer attached, or the principal's `#[principal(locale)]`, else
-  the one the address names, else `Accept-Language` (RFC 9110 §12.5.4), else the default. A mail
-  speaks the one its field `locale` names, since its reader is rarely the client.
+- **Which language**: the one the address names, else the one its reader saved, on their account
+  (`#[principal(locale)]`) or wherever a layer reads it, else `Accept-Language` (RFC 9110
+  §12.5.4), else the default. The address comes first, as in Django and next-intl: whoever opens
+  `/fr/…` asked for French by hand. A mail speaks the one its field `locale` names, since its
+  reader is rarely the client.
 - **An answer says it depends on the language only once a sentence was found in it**:
   `Content-Language` and `Vary` on every answer would split a cache for nothing, and an app of one
   language writes neither, nor pays for it: a binary linking sentences in one registers no
   interceptor, which cost a plain route a tenth of its time.
-- **What decided the language decides `Vary`** (`LocaleSource`): the header, `accept-language`;
-  the account or a layer, `*`, since no header tells one reader's answer from another's. A guard
-  whose principals may name a language makes every answer behind it `*`, matched, anonymous or
-  refused, since a cache served the one it kept for a caller naming none to one naming French;
-  `PrincipalIdentity::LOCALE` says it by the type, an anonymous caller having no value to ask.
-  `UriLocale` alone, which a layer writes for a language read in the address, varies on nothing,
-  the address being a cache's own key. Its set is the parts of a request RFC 9110 names, and
-  holds that one: whatever else a layer reads is a `Locale`, and nothing is guessed.
-- **A language is found by its CLDR names**: an older code, a longer one, and one written as
-  another, `nb` as `no`. The macro works the few of the app's own out as it compiles, so a
+- **What decided the language decides `Vary`** (`LocaleSource`), and the value a layer attaches
+  says which. The set is where a language is read, in the order it wins and by what a cache tells
+  of it: `UriLocale`, the address, which is a cache's own key, and varies on nothing;
+  `SavedLocale`, whatever a reader saved, under `*`; `Accept-Language`, the framework's own to
+  read. A bare `Locale` is no value to attach, since it would not say.
+- **`SavedLocale` holds an `Option`, attached found or not.** A layer attaching only what it found
+  left `accept-language` on the others, and a cache served the answer it kept for a reader who
+  saved none to one who saved French. `AuthnGuard` attaches it likewise, before it knows its
+  caller, where `PrincipalIdentity::LOCALE` says its principals may name a language: matched,
+  anonymous or refused, the answer says `*`.
+- **A language is found by its CLDR names**: an older code, a longer one, and one written as the
+  same, `nb`, `nn` and `no`. The macro works the few of the app's own out as it compiles, so a
   request reads no table.
 - **A denial speaks the account's language**, on every edge, where a guard ahead of the refusing
   one attached it: that guard's value ends with the refused stage, so the denial keeps its
@@ -93,7 +98,7 @@ none (`forward-principal.md`). Its sentences are still checked as it compiles.
 - **A key built at run time, and an injected `I18nService`**: nothing checks the first, and every
   caller would repeat the second. A `match` holds one `t!` an arm.
 - **A query parameter, a cookie or `x-lang` read by the framework**: three more ways for one
-  need. An app wanting one attaches a `Locale` in an interceptor.
+  need. An app wanting one attaches a `SavedLocale` in an interceptor.
 - **The value a client sent, quoted in a validation sentence**: a hard "no". A bound is quoted
   only where the source writes it as a literal; another reads "is out of bounds".
 - **ICU4X's currency formatter**: its crate calls its code unstable. The sign stands in the

@@ -324,9 +324,10 @@ pub mod __private {
     pub use crate::lifecycle::__private::{HookFuture, LifecycleHook, LifecycleUnitOfWork};
     pub use crate::line_safe::LineSafe;
     pub use crate::locale::{
-        AskedLocale, Locale, LocaleRead, LocaleSource, OtherNames, SourcedLocale, UriLocale,
-        Wordings, current_locale, default_locale, in_locale, mark_chosen, record_locale, said_in,
-        speak, speaks_several, spoken_locale, unmatched_locale, widening,
+        AskedLocale, AttachedLocale, Locale, LocaleRead, LocaleSource, OtherNames, SavedLocale,
+        SourcedLocale, UriLocale, Wordings, current_locale, default_locale, in_locale,
+        record_locale, said_in, saved_locale, speak, speaks_several, spoken_locale,
+        unmatched_locale, widening,
     };
     #[cfg(feature = "logging")]
     pub use crate::logging::__private::{

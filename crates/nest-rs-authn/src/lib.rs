@@ -117,8 +117,8 @@ pub use module::{AuthnModule, AuthnSetup};
 ///
 /// # Expands to
 ///
-/// `impl PrincipalIdentity` with `actor_id`, and `tenant_id`, `scopes` and `locale`
-/// for the roles a field plays, each reading its field; and an empty
+/// `impl PrincipalIdentity` with `actor_id`, and `tenant_id`, `scopes` and the constant
+/// `LOCALE` for the roles a field plays, each reading its field; and an empty
 /// `impl AmbientValue`.
 pub use nest_rs_authn_macros::PrincipalIdentity;
 pub use password::{burn_verify, hash_password, verify_password};

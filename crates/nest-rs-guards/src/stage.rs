@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nest_rs_core::__private::{
-    ClassGate, ResolvedLayer, SourcedLocale, carries, pending_of, speaks_several,
+    AttachedLocale, ClassGate, ResolvedLayer, carries, pending_of, speaks_several,
     withhold_from_reads,
 };
 use nest_rs_core::{AmbientValue, Continuation, UnitContext};
@@ -184,16 +184,16 @@ impl AmbientValue for RefusalMark {
     }
 }
 
-/// The language a guard of the running stage attached.
-pub fn attached_locale(cx: &UnitContext<'_>) -> Option<SourcedLocale> {
+/// The language the guards of the running stage attached.
+pub fn attached_locale(cx: &UnitContext<'_>) -> Option<AttachedLocale> {
     speaks_several()
-        .then(|| SourcedLocale::attached(pending_of(cx)))
+        .then(|| AttachedLocale::of(pending_of(cx)))
         .flatten()
 }
 
 /// Run a guard's `check` speaking the language an earlier one attached: what a stage
 /// attaches is ambient once it passed, and a denial is said before.
-pub async fn speaking<F: Future>(attached: Option<SourcedLocale>, check: F) -> F::Output {
+pub async fn speaking<F: Future>(attached: Option<AttachedLocale>, check: F) -> F::Output {
     match attached {
         Some(locale) => locale.speaking(check).await,
         None => check.await,

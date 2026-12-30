@@ -131,16 +131,24 @@ impl Call {
                 Sentence::Forms(forms) => forms,
             };
             let held: Vec<&str> = forms.iter().map(|(form, _)| *form).collect();
-            let several = |form: &str| !forms::is_said_once(language, form, &held);
-            let mut taken = forms.iter().filter(|(form, _)| several(form));
+            let is_count = given == COUNT;
+            let leaves_out = |form: &str| {
+                forms::is_literal(form) || is_count && forms::is_said_once(language, form, &held)
+            };
+            let mut taken = forms.iter().filter(|(form, _)| !leaves_out(form));
             // A sentence may be said by a number it never writes.
-            if given == COUNT && !taken.clone().any(|(_, text)| says(text, &given)) {
+            if is_count && !taken.clone().any(|(_, text)| says(text, &given)) {
                 continue;
             }
             if let Some((form, _)) = taken.find(|(_, text)| !says(text, &given)) {
+                let alone = if is_count {
+                    "a form one number takes"
+                } else {
+                    "`0` and `1`"
+                };
                 wrong.push(format!(
                     "`{file}`: `{key}.{form}` never says `{marker}`, which this call gives: only \
-                     a form one number takes may leave it out"
+                     {alone} may leave it out"
                 ));
             }
         }
@@ -434,40 +442,56 @@ mod tests {
     }
 
     #[test]
-    fn a_plural_form_several_numbers_take_says_every_value() {
+    fn each_plural_form_says_every_value_and_the_number_where_several_take_it() {
         let items = |forms: &str| format!("[orders.items]\n{forms}");
         let call = r#""orders.items", count, who"#;
-        for (file, forms, left_out) in [
+        let (once, literal) = ("a form one number takes", "`0` and `1`");
+        for (file, forms, left_out, alone) in [
             (
                 "pl.toml",
                 "one = \"%{count} %{who}\"\nfew = \"%{count}\"\nmany = \"%{count} %{who}\"\n\
                  other = \"%{count} %{who}\"",
                 "`locales/pl.toml`: `orders.items.few` never says `%{who}`",
+                literal,
+            ),
+            // Whoever has one item is told whose too.
+            (
+                "en.toml",
+                "one = \"%{count} item\"\nother = \"%{count} items, %{who}\"",
+                "`locales/en.toml`: `orders.items.one` never says `%{who}`",
+                literal,
+            ),
+            (
+                "ar.toml",
+                "zero = \"لا كتب, %{who}\"\none = \"كتاب, %{who}\"\ntwo = \"كتابان\"\n\
+                 few = \"%{count} %{who}\"\nmany = \"%{count} %{who}\"\nother = \"%{count} %{who}\"",
+                "`locales/ar.toml`: `orders.items.two` never says `%{who}`",
+                literal,
             ),
             (
                 "fr.toml",
                 "one = \"un article, %{who}\"\nother = \"%{count} articles, %{who}\"",
                 "`locales/fr.toml`: `orders.items.one` never says `%{count}`",
+                once,
             ),
             (
                 "ru.toml",
                 "one = \"товар, %{who}\"\nfew = \"%{count} %{who}\"\n\
                  many = \"%{count} %{who}\"\nother = \"%{count} %{who}\"",
                 "`locales/ru.toml`: `orders.items.one` never says `%{count}`",
+                once,
             ),
             (
                 "fr.toml",
                 "one = \"%{count} %{who}\"\nmany = \"des millions, %{who}\"\n\
                  other = \"%{count} %{who}\"",
                 "`locales/fr.toml`: `orders.items.many` never says `%{count}`",
+                once,
             ),
         ] {
             assert_eq!(
                 refused(&[(file, &items(forms))], call),
-                format!(
-                    "{left_out}, which this call gives: only a form one number takes may leave it \
-                     out"
-                )
+                format!("{left_out}, which this call gives: only {alone} may leave it out")
             );
         }
         let counted = "other = \"%{count} %{who}\"";
@@ -477,7 +501,7 @@ mod tests {
             ("he.toml", "one = \"יום, %{who}\"\ntwo = \"יומיים, %{who}\""),
             (
                 "ar.toml",
-                "zero = \"لا كتب\"\none = \"كتاب\"\ntwo = \"كتابان\"\nfew = \"%{count} %{who}\"\n\
+                "zero = \"لا كتب, %{who}\"\none = \"كتاب, %{who}\"\ntwo = \"كتابان, %{who}\"\nfew = \"%{count} %{who}\"\n\
                  many = \"%{count} %{who}\"",
             ),
             // `0` takes one of the two French gives `one`.

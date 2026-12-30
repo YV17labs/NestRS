@@ -9,7 +9,7 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use nest_rs_core::__private::SourcedLocale;
+use nest_rs_core::__private::AttachedLocale;
 use nest_rs_core::{MissingAmbientError, UnitContext};
 
 use crate::stage::attached_locale;
@@ -37,7 +37,7 @@ pub struct Denial {
     source: Option<Arc<dyn Error + Send + Sync>>,
     /// The language a guard ahead of the refusing one attached, which ends with the stage.
     /// Boxed, since a guard returns its denial by value.
-    locale: Option<Box<SourcedLocale>>,
+    locale: Option<Box<AttachedLocale>>,
 }
 
 /// A denial's class, and what that class carries.
@@ -233,7 +233,7 @@ impl Denial {
         self
     }
 
-    pub(crate) fn locale(&self) -> Option<SourcedLocale> {
+    pub(crate) fn locale(&self) -> Option<AttachedLocale> {
         self.locale.as_deref().copied()
     }
 

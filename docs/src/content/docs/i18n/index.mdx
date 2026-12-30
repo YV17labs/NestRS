@@ -133,9 +133,11 @@ t!("posts.drafts", count = drafts.len())
 ```
 
 `0` and `1` are said for that very number. The others are the forms the Unicode CLDR gives each
-language: Polish without its `few` does not compile. A form one number takes may leave a value
-out, as English's `one`, which is 1 alone. One that several take says every value: French's
-`one`, which is 0 too where no `0` is written, or Russian's, which is 21 too.
+language: Polish without its `few` does not compile, and a number below zero takes `other`.
+
+A form one number takes may leave the number out, as English's `one`, which is 1 alone. One that
+several take says it: French's `one`, which is 0 too where no `0` is written, or Russian's, which
+is 21 too. Any other value is said in every form but `0` and `1`.
 
 ### Writing a regional variant
 
@@ -166,8 +168,8 @@ vary: accept-language
 content-language: fr
 ```
 
-A language is found by the CLDR's other names for it too: `iw` reads `he.toml`, and `nb-NO` reads
-`no.toml`.
+A language is found by the CLDR's other names for it too: `iw` reads `he.toml`, and `nb-NO`,
+`nn-NO` and `no` read whichever Norwegian you write.
 
 Both headers are written once an answer read the language. One that says no sentence
 carries neither, nor does any answer of an app speaking one language.
@@ -192,8 +194,8 @@ pub struct Claims {
 It wins over what the client asks for, in a refusal of a later guard too. One the app does not
 speak is left aside, and the client's is read.
 
-Whoever asks, an answer behind that guard depends on an account no cache can see, so each one
-that says a sentence says `Vary: *`, an anonymous caller's included:
+Whoever asks, an answer behind that guard depends on an account no cache can see. Each one that
+says a sentence says `Vary: *`, an anonymous caller's included:
 
 ```http
 HTTP/1.1 200 OK
@@ -228,21 +230,24 @@ impl Interceptor<HttpView> for PostLocaleHttpInterceptor {
 ```
 
 [`Locale::matching`](https://docs.rs/nest-rs-i18n/latest/nest_rs_i18n/struct.Locale.html)
-answers one of the app's languages or nothing, so no text a client wrote goes further. A cache
-keeps one answer an address, so this one carries no `Vary` for its language.
+answers one of the app's languages or nothing, so no text a client wrote goes further.
+
+It wins over an account's language too: a reader opening `/fr/posts` asked for French by hand. A
+cache keeps one answer an address, so this one carries no `Vary` for its language, behind a guard
+as anywhere.
 
 ### Reading it elsewhere
 
-A language read anywhere else, in a cookie or a header of your own, is attached as a `Locale`:
+A language saved anywhere else, in a cookie or a header of your own, is attached as a
+`SavedLocale`, found or not:
 
 ```rust title="crates/features/src/posts/http/interceptor.rs"
 let saved = cx.view().request().header("x-language").and_then(Locale::matching);
-cx.attach(saved.unwrap_or_else(current_locale));
+cx.attach(SavedLocale(saved));
 ```
 
-No cache can tell where it was read, so the answer says `Vary: *`. Attach one on every request,
-found or not: an answer to somebody who saved none is not for somebody who did.
-`current_locale()` is the language being spoken.
+Found, it decides. Not found, the client's language stays. Either way the answer says `Vary: *`,
+since no cache can tell somebody who saved one from somebody who did not.
 
 ### Naming it in the call
 

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::future::Future;
 use std::sync::Arc;
 
-use nest_rs_core::__private::{Pending, TenantId, install_pending, spoken_locale};
+use nest_rs_core::__private::{Pending, SavedLocale, TenantId, install_pending, spoken_locale};
 use nest_rs_core::{AmbientValue, Continuation, Correlation, TraceParent, TraceState};
 use nest_rs_encryption::Encrypter;
 use serde_json::{Map, Value, json};
@@ -531,7 +531,7 @@ impl Carried {
         }
         if let Some(baggage) = self.baggage {
             if let Some(locale) = baggage.locale() {
-                pending.attach(Arc::new(locale));
+                pending.attach(Arc::new(SavedLocale(Some(locale))));
             }
             pending.attach(Arc::new(baggage));
         }
@@ -1336,7 +1336,8 @@ mod tests {
             match locale {
                 Some(tag) => {
                     let locale = Locale::matching(tag).expect("the app speaks it");
-                    carrying(None, baggage, with_ambient(Arc::new(locale), push)).await
+                    let saved = Arc::new(SavedLocale(Some(locale)));
+                    carrying(None, baggage, with_ambient(saved, push)).await
                 }
                 None => carrying(None, baggage, push).await,
             }

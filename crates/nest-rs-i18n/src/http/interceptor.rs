@@ -36,9 +36,9 @@ impl Interceptor<HttpView> for I18nHttpInterceptor {
             match read.source {
                 LocaleSource::Uri => {}
                 LocaleSource::Header => vary_on(headers, ACCEPT_LANGUAGE),
-                // RFC 9110 §12.5.5: what decided is no header, or one naming a person, so a
-                // shared cache keyed on the language asked would serve one reader another's.
-                LocaleSource::Chosen => {
+                // RFC 9110 §12.5.5: what a reader saved is in no header, or in one naming them,
+                // so a shared cache keyed on the language asked would serve one another's.
+                LocaleSource::Saved => {
                     headers.insert(VARY, HeaderValue::from_static("*"));
                 }
             }

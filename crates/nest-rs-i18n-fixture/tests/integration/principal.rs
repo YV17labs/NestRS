@@ -5,11 +5,13 @@ use nest_rs::graphql::GraphqlView;
 use nest_rs::http::{EndpointGuards, Request};
 use nest_rs::prelude::*;
 use nest_rs::testing::TestApp;
+
+use super::http::{AddressInterceptor, SavedInterceptor};
 use serde_json::json;
 
 /// Who is calling, and the language saved on their account.
 #[derive(Clone, PrincipalIdentity)]
-struct Caller {
+pub(super) struct Caller {
     #[principal(actor)]
     id: &'static str,
     #[principal(locale)]
@@ -19,7 +21,7 @@ struct Caller {
 /// Reads the account off a header, as a session's would be off its cookie.
 #[injectable]
 #[derive(Default)]
-struct AccountStrategy;
+pub(super) struct AccountStrategy;
 
 #[async_trait]
 impl Strategy for AccountStrategy {
@@ -54,6 +56,25 @@ impl GreetingController {
     #[get("/public")]
     #[public]
     async fn public(&self) -> &'static str {
+        t!("orders.greeting")
+    }
+}
+
+/// Beside a language its reader saved elsewhere, and one its address names.
+#[module(providers = [
+    AccountStrategy, AuthnGuard<AccountStrategy>, GreetingController, AddressedController,
+    AddressInterceptor, SavedInterceptor,
+])]
+struct LayeredModule;
+
+#[controller(path = "/pl/greeting")]
+#[use_guards(AuthnGuard<AccountStrategy>)]
+struct AddressedController;
+
+#[routes]
+impl AddressedController {
+    #[get("/")]
+    async fn greeting(&self) -> &'static str {
         t!("orders.greeting")
     }
 }
@@ -136,6 +157,30 @@ async fn an_answer_to_whom_the_guard_let_through_or_refused_is_kept_by_no_cache_
         .send()
         .await;
     resp.assert_header_all("vary", ["*"]);
+}
+
+#[tokio::test]
+async fn an_address_wins_over_the_account_and_an_account_naming_none_keeps_what_a_layer_read() {
+    let app = TestApp::for_module::<LayeredModule>().await.expect("boots");
+    for (path, account, tag, varies) in [
+        ("/pl/greeting", Some("fr"), "pl", None),
+        ("/pl/greeting", None, "pl", None),
+        ("/greeting", Some("fr"), "fr", Some("*")),
+        ("/greeting", None, "fr-CA", Some("*")),
+        ("/greeting", Some("de"), "fr-CA", Some("*")),
+    ] {
+        let mut request = app.http().get(path).header("x-language", "fr-CA");
+        if let Some(account) = account {
+            request = request.header("x-account-language", account);
+        }
+        let resp = request.send().await;
+        resp.assert_header("content-language", tag);
+        resp.assert_header_all("vary", varies);
+    }
+    for sent in ["x-anonymous", "x-forged"] {
+        let resp = app.http().get("/pl/greeting").header(sent, "1");
+        resp.send().await.assert_header_is_not_exist("vary");
+    }
 }
 
 #[tokio::test]

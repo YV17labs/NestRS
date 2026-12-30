@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use nest_rs_core::__private::{
-    Locale, MetaValue, TenantId, field, mark_chosen, sentence, short_type_name, shorten,
+    Locale, MetaValue, SavedLocale, TenantId, field, saved_locale, sentence, short_type_name,
+    shorten,
 };
 use nest_rs_core::{
     AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
@@ -272,8 +273,10 @@ pub async fn authenticate<S: Strategy>(
     cx: &mut UnitContext<'_>,
 ) -> Result<Verdict, Denial> {
     let name = std::any::type_name::<S>();
+    // Ahead of the outcome: whoever is refused or let through is answered in a language an
+    // account would have changed.
     if S::Principal::LOCALE.is_some() {
-        mark_chosen();
+        cx.attach(saved_locale());
     }
     let request = HttpView::of(cx)?.request_mut();
     let outcome = match within(AUTHENTICATE_TIMEOUT, strategy.authenticate(request)).await {
@@ -349,10 +352,10 @@ fn attach<P: PrincipalIdentity + AmbientValue>(
     if let Some(tenant) = principal.tenant_id().and_then(TenantId::new) {
         cx.attach(tenant);
     }
-    // One the app does not speak leaves the language the client asked for.
+    // One the app does not speak leaves what the request was answered in without it.
     let locale = P::LOCALE.and_then(|read| read(&principal));
     if let Some(locale) = locale.as_deref().and_then(Locale::matching) {
-        cx.attach(locale);
+        cx.attach(SavedLocale(Some(locale)));
     }
     cx.attach(principal);
 }

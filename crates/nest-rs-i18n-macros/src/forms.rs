@@ -19,19 +19,18 @@ struct Taken {
     numbers: Vec<u64>,
 }
 
-fn is_literal(form: &str) -> bool {
+pub(crate) fn is_literal(form: &str) -> bool {
     matches!(form, "0" | "1")
 }
 
 /// Whether `form`, one of `forms` in `language`, is said for one number alone, and may leave
-/// a value out: an explicit one, or one of the CLDR's no second number takes.
+/// that number out: one of the CLDR's no second number takes, once the explicit ones have theirs.
 pub(crate) fn is_said_once(language: &str, form: &str, forms: &[&str]) -> bool {
     let explicit = |number: &&u64| forms.contains(&number.to_string().as_str());
-    is_literal(form)
-        || taken(language).iter().any(|taken| {
-            let left = taken.numbers.iter().filter(|number| !explicit(number));
-            taken.form == form && !taken.numbers.is_empty() && left.count() <= 1
-        })
+    taken(language).iter().any(|taken| {
+        let left = taken.numbers.iter().filter(|number| !explicit(number));
+        taken.form == form && !taken.numbers.is_empty() && left.count() <= 1
+    })
 }
 
 /// How many numbers of a form are kept, two past the two explicit ones.

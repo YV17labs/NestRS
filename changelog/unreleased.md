@@ -810,9 +810,10 @@ one, or a plural form a language needs does not compile. `number`, `date`, `time
 
 A request speaks what `Accept-Language` prefers among the app's languages, and its answer says
 which one it is in `Content-Language`, beside a `Vary` for the caches. `#[principal(locale)]` on
-a claim wins over it, a denial included, under `Vary: *`; `UriLocale` is the one an address
-names, which varies on nothing; a job speaks the language its push was speaking, and
-`<PREFIX>_I18N__DEFAULT_LOCALE` names the one for everybody else.
+a claim wins over it, a denial included, under `Vary: *`, as does the `SavedLocale` a layer reads
+in a cookie; `UriLocale`, the one an address names, wins over both and varies on nothing; a job
+speaks the language its push was speaking, and `<PREFIX>_I18N__DEFAULT_LOCALE` names the one for
+everybody else.
 ([Choosing the language](https://nestrs.dev/main/i18n/#choosing-the-language))
 
 The framework's own sentences ship in English and in French, and `[nest_rs]` in an app's file

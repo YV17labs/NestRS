@@ -344,8 +344,8 @@ that sends it speaks, so it is stored on the account and read from there:
                 };
 ```
 
-A mail with no language of its own, or one the app does not speak, is written in the default. Where the client is the reader,
-at a sign-up, `current_locale()` is the language to store.
+A mail with no language of its own, or one the app does not speak, is written in the default.
+Where the client is the reader, at a sign-up, `current_locale()` is the language to store.
 
 ### Writing a page in each
 
@@ -419,13 +419,13 @@ Written by hand, it no longer follows the HTML: change both.
 its path:
 
 ```rust title="crates/features/src/users/mails/welcome.rs"
-use nest_rs::testing::{locale, preview};
+use nest_rs::testing::preview;
 
 #[test]
 fn it_is_drawn_in_each_language() {
     for language in ["en", "fr"] {
         let mail = WelcomeMail {
-            locale: Some(locale(language)),
+            locale: Some(language.into()),
             name: "Ada".into(),
         };
         preview(&mail.to("ada@example.com").expect("a mail"));
@@ -507,7 +507,7 @@ error: `nmae` is no field of `WelcomeMail`: its fields are `name`
 | `mails.welcome` said in `fr`, and no `welcome.fr.html` | `` the mail has no page in it: write `welcome.fr.html` `` |
 | `welcome.de.html`, and no `de.toml` | `` `welcome.de.html` is in `de`, which `mails.welcome` is not said in `` |
 | `welcome.html` beside a `t!` | `` names no language ``, and the name to give it |
-| a `t!` and no field `locale` | `` no field says which its reader reads: `locale: Locale` `` |
+| a `t!` and no field `locale` | `` no field says which its reader reads: `locale: Option<&'a str>` `` |
 | `text = "…"` beside a `t!` subject | `` both are words, or both a `t!(…)` `` |
 | `<section>`, `display: flex` | which large clients drop it, and what to write |
 | `<script>`, `<form>`, `onclick` | `no client runs one` |

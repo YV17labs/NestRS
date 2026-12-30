@@ -116,6 +116,11 @@ mod tests {
                 "no",
                 r#"("nb" , "no") , ("nn" , "no") , ("nno" , "no") , ("nob" , "no") , ("nor" , "no")"#,
             ),
+            // Whom no one writes for reads a Norwegian that is written.
+            (
+                "nb",
+                r#"("nn" , "nb") , ("nno" , "nb") , ("no" , "nb") , ("nob" , "nb") , ("nor" , "nb")"#,
+            ),
             (
                 "sr-Latn",
                 r#"("hbs" , "sr-Latn") , ("scc" , "sr") , ("sh" , "sr-Latn")"#,

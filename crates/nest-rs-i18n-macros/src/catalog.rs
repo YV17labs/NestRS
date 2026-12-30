@@ -291,20 +291,33 @@ fn other_names(languages: &BTreeSet<&str>) -> Vec<(String, String)> {
     let codes = letters().flat_map(|first| {
         letters().flat_map(move |second| ends().map(move |end| format!("{first}{second}{end}")))
     });
-    let read = |code: &str| {
-        let mut tag = Locale::try_from_str(code)
+    let tag_of = |code: &str| {
+        Locale::try_from_str(code)
             .ok()
-            .filter(|tag| !tag.id.is_unknown())?;
-        canonicalizer.canonicalize(&mut tag);
-        if !spoken.contains(tag.id.language.as_str()) {
-            let config = parents.for_config(Default::default());
-            let mut wider = config.fallback_for((&tag).into());
-            wider.step();
-            tag = wider.get().into_locale();
+            .filter(|tag| !tag.id.is_unknown())
+    };
+    let parent = |tag: &Locale| {
+        let config = parents.for_config(Default::default());
+        let mut wider = config.fallback_for(tag.into());
+        wider.step();
+        Some(wider.get().into_locale()).filter(|tag| !tag.id.is_unknown())
+    };
+    // What each language written is a form of: `no`, of an app writing `nb`.
+    let written: Vec<(&str, Locale)> = spoken
+        .iter()
+        .filter_map(|language| Some((*language, parent(&tag_of(language)?)?)))
+        .collect();
+    let read = |code: &str| {
+        let mut own = tag_of(code)?;
+        canonicalizer.canonicalize(&mut own);
+        let asked = [Some(own.clone()), parent(&own)].into_iter().flatten();
+        let is_spoken = |tag: &Locale| spoken.contains(tag.id.language.as_str());
+        if let Some(tag) = asked.clone().find(is_spoken) {
+            return Some(tag.to_string());
         }
-        spoken
-            .contains(tag.id.language.as_str())
-            .then(|| tag.to_string())
+        let mut written = written.iter();
+        let (language, _) = written.find(|(_, parent)| asked.clone().any(|tag| tag == *parent))?;
+        Some((*language).to_owned())
     };
     codes
         .filter(|code| !spoken.contains(code.as_str()))

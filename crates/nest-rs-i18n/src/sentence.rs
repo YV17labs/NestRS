@@ -117,8 +117,12 @@ fn form(language: &str, forms: Forms, count: i128) -> &'static str {
         .unwrap_or_default()
 }
 
-/// The form CLDR gives `count` in `language`.
+/// The form CLDR gives `count` in `language`, and none below zero: it gives -1 the form of 1,
+/// which a sentence may word "an item".
 fn category(language: &str, count: i128) -> Option<PluralCategory> {
+    if count < 0 {
+        return None;
+    }
     let rules = PluralRules::try_new_cardinal((&icu(language)).into()).ok()?;
     Some(rules.category_for(count))
 }

@@ -110,6 +110,10 @@ struct Sample {
     home: Address,
     away: Option<Address>,
     document: Option<Json<Vec<i64>>>,
+    texts: Vec<String>,
+    texts_maybe: Option<Vec<String>>,
+    doubles: Vec<f64>,
+    doubles_maybe: Option<Vec<f64>>,
     #[column(generated)]
     double_int: i64,
 }
@@ -170,15 +174,15 @@ macro_rules! parsed {
 }
 
 drawn! {
-    Uuid: [Uuid::nil(), Uuid::max(), Uuid::from_u128(1), Uuid::from_u128(1 << 64)],
-    String: ["", "a", "A", "b", "a ", "é", "e\u{301}", "%"].map(str::to_owned),
+    Uuid: [Uuid::nil(), Uuid::max(), Uuid::from_u128(1), Uuid::from_u128(1 << 64), Uuid::from_u128(1 << 127)],
+    String: ["", "a", "A", "b", "a ", "é", "e\u{301}", "%", "\u{fb01}", "fi"].map(str::to_owned),
     i8: [i8::MIN, -1, 0, 1, i8::MAX],
     i16: [i16::MIN, -1, 0, 1, i16::MAX],
     i32: [i32::MIN, -1, 0, 1, i32::MAX],
     i64: [i64::MIN, -1, 0, 1, i64::MAX],
     bool: [true, false],
-    f32: [f32::NEG_INFINITY, -0.0, 0.0, 0.1, f32::MIN_POSITIVE, f32::MAX, f32::INFINITY],
-    f64: [f64::NEG_INFINITY, -0.0, 0.0, 0.1, 0.1 + 0.2, 0.3, f64::MAX, f64::INFINITY],
+    f32: [f32::NEG_INFINITY, -0.0, 0.0, 0.1, f32::from_bits(1), 16_777_216.0, 16_777_217.0, f32::MAX, f32::INFINITY],
+    f64: [f64::NEG_INFINITY, -0.0, 0.0, 0.1, 0.1 + 0.2, 0.3, f64::from_bits(1), f64::MAX, f64::INFINITY],
     Vec<u8>: [vec![], vec![0], vec![0, 0], vec![255]],
     Vec<i64>: [vec![], vec![1], vec![1, 2], vec![2, 1], vec![1, 1]],
     Mood: [Mood::Glad, Mood::Sad],
@@ -186,14 +190,14 @@ drawn! {
 }
 
 parsed! {
-    Decimal: ["1", "1.0", "1.00", "-1", "0", "-0.0", "0.1", "9999999999999999999999999999"],
+    Decimal: ["1", "1.0", "1.00", "-1", "0", "-0.0", "0.1", "0.10", "9999999999999999999999999999", "0.0000000000000000000000000001"],
     Timestamp: [
-        "1969-12-31T23:59:59.999999Z", "1970-01-01T00:00:00Z",
+        "1969-12-31T23:59:59.999999Z", "1970-01-01T00:00:00Z", "0000-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z",
         "2017-01-01T00:00:00Z", "2017-01-01T01:00:00+01:00", "2017-01-01T00:00:00.000001Z",
     ],
-    Date: ["0001-01-01", "2024-02-29", "2024-03-01", "9999-12-31"],
+    Date: ["0000-01-01", "0001-01-01", "2024-02-29", "2024-03-01", "9999-12-31"],
     Time: ["00:00:00", "12:00:00", "12:00:00.000001", "23:59:59.999999"],
-    LocalDateTime: ["2024-02-29T00:00:00", "2024-02-29T00:00:00.5", "2024-03-01T00:00:00"],
+    LocalDateTime: ["0000-01-01T00:00:00", "2024-02-29T00:00:00", "2024-02-29T00:00:00.5", "2024-03-01T00:00:00"],
     IpAddr: ["127.0.0.1", "::1", "::ffff:127.0.0.1", "10.0.0.1"],
 }
 
@@ -278,6 +282,10 @@ impl Drawn for NewSample {
             home: Drawn::drawn(draw),
             away: draw.maybe(Drawn::drawn),
             document: draw.maybe(|draw| Json(Drawn::drawn(draw))),
+            texts: draw.several(Drawn::drawn),
+            texts_maybe: draw.maybe(|draw| draw.several(Drawn::drawn)),
+            doubles: draw.several(Drawn::drawn),
+            doubles_maybe: draw.maybe(|draw| draw.several(Drawn::drawn)),
         }
     }
 }
@@ -308,18 +316,21 @@ where
     C: ColumnType<Scalar: Drawn + Ranked + Whole>,
 {
     let value = <C::Scalar as Drawn>::drawn(draw);
-    match draw.below(8) {
+    let past = <C::Scalar as Drawn>::drawn(draw);
+    match draw.below(10) {
         0 => column.lt(value),
         1 => column.lte(other),
         2 => column.gt(other),
         3 => column.gte(value),
+        4 => column.within(value..past),
+        5 => column.within(value..=past),
         _ => told(draw, column, other),
     }
 }
 
 macro_rules! of_each_type {
     ($draw:ident: $($place:literal $asked:ident $one:ident $too:ident $maybe:ident),+; $($rest:tt)+) => {
-        match $draw.below(48) {
+        match $draw.below(50) {
             $(
                 $place => $asked($draw, Sample::$one, Sample::$too),
                 place if place == $place + 20 => match $draw.below(8) {
@@ -371,7 +382,20 @@ fn comparison(draw: &mut Draw) -> Asked {
             2 => Sample::list.contains(1),
             _ => condition!("{Sample::int} > 0"),
         },
-        _ => Sample::double_int.gt(i64::drawn(draw)),
+        47 => Sample::double_int.gt(i64::drawn(draw)),
+        48 => match draw.below(6) {
+            0 => Sample::texts.eq(draw.several(String::drawn)),
+            1 => Sample::texts_maybe.ne(Sample::texts),
+            2 => Sample::texts_maybe.is_distinct_from(Sample::texts),
+            3 => Sample::doubles.eq(draw.several(f64::drawn)),
+            4 => Sample::doubles_maybe.ne(Sample::doubles),
+            _ => Sample::doubles_maybe.is_null(),
+        },
+        _ => match draw.below(3) {
+            0 => Sample::home.eq(Address::drawn(draw)),
+            1 => Sample::away.eq(Address::drawn(draw)),
+            _ => !Sample::away.eq(Address::drawn(draw)),
+        },
     }
 }
 
@@ -393,7 +417,12 @@ fn table() -> String {
             false => "",
         };
         let null = if column.nullable { "" } else { " NOT NULL" };
-        format!("\"{}\" {}{by}{null}", column.name, column.sql)
+        let collated = match column.name.to_string().as_str() {
+            "text" | "text_too" => " COLLATE \"C\"",
+            "text_maybe" => " COLLATE \"fr-x-icu\"",
+            _ => "",
+        };
+        format!("\"{}\" {}{collated}{by}{null}", column.name, column.sql)
     });
     let columns: Vec<String> = columns.collect();
     format!(

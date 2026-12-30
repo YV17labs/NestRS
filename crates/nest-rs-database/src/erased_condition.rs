@@ -393,6 +393,44 @@ mod tests {
         }
     }
 
+    /// No statement is sent one and no row reads one, but a row an app wrote by hand holds it.
+    #[test]
+    fn a_nan_is_equal_to_itself_and_above_every_number() {
+        type Of = fn(f64) -> Value;
+        #[expect(clippy::cast_possible_truncation, reason = "each is an f32")]
+        let kinds: [Of; 2] = [Value::Double, |held| Value::Real(held as f32)];
+        for of in kinds {
+            let (nan, most) = (of(f64::NAN), of(f64::INFINITY));
+            let list =
+                |held: &Value| Value::List(&SqlType::Double, vec![most.clone(), held.clone()]);
+            for (op, left, right, is) in [
+                (Op::Eq, &nan, &nan, true),
+                (Op::Eq, &nan, &most, false),
+                (Op::Eq, &list(&nan), &list(&nan), true),
+                (Op::Eq, &list(&nan), &list(&most), false),
+                (Op::Gt, &nan, &most, true),
+                (Op::Gt, &nan, &nan, false),
+                (Op::Gte, &nan, &nan, true),
+                (Op::Lt, &most, &nan, true),
+                (Op::Lt, &nan, &most, false),
+                (Op::Lte, &nan, &nan, true),
+                (Op::In, &nan, &list(&nan), true),
+                (Op::In, &nan, &list(&most), false),
+            ] {
+                let row = [left.clone(), right.clone()];
+                assert_eq!(decided(asked(op), &row), Truth::of(is), "{row:?}");
+                let not = match op {
+                    Op::Eq => asked(Op::Ne),
+                    Op::In => asked(Op::NotIn),
+                    _ => continue,
+                };
+                assert_eq!(decided(not, &row), Truth::of(!is), "{row:?}");
+            }
+            let row = [nan.clone(), nan];
+            assert_eq!(decided(Node::Distinct(LEFT, RIGHT), &row), Truth::False);
+        }
+    }
+
     /// Each is what a collation, a document, a `Secret`'s keeper or another row says.
     #[test]
     fn what_the_row_alone_does_not_say_is_undecidable() {
@@ -409,7 +447,6 @@ mod tests {
             (asked(Op::ILike), texts()),
             (asked(Op::Lt), [Value::Bool(false), Value::Bool(true)]),
             (asked(Op::Gt), [list([1]), list([2])]),
-            (asked(Op::Lt), [Value::Double(f64::NAN), Value::Double(1.0)]),
             (asked(Op::Eq), [json(), json()]),
             (Node::Distinct(LEFT, RIGHT), [json(), json()]),
             (asked(Op::Eq), [refused(), refused()]),

@@ -264,6 +264,7 @@ impl Value {
                 Some(same && one.len() == other.len())
             }
             (Self::Null(_) | Self::Json(_) | Self::Refused(..), _) => None,
+            (Self::Real(_) | Self::Double(_), _) => self.ranks(other).map(Ordering::is_eq),
             _ => (mem::discriminant(self) == mem::discriminant(other)).then(|| self == other),
         }
     }
@@ -276,8 +277,8 @@ impl Value {
             (Self::SmallInt(one), Self::SmallInt(other)) => Some(one.cmp(other)),
             (Self::Int(one), Self::Int(other)) => Some(one.cmp(other)),
             (Self::BigInt(one), Self::BigInt(other)) => Some(one.cmp(other)),
-            (Self::Real(one), Self::Real(other)) => one.partial_cmp(other),
-            (Self::Double(one), Self::Double(other)) => one.partial_cmp(other),
+            (Self::Real(one), Self::Real(other)) => Some(above_all((*one).into(), (*other).into())),
+            (Self::Double(one), Self::Double(other)) => Some(above_all(*one, *other)),
             (Self::Numeric(one), Self::Numeric(other)) => Some(one.cmp(other)),
             (Self::Timestamp(one), Self::Timestamp(other)) => Some(one.cmp(other)),
             (Self::Date(one), Self::Date(other)) => Some(one.cmp(other)),
@@ -294,6 +295,12 @@ impl Value {
             held => held.sql().to_string(),
         }
     }
+}
+
+/// Where Postgres orders `one` beside `other`: a NaN above every number, and equal to another.
+fn above_all(one: f64, other: f64) -> Ordering {
+    let told = one.partial_cmp(&other);
+    told.unwrap_or_else(|| one.is_nan().cmp(&other.is_nan()))
 }
 
 /// `held` as a statement writes it out, on one line and whatever the server takes a backslash for.

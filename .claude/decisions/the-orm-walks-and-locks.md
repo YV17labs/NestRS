@@ -1,11 +1,12 @@
-# The ORM walks a table by its key, and holds rows until its transaction ends
+# The ORM walks a table by its key, and holds rows and names until its transaction ends
 
 2026-12-30. `.chunks(500)` answers what `.all()` would, 500 rows at a time. `.for_update()` holds the
-rows a select reads until its transaction ends. Correctness decided what follows, then performance. No
+rows a select reads until its transaction ends, and `advisory_lock(name)` a name where no row stands
+for what is held, an import or a reindex. Correctness decided what follows, then performance. No
 app is handed any of it yet.
 
 It stands on `the-orm-holds-every-row-to-its-caller.md` and `the-orm-selects-values.md`. The rustdoc
-of `RepoSelect::chunks`, `for_update` and `for_share` says what each does.
+of `RepoSelect::chunks`, `for_update` and `for_share`, and of `advisory_lock`, says what each does.
 
 ## A walk
 
@@ -77,3 +78,23 @@ of `RepoSelect::chunks`, `for_update` and `for_share` says what each does.
   is asked again the same way, in the statement of the write, which this change does not touch.
 - A window beside a lock is the server's refusal.
 - The row of another entity is locked by its own `Repo`.
+
+## A name
+
+**What it guarantees** (`nest-rs-orm/src/advisory_lock.rs`):
+
+- A name is held by one transaction at a time, until it ends or the `atomic` it was taken in is undone.
+  It reads no row and asks no rule.
+- PostgreSQL holds a number, the first eight bytes of the name's SHA-256, computed here.
+
+**Refused:**
+
+- **A lock of the session.** A pool lends its session to the next unit, the name still held.
+- **`hashtextextended`.** It is no cryptographic digest, so a name a client chooses could be made to meet
+  another's.
+- **A table of names.** Each app would write it, and lock a row of it.
+
+**Known limits, and what closes each:**
+
+- Two apps on one database share its names: a name says whose it is where they would meet.
+- A lock across processes that outlives a transaction is an item of its own (`ROADMAP.md` § 2).

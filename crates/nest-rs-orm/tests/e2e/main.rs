@@ -12,6 +12,7 @@
 #[path = "../harness/accounts.rs"]
 #[expect(dead_code, reason = "no test reads a row of it")]
 mod accounts;
+mod advisory_lock;
 #[path = "../harness/blog.rs"]
 #[expect(
     dead_code,

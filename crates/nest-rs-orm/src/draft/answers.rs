@@ -53,6 +53,10 @@ impl Answers {
         self.are(one, |given| matches!(given.answer, Answer::Drop(_)))
     }
 
+    pub(super) fn reorders(&self, one: &Object) -> bool {
+        self.are(one, |given| matches!(given.answer, Answer::Reorder(_)))
+    }
+
     /// Whether `one` is still to be dropped: another may bear its name once it is.
     pub(super) fn leaves(&self, one: &Object) -> bool {
         self.are(one, Given::is_to_leave)
@@ -120,7 +124,11 @@ impl Drafting {
             types: &self.types(),
         };
         let questions = asking.questions().into_iter();
-        let left = questions.filter(|(of, _)| !self.answers.keeps(of) && !self.answers.drops(of));
+        let answered = |of: &Object| {
+            let answers = &self.answers;
+            answers.keeps(of) || answers.drops(of) || answers.reorders(of)
+        };
+        let left = questions.filter(|(of, _)| !answered(of));
         left.map(|(_, question)| question).collect()
     }
 
@@ -138,6 +146,27 @@ impl Drafting {
             };
             self.drop(nth, &of.clone()).await?;
         }
+    }
+
+    /// Give each type the developer said so of the order of its enum.
+    pub(super) async fn reorder_answered(&mut self) -> Result<(), Ended> {
+        for nth in self.left() {
+            let given = &self.answers.given[nth];
+            let (Answer::Reorder(_), Some(of @ Object::Type(name))) = (&given.answer, &given.of)
+            else {
+                continue;
+            };
+            let said = self.types().remove(name);
+            let said = said.map(|said| said.labels).unwrap_or_default();
+            let line = of.said(&self.reading);
+            let piece = labels::reorder(&self.reading, name, &said);
+            self.answers.given[nth].done = true;
+            let mut words = String::from("reordered as its enum");
+            self.play(piece).await?.told(&mut words);
+            self.say(&format!("{line}: {words}"));
+            self.read().await?;
+        }
+        Ok(())
     }
 
     /// What stays and no entity says, but what the draft could not have written.
@@ -222,8 +251,10 @@ impl Drafting {
 
     /// What the answer `nth` is of, or why it is of nothing.
     fn found(&self, nth: usize) -> Result<Object, String> {
-        let (Answer::Rename(word, _) | Answer::Keep(word) | Answer::Drop(word)) =
-            &self.answers.given[nth].answer;
+        let (Answer::Rename(word, _)
+        | Answer::Keep(word)
+        | Answer::Drop(word)
+        | Answer::Reorder(word)) = &self.answers.given[nth].answer;
         Object::named(&self.reading, &self.answers.renamed, word)
     }
 
@@ -401,15 +432,33 @@ impl Drafting {
                 return Err(self.refused(nth, format!("it is the key of {of}")));
             }
         }
+        let answer = &self.answers.given[nth].answer;
+        if let Answer::Reorder(_) = answer {
+            return match self.is_misordered(of) {
+                true => Ok(()),
+                false => Err(self.refused(nth, "no enum orders it otherwise")),
+            };
+        }
         let Some(entity) = self.says(of) else {
             return Ok(());
         };
-        if let Answer::Keep(_) = self.answers.given[nth].answer
-            && self.is_loosened(of)
+        if let Answer::Keep(_) = answer
+            && (self.is_loosened(of) || self.is_misordered(of))
         {
             return Ok(());
         }
         Err(self.refused(nth, format!("{entity} still says it")))
+    }
+
+    /// Whether `of` is a type whose enum has its labels in another order.
+    fn is_misordered(&self, of: &Object) -> bool {
+        let Object::Type(name) = of else {
+            return false;
+        };
+        let types = self.types();
+        let (held, said) = (self.reading.standing.of_type(name), types.get(name));
+        held.zip(said)
+            .is_some_and(|(held, said)| labels::misordered(&said.labels, &held.labels).is_some())
     }
 
     /// Whether `of` is a column never null, whose field may be.

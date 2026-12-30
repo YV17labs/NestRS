@@ -270,6 +270,23 @@ pub(super) fn drop_default(reading: &Reading, table: &Name, column: &str) -> Opt
     ))
 }
 
+/// The statement making `constant` the default of `column`.
+pub(super) fn set_default(reading: &Reading, table: &Name, column: &str, constant: &str) -> Piece {
+    let names = reading.names();
+    let (of, written) = (names.relation(table), names.one(column));
+    let alter = |way: &str| format!("ALTER TABLE {of} ALTER COLUMN {written} {way};");
+    let held = reading.standing.column(table, column);
+    let held = held.and_then(|held| held.default.as_deref());
+    let back = held.map_or("DROP DEFAULT".into(), |held| {
+        format!("SET DEFAULT {}", literal(held))
+    });
+    Piece::shared(
+        format!("change_{}_{column}", table.name),
+        vec![alter(&format!("SET DEFAULT {constant}"))],
+        vec![alter(&back)],
+    )
+}
+
 /// The database's own number for each row of `table`, past the greatest that stands.
 pub(super) fn count(reading: &Reading, table: &Name, entity: &EntityInfo, place: usize) -> Piece {
     let names = reading.names();
@@ -497,7 +514,7 @@ pub(super) fn retype(
             let rewrites = Cast::rewrites(&said, from).then(|| rewrites(&of));
             let mut down: Vec<_> = rewrites.into_iter().collect();
             // A length or a precision, which no entity says.
-            if back == Cast::Fails || from.contains('(') {
+            if back == Cast::Fails || standing.is_some_and(|held| held.length().is_some()) {
                 down.push(fits());
             }
             if !matches!(does, Cast::Loses(_)) {

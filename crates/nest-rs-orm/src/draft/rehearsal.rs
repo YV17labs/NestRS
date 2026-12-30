@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use nest_rs_core::error_message;
-use nest_rs_database::__private::{Catalog, DirectDialer, EntityInfo, TableShape, catalog};
+use nest_rs_database::__private::{
+    Catalog, DirectDialer, EntityInfo, TableShape, catalog, text_in_sql,
+};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _, Row as _};
 
@@ -81,6 +83,14 @@ impl Reading {
         table.is_some_and(|table| table.constraints.contains(name))
     }
 }
+
+/// The text of a default, as [`STANDING`] reads one: each function and operator the server's own.
+const PRINTED: &str = "\
+SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d
+JOIN pg_catalog.pg_attribute a
+    ON a.attrelid OPERATOR(pg_catalog.=) d.adrelid AND a.attnum OPERATOR(pg_catalog.=) d.adnum
+WHERE d.adrelid OPERATOR(pg_catalog.=) {of}::pg_catalog.regclass
+    AND a.attname OPERATOR(pg_catalog.=) {column}";
 
 impl Rehearsal {
     /// On `database`, which it changes, emptied of the rows its migrations put there: what fails on
@@ -162,6 +172,31 @@ impl Rehearsal {
         };
         piece.undone_refused(&words(&met)?);
         Ok(Played::NotUndone)
+    }
+
+    /// The default of `column` of the table `of` as the server prints it once `set` ran, or `None`
+    /// where it refuses that. Nothing is left changed.
+    pub(super) async fn printed(
+        &mut self,
+        of: &str,
+        column: &str,
+        set: &str,
+    ) -> Result<Option<String>, Ended> {
+        self.run("BEGIN").await.map_err(|met| unread(&met))?;
+        let printed = match self.run(set).await {
+            Err(met) => words(&met).map(|_| None),
+            Ok(()) => {
+                let asked = PRINTED
+                    .replace("{of}", &text_in_sql(of))
+                    .replace("{column}", &text_in_sql(column));
+                let row = sqlx::raw_sql(AssertSqlSafe(asked));
+                let row = row.fetch_one(&mut self.session).await;
+                let row = row.and_then(|row| row.try_get(0));
+                row.map_err(|met| unread(&met))
+            }
+        };
+        self.run("ROLLBACK").await.map_err(|met| unread(&met))?;
+        printed
     }
 
     async fn run(&mut self, sql: &str) -> Result<(), sqlx::Error> {

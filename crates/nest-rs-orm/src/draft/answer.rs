@@ -15,6 +15,8 @@ pub enum Answer {
     Keep(String),
     /// It leaves, with what it holds.
     Drop(String),
+    /// A type of labels takes the order of its enum.
+    Reorder(String),
 }
 
 impl Answer {
@@ -32,6 +34,7 @@ impl fmt::Display for Answer {
             Self::Rename(old, new) => ("rename", format!("{old}={new}")),
             Self::Keep(what) => ("keep", what.clone()),
             Self::Drop(what) => ("drop", what.clone()),
+            Self::Reorder(what) => ("reorder", what.clone()),
         };
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '=');
         match word.chars().all(plain) {

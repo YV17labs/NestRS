@@ -300,8 +300,12 @@ pub struct MigrationTarget {
     #[arg(long, value_name = "WHAT", hide = true)]
     pub drop: Vec<String>,
 
+    /// A type takes the order its labels have in the enum: `post_status`.
+    #[arg(long, value_name = "WHAT", hide = true)]
+    pub reorder: Vec<String>,
+
     /// Write one file to fill by hand, drafting nothing.
-    #[arg(long, hide = true, conflicts_with_all = ["rename", "keep", "drop"])]
+    #[arg(long, hide = true, conflicts_with_all = ["rename", "keep", "drop", "reorder"])]
     pub empty: bool,
 }
 
@@ -469,6 +473,7 @@ fn run_generate(cmd: GenerateCommand) -> CliResult<()> {
                 rename: t.rename,
                 keep: t.keep,
                 drop: t.drop,
+                reorder: t.reorder,
             },
             empty: t.empty,
         }),

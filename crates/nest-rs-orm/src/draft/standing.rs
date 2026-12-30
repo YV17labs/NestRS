@@ -43,6 +43,8 @@ pub(super) struct StandingColumn {
     /// Its type whole: its length, its collation.
     pub(super) sql: String,
     pub(super) default: Option<String>,
+    /// What it is computed from, where it is.
+    pub(super) computed: Option<String>,
     /// The sequence it owns and its type, where a `serial` made it.
     pub(super) sequence: Option<(String, String)>,
     /// The indexes and the constraints that go with it, in the server's words.
@@ -58,6 +60,8 @@ pub(super) struct StandingIndex {
     pub(super) primary: bool,
     /// Whether it holds the rows alone whose one column is null.
     pub(super) live: bool,
+    pub(super) method: String,
+    pub(super) nulls_not_distinct: bool,
     /// Whether an entity has the words for it: its columns, in their order, and nothing else.
     pub(super) plain: bool,
     pub(super) definition: String,
@@ -90,6 +94,14 @@ pub(super) struct Stored {
     pub(super) column: String,
     pub(super) list: bool,
     pub(super) default: Option<String>,
+}
+
+impl StandingColumn {
+    /// Its type, where a length or a precision bounds it.
+    pub(super) fn length(&self) -> Option<&str> {
+        let (sql, _) = self.sql.split_once(" COLLATE ").unwrap_or((&self.sql, ""));
+        sql.contains('(').then_some(sql)
+    }
 }
 
 impl Standing {
@@ -182,6 +194,7 @@ THEN json_build_object(
                         || CASE WHEN a.attcollation <> t.typcollation
                             THEN ' COLLATE ' || a.attcollation::regcollation::text ELSE '' END,
                     'default', CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, c.oid) END,
+                    'computed', CASE WHEN a.attgenerated <> '' THEN pg_get_expr(d.adbin, c.oid) END,
                     'sequence', (
                         SELECT ARRAY[s.seqrelid::regclass::text, format_type(s.seqtypid, NULL)]
                         FROM pg_depend x JOIN pg_sequence s ON s.seqrelid = x.objid
@@ -216,6 +229,8 @@ THEN json_build_object(
                     'unique', i.indisunique,
                     'primary', i.indisprimary,
                     'live', l.live,
+                    'method', m.amname,
+                    'nulls_not_distinct', i.indnullsnotdistinct,
                     'plain', i.indisvalid AND m.amname = 'btree' AND i.indexprs IS NULL
                         AND (i.indpred IS NULL OR l.live) AND i.indnkeyatts = i.indnatts
                         AND NOT i.indnullsnotdistinct AND r.reloptions IS NULL

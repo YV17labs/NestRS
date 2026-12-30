@@ -6,6 +6,7 @@ mod answers;
 mod cast;
 mod columns;
 mod command;
+mod defaults;
 mod drafting;
 mod file;
 mod foreign_keys;
@@ -22,6 +23,7 @@ mod renames;
 mod run;
 mod standing;
 mod tables;
+mod unchecked;
 
 pub use answer::Answer;
 pub use drafting::drafted;

@@ -8,7 +8,7 @@ use nest_rs_database::__private::{ColumnShape, Difference, Differing, Leftover, 
 
 use super::answer::Answer;
 use super::columns;
-use super::labels::Said;
+use super::labels::{Said, misordered};
 use super::names::Name;
 use super::object::Object;
 use super::rehearsal::Reading;
@@ -41,34 +41,14 @@ impl Way {
             does: does.into(),
         }
     }
-
-    /// What a rename of it makes, after what it is in: two questions may take one name.
-    fn takes(&self) -> Option<String> {
-        self.answers.iter().find_map(|answer| match answer {
-            Answer::Rename(old, new) => {
-                let of = old.rsplit_once('.').map_or("", |(of, _)| of);
-                Some(format!("{of}.{new}"))
-            }
-            _ => None,
-        })
-    }
 }
 
-/// An answer to each of `questions`: the first rename no other took, else to keep it.
-pub(super) fn suggested(questions: &[Question]) -> Vec<Answer> {
-    let mut taken = Vec::new();
-    let mut suggested = Vec::new();
-    for question in questions {
-        let kept = |way: &&Way| matches!(way.answers[..], [Answer::Keep(_)]);
-        let free = |way: &&Way| way.takes().is_some_and(|takes| !taken.contains(&takes));
-        let mut ways = question.ways.iter();
-        let way = ways.clone().find(free).or_else(|| ways.find(kept));
-        if let Some(way) = way {
-            suggested.extend(way.answers.iter().cloned());
-            taken.extend(way.takes());
-        }
-    }
-    suggested
+/// What keeps each of `questions` as it stands, where one may be kept: a command is pasted as it is
+/// printed, and nothing is guessed in it that loses a value.
+pub(super) fn kept(questions: &[Question]) -> Vec<Answer> {
+    let ways = questions.iter().flat_map(Question::ways);
+    let kept = ways.filter(|way| matches!(way, [Answer::Keep(_)]));
+    kept.flatten().cloned().collect()
 }
 
 impl fmt::Display for Question {
@@ -107,7 +87,13 @@ type Asked = (Object, Question);
 impl Asking<'_> {
     /// Each one, whether it was answered or not.
     pub(super) fn questions(&self) -> Vec<Asked> {
-        let of = [self.tables(), self.types(), self.columns(), self.labels()];
+        let of = [
+            self.tables(),
+            self.types(),
+            self.columns(),
+            self.labels(),
+            self.orders(),
+        ];
         of.into_iter().flatten().collect()
     }
 
@@ -297,6 +283,35 @@ impl Asking<'_> {
             }
         }
         asked
+    }
+
+    /// A type whose labels its enum orders otherwise.
+    fn orders(&self) -> Vec<Asked> {
+        let types = self.types.iter().filter_map(|(name, said)| {
+            let held = self.reading.standing.of_type(name)?;
+            let (held, wanted) = misordered(&said.labels, &held.labels)?;
+            let of = Object::Type(name.clone());
+            let old = of.said(self.reading);
+            let question = Question {
+                said: format!(
+                    "{old} is ordered {}, and its enum {}: ORDER BY, < and > follow the type",
+                    held.join(", "),
+                    wanted.join(", ")
+                ),
+                ways: vec![
+                    Way::new(
+                        [Answer::Keep(old.clone())],
+                        "it stays so: nothing changes for an app that never sorts by it",
+                    ),
+                    Way::new(
+                        [Answer::Reorder(old)],
+                        "ORDER BY, < and > follow the enum; each table that stores it is rewritten",
+                    ),
+                ],
+            };
+            Some((of, question))
+        });
+        types.collect()
     }
 }
 

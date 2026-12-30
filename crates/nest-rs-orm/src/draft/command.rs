@@ -16,7 +16,7 @@ pub(super) struct Command {
 /// What a word it does not take is answered: never quoted, since it may be a URL pasted with its
 /// password.
 pub(super) const TAKES: &str = "draft takes <name> --into <folder> [--rename <old>=<new>]… \
-                                [--keep <what>]… [--drop <what>]…";
+                                [--keep <what>]… [--drop <what>]… [--reorder <what>]…";
 
 impl Command {
     pub(super) fn read(words: &[String]) -> Result<Self, &'static str> {
@@ -31,6 +31,7 @@ impl Command {
                 "--rename" => answers.push(Answer::rename(word).ok_or(TAKES)?),
                 "--keep" => answers.push(Answer::Keep(word.clone())),
                 "--drop" => answers.push(Answer::Drop(word.clone())),
+                "--reorder" => answers.push(Answer::Reorder(word.clone())),
                 _ => return Err(TAKES),
             }
         }
@@ -68,11 +69,14 @@ mod tests {
             "post.title",
             "--drop",
             "--odd",
+            "--reorder",
+            "state",
         ]);
         let answers = vec![
             Answer::Rename("state.in review".into(), "it's".into()),
             Answer::Keep("post.title".into()),
             Answer::Drop("--odd".into()),
+            Answer::Reorder("state".into()),
         ];
         let command = Command {
             name: "add_slug".into(),

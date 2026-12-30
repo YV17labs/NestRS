@@ -385,6 +385,59 @@ async fn a_default_no_field_leaves_to_its_table_goes() {
     );
 }
 
+/// `kept` and `noted` have theirs already, printed by the server otherwise than the field says it.
+#[tokio::test]
+async fn the_default_of_a_column_that_stands_follows_its_constant() {
+    #[column_enum(type = "state")]
+    enum State {
+        Draft,
+        Published,
+    }
+    #[entity(table = "note")]
+    struct Note {
+        id: Uuid,
+        #[column(default = State::Published)]
+        state: State,
+        #[column(default = 5)]
+        rank: i32,
+        #[column(default = -1)]
+        kept: i64,
+        #[column(default = "it's a \\ note")]
+        noted: String,
+        #[column(default = "x")]
+        code: String,
+    }
+    let files = Change {
+        said: &[
+            "Note.state: its default is 'draft', and the field says 'published'; changed",
+            "Note.rank: it has no default, and the field says 5; added",
+            "Note.code: its default is upper('x'::text), and the field says 'x'; changed",
+        ],
+        ..Change::of::<Note>(
+            "CREATE TYPE state AS ENUM ('draft', 'published');
+             CREATE TABLE note (id uuid PRIMARY KEY, state state NOT NULL DEFAULT 'draft', \
+             rank integer NOT NULL, kept bigint NOT NULL DEFAULT -1, \
+             noted text NOT NULL DEFAULT E'it''s a \\\\ note', \
+             code varchar(8) NOT NULL DEFAULT upper('x'));",
+            "INSERT INTO note VALUES (gen_random_uuid(), DEFAULT, 1);",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "ALTER TABLE note ALTER COLUMN state SET DEFAULT 'published';\n\n\
+          ALTER TABLE note ALTER COLUMN rank SET DEFAULT 5;\n\n\
+          ALTER TABLE note ALTER COLUMN code SET DEFAULT 'x';\n\n\
+          -- down\n\
+          ALTER TABLE note ALTER COLUMN code SET DEFAULT upper('x'::text);\n\n\
+          ALTER TABLE note ALTER COLUMN rank DROP DEFAULT;\n\n\
+          ALTER TABLE note ALTER COLUMN state SET DEFAULT 'draft';\n"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_serial_key_made_larger_takes_its_sequence_along() {
     #[entity(table = "part")]
@@ -501,17 +554,11 @@ async fn a_text_of_a_length_is_undone_to_that_length() {
     }
     .drafted()
     .await;
-    let downs: Vec<_> = files
-        .iter()
-        .map(|sql| sql.split_once("-- down\n"))
-        .collect();
+    let downs = files.iter().filter_map(|sql| sql.split_once("-- down\n"));
     assert_eq!(
-        downs
-            .into_iter()
-            .flatten()
-            .map(|(_, down)| down)
-            .collect::<Vec<_>>(),
+        downs.map(|(_, down)| down).collect::<Vec<_>>(),
         [
+            "DROP TYPE state;\n",
             "-- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
              -- fails if a value does not fit; nothing is changed\n\
              ALTER TABLE sheet ALTER COLUMN state TYPE character varying(20);\n",
@@ -643,6 +690,7 @@ async fn a_label_is_added_at_the_place_of_its_variant() {
         said: &[
             r#"Purchase.state: "stage" has no label "paid"; added"#,
             r#"Purchase.state: "stage" has no label "late"; added"#,
+            "Purchase.state: its default is 'pending', and the field says 'late'; changed",
         ],
         holds: "(SELECT array_agg(state ORDER BY state) = '{pending,sent}' FROM purchase)",
         ..Change::of::<Purchase>(
@@ -686,6 +734,9 @@ async fn a_label_is_added_at_the_place_of_its_variant() {
              ALTER COLUMN past TYPE stage[] USING past::text[]::stage[],\n    \
              ALTER COLUMN past SET DEFAULT '{}';\n\
              DROP TYPE stage_old;\n",
+            "ALTER TABLE purchase ALTER COLUMN state SET DEFAULT 'late';\n\n\
+             -- down\n\
+             ALTER TABLE purchase ALTER COLUMN state SET DEFAULT 'pending';\n",
         ]
     );
 }
@@ -1044,7 +1095,9 @@ async fn settled(
                     .collect();
                 answers.extend_from_slice(ways[draws.under(ways.len())]);
             }
-            Outcome::Drafted { files, kept, said } if kept.is_empty() => {
+            Outcome::Drafted {
+                files, kept, said, ..
+            } if kept.is_empty() => {
                 tell(&format!("answers: {flags}\n{}", said.join("\n")));
                 return files;
             }

@@ -7,7 +7,7 @@ use nest_rs_core::__private::LineSafe;
 use super::answer::Answer;
 use super::file::DraftFile;
 use super::object::Object;
-use super::question::{Question, suggested, typed};
+use super::question::{Question, kept, typed};
 
 /// What a draft came to.
 #[derive(Clone, Debug)]
@@ -16,7 +16,7 @@ use super::question::{Question, suggested, typed};
     reason = "tier 2, matched whole by its command"
 )]
 pub enum Outcome {
-    /// It holds each file to write, none where the entities and the migrations agree.
+    /// It holds each file to write, none where nothing differs.
     Drafted {
         /// The files, in their order.
         files: Vec<DraftFile>,
@@ -24,6 +24,8 @@ pub enum Outcome {
         said: Vec<String>,
         /// What stays, and no entity says.
         kept: Vec<Kept>,
+        /// What an entity has no word for, and nothing compared.
+        unchecked: Vec<String>,
     },
     /// Nothing is written while a question stands.
     Asked {
@@ -58,21 +60,32 @@ impl fmt::Display for Outcome {
                     writeln!(f, "{question}")?;
                 }
                 let mut whole = answers.clone();
-                whole.extend(suggested(questions));
+                whole.extend(kept(questions));
                 write!(
                     f,
-                    "\nnothing was written: run it again with an answer to each, as\n  \
-                     nestrs g migration {name} {}",
+                    "\nnothing was written: run it again with an answer to each. This keeps all \
+                     that may be kept:\n  nestrs g migration {name} {}",
                     typed(&whole)
                 )
             }
-            Self::Drafted { files, said, kept } => {
+            Self::Drafted {
+                files,
+                said,
+                kept,
+                unchecked,
+            } => {
                 match (&files[..], &said[..]) {
                     ([], []) => f.write_str(
-                        "The entities and the migrations agree: nothing to draft. A migration \
-                         written by hand: nestrs g migration <name> --empty",
+                        "Nothing to draft. A migration written by hand: nestrs g migration <name> \
+                         --empty",
                     )?,
                     _ => f.write_str(&said.join("\n"))?,
+                }
+                if !unchecked.is_empty() {
+                    f.write_str("\n\nNot compared, so check by hand:")?;
+                }
+                for line in unchecked {
+                    write!(f, "\n  {}", LineSafe(line))?;
                 }
                 stays(f, kept)
             }

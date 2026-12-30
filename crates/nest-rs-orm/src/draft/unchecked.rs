@@ -1,0 +1,58 @@
+//! What a table that stands has and an entity has no word for, so that nothing compares it.
+
+use nest_rs_database::__private::{Leftover, leftovers};
+
+use super::drafting::Drafting;
+use super::names::Name;
+use super::object::Object;
+use super::standing::StandingTable;
+
+impl Drafting {
+    /// A line for each, on what an entity reads and this draft did not make.
+    pub(super) fn unchecked(&self) -> Vec<String> {
+        let standing = self.reading.standing.tables.iter();
+        let stood = standing.filter(|table| !self.made.contains(&table.name));
+        stood.flat_map(|table| self.of_table(table)).collect()
+    }
+
+    fn of_table(&self, table: &StandingTable) -> Vec<String> {
+        let entities = self.reading.entities_of(&table.name);
+        let Some(shape) = self
+            .reading
+            .shape(&table.name)
+            .filter(|_| !entities.is_empty())
+        else {
+            return Vec::new();
+        };
+        let left = leftovers(entities, shape);
+        let said = |of: fn(Name, String) -> Object, name: &str| {
+            of(table.name.clone(), name.to_owned()).said(&self.reading)
+        };
+        let mut lines = Vec::new();
+        let columns = table.columns.iter();
+        for held in columns.filter(|held| !left.contains(&Leftover::Column(held.name.clone()))) {
+            let column = said(Object::Column, &held.name);
+            if let Some(length) = held.length() {
+                lines.push(format!(
+                    "{column} is {length}, a limit its field does not say"
+                ));
+            }
+            let mut added = self.unfilled.iter();
+            let added = added.any(|(of, name)| *of == table.name && *name == held.name);
+            if let Some(computed) = held.computed.as_ref().filter(|_| !added) {
+                lines.push(format!("{column} is computed as {computed}"));
+            }
+        }
+        let indexes = table.indexes.iter();
+        for held in indexes.filter(|held| !left.contains(&Leftover::Index(held.name.clone()))) {
+            let index = said(Object::Index, &held.name);
+            if held.method != "btree" {
+                lines.push(format!("{index} is a {} index, no btree", held.method));
+            }
+            if held.unique && held.nulls_not_distinct {
+                lines.push(format!("{index} refuses two rows that hold a null"));
+            }
+        }
+        lines
+    }
+}

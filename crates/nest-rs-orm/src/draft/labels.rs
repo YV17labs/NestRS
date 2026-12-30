@@ -6,7 +6,7 @@ use nest_rs_database::__private::{EntityInfo, text_in_sql};
 
 use super::columns::{altered, literal};
 use super::names::{Name, Names, free};
-use super::notes::{fails, rewrites, stops};
+use super::notes::{fails, note, rewrites, stops};
 use super::piece::{Piece, Undone};
 use super::rehearsal::Reading;
 use super::renames;
@@ -17,6 +17,19 @@ use super::standing::{StandingType, Stored};
 pub(super) struct Said {
     pub(super) labels: Vec<&'static str>,
     pub(super) by: (&'static EntityInfo, usize),
+}
+
+/// The labels both `said` and `held` have, in the order of `held` then of `said`, where they are two.
+pub(super) fn misordered<'a>(
+    said: &[&'a str],
+    held: &[String],
+) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
+    let read = held.iter();
+    let read = read.filter_map(|held| said.iter().find(|label| *label == held));
+    let read: Vec<_> = read.copied().collect();
+    let mut said = said.to_vec();
+    said.retain(|label| read.contains(label));
+    (read != said).then_some((read, said))
 }
 
 /// Each type of labels `entities` say, by where it stands or is to.
@@ -103,6 +116,20 @@ pub(super) fn drop(reading: &Reading, name: &Name, label: &str) -> Piece {
     Piece::alone(format!("drop_{}_{label}", name.name), up, Undone::By(down))
 }
 
+/// The type `name` in the order of `said`, the labels no variant reads after them.
+pub(super) fn reorder(reading: &Reading, name: &Name, said: &[&str]) -> Piece {
+    let held = reading.standing.of_type(name);
+    let held = held.map_or(&[][..], |held| &held.labels);
+    let held: Vec<_> = held.iter().map(String::as_str).collect();
+    let unread = held.iter().filter(|label| !said.contains(label));
+    let ordered: Vec<_> = said.iter().chain(unread).copied().collect();
+    let follows =
+        note("ORDER BY, < and > on it follow the new order from the moment this is applied");
+    let up = [vec![follows], remade(reading, name, &ordered, stood)].concat();
+    let down = remade(reading, name, &held, stood);
+    Piece::alone(format!("reorder_{}", name.name), up, Undone::By(down))
+}
+
 /// `old`, a label of the type `name`, called `new` from now on: a row that holds it holds the new
 /// one.
 pub(super) fn rename(reading: &Reading, name: &Name, old: &str, new: &str) -> Piece {
@@ -183,6 +210,19 @@ fn remade(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn an_order_is_compared_by_the_labels_both_hold() {
+        let held = |labels: &[&str]| labels.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let said = ["late", "new", "sent"];
+        assert_eq!(misordered(&said, &held(&["late", "gone", "sent"])), None);
+        assert_eq!(
+            misordered(&said, &held(&["sent", "gone", "late"])),
+            Some((vec!["sent", "late"], vec!["late", "sent"]))
+        );
+    }
+
     #[test]
     fn a_label_goes_where_its_variant_stands() {
         let cases = [

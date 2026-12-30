@@ -34,7 +34,7 @@ use crate::scratch_database::ScratchDatabase;
 /// ```
 ///
 /// It takes a name, `--into <folder>`, and an answer to each question of a former run:
-/// `--rename <old>=<new>`, `--keep <what>` or `--drop <what>`. The folder takes a file for each
+/// `--rename <old>=<new>`, `--keep <what>`, `--drop <what>` or `--reorder <what>`. The folder takes a file for each
 /// migration, `000000_add_slug.sql` first, not dated yet, and stdout what each settles.
 ///
 /// The list is applied on a scratch database of the server `<PREFIX>_DATABASE__URL` names, made for it
@@ -43,7 +43,7 @@ use crate::scratch_database::ScratchDatabase;
 ///
 /// | Code | When |
 /// |---|---|
-/// | 0 | Each file is written, none where the entities and the migrations agree. |
+/// | 0 | Each file is written, none where nothing differs. |
 /// | 1 | It was refused or failed, or asks a question: no file is written. |
 /// | 130, 143 | `SIGINT` or `SIGTERM` stopped it: no file is written. |
 pub async fn draft(list: &'static [Migration]) -> ExitCode {

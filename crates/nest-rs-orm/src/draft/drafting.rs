@@ -63,10 +63,13 @@ pub async fn drafted(
         let is_key = |of: &Object| matches!(of, Object::ForeignKey(..));
         drafting.drop_answered(is_key).await?;
         drafting.settle().await?;
+        drafting.reorder_answered().await?;
+        drafting.settle_defaults().await?;
         drafting.drop_answered(|_| true).await?;
         Ok(Outcome::Drafted {
             files: files(&drafting.pieces, name),
             kept: drafting.kept(),
+            unchecked: drafting.unchecked(),
             said: drafting.said,
         })
     };
@@ -82,7 +85,7 @@ pub async fn drafted(
 type Key = (TypeId, String);
 
 pub(super) struct Drafting {
-    rehearsal: Rehearsal,
+    pub(super) rehearsal: Rehearsal,
     pub(super) reading: Reading,
     pub(super) answers: Answers,
     pieces: Vec<Piece>,
@@ -90,9 +93,9 @@ pub(super) struct Drafting {
     /// Each difference met: whether what settles it ran, or it was left.
     settled: BTreeMap<Key, bool>,
     /// The tables this draft made, which are empty.
-    made: BTreeSet<Name>,
+    pub(super) made: BTreeSet<Name>,
     /// The columns this draft added, null on each row that stood until the developer fills them.
-    unfilled: BTreeSet<(Name, String)>,
+    pub(super) unfilled: BTreeSet<(Name, String)>,
 }
 
 /// What settles one difference: its pieces, in the order they are applied in, none where it is left.
@@ -180,11 +183,18 @@ impl Drafting {
             }
             _ => {}
         }
-        if ran && let (Differing::NoColumn, Some(place)) = (&settles.what, settles.column) {
+        if ran && let Some(place) = settles.column {
+            let added = match settles.what {
+                Differing::NoColumn => true,
+                Differing::Unfilled => settles.entity.columns[place].generated,
+                _ => false,
+            };
             // Null where the field says never: the rows that stand hold none.
-            let column = columns::name(settles.entity, place);
-            self.unfilled
-                .insert((self.reading.table_of(settles.entity), column));
+            if added {
+                let column = columns::name(settles.entity, place);
+                self.unfilled
+                    .insert((self.reading.table_of(settles.entity), column));
+            }
         }
         let key = key(&settles);
         if says {

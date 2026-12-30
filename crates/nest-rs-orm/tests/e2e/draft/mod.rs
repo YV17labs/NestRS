@@ -188,6 +188,7 @@ fn flags(flags: &str) -> Vec<Answer> {
         }
         ["--keep", word] => Answer::Keep((*word).into()),
         ["--drop", word] => Answer::Drop((*word).into()),
+        ["--reorder", word] => Answer::Reorder((*word).into()),
         _ => panic!("no answer: {answer:?}"),
     });
     answers.collect()

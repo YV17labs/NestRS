@@ -17,6 +17,7 @@ pub(crate) struct Answers {
     pub(crate) rename: Vec<String>,
     pub(crate) keep: Vec<String>,
     pub(crate) drop: Vec<String>,
+    pub(crate) reorder: Vec<String>,
 }
 
 impl Answers {
@@ -29,6 +30,7 @@ impl Answers {
             ("--rename", &self.rename),
             ("--keep", &self.keep),
             ("--drop", &self.drop),
+            ("--reorder", &self.reorder),
         ];
         let flags = of.into_iter().flat_map(|(flag, words)| {
             let words = words.iter();

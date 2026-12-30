@@ -10,7 +10,7 @@ error: #[expose] on `Post` says nothing: write it on each field that goes out
 9 | #[expose]
   | ^^^^^^^^^
 
-error: unknown #[expose] argument `input`; expected `nullable`
+error: unknown #[expose] argument `input`; expected `embed` or `nullable`
   --> tests/integration/diagnostics/database/exposed_refused.rs:15:14
    |
 15 |     #[expose(input(create))]
@@ -76,10 +76,52 @@ error: #[entity]: `Note` derives `InputObject`, which reads every column, hidden
 35 | #[derive(async_graphql::SimpleObject, async_graphql::InputObject)]
    |                                                      ^^^^^^^^^^^
 
-warning: unused import: `nest_rs::database::__private::Json`
- --> tests/integration/diagnostics/database/exposed_refused.rs:4:5
+error: #[expose] `embed`: `title` is a column, and a relation is embedded: take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:44:14
+   |
+44 |     #[expose(embed)]
+   |              ^^^^^
+
+error: #[expose]: `author` goes out inside its blog post by `#[expose(embed)]`
+  --> tests/integration/diagnostics/database/exposed_refused.rs:47:5
+   |
+47 |     #[expose]
+   |     ^^^^^^^^^
+
+error: #[expose] `nullable`: an embedded relation is `null` where there is none: take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:50:21
+   |
+50 |     #[expose(embed, nullable)]
+   |                     ^^^^^^^^
+
+error: #[expose] `embed` takes no value
+  --> tests/integration/diagnostics/database/exposed_refused.rs:59:14
+   |
+59 |     #[expose(embed = true)]
+   |              ^^^^^
+
+error: #[expose] `embed`: `editor` and `reviewer` are both `BelongsTo<User>`, which a row read with them cannot tell apart: name each in a DTO
+  --> tests/integration/diagnostics/database/exposed_refused.rs:54:9
+   |
+54 |     pub reviewer: BelongsTo<User>,
+   |         ^^^^^^^^
+
+error: #[expose] `embed`: `editor` and `first_reader` are a `BelongsTo<User>` and a `HasOne<User>`, which a row read with them cannot tell apart: name each in a DTO
+  --> tests/integration/diagnostics/database/exposed_refused.rs:56:9
+   |
+56 |     pub first_reader: HasOne<User>,
+   |         ^^^^^^^^^^^^
+
+error: #[expose] `embed`: `readers` and `banned` are both `HasMany<User>`, which a row read with them cannot tell apart: name each in a DTO
+  --> tests/integration/diagnostics/database/exposed_refused.rs:60:9
+   |
+60 |     pub banned: HasMany<User>,
+   |         ^^^^^^
+
+warning: unused imports: `BelongsTo`, `HasMany`, `HasOne`, and `Json`
+ --> tests/integration/diagnostics/database/exposed_refused.rs:4:36
   |
-4 | use nest_rs::database::__private::Json;
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4 | use nest_rs::database::__private::{BelongsTo, HasMany, HasOne, Json};
+  |                                    ^^^^^^^^^  ^^^^^^^  ^^^^^^  ^^^^
   |
   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

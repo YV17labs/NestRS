@@ -32,7 +32,7 @@ pub(crate) enum Kind {
 
 impl Kind {
     /// The kind of `ty`, and the entity it names.
-    fn of(ty: &Type) -> Option<(Self, &Type)> {
+    pub(crate) fn of(ty: &Type) -> Option<(Self, &Type)> {
         let kinds = [
             (Self::BelongsTo, "BelongsTo"),
             (Self::HasMany, "HasMany"),

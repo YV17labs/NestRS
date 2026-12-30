@@ -1,12 +1,19 @@
 //! [`Expose`] — a row, as its reader may see it.
 
+use std::marker::PhantomData;
+
 use nest_rs_authz::__private::{JudgedRow, RowJudge};
 use nest_rs_database::__private::Entity;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 
 /// An entity whose rows go out, which `#[expose]` on a field of an `#[entity]` says.
+#[diagnostic::on_unimplemented(
+    message = "no `{Self}` goes out",
+    label = "it exposes nothing",
+    note = "`#[expose]` on a field of an `#[entity]` says that it goes out"
+)]
 pub trait Exposable: Entity {
-    /// The row read, with all it embeds.
+    /// The row, and what it embeds beside it.
     type Row: Send + 'static;
     /// The row as it goes out.
     type Exposed: JudgedRow + Send + Sync + 'static;
@@ -29,6 +36,47 @@ pub trait Exposes: Sized {
     /// It, as whom `judge` answers may see it.
     fn exposes(self, judge: &RowJudge) -> Self::Exposed;
 }
+
+/// That `Self` is the row `Row`, with all `E` embeds.
+#[diagnostic::on_unimplemented(
+    message = "a row of `{E}` goes out with all it embeds, read as `{Row}`",
+    label = "read without what it embeds, or with something beside",
+    note = "what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`",
+    note = "what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`"
+)]
+pub trait Complete<E, Row> {
+    /// It.
+    fn complete(self) -> Row;
+}
+
+impl<E, Row> Complete<E, Row> for Row {
+    fn complete(self) -> Row {
+        self
+    }
+}
+
+/// A row read without what its entity embeds, which is none's `Row`.
+#[derive(Default)]
+pub struct Alone<'a>(PhantomData<&'a ()>);
+
+macro_rules! beside_what_it_embeds {
+    ($(($($member:ident)+)),+) => {$(
+        impl<E: Exposable, $($member),+> Exposes for (E, $($member,)+)
+        where
+            Self: Complete<E, E::Row>,
+        {
+            type Exposed = E::Exposed;
+
+            fn exposes(self, judge: &RowJudge) -> E::Exposed {
+                E::exposed(self.complete(), judge)
+            }
+        }
+    )+};
+}
+
+beside_what_it_embeds!(
+    (A), (A B), (A B C), (A B C D), (A B C D F), (A B C D F G), (A B C D F G H), (A B C D F G H I)
+);
 
 impl<T: Exposes> Exposes for Vec<T> {
     type Exposed = Vec<T::Exposed>;

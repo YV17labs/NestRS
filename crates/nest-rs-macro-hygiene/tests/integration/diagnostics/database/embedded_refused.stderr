@@ -1,0 +1,312 @@
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:52:17
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+...
+52 |     pub audits: HasMany<Audit>,
+   |                 ^^^^^^^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:47:1
+   |
+47 | #[entity]
+   | ^^^^^^^^^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:48:12
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+48 | pub struct Page {
+   |            ^^^^ it exposes nothing
+   |
+help: within `ExposedPage`, the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+note: required because it appears within the type `ExposedPage`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:48:12
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+48 | pub struct Page {
+   |            ^^^^
+note: required by a bound in `nest_rs_orm::__private::Exposable::Exposed`
+  --> $WORKSPACE/crates/nest-rs-orm/src/exposure.rs
+   |
+   | pub trait Exposable: Entity {
+...
+   |     type Exposed: JudgedRow + Send + Sync + 'static;
+   |                                      ^^^^ required by this bound in `Exposable::Exposed`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:47:1
+   |
+47 |   #[entity]
+   |   ^--------
+   |   |
+   |  _in this attribute macro expansion
+   | |
+48 | | pub struct Page {
+   | |_______________^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:52:17
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+...
+52 |     pub audits: HasMany<Audit>,
+   |                 ^^^^^^^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+   = note: this error originates in the derive macro `::core::clone::Clone` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:52:17
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+...
+52 |     pub audits: HasMany<Audit>,
+   |                 ^^^^^^^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+   = note: this error originates in the derive macro `::core::fmt::Debug` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:52:9
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+...
+52 |     pub audits: HasMany<Audit>,
+   |         ^^^^^^^^^^^^^^^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:47:1
+   |
+47 |   #[entity]
+   |   ^--------
+   |   |
+   |  _in this attribute macro expansion
+   | |
+48 | | pub struct Page {
+49 | |     #[expose]
+50 | |     pub id: i64,
+51 | |     #[expose(embed)]
+52 | |     pub audits: HasMany<Audit>,
+   | |______________^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:58:10
+   |
+58 |     post.expose()
+   |          ^^^^^^ read without what it embeds, or with something beside
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `nest_rs_orm::__private::Alone<'__row>`
+   = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
+   = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
+help: the trait `nest_rs_orm::__private::Exposes` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:29:1
+   |
+29 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::Alone<'__row>: nest_rs_orm::__private::Complete<Post, <Post as nest_rs_orm::__private::Exposable>::Row>`
+note: required for `Post` to implement `nest_rs_orm::__private::Exposes`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:29:1
+   |
+29 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+30 | pub struct Post {
+   |            ^^^^
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:62:11
+   |
+62 |     posts.expose()
+   |           ^^^^^^ read without what it embeds, or with something beside
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `nest_rs_orm::__private::Alone<'__row>`
+   = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
+   = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
+help: the trait `nest_rs_orm::__private::Exposes` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:29:1
+   |
+29 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::Alone<'__row>: nest_rs_orm::__private::Complete<Post, <Post as nest_rs_orm::__private::Exposable>::Row>`
+note: required for `Post` to implement `nest_rs_orm::__private::Exposes`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:29:1
+   |
+29 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+30 | pub struct Post {
+   |            ^^^^
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:66:19
+   |
+66 |     let _ = posts.expose();
+   |                   ^^^^^^ read without what it embeds, or with something beside
+   |
+   = help: the trait `nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `(Post, Vec<Tag>, std::option::Option<(User, std::option::Option<Team>)>)`
+   = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
+   = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
+   = note: required for `(Post, Vec<Tag>, std::option::Option<(User, std::option::Option<Team>)>)` to implement `nest_rs_orm::__private::Exposes`
+
+error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:70:18
+   |
+70 |     let _ = post.expose();
+   |                  ^^^^^^ read without what it embeds, or with something beside
+   |
+   = help: the trait `nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>, i64)`
+   = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
+   = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
+   = note: required for `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>, i64)` to implement `nest_rs_orm::__private::Exposes`
+
+error[E0277]: a row of `Team` goes out with all it embeds, read as `Team`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:71:18
+   |
+71 |     let _ = team.expose();
+   |                  ^^^^^^ read without what it embeds, or with something beside
+   |
+   = help: the trait `nest_rs_orm::__private::Complete<Team, Team>` is not implemented for `(Team, i64)`
+   = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
+   = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
+   = note: required for `(Team, i64)` to implement `nest_rs_orm::__private::Exposes`
+
+error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:75:18
+   |
+75 |     let _ = post.expose();
+   |                  ^^^^^^ read without what it embeds, or with something beside
+   |
+   = help: the trait `nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `(Post, std::option::Option<(User, std::option::Option<Team>)>)`
+   = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
+   = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
+   = note: required for `(Post, std::option::Option<(User, std::option::Option<Team>)>)` to implement `nest_rs_orm::__private::Exposes`
+
+error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:80:18
+   |
+80 |     let _ = post.expose();
+   |                  ^^^^^^ read without what it embeds, or with something beside
+   |
+   = help: the trait `nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `(Post, std::option::Option<User>, Vec<Tag>)`
+   = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
+   = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
+   = note: required for `(Post, std::option::Option<User>, Vec<Tag>)` to implement `nest_rs_orm::__private::Exposes`

@@ -47,7 +47,7 @@ pub mod __private {
     pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft};
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
-    pub use crate::exposure::{Exposable, Expose, Exposes, nullable_schema};
+    pub use crate::exposure::{Alone, Complete, Exposable, Expose, Exposes, nullable_schema};
     pub use crate::insertion::Insertion;
     pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run_migrate};
     pub use crate::repo::Repo;

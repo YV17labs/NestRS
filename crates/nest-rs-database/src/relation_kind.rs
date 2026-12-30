@@ -25,16 +25,22 @@ pub trait RelationKind: 'static {
     /// The entity it reaches.
     type To: Entity;
     /// What it adds to a row, each it reaches being read as an `R`.
-    type Added<R: Send + 'static>: Send + 'static;
+    type Added<R: Send + 'static>: Default + Send + 'static;
     /// Whether it reaches as many rows as there are.
     const MANY: bool;
 
     /// What it adds to a row, `read` saying how each it reaches is.
     fn added<R: Send + 'static>(read: ReadAs<R>) -> ReadAs<Self::Added<R>>;
+
+    /// What it adds, each row being what `of` makes of it: one it makes nothing of is not there.
+    fn each<R: Send + 'static, S: Send + 'static>(
+        added: Self::Added<R>,
+        of: impl FnMut(R) -> Option<S>,
+    ) -> Self::Added<S>;
 }
 
 macro_rules! kinds {
-    ($($kind:ident $many:literal $added:ident $reads:ident),+) => {$(
+    ($($kind:ident $many:literal $added:ident $reads:ident $taken:ident),+) => {$(
         impl<T: Entity> RelationKind for $kind<T> {
             type To = T;
             type Added<R: Send + 'static> = $added<R>;
@@ -43,11 +49,22 @@ macro_rules! kinds {
             fn added<R: Send + 'static>(read: ReadAs<R>) -> ReadAs<$added<R>> {
                 ReadAs::built(move |row| row.$reads(&read))
             }
+
+            fn each<R: Send + 'static, S: Send + 'static>(
+                added: $added<R>,
+                of: impl FnMut(R) -> Option<S>,
+            ) -> $added<S> {
+                added.into_iter().filter_map(of).$taken()
+            }
         }
     )+};
 }
 
-kinds!(BelongsTo false Option one, HasOne false Option one, HasMany true Vec many);
+kinds!(
+    BelongsTo false Option one next,
+    HasOne false Option one next,
+    HasMany true Vec many collect
+);
 
 /// A relation to many rows, which an order and a bound are said of.
 #[diagnostic::on_unimplemented(

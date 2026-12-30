@@ -1,0 +1,15 @@
+error[E0275]: overflow evaluating the requirement `<User as nest_rs_orm::__private::Exposable>::Row == _`
+ --> tests/integration/diagnostics/database/embedded_cycle.rs:6:1
+  |
+6 | #[entity]
+  | ^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0275]: overflow evaluating the requirement `<Post as nest_rs_orm::__private::Exposable>::Row == _`
+  --> tests/integration/diagnostics/database/embedded_cycle.rs:14:1
+   |
+14 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

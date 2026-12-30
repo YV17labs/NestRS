@@ -8,7 +8,7 @@ use nest_rs_authz::__private::{JudgedRow, RowRules, install_ability};
 use nest_rs_authz::{Delete, Manage, Read, Update};
 use nest_rs_core::{Secret, output, wire_enum};
 use nest_rs_database::__private::{
-    Date, Decimal, Json, LocalDateTime, Time, Timestamp, WireId, WireIp,
+    BelongsTo, Date, Decimal, HasMany, HasOne, Json, LocalDateTime, Time, Timestamp, WireId, WireIp,
 };
 use nest_rs_database::Executor;
 use nest_rs_orm::__private::{Expose, schemars};
@@ -282,6 +282,134 @@ async fn a_list_and_an_option_go_out_as_their_rows_do() {
     .await;
 }
 
+/// Goes by its key to its writer and to what follows it, and by its code to its copies.
+#[entity]
+struct Piece {
+    #[expose]
+    id: i64,
+    #[expose]
+    title: String,
+    writer_id: Option<i64>,
+    /// Who wrote it.
+    #[expose(embed)]
+    writer: BelongsTo<Writer>,
+    code: String,
+    #[expose(embed)]
+    #[relation(key = code, to = code)]
+    copies: HasMany<Copy>,
+    #[expose(embed)]
+    next: HasOne<Sequel>,
+}
+
+#[entity]
+struct Writer {
+    #[expose]
+    id: i64,
+    #[expose(nullable)]
+    name: String,
+}
+
+#[entity]
+struct Copy {
+    #[expose]
+    id: i64,
+    code: String,
+}
+
+#[entity]
+struct Sequel {
+    #[expose]
+    id: i64,
+    piece_id: i64,
+}
+
+type ReadPiece = (Piece, Option<Writer>, Vec<Copy>, Option<Sequel>);
+
+fn piece() -> ReadPiece {
+    let writer = Writer {
+        id: 1,
+        name: "ada".into(),
+    };
+    let copy = |id| Copy {
+        id,
+        code: "a".into(),
+    };
+    let piece = Piece {
+        id: 7,
+        title: "Q3".into(),
+        writer_id: Some(1),
+        code: "a".into(),
+    };
+    let next = Sequel { id: 8, piece_id: 7 };
+    (piece, Some(writer), vec![copy(20), copy(21)], Some(next))
+}
+
+/// Each embedded row is judged by the rules of its own entity.
+#[tokio::test]
+async fn what_a_row_embeds_is_there_where_its_reader_reads_it() {
+    let rules = |rules: &mut RowRules<'_>| {
+        rules.can(Read, (Piece, Copy, Sequel));
+        drop(rules.can(Read, Writer).fields(Writer::id));
+        drop(rules.cannot(Read, Copy).when(Copy::id.eq(20)));
+        drop(rules.cannot(Read, Sequel).when(Sequel::id.eq(8)));
+    };
+    let shown = under(rules, || to_value(piece().expose()).expect("a row")).await;
+    let expected = json!({
+        "id": 7,
+        "title": "Q3",
+        "writer": { "id": 1, "name": null },
+        "copies": [{ "id": 21 }],
+        "next": null,
+    });
+    assert_eq!(shown, expected);
+}
+
+/// The column it goes by, which nothing exposes, would be told by what it reaches.
+#[tokio::test]
+async fn what_a_row_embeds_is_absent_where_the_column_it_goes_by_is_withheld() {
+    let of = |rules: &mut RowRules<'_>| rules.can(Read, (Writer, Copy, Sequel));
+    let shown = |rules: fn(&mut RowRules<'_>)| async move {
+        let read = under(
+            |to| {
+                of(to);
+                rules(to);
+            },
+            || to_value(piece().expose()).expect("a row"),
+        );
+        let row = read.await;
+        let copies = row["copies"].as_array().expect("a list").len();
+        let is = |key: &str| !row[key].is_null();
+        (is("writer"), copies, is("next"))
+    };
+    let title = shown(|rules| drop(rules.can(Read, Piece).fields(Piece::title)));
+    // The key is never withheld.
+    assert_eq!(title.await, (false, 0, true));
+    let writer = shown(|rules| {
+        let columns = (Piece::title, Piece::writer_id);
+        drop(rules.can(Read, Piece).fields(columns));
+    });
+    assert_eq!(writer.await, (true, 0, true));
+    let code = shown(|rules| {
+        drop(rules.can(Read, Piece).fields((Piece::title, Piece::code)));
+    });
+    assert_eq!(code.await, (false, 2, true));
+}
+
+/// The row that embeds others is refused as any other is, and none of them is told beside.
+#[tokio::test]
+async fn a_row_out_of_reach_goes_out_with_nothing_it_embeds() {
+    let rules = |rules: &mut RowRules<'_>| rules.can(Read, (Writer, Copy, Sequel));
+    let refused = under(rules, || {
+        let row = piece().expose();
+        assert!(row.withheld() && row.writer.is_none() && row.copies.is_empty());
+        to_value(row).map_err(|refused| refused.to_string())
+    });
+    assert_eq!(
+        refused.await,
+        Err("a row the caller may not read".to_owned())
+    );
+}
+
 /// The pool of a unit reaching no database.
 struct NoPool;
 
@@ -319,6 +447,9 @@ async fn a_row_answers_the_one_it_was_judged_for_and_no_other() {
             keys(&said(&row).expect("a job's own")),
             ["id", "summary", "title", "votes"]
         );
+        let whole = to_value(piece().expose()).expect("a job's own");
+        assert_eq!(whole["writer"]["name"], "ada");
+        assert_eq!(whole["copies"].as_array().map(Vec::len), Some(2));
         row
     });
     let of_a_job = of_a_job.await;

@@ -24,6 +24,7 @@ mod child;
 mod countries;
 mod draft;
 mod ended;
+mod exposure;
 #[path = "../harness/lab.rs"]
 mod lab;
 mod migrations;

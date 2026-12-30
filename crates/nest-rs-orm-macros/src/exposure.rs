@@ -2,9 +2,9 @@
 //! refused.
 
 use nest_rs_codegen::__private::{
-    last_segment_ident, nth_generic_type, parse_each, site, ungrouped_type,
+    last_segment_ident, nth_generic_type, parse_each, site, type_label, ungrouped_type,
 };
-use nest_rs_codegen::{Grammar, Refusals};
+use nest_rs_codegen::{Grammar, Refusals, snake_case};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
@@ -13,10 +13,10 @@ use syn::spanned::Spanned as _;
 use syn::{Attribute, Field, ItemStruct, LitStr, Meta, Type, Visibility};
 
 use crate::entity::{Column, derived, place, quiet, taken};
-use crate::relation;
+use crate::relation::{self, Kind};
 
 /// Every key `#[expose]` takes on a field.
-const FIELD: Grammar = Grammar::new("expose", &["nullable"]);
+const FIELD: Grammar = Grammar::new("expose", &["embed", "nullable"]);
 
 /// What a field a grant may withhold says of itself in every schema.
 const WITHHOLDABLE: &str =
@@ -35,8 +35,20 @@ struct Exposed {
     ty: Type,
     /// Its `///`.
     docs: Vec<Attribute>,
+    /// Where `embed` is written: it is a relation then, and a column otherwise.
+    embed: Option<Span>,
     /// Where `nullable` is written.
     nullable: Option<Span>,
+}
+
+/// What an exposed field is written as.
+struct Written {
+    /// The field of the struct.
+    field: TokenStream,
+    /// The function its schema is made by, where its type does not say it.
+    schema: Option<TokenStream>,
+    /// What it holds of the row.
+    value: TokenStream,
 }
 
 impl Exposure {
@@ -52,7 +64,7 @@ impl Exposure {
             refusals.push(syn::Error::new_spanned(attr, why));
         }
         let fields = item.fields.iter_mut();
-        let fields = fields.filter_map(|field| Exposed::take(field, refusals));
+        let fields = fields.filter_map(|field| Exposed::take(field, &entity, refusals));
         Self {
             fields: fields.collect(),
         }
@@ -77,6 +89,32 @@ impl Exposure {
                 format!("{at_key}: {why} — take it off"),
             ));
         }
+        let mut before: Vec<&Exposed> = vec![];
+        for field in self.embedded() {
+            let Some(first) = before.iter().find(|first| first.added() == field.added()) else {
+                before.push(field);
+                continue;
+            };
+            let (one, other) = (type_label(&first.ty), type_label(&field.ty));
+            let are = if one == other {
+                format!("both `{one}`")
+            } else {
+                format!("a `{one}` and a `{other}`")
+            };
+            let why = format!(
+                "{}: `{}` and `{}` are {are}, which a row read with them cannot tell apart: name \
+                 each in a DTO",
+                site("expose", Some("embed")),
+                first.ident.unraw(),
+                field.ident.unraw(),
+            );
+            refusals.push(syn::Error::new(field.ident.span(), why));
+        }
+    }
+
+    /// The relations whose rows go out inside.
+    fn embedded(&self) -> impl Iterator<Item = &Exposed> {
+        self.fields.iter().filter(|field| field.embed.is_some())
     }
 
     /// The struct a row of `item` goes out as and what makes it, and each wire `item` itself is
@@ -103,53 +141,43 @@ impl Exposure {
         let name = entity.unraw().to_string();
         let docs = item.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
         let (mut fields, mut schemas, mut values) = (vec![], vec![], vec![]);
-        let (mut written, mut answered) = (vec![], vec![]);
+        let (mut serialized, mut answered) = (vec![], vec![]);
         for field in &self.fields {
-            let Some(column) = place(columns, &field.ident).map(|place| &columns[place]) else {
-                continue;
-            };
-            let (ident, vis) = (&field.ident, &field.vis);
-            let key = LitStr::new(&ident.unraw().to_string(), ident.span());
-            let at = Span::call_site().located_at(field.ty.span());
-            let (column_name, wire) = (&column.name, field.wire(at));
-            let value = quote_spanned!(at=> ::nest_rs_orm::__private::WireType::wire(row.#ident));
-            let shown = quote!(judgement.shows(entity, #column_name));
-            let (docs, name) = (field.docs(column), quiet(ident));
-            let (ty, schema) = if field.nullable.is_some() {
-                let schema = format_ident!("__nestrs_schema_{}", ident.unraw());
-                schemas.push(quote! {
-                    #[doc(hidden)]
-                    fn #schema(
-                        generator: &mut ::nest_rs_orm::__private::schemars::SchemaGenerator,
-                    ) -> ::nest_rs_orm::__private::schemars::Schema {
-                        ::nest_rs_orm::__private::nullable_schema::<#wire>(generator)
-                    }
-                });
-                let schema = format!("{exposed}::{schema}");
-                values.push(quote!(#name: #shown.then(|| #value)));
-                (
-                    quote_spanned!(at=> ::core::option::Option<#wire>),
-                    Some(quote!(#[schemars(schema_with = #schema)])),
-                )
-            } else if field.is_withholdable(column) {
-                values.push(quote! {
-                    #name: if #shown { #value } else { ::core::option::Option::None }
-                });
-                (wire, None)
+            let written = if field.embed.is_some() {
+                field.embedded(entity)
             } else {
-                values.push(quote!(#name: #value));
-                if !column.is_of_the_key() {
-                    answered.push(quote!(#column_name));
+                let Some(place) = place(columns, &field.ident) else {
+                    continue;
+                };
+                let column = &columns[place];
+                if !column.is_of_the_key() && !field.is_withholdable(column) {
+                    answered.push(&column.name);
                 }
-                (wire, None)
+                field.column(column, exposed)
             };
-            fields.push(quote!(#(#docs)* #schema #vis #name: #ty));
-            written.push(quote! {
+            fields.push(written.field);
+            schemas.extend(written.schema);
+            values.push(written.value);
+            let (ident, name) = (&field.ident, quiet(&field.ident));
+            let key = LitStr::new(&ident.unraw().to_string(), ident.span());
+            serialized.push(quote! {
                 ::nest_rs_orm::__private::serde::ser::SerializeStruct::serialize_field(
                     &mut row, #key, &self.#name,
                 )?;
             });
         }
+        let embedded: Vec<_> = self.embedded().collect();
+        let (whole, parted) = if embedded.is_empty() {
+            (quote!(Self), quote!(row))
+        } else {
+            let added = embedded.iter().map(|field| {
+                let (at, kind, to) = field.relation();
+                quote_spanned!(at=> #kind::Added<<#to as ::nest_rs_orm::__private::Exposable>::Row>)
+            });
+            let locals = embedded.iter().map(|field| field.local());
+            (quote!((Self, #(#added),*)), quote!((row, #(#locals),*)))
+        };
+        let exposes = exposes(entity, exposed, embedded.is_empty());
         let width = self.fields.len();
         let table = quote! {
             <#entity as ::nest_rs_database::__private::Entity>::info().table.name()
@@ -173,11 +201,11 @@ impl Exposure {
             }
 
             impl ::nest_rs_orm::__private::Exposable for #entity {
-                type Row = Self;
+                type Row = #whole;
                 type Exposed = #exposed;
 
                 fn exposed(
-                    row: Self::Row,
+                    #parted: Self::Row,
                     judge: &::nest_rs_orm::__private::RowJudge,
                 ) -> #exposed {
                     let judgement = judge.judge(&row);
@@ -189,13 +217,7 @@ impl Exposure {
                 }
             }
 
-            impl ::nest_rs_orm::__private::Exposes for #entity {
-                type Exposed = #exposed;
-
-                fn exposes(self, judge: &::nest_rs_orm::__private::RowJudge) -> #exposed {
-                    <Self as ::nest_rs_orm::__private::Exposable>::exposed(self, judge)
-                }
-            }
+            #exposes
 
             // Every key is written, a withheld one as `null`, once the row proved that it answers
             // the caller being written for.
@@ -217,7 +239,7 @@ impl Exposure {
                     let mut row = ::nest_rs_orm::__private::serde::Serializer::serialize_struct(
                         serializer, #name, #width,
                     )?;
-                    #(#written)*
+                    #(#serialized)*
                     ::nest_rs_orm::__private::serde::ser::SerializeStruct::end(row)
                 }
             }
@@ -247,27 +269,53 @@ impl Exposure {
 }
 
 impl Exposed {
-    /// What the `#[expose]` of `field` says, taken off, where it has one.
-    fn take(field: &mut Field, refusals: &mut Refusals) -> Option<Self> {
+    /// What the `#[expose]` of `field`, one of `of`, says, taken off, where it has one.
+    fn take(field: &mut Field, of: &Ident, refusals: &mut Refusals) -> Option<Self> {
         let marks = taken(&mut field.attrs, "expose", refusals);
         let (mark, ident) = (marks.first()?, field.ident.clone()?);
-        let mut nullable = None;
+        let (mut embed, mut nullable, mut whole) = (None, None, true);
         // Bare, it says the whole of it.
         if !matches!(mark.meta, Meta::Path(_)) {
             refusals.handle(mark.parse_args_with(|input: ParseStream<'_>| {
-                parse_each(&FIELD, input, &mut true, |arg| {
-                    nullable = Some(arg.ident().span());
+                parse_each(&FIELD, input, &mut whole, |arg| {
+                    let said = match arg.key() {
+                        "embed" => &mut embed,
+                        _ => &mut nullable,
+                    };
+                    *said = Some(arg.ident().span());
                     Ok(())
                 })
             }));
         }
-        if relation::is_one(&field.ty) {
-            let why = format!(
-                "#[expose] applies to a column, and `{}` is a relation",
-                ident.unraw()
-            );
-            refusals.push(syn::Error::new_spanned(mark, why));
+        if !whole {
             return None;
+        }
+        let name = ident.unraw();
+        match (relation::is_one(&field.ty), embed) {
+            (true, None) => {
+                let of = snake_case(&of.unraw().to_string()).replace('_', " ");
+                let why =
+                    format!("#[expose]: `{name}` goes out inside its {of} by `#[expose(embed)]`");
+                refusals.push(syn::Error::new_spanned(mark, why));
+                return None;
+            }
+            (true, Some(_)) => {
+                if let Some(at) = nullable {
+                    let why = format!(
+                        "{}: an embedded relation is `null` where there is none: take it off",
+                        site("expose", Some("nullable"))
+                    );
+                    refusals.push(syn::Error::new(at, why));
+                }
+            }
+            (false, Some(at)) => {
+                let why = format!(
+                    "{}: `{name}` is a column, and a relation is embedded: take it off",
+                    site("expose", Some("embed"))
+                );
+                refusals.push(syn::Error::new(at, why));
+            }
+            (false, None) => {}
         }
         if is_any_document(&field.ty) {
             let why = "#[expose]: a document goes out by its type: declare it `Json<Preferences>`, \
@@ -283,8 +331,86 @@ impl Exposed {
             ty: field.ty.clone(),
             docs: docs.cloned().collect(),
             ident,
+            embed,
             nullable,
         })
+    }
+
+    /// It as a column, `column`, of the struct `exposed`.
+    fn column(&self, column: &Column, exposed: &Ident) -> Written {
+        let (ident, vis, name) = (&self.ident, &self.vis, quiet(&self.ident));
+        let at = Span::call_site().located_at(self.ty.span());
+        let (column_name, wire, docs) = (&column.name, self.wire(at), self.docs(column));
+        let shown = quote!(judgement.shows(entity, #column_name));
+        let value = quote_spanned!(at=> ::nest_rs_orm::__private::WireType::wire(row.#ident));
+        if self.nullable.is_some() {
+            let schema = format_ident!("__nestrs_schema_{}", ident.unraw());
+            let by = format!("{exposed}::{schema}");
+            let ty = quote_spanned!(at=> ::core::option::Option<#wire>);
+            return Written {
+                field: quote!(#(#docs)* #[schemars(schema_with = #by)] #vis #name: #ty),
+                schema: Some(quote! {
+                    #[doc(hidden)]
+                    fn #schema(
+                        generator: &mut ::nest_rs_orm::__private::schemars::SchemaGenerator,
+                    ) -> ::nest_rs_orm::__private::schemars::Schema {
+                        ::nest_rs_orm::__private::nullable_schema::<#wire>(generator)
+                    }
+                }),
+                value: quote!(#name: #shown.then(|| #value)),
+            };
+        }
+        let value = if self.is_withholdable(column) {
+            quote!(#name: if #shown { #value } else { ::core::option::Option::None })
+        } else {
+            quote!(#name: #value)
+        };
+        Written {
+            field: quote!(#(#docs)* #vis #name: #wire),
+            schema: None,
+            value,
+        }
+    }
+
+    /// It as a relation of `entity`: each row it reaches, as its reader may see it. One they may
+    /// not read is not there, and none is where they may not read the column it goes by.
+    fn embedded(&self, entity: &Ident) -> Written {
+        let (vis, name, docs) = (&self.vis, quiet(&self.ident), &self.docs);
+        let ((at, kind, to), local) = (self.relation(), self.local());
+        let exposable = quote_spanned!(at=> <#to as ::nest_rs_orm::__private::Exposable>);
+        Written {
+            field: quote_spanned!(at=> #(#docs)* #vis #name: #kind::Added<#exposable::Exposed>),
+            schema: None,
+            value: quote_spanned! {at=>
+                #name: if judgement.shows(entity, <#entity>::#name.__nestrs_near()) {
+                    #kind::each(#local, |row| {
+                        let row = #exposable::exposed(row, judge);
+                        let withheld = ::nest_rs_orm::__private::JudgedRow::withheld(&row);
+                        (!withheld).then_some(row)
+                    })
+                } else {
+                    ::core::default::Default::default()
+                }
+            },
+        }
+    }
+
+    /// Where its type is written, the kind of relation it is, and the entity it reaches.
+    fn relation(&self) -> (Span, TokenStream, TokenStream) {
+        let (at, ty) = (Span::call_site().located_at(self.ty.span()), &self.ty);
+        let kind = quote_spanned!(at=> <#ty as ::nest_rs_database::__private::RelationKind>);
+        let to = quote_spanned!(at=> #kind::To);
+        (at, kind, to)
+    }
+
+    /// What the rows beside the one it is read with are held by.
+    fn local(&self) -> Ident {
+        format_ident!("__{}", self.ident.unraw())
+    }
+
+    /// Whether it reaches a list, and of which entity: what one like it adds to a row is alike.
+    fn added(&self) -> Option<(bool, &Type)> {
+        Kind::of(&self.ty).map(|(kind, to)| (kind == Kind::HasMany, to))
     }
 
     fn is_an_option(&self) -> bool {
@@ -312,6 +438,32 @@ impl Exposed {
             docs.push(quote!(#[doc = #WITHHOLDABLE]));
         }
         docs
+    }
+}
+
+/// How `.expose()` takes a row of `entity`, `whole` saying that it embeds nothing.
+fn exposes(entity: &Ident, exposed: &Ident, whole: bool) -> TokenStream {
+    let private = quote!(::nest_rs_orm::__private);
+    let exposable = quote!(<Self as #private::Exposable>);
+    // Met by nothing: a row read without what it embeds is refused by the sentence of `Complete`.
+    let (bound, row) = if whole {
+        (quote!(), quote!(self))
+    } else {
+        let complete = quote!(#private::Complete<#entity, <#entity as #private::Exposable>::Row>);
+        let alone = quote!(#private::Alone);
+        (
+            quote!(where for<'__row> #alone<'__row>: #complete),
+            quote!(<#alone<'_> as #complete>::complete(#alone::default())),
+        )
+    };
+    quote! {
+        impl #private::Exposes for #entity #bound {
+            type Exposed = #exposed;
+
+            fn exposes(self, judge: &#private::RowJudge) -> #exposed {
+                #exposable::exposed(#row, judge)
+            }
+        }
     }
 }
 

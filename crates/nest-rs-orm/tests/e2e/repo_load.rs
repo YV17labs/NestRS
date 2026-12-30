@@ -439,7 +439,8 @@ async fn a_key_of_any_type_finds_the_rows_the_database_does() {
     kept.await.expect("what stands");
 }
 
-/// What a condition's SQL calls may write, and is undone with what a statement after it is refused.
+/// What a condition's SQL calls may write, and is undone with what a statement after it is refused,
+/// whether the rows it is read for are held already or read with it.
 #[tokio::test]
 async fn a_load_that_may_write_is_kept_whole_or_not_at_all() {
     let mut lab = Lab::holding(BLOG).await;
@@ -449,33 +450,42 @@ async fn a_load_that_may_write_is_kept_whole_or_not_at_all() {
          $$ BEGIN INSERT INTO note VALUES (id); RETURN true; END $$",
     )
     .await;
-    let logs = LogCapture::install();
     let pool = lab.pool();
-    let load = |said: &'static str| {
+    let load = |said: &'static str, held: bool| {
         let comments = Post::comments.filter(condition!("1 / pg_catalog.length({said}) >= 0"));
         let posts = Author::posts.filter(condition!("noted({Post::id})"));
         let caller = For::Caller(ability(|rules| {
-            rules.tenant(1).can(Read, (Post, Comment));
+            rules.tenant(1).can(Read, (Author, Post, Comment));
         }));
         unit_under(TransactionPolicy::Pool, pool.clone(), caller, async move {
-            let read = Repo::<Author>::load(author(1), posts.with(comments)).await?;
+            let posts = posts.with(comments);
+            let read = match held {
+                true => Repo::<Author>::load(author(1), posts).await?,
+                false => {
+                    let hers = Repo::<Author>::scoped(Read).with(posts).find_by_id(1);
+                    hers.await?.expect("ada")
+                }
+            };
             Ok(posts_of(
                 &read.1.into_iter().map(|it| it.0).collect::<Vec<_>>(),
             ))
         })
     };
-    let Err(Failed::Repo(_)) = load("").await else {
-        panic!("a division by zero");
-    };
-    let refused = logs.find(ORM, "statement");
-    let begun = refused
-        .iter()
-        .filter(|line| line.field("text").as_deref() == Some("BEGIN"));
-    assert_eq!(begun.count(), 1);
-    let kept: Vec<(i64,)> = lab.rows("SELECT post_id FROM note").await;
-    assert_eq!(kept, []);
-    assert_eq!(load("a").await.expect("rows"), [110]);
-    let kept: Vec<(i64,)> = lab.rows("SELECT post_id FROM note").await;
-    // The server may ask it of a post before it looks whose it is.
-    assert!(kept.contains(&(110,)), "{kept:?}");
+    for held in [true, false] {
+        let logs = LogCapture::install();
+        let Err(Failed::Repo(_)) = load("", held).await else {
+            panic!("a division by zero");
+        };
+        let refused = logs.find(ORM, "statement");
+        let begun = refused
+            .iter()
+            .filter(|line| line.field("text").as_deref() == Some("BEGIN"));
+        assert_eq!(begun.count(), 1, "{held}");
+        let kept: Vec<(i64,)> = lab.rows("SELECT post_id FROM note").await;
+        assert_eq!(kept, [], "{held}");
+        assert_eq!(load("a", held).await.expect("rows"), [110]);
+        let kept: Vec<(i64,)> = lab.rows("DELETE FROM note RETURNING post_id").await;
+        // The server may ask it of a post before it looks whose it is.
+        assert!(kept.contains(&(110,)), "{held}: {kept:?}");
+    }
 }

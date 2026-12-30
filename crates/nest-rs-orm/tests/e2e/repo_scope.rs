@@ -732,6 +732,20 @@ async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
         Ok((posts.len(), comments.all().await?.len()))
     });
     assert_eq!(read.await.expect("answers"), (4, 8));
+    // `mal`, by whom the last is, is no author to who reads the one of 110 alone.
+    let hers = For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, Post);
+        let hers = Author::posts.has(Post::id.eq(110));
+        org.can(Read, Author).when(hers);
+    }));
+    let joined = unit(lab.pool(), hers, async {
+        let by = Post::author.filter(condition!("1 / ({Author::id} - 5) = 0"));
+        let posts = Repo::<Post>::scoped(Read).with(by).all().await?;
+        let by = posts.iter().filter_map(|(_, by)| Some(by.as_ref()?.id));
+        Ok(by.collect::<Vec<_>>())
+    });
+    assert_eq!(joined.await.expect("answers"), [1]);
     let write = unit(lab.pool(), own(), async {
         let changed = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
         let first = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
@@ -798,12 +812,26 @@ async fn a_row_its_caller_may_not_reach_fails_no_order_they_ask() {
             .await;
     }
     lab.execute("ANALYZE").await;
-    let own = For::Caller(ability(of_its_authors));
-    let first = unit(lab.pool(), own, async {
+    let own = || For::Caller(ability(of_its_authors));
+    let first = unit(lab.pool(), own(), async {
         let by = expression!("1 / ({Post::id} - 130)" as i64);
         Repo::<Post>::scoped(Read).order_by(by.asc()).one().await
     });
     assert_eq!(first.await.expect("rows").map(|post| post.id), Some(110));
+    // Nor the order that chooses a row of a relation, which today's server asks after the filter.
+    let chosen = unit(lab.pool(), own(), async {
+        let last = || {
+            let by = expression!("1 / ({Post::id} - 130)" as i64);
+            Author::posts.order_by(by.asc()).limit(1)
+        };
+        let asked = Repo::<Author>::scoped(Read).filter(last().has(Post::id.eq(110)));
+        let of = Repo::<Post>::scoped(Read).of(last(), 1);
+        Ok([asked.statement()?, of.statement()?])
+    });
+    for statement in chosen.await.expect("statements") {
+        let text = unqualified(statement.text());
+        assert!(text.contains("ORDER BY CASE WHEN "), "{text}");
+    }
 }
 
 /// A comparison of a column finds its rows by the column's index, and what can fail beside it, or

@@ -124,7 +124,7 @@ impl Criteria {
     pub(crate) fn any(&mut self) {
         self.orders.clear();
         self.closing.clear();
-        if self.offset.is_none() && self.limit != Some(0) {
+        if self.limit != Some(0) {
             self.limit = None;
         }
     }

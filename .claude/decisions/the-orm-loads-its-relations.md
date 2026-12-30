@@ -74,6 +74,11 @@ rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is
   `Ann`, and where both parents are read, it is `ann`'s alone.
 - A text written by hand in a relation's filter may be asked of rows the join then leaves out: the
   server picks the order, so a volatile function counts more calls than rows.
+- A filter that can fail, asked of a joined relation, may fail on a row its reader may read and that
+  no row answered points to, for the same reason. On one they may not read it is never computed.
+- A list whose key column has no index is scanned once, and each row compared to the keys one by one,
+  since the server hashes no array it is bound: 50,000 keys take 8.4 s, and with the index their
+  number hardly shows. The boot warns of the missing index.
 - The rows of a `LATERAL` come in its order because the server loops over the parents. The tests
   hold it, and no standard promises it.
 

@@ -497,6 +497,41 @@ async fn what_is_joined_beneath_a_row_left_out_is_left_out_with_it() {
     kept.await.expect("what stands");
 }
 
+/// What is read beneath a list is held to the same reader as the list: 1101 is deleted, 1102 of org
+/// 2, and `eve`, who pins the second, of org 2 as well.
+#[tokio::test]
+async fn what_is_beneath_a_list_is_its_readers_too() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "INSERT INTO comment (id, org_id, post_id, pinned_by, body) VALUES
+             (1, 1, 110, 5, 'first'), (2, 1, 110, 3, 'second')",
+    )
+    .await;
+    let kept = unit(lab.pool(), of_all(1), async {
+        let comments = Post::comments.order_by(Comment::id.asc());
+        let posts = Author::posts.with(comments.with(Comment::pinner));
+        let read = Repo::<Author>::scoped(Read).order_by(Author::id.asc());
+        let read = read.with(posts).all().await?;
+        let read = read.into_iter().map(|(author, posts)| {
+            let posts = posts.into_iter().map(|(post, comments)| {
+                let comments = comments.into_iter();
+                let comments = comments.map(|(it, pinner)| (it.id, pinner.map(|by| by.id)));
+                (post.id, comments.collect::<Vec<_>>())
+            });
+            (author.id, posts.collect::<Vec<_>>())
+        });
+        assert_eq!(
+            read.collect::<Vec<_>>(),
+            [
+                (1, vec![(110, vec![(1, Some(5)), (2, None), (1100, None)])]),
+                (5, vec![(150, vec![(1500, None)])]),
+            ]
+        );
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
 /// The deleted ones a select reads are its own, whatever reaches the others.
 #[tokio::test]
 async fn what_a_relation_reaches_is_live_whatever_the_select_reads() {
@@ -594,7 +629,7 @@ async fn a_parent_out_of_reach_has_no_rows() {
 #[tokio::test]
 async fn a_row_keyed_by_two_columns_is_the_parent_of_its_own_rows_alone() {
     let mut lab = Lab::holding(BLOG).await;
-    lab.execute("INSERT INTO vote (post_id, author_id) VALUES (100, 1), (110, 3)")
+    lab.execute("INSERT INTO vote (post_id, author_id) VALUES (100, 1), (110, 2), (110, 3)")
         .await;
     let kept = unit(lab.pool(), For::Job, async {
         for ((post, author), expected) in [
@@ -610,6 +645,13 @@ async fn a_row_keyed_by_two_columns_is_the_parent_of_its_own_rows_alone() {
                 "{post} {author}"
             );
         }
+        // Nor is the vote chosen every one on that post.
+        let last = Post::votes.order_by(Vote::author_id.desc()).limit(1);
+        let last = Repo::<Vote>::unscoped().of(last, 110).all().await?;
+        assert_eq!(
+            last.iter().map(|vote| vote.author_id).collect::<Vec<_>>(),
+            [3]
+        );
         Ok(())
     });
     kept.await.expect("what stands");
@@ -769,6 +811,33 @@ async fn a_rule_reads_what_points_to_a_row_whosever_it_is() {
             }
         };
         assert_eq!(met.expect("rows"), expected, "case {place}");
+    }
+}
+
+/// A rule on the posts asks of their authors what it says, whichever of them its caller reads: here
+/// `mal` alone, by a rule that names the posts back in the second.
+#[tokio::test]
+async fn a_rule_of_a_related_row_is_the_policys_too() {
+    let lab = Lab::holding(BLOG).await;
+    for his in [Author::id.eq(5), Author::posts.has(Post::id.eq(150))] {
+        let caller = For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, Comment);
+            let theirs = Post::author.has(Author::org_id.eq(1));
+            org.can(Read, Post).when(theirs);
+            org.can(Read, Author).when(his);
+        }));
+        let read = unit(lab.pool(), caller, async {
+            let comments = || Repo::<Comment>::scoped(Read).order_by(Comment::id.asc());
+            let asked = comments().filter(Comment::post.exists()).all().await?;
+            Ok((asked, comments().with(Comment::post).all().await?))
+        });
+        let (asked, joined) = read.await.expect("rows");
+        let asked: Vec<i64> = asked.iter().map(|comment| comment.id).collect();
+        let joined = joined.iter();
+        let joined = joined.filter_map(|(it, post)| Some((it.id, post.as_ref()?.id)));
+        assert_eq!(asked, [1100, 1500]);
+        assert_eq!(joined.collect::<Vec<_>>(), [(1100, 110), (1500, 150)]);
     }
 }
 

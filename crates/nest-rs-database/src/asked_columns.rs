@@ -8,6 +8,7 @@ use crate::criteria::Criteria;
 use crate::entity::{Entity, EntityInfo};
 use crate::relation::Relation;
 use crate::relation_kind::RelationKind;
+use crate::subquery::Subquery;
 
 /// The columns a statement asks of the rows its caller reaches, to find, order, group or compute by,
 /// those of each entity once: what they hold is told by which rows it answers.
@@ -50,6 +51,12 @@ impl AskedColumns {
     /// And those `changes` computes a value of `entity` from.
     pub fn and(mut self, entity: &'static EntityInfo, changes: &Changeset) -> Self {
         changes.asks(entity, &mut self);
+        self
+    }
+
+    /// And those `side` asks of its caller's rows, as does the `union` it is a side of.
+    pub fn of_side(mut self, side: &Subquery, union: &Criteria) -> Self {
+        side.asks_with(union, &mut self);
         self
     }
 

@@ -156,6 +156,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
 
+        impl ::nest_rs_database::__private::UnionRow for #entity {}
+
         impl ::nest_rs_database::__private::RowOf for #entity {
             type Of = Self;
 

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::Node;
-use crate::criteria::{Criteria, Member};
+use crate::criteria::{Criteria, Member, names};
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::erased_condition::ErasedCondition;
 use crate::expression::Expr;
@@ -199,6 +199,75 @@ impl Statement {
             selecting(entity, &filter, groups, sql);
         };
         by_group((entity, &filter), asked, groups, answering, &mut sql);
+        sql.ended("SELECT")
+    }
+
+    /// The one answering the values that `sides` do, one side after the other, each but the first saying
+    /// whether a row alike one before it is left out: in the order `asked` says and within its bounds, or
+    /// how many they are where they are `counted`.
+    pub fn union(sides: Vec<(bool, Subquery)>, asked: Criteria, counted: bool) -> Self {
+        let first = &sides[0].1;
+        let (entity, whole) = (first.entity, first.is_whole());
+        let answered = first.answered().into_owned();
+        let names = names(&answered);
+        let head = if counted {
+            "SELECT pg_catalog.count(*) FROM (SELECT 1 FROM ("
+        } else {
+            "SELECT "
+        };
+        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, head);
+        if counted {
+            sql.answers(SqlType::BigInt);
+        } else {
+            if whole {
+                sql.reads(entity);
+                sql.push(&texts(entity).columns);
+            } else {
+                for (name, member) in names.iter().zip(&answered) {
+                    sql.computed(Expr::Column(*name), member.sql());
+                }
+            }
+            sql.push(" FROM (");
+        }
+        // Two rows of one key are one row.
+        let last: Vec<Expr> = if whole {
+            entity.by_key().collect()
+        } else {
+            names.iter().copied().map(Expr::Column).collect()
+        };
+        // The server reads every row of each side for a page of them all, which the first of each make.
+        let all = sides.iter().all(|(distinct, _)| !distinct);
+        let first = all.then(|| asked.of_each_side(&names)).flatten();
+        for (place, (distinct, select)) in sides.into_iter().enumerate() {
+            sql.push(match (place, distinct) {
+                (0, _) => "",
+                (_, true) => " UNION ",
+                (_, false) => " UNION ALL ",
+            });
+            let bounded = select.is_bounded();
+            inside(select, &mut sql);
+            if let Some(first) = first.clone().filter(|_| !bounded) {
+                first.write_order(last.clone(), &mut sql, |by, sql| {
+                    let place = names.iter().position(|name| by.plain() == Some(*name));
+                    sql.nth(place.map_or(1, |place| place + 1));
+                });
+            }
+            sql.push(")");
+        }
+        let row = sql.row();
+        sql.called(")", row);
+        let mut joint = " (";
+        for name in &names {
+            sql.push(joint);
+            sql.name(*name);
+            joint = ", ";
+        }
+        sql.push(")");
+        asked.write_order(last, &mut sql, |by, sql| by.write(sql));
+        if counted {
+            let counted = sql.another();
+            sql.called(")", counted);
+        }
         sql.ended("SELECT")
     }
 
@@ -728,9 +797,7 @@ fn shielded(
 
 /// Write the order of `asked` and how many of the rows `filter` reaches it wants.
 fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql: &mut Sql) {
-    let key = entity.key.iter();
-    let key = key.map(|place| Expr::Column(entity.columns[*place].name));
-    asked.write_order(key, sql, |by, sql| {
+    asked.write_order(entity.by_key(), sql, |by, sql| {
         // A row is found live before it is put in an order, which an index of it may be read in.
         if by.can_fail() && !filter.own.is_always() {
             shielded(entity, filter, sql, |sql| by.write(sql));

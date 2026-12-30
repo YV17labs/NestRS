@@ -538,6 +538,20 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             (3, &[110, 120, 150]),
         )
         .await,
+        stated(
+            &lab,
+            "a union",
+            || {
+                let last = posts().order_by(Post::id.desc()).limit(1).select(Post::id);
+                let sides = posts().filter(any_of([110, 111, 210])).select(Post::id);
+                sides
+                    .union_all(last)
+                    .union(authors().select(Author::id))
+                    .statement()
+            },
+            (6, &[1, 110, 150, 5]),
+        )
+        .await,
         read(&lab, "unscoped", every(), (1, &[])).await,
         read(
             &lab,

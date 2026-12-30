@@ -87,7 +87,7 @@ where
 
 /// What an order of the groups of rows of `E` is said of.
 #[diagnostic::on_unimplemented(
-    message = "an order of `{Self}` puts no group of `{E}` in order",
+    message = "an order of `{Self}` puts nothing of `{E}` in order",
     label = "of another entity"
 )]
 pub trait Grouped<E> {

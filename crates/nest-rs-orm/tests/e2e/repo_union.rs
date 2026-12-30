@@ -1,0 +1,351 @@
+//! Covers `src/repo_union.rs`: a union answers what its sides do, each held to its own caller.
+
+use std::cmp::Reverse;
+
+use nest_rs_authz::__private::RowRules;
+use nest_rs_authz::{Ability, Read};
+use nest_rs_core::Secret;
+use nest_rs_database::__private::{BelongsTo, Expression, Json, Timestamp, Value};
+use nest_rs_orm::__private::{Repo, RepoError, RepoSelect, RepoUnion};
+use nest_rs_orm_macros::{entity, expression};
+
+use crate::BLOG;
+use crate::blog::{Author, Comment, Failed, For, Post, PostStatus, ability, forbidden, unit};
+use crate::lab::Lab;
+use crate::repo_select::{of_all, posts_of};
+
+/// The author of a post, or who pinned a comment, and what it says.
+type Row = (Option<i64>, String);
+
+fn posts() -> RepoSelect<Post> {
+    Repo::scoped(Read)
+}
+
+fn every_post() -> RepoSelect<Post> {
+    Repo::unscoped().limit(None)
+}
+
+/// What each side of a union reads: values of one entity, of another, within bounds, and groups.
+macro_rules! side {
+    ($side:expr, |$select:ident| $then:expr) => {
+        match $side {
+            0 => {
+                let $select = posts().select((Post::author_id, Post::title));
+                $then
+            }
+            1 => {
+                let comments = Repo::<Comment>::scoped(Read);
+                let $select = comments.select((Comment::pinned_by, Comment::body));
+                $then
+            }
+            2 => {
+                let last = every_post().order_by(Post::id.desc()).offset(1).limit(4);
+                let $select = last.select((Post::author_id, Post::title));
+                $then
+            }
+            _ => {
+                let $select = posts().group_by(Post::author_id).with(Post::title.max());
+                $then
+            }
+        }
+    };
+}
+
+/// The two sides after one of posts, and whether each leaves out a row alike one before it.
+type Sides = [(usize, bool); 2];
+
+fn united(sides: Sides) -> RepoUnion<Post, Row> {
+    let first = posts().select((Post::author_id, Post::title));
+    let [(second, once), third] = sides;
+    let two = side!(second, |select| match once {
+        true => first.union(select),
+        false => first.union_all(select),
+    });
+    side!(third.0, |select| match third.1 {
+        true => two.union(select),
+        false => two.union_all(select),
+    })
+}
+
+/// The same, done to what each side answers alone.
+async fn by_hand(sides: Sides) -> Result<Vec<Row>, RepoError> {
+    let mut rows: Vec<Row> = side!(0, |select| select.all().await?);
+    for (side, once) in sides {
+        rows.extend(side!(side, |select| select.all().await?));
+        rows.sort();
+        if once {
+            rows.dedup();
+        }
+    }
+    Ok(rows)
+}
+
+#[tokio::test]
+async fn a_union_answers_what_its_sides_do() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "UPDATE post SET title = (ARRAY['ada', 'bob', 'mal'])[1 + id % 3];
+         UPDATE comment SET body = (ARRAY['ada', 'bob', 'mal', 'eve'])[1 + id % 4],
+             pinned_by = nullif(id % 6, 0)",
+    )
+    .await;
+    let longer = || -> Expression<Post, String> { expression!("{Post::title} || 'a'" as String) };
+    // A null is the greatest, as the server puts it.
+    let author = |row: &Row| row.0.unwrap_or(i64::MAX);
+    let kept = unit(lab.pool(), of_all(1), async {
+        for (second, once, again) in (1..4).flat_map(|side| {
+            [
+                (side, false, false),
+                (side, true, false),
+                (side, false, true),
+            ]
+        }) {
+            let sides = [(second, once), (1 + second % 3, again)];
+            let mut rows = by_hand(sides).await?;
+            let read: Vec<Row> = {
+                let mut read = united(sides).all().await?;
+                read.sort();
+                read
+            };
+            assert_eq!(read, rows, "{sides:?}");
+            assert_eq!(united(sides).count().await?, rows.len() as u64, "{sides:?}");
+            for order in 0..3 {
+                let ordered = || match order {
+                    0 => united(sides).order_by(Post::title.desc()),
+                    1 => united(sides).order_by(Post::author_id.asc().nulls_first()),
+                    // By what is computed of a value they answer.
+                    _ => united(sides)
+                        .order_by(longer().asc())
+                        .order_by(Post::author_id.desc().nulls_last()),
+                };
+                match order {
+                    0 => rows.sort_by_key(|row| Reverse((row.1.clone(), author(row)))),
+                    1 => rows.sort(),
+                    _ => rows.sort_by_key(|row| (row.1.clone(), Reverse(row.0))),
+                }
+                let said = format!("{sides:?}, by {order}");
+                assert_eq!(ordered().all().await?, rows, "{said}");
+                let mut paged = Vec::new();
+                for page in 0..=rows.len().div_ceil(5) as u64 {
+                    let page = ordered().offset(page * 5).limit(5);
+                    let counted = page.clone().count().await?;
+                    let read = page.all().await?;
+                    assert_eq!(counted, read.len() as u64, "{said}");
+                    paged.extend(read);
+                }
+                assert_eq!(paged, rows, "{said}, page by page");
+            }
+        }
+        Ok(())
+    });
+    kept.await.expect("the rows of each");
+}
+
+#[tokio::test]
+async fn an_order_of_a_union_goes_by_what_its_first_side_answers() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("UPDATE post SET status = 'published' WHERE id % 20 = 10")
+        .await;
+    let read = unit(lab.pool(), of_all(1), async {
+        let of = |from: i64| {
+            posts()
+                .filter(Post::id.gte(from))
+                .filter(Post::id.lt(from + 30))
+        };
+        let both = of(100).select((Post::status, Post::id));
+        let both = both.union_all(of(130).select((Post::status, Post::id)));
+        let said = Post::status.in_order_of([PostStatus::Published, PostStatus::Draft]);
+        let ordered = both.clone().order_by(said).order_by(Post::id.desc());
+        let ordered = ordered.all().await?.into_iter().map(|(_, id)| id);
+        assert_eq!(ordered.collect::<Vec<_>>(), [150, 130, 110, 140, 120, 100]);
+        let refused = both.order_by(Post::title.asc()).statement();
+        let refused = refused.expect("a statement").values().iter().any(|value| {
+            matches!(value, Value::Refused(_, why)
+                if why.contains("goes by a value its first side answers"))
+        });
+        assert!(refused);
+        // By what a group adds up to, answered under a name of its own.
+        let groups = || posts().group_by(Post::author_id).with(Post::id.count());
+        let groups = groups()
+            .union_all(groups())
+            .order_by(Post::id.count().desc());
+        assert_eq!(groups.limit(3).all().await?.len(), 3);
+        Ok(())
+    });
+    read.await.expect("answers");
+}
+
+/// One who reads every column of the posts of org 1 but their slug.
+fn half_told() -> For {
+    For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, Post).fields((Post::id, Post::title));
+    }))
+}
+
+/// One who reads the posts of org 1's authors, whom the server joins to them: 130 is by `eve`.
+fn of_its_authors(rules: &mut RowRules<'_>) {
+    rules.can(Read, Author);
+    rules
+        .can(Read, Post)
+        .when(Post::author.has(Author::org_id.eq(1)));
+}
+
+/// The columns `read` is refused for, sent by one who may not read a slug.
+async fn withheld<R: Send>(
+    lab: &Lab,
+    read: impl Future<Output = Result<R, RepoError>> + Send,
+) -> Vec<String> {
+    match unit(lab.pool(), half_told(), read).await {
+        Err(Failed::Repo(refused)) => forbidden::<()>(Err(refused)),
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("answered"),
+    }
+}
+
+#[tokio::test]
+async fn each_side_of_a_union_is_held_to_its_own_caller() {
+    let lab = Lab::holding(BLOG).await;
+    let every = || every_post().select(Post::id);
+    let own = || posts().select(Post::id);
+    let read = unit(lab.pool(), of_all(1), async {
+        Ok([
+            every().union_all(own()).count().await?,
+            own().union(every()).count().await?,
+        ])
+    });
+    assert_eq!(read.await.expect("answers"), [18, 12]);
+    let slugs = || posts().select(Post::slug);
+    let titles = || every_post().select(Post::title);
+    for union in [slugs().union(titles()), titles().union_all(slugs())] {
+        assert_eq!(withheld(&lab, union.clone().all()).await, ["slug"]);
+        assert_eq!(withheld(&lab, union.clone().count()).await, ["slug"]);
+        let job = format!("{:?}", unit(lab.pool(), For::Job, union.all()).await);
+        assert!(job.contains("a job works for no one"), "{job}");
+    }
+    // What an order asks by a select, it asks of the caller of that one.
+    let slug = posts().filter(Post::slug.eq("p110")).count();
+    let by: Expression<Post, i64> = expression!("{Post::id} * {slug}" as i64);
+    let ordered = every().union_all(every()).order_by(by.asc());
+    assert_eq!(withheld(&lab, ordered.all()).await, ["slug"]);
+    let nobody = unit(lab.pool(), For::Nobody, async {
+        let none = own().union_all(own()).all().await?.len();
+        Ok([none, own().union(every()).all().await?.len()])
+    });
+    assert_eq!(nobody.await.expect("answers"), [0, 12]);
+    // 130 and 131 are out of reach, and fail what is computed of them.
+    let share = || expression!("1 / (({Post::id} - 130) * ({Post::id} - 131))" as i64);
+    let failing = unit(lab.pool(), For::Caller(ability(of_its_authors)), async {
+        let both = posts().select(share()).union(posts().select(share()));
+        both.order_by(share().asc()).limit(3).all().await
+    });
+    assert_eq!(failing.await.expect("answers"), [0]);
+}
+
+/// What a union asks of the rows it answers whole is asked of the caller of each side.
+#[tokio::test]
+async fn an_order_of_whole_rows_is_asked_of_each_caller() {
+    let lab = Lab::holding(BLOG).await;
+    let ordered = |union: RepoUnion<Post, Post>| union.order_by(Post::slug.asc());
+    for union in [
+        ordered(posts().union_all(posts())),
+        ordered(posts().union_all(every_post())),
+        ordered(every_post().union(posts())),
+        ordered(every_post().union(every_post())).union_all(posts()),
+    ] {
+        assert_eq!(withheld(&lab, union.all()).await, ["slug"]);
+    }
+    // One of a column they may read, and one of everyone's rows, is answered. How many there are
+    // goes by no order.
+    let read = unit(lab.pool(), half_told(), async {
+        let titled = posts().union_all(posts()).order_by(Post::title.asc());
+        let every = ordered(every_post().union(every_post()));
+        let counted = ordered(posts().union_all(posts())).count().await?;
+        Ok((titled.all().await?.len(), every.all().await?.len(), counted))
+    });
+    assert_eq!(read.await.expect("answers"), (12, 12, 12));
+}
+
+/// Another reading of `post`, with every kind of column one answers.
+#[entity(table = "post")]
+#[expect(dead_code, reason = "each is read by its `Debug`")]
+struct Heavy {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    author_id: Option<i64>,
+    author: BelongsTo<Author>,
+    title: String,
+    status: PostStatus,
+    labels: Vec<String>,
+    settings: Json<serde_json::Value>,
+    token: Secret<String>,
+    #[column(generated)]
+    weight: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+/// What its caller may not read fails the weight of 130 and 131.
+const HEAVY: &str = "
+ALTER TABLE post ADD labels text[] NOT NULL DEFAULT '{a,b}',
+    ADD settings jsonb NOT NULL DEFAULT '{\"n\": 1}', ADD token text NOT NULL DEFAULT 'told',
+    ADD weight bigint GENERATED ALWAYS AS (1000 / ((id - 130) * (id - 131))) VIRTUAL;
+UPDATE post SET status = 'published' WHERE id % 20 = 10;
+UPDATE post SET title = (ARRAY['ada', 'bob', 'mal'])[1 + (id / 10) % 3]";
+
+fn heavy_ones() -> Ability {
+    ability(|rules| {
+        rules.can(Read, Author);
+        let theirs = Heavy::author.has(Author::org_id.eq(1));
+        rules.can(Read, Heavy).when(theirs);
+    })
+}
+
+#[tokio::test]
+async fn whole_rows_are_united_as_their_selects_answer_them() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(HEAVY).await;
+    let told =
+        |rows: Vec<Heavy>| -> Vec<String> { rows.iter().map(|row| format!("{row:?}")).collect() };
+    let read = unit(lab.pool(), For::Caller(heavy_ones()), async {
+        let rows = || Repo::<Heavy>::scoped(Read);
+        // The last two and the first two, whole.
+        let last = || rows().order_by(Heavy::id.desc()).limit(2);
+        let first = || rows().order_by(Heavy::id.asc()).limit(2);
+        let both = last().union_all(first()).order_by(Heavy::id.desc());
+        let mut apart = last().all().await?;
+        apart.extend(first().all().await?.into_iter().rev());
+        assert_eq!(told(both.all().await?), told(apart));
+        // One row both sides meet is one of them.
+        let once = rows().union(rows()).order_by(Heavy::weight.asc());
+        let alone = rows().order_by(Heavy::weight.asc()).all().await?;
+        assert_eq!(told(once.all().await?), told(alone));
+        Ok(())
+    });
+    read.await.expect("answers");
+}
+
+/// Read of each side the rows it may hold, a page answers what all of them would.
+#[tokio::test]
+async fn a_page_of_whole_rows_is_one_of_them_all() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("UPDATE post SET title = (ARRAY['ada', 'bob', 'mal'])[1 + (id / 10) % 3]")
+        .await;
+    let read = unit(lab.pool(), of_all(1), async {
+        let from = |from: i64| posts().filter(Post::id.gte(from));
+        let both = || from(100).union_all(from(120)).order_by(Post::title.desc());
+        let every = posts_of(&both().all().await?);
+        assert_eq!(every.len(), 10);
+        let mut paged = Vec::new();
+        for page in 0..4 {
+            let page = both().limit(3).offset(page * 3);
+            // Read past what a page holds, a side is read whole.
+            let text = page.clone().statement()?.text().to_owned();
+            assert_eq!(text.matches(" ORDER BY 5 DESC, 1 DESC LIMIT ").count(), 2);
+            paged.extend(posts_of(&page.all().await?));
+        }
+        assert_eq!(paged, every);
+        Ok(())
+    });
+    read.await.expect("answers");
+}

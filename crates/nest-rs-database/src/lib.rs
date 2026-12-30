@@ -218,6 +218,8 @@ mod time;
 #[cfg(feature = "postgres")]
 mod timestamp;
 #[cfg(feature = "postgres")]
+mod union_row;
+#[cfg(feature = "postgres")]
 mod unique_key;
 mod unit;
 #[cfg(feature = "postgres")]
@@ -335,6 +337,7 @@ pub mod __private {
         text::TextError,
         time::Time,
         timestamp::Timestamp,
+        union_row::{UnionRow, UnionValue},
         unique_key::UniqueKey,
         unit_of_work::DatabaseUnitOfWork,
         unit_turn::UnitTurn,

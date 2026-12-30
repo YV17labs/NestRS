@@ -1,10 +1,11 @@
 //! [`Subquery`] — a select another statement writes inside itself.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::asked_columns::AskedColumns;
 use crate::condition::{Condition, Node};
-use crate::criteria::Criteria;
+use crate::criteria::{Criteria, Member};
 use crate::entity::EntityInfo;
 use crate::expression::Expr;
 use crate::row_filter::RowFilter;
@@ -72,6 +73,16 @@ impl Subquery {
         self.groups.as_deref().unwrap_or(&self.asked)
     }
 
+    /// What each row it answers holds.
+    pub(crate) fn answered(&self) -> Cow<'_, [Member]> {
+        self.each().answered(self.entity)
+    }
+
+    /// Whether it answers its rows whole.
+    pub(crate) fn is_whole(&self) -> bool {
+        !self.each().chosen
+    }
+
     /// Which rows it reads in the statement `sql` is, or why it is never sent.
     pub(crate) fn filter(&self, sql: &Sql) -> Result<RowFilter, &'static str> {
         let filter = match &self.caller {
@@ -97,6 +108,11 @@ impl Subquery {
         self.each().is_caseless()
     }
 
+    /// Whether its rows are counted off, or fenced: nothing is said after them.
+    pub(crate) fn is_bounded(&self) -> bool {
+        self.each().counts_off() || self.answered().iter().any(Member::can_fail)
+    }
+
     /// Whether asking it may fail.
     pub(crate) fn can_fail(&self) -> bool {
         self.asked.can_fail() || self.groups.as_deref().is_some_and(Criteria::can_fail)
@@ -111,6 +127,16 @@ impl Subquery {
             {
                 asked.asks(self.entity, columns);
             }
+        });
+    }
+
+    /// The same, and those `union`, which it is a side of, asks: of its rows, where it answers them
+    /// whole, and by a select of its own whatever it answers.
+    pub(crate) fn asks_with(&self, union: &Criteria, columns: &mut AskedColumns) {
+        self.asks(columns);
+        let caller = self.caller.is_some() && self.is_whole();
+        columns.asked_of(self.entity, caller, |columns| {
+            union.asks(self.entity, columns);
         });
     }
 }

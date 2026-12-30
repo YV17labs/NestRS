@@ -12,7 +12,7 @@ use nest_rs_authz::{Ability, Action, current_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     AskedColumns, Changeset, ColumnName, Criteria, EntityInfo, ErasedCondition, Reference,
-    RowFilter, Value,
+    RowFilter, Subquery, Value,
 };
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
@@ -53,6 +53,14 @@ impl RepoScope {
     /// their grants withhold them from.
     pub(crate) fn inserting(entity: &'static EntityInfo, row: &Changeset) -> Result<(), RepoError> {
         refuse_withheld(&AskedColumns::of_everyones().and(entity, row))
+    }
+
+    /// Refuse the columns `sides`, and the union `asked` says of them, ask of a caller their grants
+    /// withhold them from.
+    pub(crate) fn uniting(sides: &[(bool, Subquery)], asked: &Criteria) -> Result<(), RepoError> {
+        let every = AskedColumns::of_everyones();
+        let sides = sides.iter().map(|(_, side)| side);
+        refuse_withheld(&sides.fold(every, |all, side| all.of_side(side, asked)))
     }
 
     /// The same, its statement asking for the columns of `asked`.

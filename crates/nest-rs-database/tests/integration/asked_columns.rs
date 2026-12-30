@@ -1,9 +1,12 @@
 //! Covers `src/asked_columns.rs`: what each word of a statement asks of a row, column by column.
 
+use std::sync::Arc;
+
 use nest_rs_authz::Read;
 use nest_rs_database::__private::{
     AskedColumns, BelongsTo, Changeset, ColumnName, Condition, Criteria, Decimal, Entity,
-    EntityInfo, Expression, HasMany, HasOne, Json, Lengthens, ReadAs, Rows, Timestamp,
+    EntityInfo, Expression, HasMany, HasOne, Json, Lengthens, OfCaller, OrderBy, ReadAs, Rows,
+    Said, Subquery, Timestamp,
 };
 use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{column_group, condition, entity, expression};
@@ -210,6 +213,51 @@ fn a_select_in_a_condition_asks_its_own_caller_for_what_it_reads() {
         expected.iter_mut().for_each(|asked| asked.sort_unstable());
         assert_eq!(asked[0], expected[0]);
         assert_eq!(asked[1], expected[1]);
+    }
+}
+
+/// An order is asked of the rows a side answers whole: of the values one chose, that side asks it.
+#[test]
+fn a_union_asks_each_side_for_what_it_reads_and_a_whole_row_for_its_order() {
+    type Ask = fn(&mut Criteria);
+    let of_posts = |caller: bool, ask: Ask| {
+        let mut asked = Criteria::new();
+        asked.filter(Post::votes.gt(1));
+        ask(&mut asked);
+        let caller = caller.then(|| Arc::new(|_, _: &_| None) as Arc<OfCaller>);
+        Subquery::new(Post::info(), asked, None, false, caller)
+    };
+    let whole: Ask = |_| {};
+    let slug: Ask = |asked| drop(asked.select::<Post, _>(Post::slug));
+    let asks = |side: Subquery, order: OrderBy<Post, Said>| {
+        let mut union = Criteria::new();
+        union.order_union(&side, order);
+        let first = AskedColumns::of_everyones().of_side(&side, &union);
+        // Another side is everyone's, whichever comes first.
+        let other = of_posts(false, whole);
+        let last = AskedColumns::of_everyones().of_side(&other, &union);
+        let (first, last) = (named(&first), named(&last.of_side(&side, &union)));
+        assert_eq!(first, last);
+        first
+    };
+    let by_title = asks(of_posts(true, whole), Post::title.asc());
+    assert_eq!(by_title, ["post.votes", "post.title"]);
+    let by_slug = asks(of_posts(true, slug), Post::slug.asc());
+    assert_eq!(by_slug, ["post.votes", "post.slug"]);
+    assert_eq!(asks(of_posts(false, whole), Post::title.asc()), [""; 0]);
+    // The value it goes by is the first side's, whatever another's row has under that name.
+    let title: Ask = |asked| drop(asked.select::<Post, _>(Post::title));
+    let mut union = Criteria::new();
+    union.order_union(&of_posts(false, title), Post::title.asc());
+    let other = AskedColumns::of_everyones().of_side(&of_posts(true, slug), &union);
+    assert_eq!(named(&other), ["post.votes", "post.slug"]);
+    // A select its order asks is of a caller of its own.
+    let said = Repo::<Comment>::scoped(Read);
+    let said = said.filter(Comment::body.eq("a")).count();
+    let by: Expression<Post, String> = expression!("left({Post::slug}, {said})" as String);
+    for side in [whole, slug] {
+        let by_said = asks(of_posts(false, side), by.clone().asc());
+        assert_eq!(by_said, ["comment.body"]);
     }
 }
 

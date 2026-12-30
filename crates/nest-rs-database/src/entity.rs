@@ -123,6 +123,12 @@ impl EntityInfo {
         }
     }
 
+    /// Each column of its key, as an order goes by it.
+    pub(crate) fn by_key(&self) -> impl Iterator<Item = Expr> {
+        let key = self.key.iter();
+        key.map(|place| Expr::Column(self.columns[*place].name))
+    }
+
     /// That the column at `place` holds what its field does not read: never the value.
     pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
         let (field, sql) = (self.field(place), self.columns[place].sql);

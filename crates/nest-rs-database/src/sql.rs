@@ -191,6 +191,11 @@ impl Sql {
         if let Some(name) = by.plain() {
             return self.reads_column(entity, entity.place(name));
         }
+        self.computed(by, sql);
+    }
+
+    /// Write what `by` is, a `sql`, one value more of what it answers.
+    pub(crate) fn computed(&mut self, by: Expr, sql: SqlType) {
         self.joint();
         let from = self.text.len();
         let cast = !sql.cast().is_empty();

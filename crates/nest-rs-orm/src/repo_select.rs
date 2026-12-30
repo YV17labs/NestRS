@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use nest_rs_database::__private::{
     Condition, Criteria, Entity, Expr, Groupable, Lengthens, Listed, NullsSaid, OfSelect, OneValue,
     OrderBy, ReadAs, Relation, RelationKind, RowCount, RowLock, Rows, Selectable, SoftDeletable,
-    Statement, Values, Writable, keyed,
+    Statement, Subquery, UnionRow, Values, Writable, keyed,
 };
 
 use crate::error::RepoError;
@@ -15,6 +15,7 @@ use crate::repo_group_by::RepoGroupBy;
 use crate::repo_lock::RepoLock;
 use crate::repo_rows::{RepoRows, Told};
 use crate::repo_scope::RepoScope;
+use crate::repo_union::{RepoUnion, UnionSide};
 
 /// The rows of `E` that [`Repo`](crate::repo::Repo) lets through, narrowed, put in an order and
 /// counted off by its own methods. Whose they are is read off the unit it runs in, when it runs.
@@ -329,6 +330,22 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         RepoAggregate::exists(self.rows)
     }
 
+    /// The rows it answers and those `other` does, two alike among them all being one.
+    pub fn union(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+    where
+        R: UnionRow,
+    {
+        RepoUnion::of(self.rows.subquery(None), self.read).union(other)
+    }
+
+    /// The rows it answers and those `other` does, each of them.
+    pub fn union_all(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+    where
+        R: UnionRow,
+    {
+        RepoUnion::of(self.rows.subquery(None), self.read).union_all(other)
+    }
+
     /// The same rows in the order of the key, `size` at a time, each `next` answering some: what
     /// [`all`](Self::all) would, end to end, and never more in memory than a piece.
     ///
@@ -474,6 +491,12 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         Ok(lease
             .one(statement, E::info(), |row| self.read.read(row))
             .await?)
+    }
+}
+
+impl<F: Entity, R> UnionSide<R> for RepoSelect<F, R> {
+    fn side(self) -> Subquery {
+        self.rows.subquery(None)
     }
 }
 

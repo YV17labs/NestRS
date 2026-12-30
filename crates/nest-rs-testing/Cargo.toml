@@ -49,14 +49,12 @@ graphql = ["http", "dep:nest-rs-graphql", "dep:async-graphql"]
 # suite that never opens a socket should not link a client.
 ws = ["http", "dep:tokio-tungstenite", "dep:futures-util", "dep:nest-rs-ws"]
 # The queue backend kit (`queue_kit!`): the behaviour a queue backend owes the
-# port's worker, as tests a driver runs against its own implementation. tokio's
-# `test-util` (not part of `full`) is what pauses time under a backend running
-# in process. With it, a test app's boot arms the outbox of an app binding a
-# store and a queue backend, as the binary's relay does.
+# port's worker, as tests a driver runs against its own implementation. With it,
+# a test app's boot arms the outbox of an app binding a store and a queue
+# backend, as the binary's relay does.
 queue = [
     "dep:nest-rs-queue",
     "dep:serde",
-    "tokio/test-util",
     # Beside `mail`, the capture records the mails an app pushes too.
     "nest-rs-mail?/queue",
 ]
@@ -81,7 +79,9 @@ nest-rs-http = { workspace = true, optional = true }
 # links, so it adds no crate to the graph.
 url = { workspace = true, optional = true }
 # A headless app drives non-HTTP transports on a cancellable background task.
-tokio.workspace = true
+# `test-util` (not part of tokio's `full`) pauses time, so what waits on a clock
+# is asserted on a virtual one.
+tokio = { workspace = true, features = ["test-util"] }
 tokio-util.workspace = true
 # Every e2e boot loads the project's `.env` via `load_project_env` — normal dep.
 nest-rs-config.workspace = true
@@ -142,6 +142,11 @@ nest-rs-seaorm = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# The thread's CPU clock, which std lacks: a cost a test bounds is read on it,
+# since a thread waiting for a core accrues none.
+libc.workspace = true
+
 [dev-dependencies]
 # Self dev-dependency: the suite boots `TestApp` and proves the fixture against
 # a TLS double, so it runs with the HTTP harness, `EphemeralDatabase` and
@@ -161,9 +166,6 @@ nest-rs-mcp = { path = "../nest-rs-mcp" }
 nest-rs-graphql = { path = "../nest-rs-graphql" }
 # `#[derive(SimpleObject)]` on the payload those two share.
 async-graphql.workspace = true
-# `test-util` (not part of tokio's `full`) pauses time, so the close of a
-# transport that unwinds for seconds is asserted on a virtual clock.
-tokio = { workspace = true, features = ["test-util"] }
 # The config DI test boots a module whose provider injects the loaded config,
 # which loads it; `nest-rs-config` is already a normal dependency. `validator`
 # backs the `#[config]` struct's `#[validate]` derive.

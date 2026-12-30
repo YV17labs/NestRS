@@ -82,9 +82,6 @@ serde_json.workspace = true
 # `figment::Jail` isolates `<PREFIX>_ENV` for the profile a `Surface` reads from
 # the *process* environment rather than a `ConfigService`.
 figment = { workspace = true, features = ["test"] }
-# The thread's CPU clock, which std lacks: a cost a test compares is read on
-# it, since a thread waiting for a core accrues none.
-libc.workspace = true
 # `#[resilient]` on an operation of each role, which stays on the developer's
 # method as every attribute `#[operations]` does not consume does.
 nest-rs-resilience = { path = "../nest-rs-resilience" }

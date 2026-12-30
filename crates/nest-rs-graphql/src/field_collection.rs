@@ -2296,7 +2296,7 @@ mod tests {
     use crate::config::GraphqlConfig;
     use crate::document_cost::TOO_COMPLEX;
     use crate::operation_units::selected_operation;
-    use crate::testing::thread_cpu_time;
+    use nest_rs_testing::__private::thread_cpu_time;
 
     /// What a deployment left at its defaults lets collecting a document add.
     fn deployed() -> DocumentLimits {

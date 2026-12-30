@@ -16,7 +16,7 @@ use nest_rs_orm_macros::{condition, entity};
 use nest_rs_testing::LogCapture;
 
 use crate::postgres_peer::{Login, MARKED, PostgresPeer, Refusal, Reply, pool_on};
-use crate::still_clock::StillClock;
+use nest_rs_testing::__private::StillClock;
 
 const TEXT: &str = "SELECT id FROM posts";
 const READ: Statement = Statement::read("SELECT", Some("posts"), TEXT);

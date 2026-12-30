@@ -7,6 +7,7 @@ use std::time::Duration;
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_orm::__private::{Repo, RepoError};
+use nest_rs_testing::LogCapture;
 use tokio::sync::Notify;
 
 use crate::BLOG;
@@ -338,10 +339,9 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
     );
 }
 
-/// The server, told that no row is live, would take its whole list again for each it reads: half a
-/// minute here, where one list takes a tenth of a second.
+/// The server, told that no row is live, would read its whole list again for each it finds.
 #[tokio::test]
-async fn as_many_rows_as_there_are_come_back_as_fast_as_they_went() {
+async fn as_many_rows_as_there_are_come_back_by_a_list_the_server_reads_once() {
     let mut lab = Lab::holding(BLOG).await;
     lab.execute(
         "DELETE FROM comment;
@@ -350,9 +350,22 @@ async fn as_many_rows_as_there_are_come_back_as_fast_as_they_went() {
     .await;
     done(&lab, Repo::<Post>::unscoped().soft_delete(110)).await;
     lab.execute("ANALYZE").await;
-    let restored = done(&lab, Repo::<Post>::unscoped().restore(110));
-    let restored = tokio::time::timeout(Duration::from_secs(10), restored).await;
-    restored.expect("in less than ten seconds");
+    lab.tell_plans().await;
+    let logs = LogCapture::install();
+    done(&lab, Repo::<Post>::unscoped().restore(110)).await;
+    let told = logs.events();
+    let plans = told
+        .iter()
+        .filter(|event| event.target == "sqlx::postgres::notice");
+    let read: Vec<&str> = plans
+        .flat_map(|plan| plan.message.lines())
+        .filter(|line| line.contains("Function Scan") && line.contains("loops="))
+        .collect();
+    assert!(!read.is_empty(), "the server told a plan reading its list");
+    assert!(
+        read.iter().all(|line| line.contains("loops=1)")),
+        "each list is read once: {read:#?}"
+    );
     let live = "(SELECT count(*) FROM comment WHERE post_id = 110 AND deleted_at IS NULL) = 20000";
     assert!(lab.is(live).await);
 }

@@ -219,7 +219,9 @@ one Postgres, one Redis and one store. Isolation is declared, never hoped for.
   anything that changes data an operator cannot get back.
 - **A test waiting on a timer pauses tokio's clock** (`start_paused = true`),
   so a loaded machine moves none of its instants; the scheduler reads its wall
-  clock through tokio's, which a paused clock advances. The real clock is left
+  clock through tokio's, which a paused clock advances. One that also waits on a
+  socket or a thread holds it by `nest_rs_testing::__private::StillClock`, which
+  moves only once the test heard what it waited for. The real clock is left
   to a test that blocks a thread on purpose, and to a live service's clock —
   and there no margin on elapsed time is the proof, since a stalled runner
   fails it with the behaviour right: "at once" is the attempts a double

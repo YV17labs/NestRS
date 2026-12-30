@@ -77,19 +77,12 @@ async fn postgres_signed_by(
 /// The `ErrorResponse` a Postgres answers with: `code` in the words `message`
 /// gives, each field a kind and a value.
 fn error_response(code: &str, message: &str) -> Vec<u8> {
-    let mut fields = Vec::new();
-    for (kind, value) in [
+    crate::refusal(&[
         (b'S', "FATAL"),
         (b'V', "FATAL"),
         (b'C', code),
         (b'M', message),
-    ] {
-        fields.push(kind);
-        fields.extend_from_slice(value.as_bytes());
-        fields.push(0);
-    }
-    fields.push(0);
-    postgres_message(b'E', &fields)
+    ])
 }
 
 /// The SQLSTATE of a login Postgres refuses, which the boot refuses at once.

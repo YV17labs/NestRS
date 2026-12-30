@@ -7,7 +7,9 @@ use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::inventory;
 use crate::reference::Reference;
-use crate::sql::quoted;
+use crate::relation::Related;
+use crate::row_filter::Reaches;
+use crate::sql::{Row, quoted};
 use crate::table;
 use crate::value::{SqlType, Value};
 
@@ -50,8 +52,12 @@ pub(crate) struct Binding {
     pub(crate) values: Vec<Value>,
     /// Where the text and the values of each column it writes start, in their order.
     pub(crate) written: Vec<Mark>,
-    /// Where the entity's columns start, where each row it answers holds them.
-    pub(crate) read: Option<usize>,
+    /// The rows of an entity each row it answers holds the columns of, one after the other.
+    pub(crate) readings: Vec<Reading>,
+    /// Where what a relation reaches is, each before what is read beside it.
+    pub(crate) related: Vec<RelatedAt>,
+    /// What is read in a statement of its own for the rows it answers, in the order they say.
+    pub(crate) apart: Vec<ReadApart>,
     /// What each row it answers holds after them.
     pub(crate) beside: Vec<SqlType>,
     /// Whether it holds SQL written out, which may call what writes.
@@ -61,21 +67,72 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
+    /// Nothing yet, of a statement whose rows are read into `entity`.
+    pub(crate) fn of(entity: &'static EntityInfo) -> Self {
+        Self {
+            entity,
+            values: Vec::new(),
+            written: Vec::new(),
+            readings: Vec::new(),
+            related: Vec::new(),
+            apart: Vec::new(),
+            beside: Vec::new(),
+            calls: false,
+            references: Vec::new(),
+        }
+    }
+
     /// What each value of a row it answers is, in their order.
     pub(crate) fn answers(&self) -> impl Iterator<Item = SqlType> {
-        let columns = self.read.map_or(&[][..], |_| self.entity.columns);
-        let columns = columns.iter().map(|column| column.sql);
+        let columns = self.readings.iter().flat_map(|read| read.entity.columns);
+        let columns = columns.map(|column| column.sql);
         columns.chain(self.beside.iter().copied())
     }
 
     /// That the value at `place` of a row it answers holds what nothing reads: never the value.
     pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
-        if self.read.is_some() && place < self.entity.columns.len() {
-            return self.entity.unreadable(place, holds);
+        let mut left = place;
+        for Reading { entity, .. } in &self.readings {
+            if left < entity.columns.len() {
+                return entity.unreadable(left, holds);
+            }
+            left -= entity.columns.len();
         }
         let said = format!("what the statement computes beside a row holds {holds}");
         EngineError::met(ErrorClass::Unreadable, said)
     }
+}
+
+/// The columns of one row of `entity`, which a text reads off `row` from `at` on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reading {
+    pub(crate) entity: &'static EntityInfo,
+    pub(crate) row: Row,
+    pub(crate) at: usize,
+}
+
+/// Where what a relation reaches from a row is.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RelatedAt {
+    /// In the row itself.
+    Joined {
+        /// How many values its columns take, and those of what is read beside it.
+        values: usize,
+        /// How many of these after it are read beside it, or beside one that is.
+        within: usize,
+    },
+    /// In the statement [`ReadApart`] at this place.
+    Apart(usize),
+}
+
+/// What a statement of its own reads for the rows another answers.
+#[derive(Clone, Debug)]
+pub(crate) struct ReadApart {
+    /// Where each of them holds the key it goes by.
+    pub(crate) near: usize,
+    pub(crate) related: Related,
+    /// What the rows it reaches are held to.
+    pub(crate) reaches: Reaches,
 }
 
 /// That what follows, in a text and in its values, is written into the column at `place`, or
@@ -160,11 +217,12 @@ impl Statement {
             },
             At::Text(at) => {
                 let at = self.byte(at);
-                let place = match bound.read.and_then(|read| at.checked_sub(read)) {
-                    Some(at) => table::column_at(bound.entity, at),
-                    None => written(&|mark| mark.text <= at),
+                let read = bound.readings.iter().rfind(|read| read.at <= at);
+                let (entity, place) = match read {
+                    Some(read) => (read.entity, table::column_at(read, at)),
+                    None => (bound.entity, written(&|mark| mark.text <= at)),
                 };
-                let unreadable = place.map(|place| bound.entity.unreadable(place, "another type"));
+                let unreadable = place.map(|place| entity.unreadable(place, "another type"));
                 match unreadable {
                     Some(unreadable) => unreadable.under(met),
                     None => met,
@@ -253,6 +311,13 @@ impl Statement {
         }
     }
 
+    /// How many values each row it answers holds.
+    pub(crate) fn width(&self) -> usize {
+        self.bound
+            .as_ref()
+            .map_or(0, |bound| bound.answers().count())
+    }
+
     /// Its text, `$1` and on standing where a value is bound, each with its type:
     /// `$1::pg_catalog.int8`.
     pub fn text(&self) -> &str {
@@ -262,7 +327,7 @@ impl Statement {
     /// Whether it answers how many rows it wrote and how many of them are not kept, and none of
     /// the rows.
     pub(crate) fn tallies(&self) -> bool {
-        let tally = |bound: &Binding| bound.read.is_none() && !bound.beside.is_empty();
+        let tally = |bound: &Binding| bound.readings.is_empty() && !bound.beside.is_empty();
         self.bound.as_ref().is_some_and(tally)
     }
 

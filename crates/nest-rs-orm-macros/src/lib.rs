@@ -11,6 +11,7 @@ mod column_group;
 mod column_type;
 mod entity;
 mod index;
+mod inverse;
 mod literal;
 mod migrations;
 mod relation;
@@ -74,17 +75,28 @@ mod relation;
 /// without being asked. Its key says that it may point to no row, by being an `Option`. Its
 /// `#[relation(…)]` takes:
 ///
-/// - `key = author_id` — the column, of the type of the key it points to, or an `Option` of
+/// - `key = author_id` — the column, of the type of the one it points to, or an `Option` of
 ///   it; the field's name and `_id` when unsaid.
+/// - `to = code` — the column of `User` it points to, which is `unique`; its key when unsaid.
 /// - `on_delete = cascade` — deleting the row pointed to deletes this one; `set_null`
 ///   empties the key instead, and `restrict`, when unsaid, refuses to delete it.
 ///
+/// `HasMany<Comment>` is the other way: the rows of `Comment` that point to this one, by the
+/// relation to it that `Comment` declares; `HasOne<Comment>` is one of them, the first in the
+/// order said, or the only one where their key is `unique`. Its `#[relation(…)]` takes:
+///
+/// - `key = post_id` — their column that points here, where `Comment` holds more than one, or
+///   the entity points to itself.
+/// - `to = code` — the column of this entity it points to; its key when unsaid.
+/// - `filter = Comment::hidden.eq(false)` — those of them it is of.
+/// - `order_by = Comment::created_at.desc()` — the order they are read in.
+///
 /// The entity gets `Clone` and `Debug`, as `NewPost` does, and one constant per column and per
 /// relation, under the field's name and visibility: a method of the entity cannot take a
-/// column's name. A condition asks something of the row a relation points to,
-/// `Post::author.has(User::banned.eq(false))`. `Post` is a value too, which a rule on its rows
-/// names. Any other derive stands under `#[entity]`: above it, it would read the relations,
-/// which are taken off.
+/// column's name. A condition asks something of the rows a relation finds,
+/// `Post::author.has(User::banned.eq(false))`, or whether there is any,
+/// `Post::comments.exists()`. `Post` is a value too, which a rule on its rows names. Any other
+/// derive stands under `#[entity]`: above it, it would read the relations, which are taken off.
 #[proc_macro_attribute]
 pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entity::entity(args.into(), input.into())).into()

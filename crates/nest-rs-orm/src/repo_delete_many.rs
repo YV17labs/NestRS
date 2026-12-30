@@ -4,14 +4,13 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, Lease, NullsSaid, OrderBy, Statement, Timestamp,
+    Condition, Criteria, Entity, Lease, NullsSaid, OrderBy, RowCount, Statement, Timestamp,
 };
 
 use crate::error::RepoError;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_scope::RepoScope;
 use crate::repo_write::RepoWrite;
-use crate::row_count::RowCount;
 
 /// The rows of `E` that meet a condition, erased, deleted or given back as the method making it
 /// says. Awaited, it answers how many they were, less those of other rows that went with them.

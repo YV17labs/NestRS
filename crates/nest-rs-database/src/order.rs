@@ -56,7 +56,7 @@ pub trait Nullable {}
 impl Nullable for Unsaid {}
 
 /// One order of a statement's rows, whatever their entity.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Order {
     pub(crate) by: Expr,
     pub(crate) descending: bool,

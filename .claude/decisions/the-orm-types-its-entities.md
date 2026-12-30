@@ -45,7 +45,8 @@ text may say.
   read it from, and a `citext` would answer rows that Rust finds different.
 - **A `#[cfg]` on a field.** A key, an index and a relation name a column by its place,
   counted before any `#[cfg]` is read.
-- **`Option<BelongsTo<User>>`.** The key's `Option` says it already.
+- **`Option<BelongsTo<User>>`.** The key's `Option` says it already, and a `HasOne` answers an
+  `Option` by itself.
 - **A stored instant brought back to the nearest one in range.** A row read must equal the
   row written.
 - **A secret as a key, left out of the closing order.** Two reads could then answer equal
@@ -170,3 +171,8 @@ What changes once it runs is still met by the statement that meets it.
 one function that finds rows writes its caller's filter beside that of the live ones, and a deleted
 row is read where the code says `with_tombstones` or `scoped(Delete)`. A grant is a condition on an
 entity. `on_delete` holds of a row kept with a `deleted_at` as of one erased.
+
+## 2026-12-30 — an entity says what points to it
+
+A `HasMany` and a `HasOne` are no columns: each names the relation of the other entity that goes the
+other way, by its key. What is read through them is `the-orm-loads-its-relations.md`'s.

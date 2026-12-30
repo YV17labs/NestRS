@@ -95,6 +95,8 @@ mod day;
 #[cfg(feature = "postgres")]
 mod decimal;
 #[cfg(feature = "postgres")]
+mod declared;
+#[cfg(feature = "postgres")]
 mod dialer;
 #[cfg(feature = "postgres")]
 mod difference;
@@ -135,6 +137,12 @@ mod leftover;
 #[cfg(feature = "postgres")]
 mod literal;
 #[cfg(feature = "postgres")]
+mod loadable;
+#[cfg(feature = "postgres")]
+mod loaded_rows;
+#[cfg(feature = "postgres")]
+mod loading;
+#[cfg(feature = "postgres")]
 mod local_date_time;
 #[cfg(feature = "postgres")]
 mod minted;
@@ -142,18 +150,30 @@ mod minted;
 mod module;
 mod notice;
 #[cfg(feature = "postgres")]
+mod on_delete;
+#[cfg(feature = "postgres")]
 mod order;
 mod outbox;
 #[cfg(feature = "postgres")]
 mod pool;
 #[cfg(feature = "postgres")]
+mod read_as;
+#[cfg(feature = "postgres")]
 mod reference;
 #[cfg(feature = "postgres")]
 mod relation;
 #[cfg(feature = "postgres")]
+mod relation_info;
+#[cfg(feature = "postgres")]
+mod relation_kind;
+#[cfg(feature = "postgres")]
+mod row_count;
+#[cfg(feature = "postgres")]
 mod row_filter;
 #[cfg(feature = "postgres")]
 mod row_reader;
+#[cfg(feature = "postgres")]
+mod row_with;
 #[cfg(feature = "postgres")]
 mod settable;
 #[cfg(feature = "postgres")]
@@ -233,6 +253,7 @@ pub mod __private {
         date::Date,
         day::Day,
         decimal::Decimal,
+        declared::Declared,
         difference::{Difference, Differing, differences},
         direct_dialer::{DirectDialer, SessionId},
         engine::Catalog,
@@ -255,18 +276,23 @@ pub mod __private {
         lease::Lease,
         leftover::{Leftover, leftovers, needed},
         literal::{Literal, Slot},
+        loadable::{Loadable, RowOf},
+        loading::Loading,
         local_date_time::LocalDateTime,
         minted::{Minted, counted},
         module::{DatabaseModule, DatabaseSetup},
+        on_delete::{Emptied, OnDelete, cascade, set_null},
         order::{Nullable, Nulls, NullsSaid, Order, OrderBy, Said, Unsaid},
         pool::DatabasePool,
+        read_as::ReadAs,
         reference::Reference,
-        relation::{
-            BelongsTo, Emptied, FoundBy, OnDelete, Pointing, Relation, RelationInfo, cascade,
-            set_null, target,
-        },
+        relation::{Finds, FoundBy, OfSelect, Relation, found, pointed, pointing, target},
+        relation_info::{InverseInfo, RelationInfo},
+        relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
+        row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_reader::RowReader,
+        row_with::{Added, Adds, Is, Lengthens, RowWith},
         settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},
         soft_deletable::{Erased, SoftDeletable},
         statement::Statement,

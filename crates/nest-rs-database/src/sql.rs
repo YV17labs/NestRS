@@ -7,8 +7,9 @@ use std::mem;
 use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::reference::Reference;
+use crate::relation::Related;
 use crate::row_filter::{Reaches, live_alone};
-use crate::statement::{Binding, Kind, Mark, Statement};
+use crate::statement::{Binding, Kind, Mark, ReadApart, Reading, RelatedAt, Statement};
 use crate::value::{Named, SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
@@ -32,7 +33,7 @@ pub(crate) fn quoted(name: &str) -> String {
 }
 
 /// The row a column is read off.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Row {
     /// The one of the `n`th table the statement names, its own being the first.
     Of(usize),
@@ -46,6 +47,20 @@ impl fmt::Display for Row {
         match self {
             Self::Of(table) => write!(f, "t{table}"),
             Self::Old => f.write_str("old"),
+        }
+    }
+}
+
+/// What a statement reads a column of a row by. A native enum's is matched with its type as the
+/// statement is parsed, which its cast alone would hide: Postgres drops the null.
+pub(crate) struct Selected<'c>(pub(crate) Row, pub(crate) &'c ColumnInfo);
+
+impl fmt::Display for Selected<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(row, ColumnInfo { name, sql, .. }) = self;
+        match sql.cast() {
+            "" => write!(f, "{row}.\"{name}\""),
+            cast => write!(f, "COALESCE({row}.\"{name}\", NULL::{}){cast}", Named(*sql)),
         }
     }
 }
@@ -93,15 +108,7 @@ impl Sql {
         Self {
             collection,
             text: head.to_owned(),
-            bound: Binding {
-                entity,
-                values: Vec::new(),
-                written: Vec::new(),
-                read: None,
-                beside: Vec::new(),
-                calls: false,
-                references: Vec::new(),
-            },
+            bound: Binding::of(entity),
             row: Row::Of(1),
             tables: 1,
             reaches: live_alone,
@@ -125,10 +132,39 @@ impl Sql {
         self.text.push_str(text);
     }
 
-    /// Write `columns`, the ones each row it answers holds.
-    pub(crate) fn reads(&mut self, columns: &'static str) {
-        self.bound.read = Some(self.text.len());
-        self.push(columns);
+    /// Say that each row it answers holds the columns of `entity`, written next off the row read here.
+    pub(crate) fn reads(&mut self, entity: &'static EntityInfo) {
+        let (row, at) = (self.row, self.text.len());
+        self.bound.readings.push(Reading { entity, row, at });
+    }
+
+    /// Write `column` as a statement reads it.
+    pub(crate) fn selected(&mut self, column: &ColumnInfo) {
+        let row = self.row;
+        self.write(format_args!("{}", Selected(row, column)));
+    }
+
+    /// Say that each row it answers holds one more that a relation reaches, and what `beside` says is
+    /// read beside that one: it answers how many values they take.
+    pub(crate) fn joined(&mut self, beside: impl FnOnce(&mut Self) -> usize) {
+        let place = self.bound.related.len();
+        self.bound.related.push(RelatedAt::Apart(0));
+        let values = beside(self);
+        let within = self.bound.related.len() - place - 1;
+        self.bound.related[place] = RelatedAt::Joined { values, within };
+    }
+
+    /// Say that a statement of its own reads what `related` reaches from the key each row it answers
+    /// holds at `near`.
+    pub(crate) fn reads_apart(&mut self, near: usize, related: Related) {
+        self.bound.calls |= related.can_fail();
+        let at = RelatedAt::Apart(self.bound.apart.len());
+        self.bound.related.push(at);
+        self.bound.apart.push(ReadApart {
+            near,
+            related,
+            reaches: self.reaches,
+        });
     }
 
     /// Say that each row it answers holds a `sql` after its columns, which is written next.
@@ -183,12 +219,23 @@ impl Sql {
         self.write(format_args!("\"{name}\""));
     }
 
-    /// Write `table`, the name of one more, and what its rows are called: the row whose columns
-    /// are then read. `table.rs` alone asks for it.
-    pub(crate) fn table(&mut self, table: &'static str) -> Row {
+    /// What the rows of one more table are called, whose columns may be written before its name.
+    pub(crate) fn another(&mut self) -> Row {
         self.tables += 1;
-        let row = Row::Of(self.tables);
+        Row::Of(self.tables)
+    }
+
+    /// Write `table`, a name or what stands for one, and that its rows are called `row`. `table.rs`
+    /// alone asks for it.
+    pub(crate) fn called(&mut self, table: &'static str, row: Row) {
         self.write(format_args!("{table} AS {row}"));
+    }
+
+    /// Write `table`, the name of one more, and what its rows are called: the row whose columns
+    /// are then read.
+    pub(crate) fn table(&mut self, table: &'static str) -> Row {
+        let row = self.another();
+        self.called(table, row);
         row
     }
 

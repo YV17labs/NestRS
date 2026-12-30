@@ -13,7 +13,7 @@ use syn::{
 };
 
 use crate::index::{List, indexes};
-use crate::relation::{self, Relation};
+use crate::relation::{self, Declaring, Relation};
 
 /// Every key `#[entity]` takes, in the order its unknown-key refusal lists them.
 const ENTITY: Grammar = repeating(
@@ -76,8 +76,13 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         None => quote!(::core::option::Option::None),
     };
     let mut relations: Vec<Relation> = Vec::new();
+    let of = Declaring {
+        entity: &item.ident,
+        columns: &columns,
+        key: &key,
+    };
     for field in fields {
-        let read = Relation::read(field, &item.ident, &columns, &relations, &mut refusals);
+        let read = Relation::read(field, &of, &relations, &mut refusals);
         relations.extend(read);
     }
     let indexes = indexes(
@@ -100,10 +105,11 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let by_constant = by_constant.into_iter().filter_map(Column::fill);
     let by_code = by_code.into_iter().filter_map(Column::fill);
     let infos = columns.iter().map(Column::info);
-    let related = relations
-        .iter()
-        .map(|relation| relation.constant(entity, &columns));
+    let related = relations.iter().map(|relation| relation.constant(entity));
+    let held = |relation: &&Relation| relation.key.is_some();
+    let (relations, inverses): (Vec<_>, Vec<_>) = relations.iter().partition(held);
     let relations = relations.iter().map(|relation| &relation.info);
+    let inverses = inverses.iter().map(|relation| &relation.info);
     let (vis, subject) = (&item.vis, quiet(entity));
     let subject_doc = format!("`{name}`, as a rule on its rows names it.");
     let deletable = match stays(&columns) {
@@ -134,6 +140,24 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
 
         impl ::nest_rs_database::__private::#deletable for #entity {}
 
+        impl<Next: ::core::marker::Send + 'static> ::nest_rs_database::__private::RowWith<Next>
+            for #entity
+        {
+            type Row = (Self, Next);
+
+            fn with(self, next: Next) -> Self::Row {
+                (self, next)
+            }
+        }
+
+        impl ::nest_rs_database::__private::RowOf for #entity {
+            type Of = Self;
+
+            fn row(&self) -> &Self {
+                self
+            }
+        }
+
         impl ::nest_rs_database::__private::Entity for #entity {
             type Key = #key_type;
 
@@ -155,6 +179,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                         tenant: #of_tenant,
                         indexes: &[#(#indexes),*],
                         relations: &[#(#relations),*],
+                        inverses: &[#(#inverses),*],
                         constants: <#entity as ::nest_rs_database::__private::Entity>::constants,
                     };
                 &INFO
@@ -491,7 +516,8 @@ impl Column {
             refusals.push(syn::Error::new(
                 ident.span(),
                 format!(
-                    "#[relation] applies to a `BelongsTo<Entity>`, and `{}` is a column",
+                    "#[relation] applies to a `BelongsTo<Entity>`, a `HasMany<Entity>` or a \
+                     `HasOne<Entity>`, and `{}` is a column",
                     ident.unraw()
                 ),
             ));
@@ -715,6 +741,17 @@ impl Column {
                 filled: #filled,
                 given: #given,
             }
+        }
+    }
+
+    /// Its name, and how a row says what it holds: what a relation goes by.
+    pub(crate) fn near(&self, at: Span) -> TokenStream {
+        let (name, ident) = (&self.name, &self.ident);
+        quote_spanned! {at=>
+            #name,
+            |row| ::nest_rs_database::__private::ColumnType::into_value(
+                ::core::clone::Clone::clone(&row.#ident)
+            )
         }
     }
 

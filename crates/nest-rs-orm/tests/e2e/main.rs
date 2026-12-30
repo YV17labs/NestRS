@@ -20,6 +20,8 @@ mod accounts;
 mod blog;
 #[path = "../harness/child.rs"]
 mod child;
+#[path = "../harness/countries.rs"]
+mod countries;
 mod draft;
 mod ended;
 #[path = "../harness/lab.rs"]
@@ -28,6 +30,7 @@ mod migrations;
 mod relay;
 mod repo_deletion;
 mod repo_insert;
+mod repo_load;
 mod repo_scope;
 mod repo_select;
 mod repo_update;

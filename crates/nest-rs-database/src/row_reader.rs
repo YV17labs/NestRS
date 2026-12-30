@@ -1,45 +1,52 @@
-//! [`RowReader`] — one row, its values read by place: the fields of its entity, then what its
-//! statement computes beside them.
+//! [`RowReader`] — one row, its values read by place: the fields of its entity, those of what was
+//! added to it, then what its statement computes beside them.
 
-use std::vec;
+use std::mem;
 
-use crate::engine::Answer;
 use crate::engine_error::EngineError;
-use crate::statement::Binding;
+use crate::loaded_rows::Following;
+use crate::read_as::ReadAs;
+use crate::statement::{Binding, RelatedAt};
 use crate::value::{ColumnType, Value};
-
-/// What `read` makes of each row that `answer`, to a statement holding `bound`, is.
-pub(crate) fn rows<T>(
-    answer: Answer,
-    bound: &Binding,
-    mut read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
-) -> Result<Vec<T>, EngineError> {
-    let mut values = answer.values?.into_iter();
-    let mut rows = Vec::new();
-    while values.len() > 0 {
-        rows.push(read(&mut RowReader {
-            bound,
-            place: 0,
-            values: &mut values,
-        })?);
-    }
-    Ok(rows)
-}
 
 /// The values of one row left to read.
 pub struct RowReader<'r> {
     bound: &'r Binding,
     /// The place of the next one.
     place: usize,
-    values: &'r mut vec::IntoIter<Value>,
+    /// The place of the next row a relation reaches, among what the statement says of them.
+    related: usize,
+    values: &'r mut [Value],
+    /// Its place among the rows it was answered with.
+    row: usize,
+    /// What was read apart for them.
+    apart: &'r mut [Following],
+    /// Whether another row reads it too.
+    again: bool,
 }
 
-impl RowReader<'_> {
+impl<'r> RowReader<'r> {
+    pub(crate) fn new(
+        bound: &'r Binding,
+        (row, values): (usize, &'r mut [Value]),
+        apart: &'r mut [Following],
+        again: bool,
+    ) -> Self {
+        Self {
+            bound,
+            place: 0,
+            related: 0,
+            values,
+            row,
+            apart,
+            again,
+        }
+    }
+
     /// The next one, where it holds what a field of type `T` reads.
     pub fn read<T: ColumnType>(&mut self) -> Result<T, EngineError> {
         let place = self.place;
-        self.place += 1;
-        let value = self.values.next().ok_or_else(|| "nothing".to_owned());
+        let value = self.next().ok_or_else(|| "nothing".to_owned());
         let read = value.and_then(T::from_value);
         read.map_err(|holds| self.bound.unreadable(place, holds))
     }
@@ -47,28 +54,71 @@ impl RowReader<'_> {
     /// The next one, whatever it holds.
     pub fn value(&mut self) -> Result<Value, EngineError> {
         let place = self.place;
-        self.place += 1;
-        let value = self.values.next();
+        let value = self.next();
         value.ok_or_else(|| self.bound.unreadable(place, "nothing"))
+    }
+
+    /// Taken, unless another row reads it too.
+    fn next(&mut self) -> Option<Value> {
+        let value = self.values.get_mut(self.place);
+        self.place += 1;
+        value.map(|value| match self.again {
+            true => value.clone(),
+            false => mem::replace(value, Value::Bool(false)),
+        })
     }
 
     /// Whether its caller may leave the row as a write left it, which its statement judged beside
     /// its columns: it may, where nothing was asked of it.
     pub fn is_kept(&mut self) -> Result<bool, EngineError> {
-        if self.place < self.bound.answers().count() {
+        if self.place < self.values.len() {
             return self.read();
         }
         Ok(true)
     }
 
+    /// The row the next relation reaches, as `read` reads it, where there is one.
+    pub(crate) fn one<R: 'static>(&mut self, read: &ReadAs<R>) -> Result<Option<R>, EngineError> {
+        let Some(RelatedAt::Joined { values, within }) = self.bound.related.get(self.related)
+        else {
+            return Ok(self.apart(read, true)?.pop());
+        };
+        self.related += 1;
+        // Its key is never null, which it was found by.
+        if self.passes_nulls(*values) {
+            self.related += within;
+            return Ok(None);
+        }
+        read.read(self).map(Some)
+    }
+
+    /// The rows the next relation reaches, each as `read` reads it.
+    pub(crate) fn many<R: 'static>(&mut self, read: &ReadAs<R>) -> Result<Vec<R>, EngineError> {
+        self.apart(read, false)
+    }
+
+    /// The same, refused where they are several and there is `one` alone.
+    fn apart<R: 'static>(&mut self, read: &ReadAs<R>, one: bool) -> Result<Vec<R>, EngineError> {
+        let related = self.bound.related.get(self.related);
+        let (Some(RelatedAt::Apart(place)), row) = (related, self.row) else {
+            return Err(self.bound.unreadable(self.place, "nothing"));
+        };
+        self.related += 1;
+        let apart = &mut self.apart[*place];
+        let rows = apart.of(row, self.again, |row| read.read(row))?;
+        if one && rows.len() > 1 {
+            return Err(apart.entity().several());
+        }
+        Ok(rows)
+    }
+
     /// Whether the next `count` columns are all null, read past where they are.
     pub(crate) fn passes_nulls(&mut self, count: usize) -> bool {
         let null = |value: &Value| matches!(value, Value::Null(_));
-        let next = self.values.as_slice().get(..count);
+        let next = self.values.get(self.place..self.place + count);
         let nulls = next.is_some_and(|next| next.iter().all(null));
         if nulls {
             self.place += count;
-            self.values.by_ref().take(count).for_each(drop);
         }
         nulls
     }

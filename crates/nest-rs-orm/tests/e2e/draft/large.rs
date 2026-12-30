@@ -53,6 +53,7 @@ fn entities(count: usize) -> Vec<&'static EntityInfo> {
         let relation = RelationInfo {
             key: 1,
             target: TARGETS[at % TARGETS.len()],
+            to: None,
             on_delete: OnDelete::Restrict,
         };
         let entity = EntityInfo {
@@ -73,6 +74,7 @@ fn entities(count: usize) -> Vec<&'static EntityInfo> {
                 index(&[7], false),
             ]),
             relations: leak(vec![relation]),
+            inverses: &[],
             constants: |_| {},
         };
         &*Box::leak(Box::new(entity))

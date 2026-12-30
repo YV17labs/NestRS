@@ -2,8 +2,8 @@
 //! whether the app starts all the same.
 
 use nest_rs_database::__private::{
-    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, ForeignKeyShape, TableShape, Timestamp,
-    differences,
+    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, ForeignKeyShape, HasMany, HasOne,
+    TableShape, Timestamp, differences,
 };
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
@@ -441,6 +441,157 @@ fn two_entities_of_a_table_say_one_thing_of_what_a_delete_does_to_it() {
         said(met(&[Post::info(), Post::info()], &[table(), table()])),
         []
     );
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Desk {
+    id: Uuid,
+    #[column(unique)]
+    code: i64,
+    #[column(unique)]
+    label: i64,
+    room: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+/// The table of `Desk`, whose rows are never deleted.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(table = "desk")]
+struct CodedDesk {
+    id: Uuid,
+    #[column(unique)]
+    code: i64,
+    room: i64,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Lamp {
+    id: Uuid,
+    code: i64,
+    #[relation(key = code, to = code)]
+    desk: BelongsTo<CodedDesk>,
+    room: i64,
+    #[relation(key = room, to = room)]
+    beside: BelongsTo<CodedDesk>,
+    label: i64,
+    #[relation(key = label, to = label)]
+    labelled: BelongsTo<Desk>,
+}
+
+#[test]
+fn a_relation_points_to_a_column_that_finds_one_row() {
+    let held = TableShape::from(Lamp::info());
+    let said = [
+        (
+            "Lamp.room: it points to \"desk\".\"room\", which is not unique: mark it so",
+            true,
+        ),
+        (
+            "Lamp.label: it points to \"desk\".\"label\", unique among live rows alone, and a \
+             foreign key is held to every row: point to the key, or to an entity of that table \
+             keyed by it",
+            true,
+        ),
+    ];
+    let said = said.map(|(line, refuses)| (line.to_owned(), refuses));
+    assert_eq!(met(&[Lamp::info()], &[Some(held)]), said);
+}
+
+#[entity]
+struct Shop {
+    id: i64,
+    #[column(unique)]
+    code: i64,
+    #[relation(key = code)]
+    receipts: HasMany<Receipt>,
+    #[relation(key = shop_code)]
+    by_code: HasMany<Receipt>,
+    #[relation(key = shop_code, to = code)]
+    one: HasOne<Receipt>,
+    #[relation(key = shop_code, to = code, order_by = Receipt::id.desc())]
+    latest: HasOne<Receipt>,
+    #[relation(key = other_id)]
+    others: HasOne<Receipt>,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Receipt {
+    id: i64,
+    code: i64,
+    shop_code: i64,
+    #[relation(key = shop_code, to = code)]
+    shop: BelongsTo<Shop>,
+    #[column(unique)]
+    other_id: i64,
+    #[relation(to = code)]
+    other: BelongsTo<Desk>,
+}
+
+/// The way back alone gives the key its check, its index and what a delete does.
+#[test]
+fn what_points_to_an_entity_says_so_itself() {
+    let held = TableShape::from(Shop::info());
+    let said = [
+        "Shop.receipts: no relation points to \"shop\".\"id\" by \"receipt\".\"code\": declare it in \
+         `Receipt` with a `BelongsTo<Shop>`",
+        "Shop.by_code: the relation of `Receipt` by \"receipt\".\"shop_code\" points to `code`: say \
+         `to = code`",
+        "Shop.one: \"receipt\".\"shop_code\" is not unique: mark it so, or say which row with \
+         `order_by`",
+        "Shop.others: no relation points to \"shop\".\"id\" by \"receipt\".\"other_id\": declare it \
+         in `Receipt` with a `BelongsTo<Shop>`",
+    ];
+    let said = said.map(|line| (line.to_owned(), true));
+    assert_eq!(met(&[Shop::info()], &[Some(held)]), said);
+}
+
+#[entity]
+struct Team {
+    id: i64,
+    #[relation(filter = Member::plays.exists())]
+    members: HasMany<Member>,
+    #[relation(filter = Member::team.has(Team::members.exists()))]
+    latest: HasMany<Member>,
+}
+
+#[entity]
+struct Member {
+    id: i64,
+    team_id: i64,
+    team: BelongsTo<Team>,
+    #[relation(order_by = Play::id.asc(), filter = Play::member.has(Member::team.has(Team::members.exists())))]
+    plays: HasMany<Play>,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Play {
+    id: i64,
+    member_id: i64,
+    member: BelongsTo<Member>,
+}
+
+/// Asked, each would overflow the stack, which ends the process.
+#[test]
+fn relations_that_ask_for_one_another_without_end_are_refused_by_their_names() {
+    let of = |entity: &'static EntityInfo| met(&[entity], &[Some(TableShape::from(entity))]);
+    let line = |of: &str, ring: &str| {
+        let line = format!(
+            "{of}: what it asks never ends, {ring}: ask one of them of its rows' columns alone"
+        );
+        (line, true)
+    };
+    let ring = "Team.members asks Member.plays asks Team.members";
+    assert_eq!(
+        of(Team::info()),
+        // The second leads there.
+        [line("Team.members", ring), line("Team.latest", ring)]
+    );
+    let ring = "Member.plays asks Team.members asks Member.plays";
+    assert_eq!(of(Member::info()), [line("Member.plays", ring)]);
 }
 
 /// A migration in two releases adds the key first, so it is said, and the app starts.

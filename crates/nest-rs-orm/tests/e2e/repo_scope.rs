@@ -7,7 +7,9 @@ use std::ops::Range;
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{BelongsTo, Condition, Entity, Statement, Timestamp, Value};
+use nest_rs_database::__private::{
+    BelongsTo, Condition, Entity, HasMany, Relation, RelationKind, Statement, Timestamp, Value,
+};
 use nest_rs_orm::__private::{
     Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
     unqualified,
@@ -41,6 +43,13 @@ fn told(statement: &Statement) -> String {
             Value::Label(_, label) => format!("'{label}'"),
             Value::Timestamp(at) => format!("'{at}'"),
             Value::Null(_) => "NULL".to_owned(),
+            Value::List(_, keys) => {
+                let keys = keys.iter().map(|key| match key {
+                    Value::BigInt(key) => key.to_string(),
+                    other => panic!("no path is reached from {other:?}"),
+                });
+                format!("'{{{}}}'", keys.collect::<Vec<_>>().join(","))
+            }
             other => panic!("no path binds {other:?}"),
         };
         text = text.replace(&format!("${}::", place + 1), &format!("{value}::"));
@@ -83,15 +92,59 @@ async fn cases(
     sent.expect("statements").iter().map(told).collect()
 }
 
-async fn read<E: Entity>(
+async fn read<E: Entity, R: Send + 'static>(
     lab: &Lab,
     said: &'static str,
-    select: RepoSelect<E>,
+    select: RepoSelect<E, R>,
     (filters, answers): (usize, &'static [i64]),
 ) -> Path {
     Path {
         said,
         cases: cases(lab, || Ok(vec![select.statement()?])).await,
+        filters,
+        answers,
+    }
+}
+
+/// The rows of `select` that `relation` reaches from `ada`, from `bob`, deleted, and from `eve`, of
+/// org 2.
+async fn of_each<K: RelationKind<To = Post>>(
+    lab: &Lab,
+    said: &'static str,
+    select: fn() -> RepoSelect<Post>,
+    relation: Relation<Author, K>,
+    (filters, answers): (usize, &'static [i64]),
+) -> Path {
+    let sends = || {
+        let sent = [1, 2, 3].map(|author| select().of(relation.clone(), author).statement());
+        sent.into_iter().collect()
+    };
+    Path {
+        said,
+        cases: cases(lab, sends).await,
+        filters,
+        answers,
+    }
+}
+
+/// The posts `relation` reaches from each author, whoever may read them, and what it adds to these.
+async fn loaded<R: Send + 'static>(
+    lab: &Lab,
+    said: &'static str,
+    relation: Relation<Author, HasMany<Post>, R>,
+    (filters, answers): (usize, &'static [i64]),
+) -> Path {
+    let authors = unit(lab.pool(), For::Job, async {
+        Repo::<Author>::unscoped().with_tombstones().all().await
+    });
+    let authors = authors.await.expect("every author");
+    Path {
+        said,
+        cases: cases(lab, || {
+            let sent = Repo::<Author>::load(authors, relation).statement()?;
+            Ok(sent.into_iter().collect())
+        })
+        .await,
         filters,
         answers,
     }
@@ -151,6 +204,9 @@ fn any_of<const N: usize>(ids: [i64; N]) -> Condition<Post> {
 
 const POSTS: &[i64] = &[100, 110, 120, 130, 140, 150];
 
+/// Those of someone's.
+const POSTS_BY: &[i64] = &[110, 120, 130, 140, 150];
+
 #[tokio::test]
 async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
     let mut lab = Lab::holding(BLOG).await;
@@ -158,6 +214,11 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         || Repo::<Post>::scoped(Read),
         || Repo::<Post>::unscoped().limit(None),
     );
+    let authors = || Repo::<Author>::scoped(Read);
+    // 110, 120 and 130 are live, by `ada`, by `bob`, deleted, and by `eve`, of org 2; and by `mal`
+    // are 151, deleted, and 250, of org 2.
+    let posted = || Author::posts.has(any_of([110, 120, 130, 151, 250]));
+    let unposted = !Author::posts.has(any_of([110, 151, 250]));
     let last = posts().order_by(Post::id.desc()).limit(1);
     let comments = Repo::<Comment>::scoped(Read).filter(Comment::post.has(unbanned()));
     let paths = [
@@ -182,6 +243,88 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         read(&lab, "a relation of a relation", comments, (6, &[1100])).await,
         read(
             &lab,
+            "what points to it",
+            authors().filter(posted()),
+            (4, &[1]),
+        )
+        .await,
+        read(
+            &lab,
+            "none points to it",
+            authors().filter(unposted),
+            (4, &[5]),
+        )
+        .await,
+        read(
+            &lab,
+            "the latest that points to it",
+            authors().filter(Author::latest_post.has(any_of([110, 120, 130]))),
+            (4, &[1]),
+        )
+        .await,
+        read(
+            &lab,
+            "with the deleted, what points to it",
+            Repo::<Author>::with_tombstones(Read).filter(posted()),
+            (3, &[1, 2]),
+        )
+        .await,
+        read(&lab, "joined", posts().with(Post::author), (4, POSTS)).await,
+        read(
+            &lab,
+            "joined twice",
+            // Those on the posts of either org, on deleted ones and on ones by an author out of reach.
+            Repo::<Comment>::scoped(Read)
+                .filter(Comment::id.lte(1500) | Comment::id.eq(2100))
+                .with(Comment::post.with(Post::author)),
+            (
+                6,
+                &[
+                    1000, 1010, 1100, 1110, 1200, 1210, 1300, 1310, 1400, 1410, 1500, 2100,
+                ],
+            ),
+        )
+        .await,
+        read(
+            &lab,
+            "with the deleted, joined",
+            Repo::<Post>::with_tombstones(Read).with(Post::author),
+            (3, &[]),
+        )
+        .await,
+        read(
+            &lab,
+            "unscoped, joined",
+            Repo::<Post>::unscoped().with(Post::author),
+            (2, &[]),
+        )
+        .await,
+        of_each(&lab, "of one", posts, Author::posts, (4, &[110])).await,
+        of_each(
+            &lab,
+            "with the deleted, of one",
+            || Repo::<Post>::with_tombstones(Read),
+            Author::posts,
+            (3, &[110, 111]),
+        )
+        .await,
+        loaded(&lab, "loaded", Author::posts, (2, POSTS_BY)).await,
+        loaded(
+            &lab,
+            "loaded, bounded",
+            Author::posts.order_by(Post::id.desc()).limit(1),
+            (2, POSTS_BY),
+        )
+        .await,
+        loaded(
+            &lab,
+            "loaded, and joined there",
+            Author::posts.with(Post::author),
+            (4, POSTS_BY),
+        )
+        .await,
+        read(
+            &lab,
             "with the deleted",
             Repo::<Post>::with_tombstones(Read),
             (1, &[]),
@@ -198,6 +341,13 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         read(&lab, "unscoped", every(), (1, &[])).await,
         read(
             &lab,
+            "unscoped, what points to it",
+            Repo::<Author>::unscoped().filter(Author::posts.has(any_of([110, 120, 151]))),
+            (2, &[]),
+        )
+        .await,
+        read(
+            &lab,
             "unscoped, a relation",
             every().filter(!by_others()),
             (2, &[]),
@@ -209,6 +359,21 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         unmissed(&mut lab, path, &mut report).await;
     }
     assert!(report.is_empty(), "nothing misses:\n{report}");
+    // The row chosen is the one read, so what holds the second holds the first already.
+    let chosen = of_each(
+        &lab,
+        "of one, chosen",
+        posts,
+        Author::latest_post,
+        (6, &[110]),
+    )
+    .await;
+    unmissed(&mut lab, chosen, &mut report).await;
+    let twice = [
+        r#"of one, chosen: `t1."deleted_at" IS NULL` 0"#,
+        r#"of one, chosen: `t1."org_id" = 1::int8` 1"#,
+    ];
+    assert_eq!(report.lines().collect::<Vec<_>>(), twice);
 }
 
 /// A post of `org` by `author`, inserted by one of org 1.
@@ -300,6 +465,26 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let many_key = many.split_off(2);
     let many_alone = many.pop().expect("two of them");
     let bounded = many;
+    let many_said = cases(&lab, || {
+        // 1301 is deleted and 1302 of org 2; of 130, 1300 alone is said to one of org 1.
+        let said = |of_130: &[i64]| {
+            let of = [1100, 1110, 1200, 2100].iter().chain(of_130);
+            let of = of.map(|id| Comment::id.eq(*id)).reduce(|a, b| a | b);
+            let said = Post::comments.has(of.expect("a condition"));
+            let found = any_of([110, 111, 120, 130, 210]) & said;
+            let org =
+                expression!("CASE WHEN {Post::id} = 130 THEN 2 ELSE {Post::org_id} END" as i64);
+            Repo::<Post>::update_many(found)
+                .set(Post::org_id, org)
+                .statement()
+        };
+        let sent = [said(&[1301, 1302])?, said(&[1300])?];
+        Ok(sent.into_iter().flatten().collect())
+    });
+    let mut many_said = many_said.await;
+    for held in &mut many_said {
+        held.insert_str(0, MOVED_TO_BOB);
+    }
     let insert = cases(&lab, || {
         // By `ada`, by `bob` and by `eve`.
         [1, 2, 3]
@@ -383,6 +568,7 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         path("update, a key", update_key, 7),
         path("update many", vec![many_alone], 5),
         path("update many, a key", many_key, 7),
+        path("update many, what points to them", many_said, 7),
         path("update the first", bounded, 5),
         // The author it points to, and what it leaves.
         path("insert", insert, 4),
@@ -546,6 +732,20 @@ async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
         Ok((posts.len(), comments.all().await?.len()))
     });
     assert_eq!(read.await.expect("answers"), (4, 8));
+    // `mal`, by whom the last is, is no author to who reads the one of 110 alone.
+    let hers = For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, Post);
+        let hers = Author::posts.has(Post::id.eq(110));
+        org.can(Read, Author).when(hers);
+    }));
+    let joined = unit(lab.pool(), hers, async {
+        let by = Post::author.filter(condition!("1 / ({Author::id} - 5) = 0"));
+        let posts = Repo::<Post>::scoped(Read).with(by).all().await?;
+        let by = posts.iter().filter_map(|(_, by)| Some(by.as_ref()?.id));
+        Ok(by.collect::<Vec<_>>())
+    });
+    assert_eq!(joined.await.expect("answers"), [1]);
     let write = unit(lab.pool(), own(), async {
         let changed = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
         let first = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
@@ -612,12 +812,26 @@ async fn a_row_its_caller_may_not_reach_fails_no_order_they_ask() {
             .await;
     }
     lab.execute("ANALYZE").await;
-    let own = For::Caller(ability(of_its_authors));
-    let first = unit(lab.pool(), own, async {
+    let own = || For::Caller(ability(of_its_authors));
+    let first = unit(lab.pool(), own(), async {
         let by = expression!("1 / ({Post::id} - 130)" as i64);
         Repo::<Post>::scoped(Read).order_by(by.asc()).one().await
     });
     assert_eq!(first.await.expect("rows").map(|post| post.id), Some(110));
+    // Nor the order that chooses a row of a relation, which today's server asks after the filter.
+    let chosen = unit(lab.pool(), own(), async {
+        let last = || {
+            let by = expression!("1 / ({Post::id} - 130)" as i64);
+            Author::posts.order_by(by.asc()).limit(1)
+        };
+        let asked = Repo::<Author>::scoped(Read).filter(last().has(Post::id.eq(110)));
+        let of = Repo::<Post>::scoped(Read).of(last(), 1);
+        Ok([asked.statement()?, of.statement()?])
+    });
+    for statement in chosen.await.expect("statements") {
+        let text = unqualified(statement.text());
+        assert!(text.contains("ORDER BY CASE WHEN "), "{text}");
+    }
 }
 
 /// A comparison of a column finds its rows by the column's index, and what can fail beside it, or
@@ -631,6 +845,7 @@ async fn what_a_caller_asks_leaves_a_statement_its_indexes() {
         Ok(vec![
             posts(Read).filter(failing()).statement()?,
             by_slug.statement()?,
+            posts(Read).of(Author::posts, 1).statement()?,
         ])
     });
     let read = read.await;
@@ -638,6 +853,7 @@ async fn what_a_caller_asks_leaves_a_statement_its_indexes() {
     for (index, column, text) in [
         ("the_tenants", "org_id", &read[0]),
         ("the_columns", "slug", &read[1]),
+        ("the_authors", "author_id", &read[2]),
     ] {
         lab.execute(&format!("CREATE INDEX {index} ON post ({column})"))
             .await;

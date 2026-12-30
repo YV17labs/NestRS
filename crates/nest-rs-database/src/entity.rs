@@ -9,8 +9,9 @@ use crate::condition::{Condition, Node, Op};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::expression::Expr;
 use crate::field::{FieldInfo, place};
-use crate::relation::RelationInfo;
+use crate::relation_info::{InverseInfo, RelationInfo};
 use crate::row_reader::RowReader;
+use crate::sql::quoted;
 use crate::table::Table;
 use crate::timestamp::Timestamp;
 use crate::value::{Ordered, Scalar, SqlType, Value};
@@ -98,8 +99,10 @@ pub struct EntityInfo {
     /// Its indexes but its key's and its relations' keys': its columns' in their order,
     /// then its lists' as written.
     pub indexes: &'static [IndexInfo],
-    /// Its relations, in the order of its fields.
+    /// Its relations to a row it points to, in the order of its fields.
     pub relations: &'static [RelationInfo],
+    /// Those to the rows that point to it, in the same order.
+    pub inverses: &'static [InverseInfo],
     /// [`Entity::constants`].
     pub constants: fn(&mut Changeset),
 }
@@ -128,12 +131,37 @@ impl EntityInfo {
         )
     }
 
+    /// That several of its rows hold what one alone is found by: never what they hold.
+    pub(crate) fn several(&self) -> EngineError {
+        let said = format!(
+            "several rows of `{}` hold the key it is found by",
+            self.name
+        );
+        EngineError::met(ErrorClass::Refused, said)
+    }
+
     /// The field the column at `place` is read into, alone or with the rest of its group:
     /// `Customer.shipping.city`.
     pub(crate) fn field(&self, place: usize) -> String {
         let ColumnInfo { field, name, .. } = &self.columns[place];
         let member = name.member.map(|member| format!(".{member}"));
         format!("{}.{field}{}", self.name, member.unwrap_or_default())
+    }
+
+    /// The column `name`, after its table, as a statement writes it.
+    pub(crate) fn column(&self, name: ColumnName) -> String {
+        format!("{}.\"{name}\"", quoted(&self.table.to_string()))
+    }
+
+    /// The place of the column `name`, one of its own.
+    pub(crate) fn place(&self, name: ColumnName) -> usize {
+        let before = self.columns.iter().take_while(|column| column.name != name);
+        before.count()
+    }
+
+    /// Whether its key is the column `name` alone.
+    pub(crate) fn is_key(&self, name: ColumnName) -> bool {
+        matches!(self.key, [place] if self.columns[*place].name == name)
     }
 
     /// Whether no two live rows hold the columns `names` alike, as the key or an index says.

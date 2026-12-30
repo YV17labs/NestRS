@@ -3,12 +3,15 @@
 use std::marker::PhantomData;
 
 use nest_rs_authz::{Action, ActionMarker};
-use nest_rs_database::__private::{Condition, Entity, Granted, Insertable, SoftDeletable};
+use nest_rs_database::__private::{
+    Condition, Entity, Granted, Insertable, Loadable, Relation, RelationKind, SoftDeletable,
+};
 
 use crate::error::RepoError;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_insert::RepoInsert;
+use crate::repo_load::RepoLoad;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_unscoped::RepoUnscoped;
@@ -42,7 +45,7 @@ impl<E: Entity> Repo<E> {
     }
 
     /// The same rows, those deleted among them: an administrator's view of what was deleted, never
-    /// a read that means to show what stands.
+    /// a read that means to show what stands. What a relation reaches from them is live all the same.
     pub fn with_tombstones<A: ActionMarker>(action: A) -> RepoSelect<E>
     where
         E: SoftDeletable,
@@ -64,6 +67,17 @@ impl<E: Entity> Repo<E> {
     /// nothing tells the two apart.
     pub async fn find_by_id(id: E::Key) -> Result<Option<E>, RepoError> {
         Self::readable().find_by_id(id).await
+    }
+
+    /// `rows`, one or a list of them, and beside each what `relation` adds to it that its caller
+    /// may read.
+    pub fn load<L, K, R>(rows: L, relation: Relation<E, K, R>) -> RepoLoad<E, L, K, R>
+    where
+        L: Loadable<K::Added<R>, Of = E>,
+        K: RelationKind,
+        R: Send + 'static,
+    {
+        RepoLoad::new(RepoScope::Caller(Action::Read), rows, relation)
     }
 
     fn readable() -> RepoSelect<E> {

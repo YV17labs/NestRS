@@ -4,14 +4,14 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 
 use nest_rs_database::__private::{
-    Changeset, Condition, Criteria, Entity, Lease, NullsSaid, OrderBy, Settable, Statement,
+    Changeset, Condition, Criteria, Entity, Lease, NullsSaid, OrderBy, RowCount, Settable,
+    Statement,
 };
 
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
 use crate::repo_update::{Set, Unset};
 use crate::repo_write::{RepoWrite, unwritten};
-use crate::row_count::RowCount;
 
 /// The live rows of `E` that meet a condition, and what each becomes. Awaited, once something is
 /// said of them, it answers how many it changed.

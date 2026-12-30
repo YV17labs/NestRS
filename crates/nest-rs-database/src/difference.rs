@@ -4,8 +4,10 @@ use std::fmt;
 
 use nest_rs_core::__private::LineSafe;
 
+use crate::declared::Declared;
 use crate::entity::EntityInfo;
-use crate::relation::{OnDelete, RelationInfo};
+use crate::on_delete::OnDelete;
+use crate::relation_info::{InverseInfo, RelationInfo};
 use crate::sql::quoted;
 use crate::table;
 use crate::table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape};
@@ -66,6 +68,17 @@ pub enum Differing {
     /// it: the entity does not tell them from the others, or a relation's key is looked through for
     /// each row that points to one deleted.
     LiveIndex(IndexShape),
+    /// The column this one points to, after its table, is not one its entity says unique: `true`
+    /// where it is among live rows, a foreign key being held to every one.
+    NotAKey(String, bool),
+    /// The relation of this name is the way back of one that no relation of its entity says: what it
+    /// would point by, and to.
+    NoRelationBack(BackShape),
+    /// Several rows of its entity may point to one by this column, after its table, and the relation
+    /// of this name says neither that there is one nor which.
+    SeveralRows(&'static str, String),
+    /// What the relation of this name declares never ends, these asking for one another.
+    Endless(&'static str, String),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
     /// The table has this foreign key, and no relation says its column's.
@@ -76,6 +89,21 @@ pub enum Differing {
     /// The foreign key does the first where the row it points to is deleted, and the relation
     /// says the second.
     OnDelete(String, String),
+}
+
+/// The relation that a way back asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackShape {
+    /// The way back's own name.
+    name: &'static str,
+    /// The entity whose rows would point here.
+    from: &'static str,
+    /// The column they would point by, after its table.
+    by: String,
+    /// The one they would point to.
+    to: String,
+    /// The field they do point to instead, where they do.
+    instead: Option<&'static str>,
 }
 
 /// Each difference between `entities` and their tables, `held` being what the database holds
@@ -116,6 +144,9 @@ pub fn differences(
                 let other = others.next().map(|(_, by)| by.clone());
                 met.extend(other.map(|by| (None, Differing::UnknownTenant(by))));
                 met.extend(unlike(entity, &of_the_table(&held.name)));
+                met.extend(entity.relations.iter().filter_map(not_a_key));
+                let inverses = entity.inverses.iter();
+                met.extend(inverses.flat_map(|inverse| ill_pointed(entity, inverse)));
                 let tenant = |column: &str| {
                     let mut tenants = tenants.iter();
                     tenants.any(|(of, by)| *of == held.name && by == column)
@@ -155,6 +186,53 @@ fn unlike(
         met.extend(unlike.map(|unlike| (Some(own.key), unlike)));
     }
     met
+}
+
+/// That `relation` points to a column by which several rows of its entity may be found.
+fn not_a_key(relation: &RelationInfo) -> Option<(Option<usize>, Differing)> {
+    let (target, to) = ((relation.target)(), relation.found_by().name);
+    let live = target.is_unique(&[to]);
+    if live && (target.deleted_at.is_none() || target.is_key(to)) {
+        return None;
+    }
+    Some((
+        Some(relation.key),
+        Differing::NotAKey(target.column(to), live),
+    ))
+}
+
+/// What `inverse` says of the rows that point to one of `entity`'s, and that their own entity does
+/// not: that they do, by a relation of theirs, and that one alone does where it is written as one.
+fn ill_pointed(
+    entity: &'static EntityInfo,
+    inverse: &'static InverseInfo,
+) -> Vec<(Option<usize>, Differing)> {
+    let (target, to) = ((inverse.target)(), entity.columns[inverse.to].name);
+    let by = table::keys(target).iter();
+    let mut by = by.filter(|(place, _)| target.columns[*place].name == inverse.key);
+    let by = by.next().map(|(_, (_, relation))| relation);
+    let here = by.filter(|by| (by.target)().table == entity.table);
+    let found = here.map(|here| here.found_by().name);
+    let mut met = Vec::new();
+    if found != Some(to) {
+        met.push(Differing::NoRelationBack(BackShape {
+            name: inverse.name,
+            from: target.name,
+            by: target.column(inverse.key),
+            to: entity.column(to),
+            instead: found.and_then(|found| {
+                let mut columns = entity.columns.iter();
+                Some(columns.find(|column| column.name == found)?.field)
+            }),
+        }));
+    }
+    if inverse.one && !target.is_unique(&[inverse.key]) {
+        let by = target.column(inverse.key);
+        met.push(Differing::SeveralRows(inverse.name, by));
+    }
+    let endless = (inverse.declared)().and_then(Declared::endless);
+    met.extend(endless.map(|ring| Differing::Endless(inverse.name, ring)));
+    met.into_iter().map(|met| (None, met)).collect()
 }
 
 /// Each foreign key of `held` by a column `entity` reads which no relation says of any of its columns,
@@ -346,7 +424,12 @@ impl fmt::Display for Difference {
         let entity = self.entity;
         let column = self.column.map(|place| &entity.columns[place]);
         let at = self.column.map(|place| entity.field(place));
-        let at = at.unwrap_or_else(|| entity.name.to_owned());
+        let at = at.unwrap_or_else(|| match &self.what {
+            Differing::NoRelationBack(BackShape { name, .. })
+            | Differing::SeveralRows(name, _)
+            | Differing::Endless(name, _) => format!("{}.{name}", entity.name),
+            _ => entity.name.to_owned(),
+        });
         let held = column.map(|column| column.name.to_string());
         let held = quoted(&held.unwrap_or_else(|| entity.table.to_string()));
         let sql = column.map(|column| column.sql.to_string());
@@ -415,6 +498,43 @@ impl fmt::Display for Difference {
             Differing::LiveIndex(index) => {
                 write!(f, "the {index} leaves the deleted rows out")
             }
+            Differing::NotAKey(to, false) => {
+                write!(f, "it points to {to}, which is not unique: mark it so")
+            }
+            Differing::NotAKey(to, true) => write!(
+                f,
+                "it points to {to}, unique among live rows alone, and a foreign key is held to \
+                 every row: point to the key, or to an entity of that table keyed by it"
+            ),
+            Differing::NoRelationBack(BackShape {
+                from,
+                by,
+                to,
+                instead: None,
+                ..
+            }) => write!(
+                f,
+                "no relation points to {to} by {by}: declare it in `{from}` with a \
+                 `BelongsTo<{}>`",
+                entity.name
+            ),
+            Differing::NoRelationBack(BackShape {
+                from,
+                by,
+                instead: Some(instead),
+                ..
+            }) => write!(
+                f,
+                "the relation of `{from}` by {by} points to `{instead}`: say `to = {instead}`"
+            ),
+            Differing::SeveralRows(_, by) => write!(
+                f,
+                "{by} is not unique: mark it so, or say which row with `order_by`"
+            ),
+            Differing::Endless(_, ring) => write!(
+                f,
+                "what it asks never ends, {ring}: ask one of them of its rows' columns alone"
+            ),
             Differing::NoForeignKey(key) => write!(f, "no {key}"),
             Differing::UnknownForeignKey(key) => write!(
                 f,

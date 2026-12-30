@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr, Not};
 
 use crate::expression::{Expr, written};
-use crate::relation::Related;
+use crate::relation::{Origin, Related};
 use crate::sql::{Row, Sql, operator};
 use crate::table;
 
@@ -80,8 +80,10 @@ pub(crate) enum Node {
     All(Vec<Node>),
     Any(Vec<Node>),
     Not(Box<Node>),
-    /// That the row it points to is there, and meets a condition of its own.
+    /// That it reaches a row of another entity, which meets what is asked of it.
     Related(Box<Related>),
+    /// That it is one a relation reaches from the row of another entity.
+    ReachedFrom(Box<Origin>),
     /// The same condition, asked of the row a write found, as it stood.
     OfOld(Box<Node>),
 }
@@ -238,7 +240,8 @@ impl Node {
             Self::Sure(_, slots) => slots.iter().any(Expr::can_fail),
             Self::All(nodes) | Self::Any(nodes) => nodes.iter().any(Self::can_fail),
             Self::Not(node) | Self::OfOld(node) => node.can_fail(),
-            Self::Related(related) => related.condition.can_fail(),
+            Self::Related(related) => related.can_fail(),
+            Self::ReachedFrom(origin) => origin.related.can_fail(),
         }
     }
 
@@ -276,6 +279,7 @@ impl Node {
                 sql.push(")");
             }
             Self::Related(related) => table::related(*related, sql),
+            Self::ReachedFrom(origin) => table::reached_from(*origin, sql),
             Self::OfOld(node) => sql.off(Row::Old, |sql| node.write(sql)),
         }
     }

@@ -33,6 +33,11 @@ pub struct Post {
     pub counsel: BelongsTo<User>,
     #[relation(key =)]
     pub notary: BelongsTo<User>,
+    #[relation(key = checked_by, to = User::code)]
+    pub surety: BelongsTo<User>,
+    pub witness_id: i64,
+    #[relation(key = witness_id, filter = User::id.eq(1), order_by = User::id.asc())]
+    pub seer: BelongsTo<User>,
 }
 
 #[entity]
@@ -43,6 +48,17 @@ pub struct Comment {
     pub user: BelongsTo<User>,
     #[relation(key = user_id, on_delete = set_null)]
     pub author: BelongsTo<User>,
+}
+
+#[entity]
+pub struct User {
+    pub id: i64,
+    #[relation(on_delete = cascade)]
+    pub posts: HasMany<Post>,
+    pub drafts: Option<HasMany<Post>>,
+    pub latest_post: Option<HasOne<Post>>,
+    #[relation(to = code)]
+    pub comments: HasMany<Comment>,
 }
 
 fn main() {}

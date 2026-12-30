@@ -6,7 +6,7 @@ use nest_rs_core::{Container, UngatedDiscoveryError};
 
 use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
-use crate::relation::RelationInfo;
+use crate::relation_info::RelationInfo;
 use crate::sql::quoted;
 use crate::target::ORM;
 

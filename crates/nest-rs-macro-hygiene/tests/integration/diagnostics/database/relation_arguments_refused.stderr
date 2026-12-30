@@ -1,4 +1,4 @@
-error: #[relation] applies to a `BelongsTo<Entity>`, and `owner_id` is a column
+error: #[relation] applies to a `BelongsTo<Entity>`, a `HasMany<Entity>` or a `HasOne<Entity>`, and `owner_id` is a column
   --> tests/integration/diagnostics/database/relation_arguments_refused.rs:17:9
    |
 17 |     pub owner_id: i64,
@@ -28,7 +28,7 @@ error: unknown #[relation] on_delete `delete`; expected `cascade`, `set_null` or
 14 |     #[relation(on_delete = delete)]
    |                            ^^^^^^
 
-error: unknown #[relation] argument `on_destroy`; expected `key` or `on_delete`
+error: unknown #[relation] argument `on_destroy`; expected `key`, `to`, `filter`, `order_by` or `on_delete`
   --> tests/integration/diagnostics/database/relation_arguments_refused.rs:18:16
    |
 18 |     #[relation(on_destroy = cascade)]
@@ -76,8 +76,50 @@ error: #[relation] `key` takes a column's name — write `key = author_id`
 34 |     #[relation(key =)]
    |                     ^
 
-error: relation `author` points through `user_id`, as `user` does — a key has one relation: take one off, or give it a key of its own
-  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:45:9
+error: #[relation] `to` takes a column's name — write `to = code`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:36:39
    |
-45 |     pub author: BelongsTo<User>,
+36 |     #[relation(key = checked_by, to = User::code)]
+   |                                       ^^^^^^^^^^
+
+error: relation `seer` is the one row its key finds — filter it where it is loaded, `.with(Post::seer.filter(...))`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:39:34
+   |
+39 |     #[relation(key = witness_id, filter = User::id.eq(1), order_by = User::id.asc())]
+   |                                  ^^^^^^
+
+error: relation `seer` is the one row its key finds, and one row has no order — take `order_by` off
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:39:59
+   |
+39 |     #[relation(key = witness_id, filter = User::id.eq(1), order_by = User::id.asc())]
+   |                                                           ^^^^^^^^
+
+error: relation `author` points through `user_id`, as `user` does — a key has one relation: take one off, or give it a key of its own
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:50:9
+   |
+50 |     pub author: BelongsTo<User>,
    |         ^^^^^^
+
+error: relation `posts` holds no key, so it says nothing of a delete — write `on_delete` on the relation of `Post` that points here
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:56:16
+   |
+56 |     #[relation(on_delete = cascade)]
+   |                ^^^^^^^^^
+
+error: relation `drafts` is written `HasMany<Post>` — it answers an empty list where there is none
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:58:17
+   |
+58 |     pub drafts: Option<HasMany<Post>>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^
+
+error: relation `latest_post` is written `HasOne<Post>` — it answers `None` where there is none
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:59:22
+   |
+59 |     pub latest_post: Option<HasOne<Post>>,
+   |                      ^^^^^^^^^^^^^^^^^^^^
+
+error: `User` has no column `code` for its relation `comments` — add it, or name another with `#[relation(to = ...)]`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:60:21
+   |
+60 |     #[relation(to = code)]
+   |                     ^^^^

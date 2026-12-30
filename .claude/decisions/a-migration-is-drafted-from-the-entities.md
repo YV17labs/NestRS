@@ -26,8 +26,9 @@ names any of it until apps are handed the ORM.
 - Labels an enum orders otherwise are listed too, and `--reorder` makes the type follow. It was a
   question first, wrongly: no condition of the ORM compares two labels and no query orders by one,
   while the question stopped every draft until it was answered again.
-- No file is written while a question stands, an answer is refused, two entities disagree, the server
-  is lost or a signal came. The command dates the files after the last listed, lists them and writes
+- No file is written while a question stands, an answer is refused, two entities disagree, a relation
+  is to be corrected in its entity (`the-orm-loads-its-relations.md`), the server is lost or a signal
+  came. The command dates the files after the last listed, lists them and writes
   them at once, or none.
 - An entity with no table, where tables stand that no entity says, is a question, whatever their
   columns, for one renamed with a column of its own would be left aside with its rows; each way says
@@ -42,6 +43,8 @@ names any of it until apps are handed the ORM.
   says, which the boot tells too: no one's rules hold what a write gives it. Neither SeaORM's record
   nor a check or a view is ever mentioned; a trigger is, where it may fill a column the table does
   not.
+- A foreign key points to the column its relation names, and is added once an index holds that one
+  unique.
 - What holds another leaves before it, in whatever order the drops are named: a key before the index
   and the columns it stands on, a column before its type. Where nothing says that it leaves, the
   refusal names it.

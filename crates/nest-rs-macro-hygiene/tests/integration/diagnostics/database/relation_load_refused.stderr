@@ -1,0 +1,69 @@
+error[E0277]: `std::string::String` is no row a relation is loaded into
+  --> tests/integration/diagnostics/database/relation_load_refused.rs:22:32
+   |
+22 |     let _ = Repo::<Post>::load(String::new(), Post::comments);
+   |                                ^^^^^^^^^^^^^ no row
+   |
+   = help: the trait `nest_rs::database::__private::Loadable<_>` is not implemented for `std::string::String`
+   = note: a row, a row and what was added to it, or a `Vec` of them
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::load`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn load<L, K, R>(rows: L, relation: Relation<E, K, R>) -> RepoLoad<E, L, K, R>
+   |     where
+   |         L: Loadable<K::Added<R>, Of = E>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::load`
+
+error[E0277]: `std::option::Option<Comment>` is no row a relation is loaded into
+  --> tests/integration/diagnostics/database/relation_load_refused.rs:23:32
+   |
+23 |     let _ = Repo::<Post>::load(Some(another), Post::comments);
+   |                                ^^^^^^^^^^^^^ no row
+   |
+   = help: the trait `nest_rs::database::__private::Loadable<_>` is not implemented for `std::option::Option<Comment>`
+   = note: a row, a row and what was added to it, or a `Vec` of them
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::load`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn load<L, K, R>(rows: L, relation: Relation<E, K, R>) -> RepoLoad<E, L, K, R>
+   |     where
+   |         L: Loadable<K::Added<R>, Of = E>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::load`
+
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/database/relation_load_refused.rs:24:38
+   |
+24 |     let _ = Repo::<Post>::load(post, Comment::post);
+   |             ------------------       ^^^^^^^^^^^^^ expected `Relation<Post, _, _>`, found `Relation<Comment, BelongsTo<Post>, Post>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected struct `Relation<Post, _, _>`
+              found struct `Relation<Comment, nest_rs::database::__private::BelongsTo<Post>, Post>`
+note: associated function defined here
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   |     pub fn load<L, K, R>(rows: L, relation: Relation<E, K, R>) -> RepoLoad<E, L, K, R>
+   |            ^^^^
+
+error[E0271]: type mismatch resolving `<Comment as Loadable<_>>::Of == Post`
+  --> tests/integration/diagnostics/database/relation_load_refused.rs:25:32
+   |
+25 |     let _ = Repo::<Post>::load(comment, Post::comments);
+   |             ------------------ ^^^^^^^ expected `Post`, found `Comment`
+   |             |
+   |             required by a bound introduced by this call
+   |
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::load`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn load<L, K, R>(rows: L, relation: Relation<E, K, R>) -> RepoLoad<E, L, K, R>
+   |     where
+   |         L: Loadable<K::Added<R>, Of = E>,
+   |                                  ^^^^^^ required by this bound in `Repo::<E>::load`

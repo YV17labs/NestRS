@@ -663,6 +663,7 @@ impl Drawn {
             Some(RelationInfo {
                 key,
                 target: SLOTS[self::slot(to, by_second)].info,
+                to: None,
                 on_delete,
             })
         });
@@ -685,6 +686,7 @@ impl Drawn {
             tenant: None,
             indexes: leak(indexes.collect()),
             relations: leak(relations.collect()),
+            inverses: &[],
             constants: slot.constants,
         }
     }

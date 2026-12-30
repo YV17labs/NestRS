@@ -114,7 +114,7 @@ pub(crate) fn indexes(
     let (mut said, mut infos): (Vec<(Vec<usize>, String)>, _) = (Vec::new(), Vec::new());
     for (kind, written, at, places) in written {
         let unique = kind == "unique";
-        let relation = |held: &&Relation| !unique && places == [held.key];
+        let relation = |held: &&Relation| !unique && held.key.is_some_and(|key| places == [key]);
         let of = relations.iter().find(relation).map(|held| &held.name);
         let of = of.or((places == key).then_some(entity));
         let why = match (of, said.iter().find(|(first, _)| *first == places)) {

@@ -3,18 +3,19 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, NullsSaid, OrderBy, SoftDeletable,
+    Condition, Entity, Insertable, Is, Lengthens, Loadable, NullsSaid, OfSelect, OrderBy, Relation,
+    RelationKind, RowCount, SoftDeletable,
 };
 
 use crate::error::RepoError;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_insert::RepoInsert;
+use crate::repo_load::RepoLoad;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_update::RepoUpdate;
 use crate::repo_update_many::RepoUpdateMany;
-use crate::row_count::RowCount;
 
 const EVERYONE: RepoScope = RepoScope::Everyone;
 
@@ -58,6 +59,33 @@ impl<E: Entity> RepoUnscoped<E> {
     /// The live rows past the first `offset`; `None` for none skipped.
     pub fn offset(self, offset: impl RowCount) -> RepoSelect<E> {
         self.live().offset(offset)
+    }
+
+    /// Each live row, and beside it what `member` adds to it.
+    pub fn with<M: Lengthens<E>>(self, member: M) -> RepoSelect<E, M::Row>
+    where
+        M::Of: Is<E>,
+    {
+        self.live().with(member)
+    }
+
+    /// The live rows that `relation` reaches from the one whose key is `parent`, a live one too.
+    pub fn of<P, K>(self, relation: Relation<P, K>, parent: P::Key) -> RepoSelect<E>
+    where
+        P: Entity,
+        K: RelationKind<To: OfSelect<E>>,
+    {
+        self.live().of(relation, parent)
+    }
+
+    /// `rows`, one or a list of them, and beside each what `relation` adds to it.
+    pub fn load<L, K, R>(self, rows: L, relation: Relation<E, K, R>) -> RepoLoad<E, L, K, R>
+    where
+        L: Loadable<K::Added<R>, Of = E>,
+        K: RelationKind,
+        R: Send + 'static,
+    {
+        RepoLoad::new(EVERYONE, rows, relation)
     }
 
     /// Every live row.

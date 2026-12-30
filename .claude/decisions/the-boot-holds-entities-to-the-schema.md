@@ -138,3 +138,11 @@ nothing by it. Whether one was validated is still not compared, since it holds e
 
 The texts of defaults, of indexes and of keys do leave a catalog now, that of a draft's scratch
 database alone, which holds what committed files made and no row of anyone's.
+
+## 2026-12-30 — what a relation goes by
+
+Three more refuse the boot, each naming the relation and the line that corrects it: a `HasMany` or
+a `HasOne` that no relation of the other entity answers, by that key and to that column; a `HasOne`
+with no order whose key several rows may hold; and a relation pointing to a column that is not
+unique over every row, deleted ones included, since a foreign key is held to those too
+(`the-orm-loads-its-relations.md`).

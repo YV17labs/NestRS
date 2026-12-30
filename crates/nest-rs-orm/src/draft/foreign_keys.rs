@@ -2,7 +2,7 @@
 
 use nest_rs_database::__private::{EntityInfo, ForeignKeyShape, RelationInfo};
 
-use super::columns::{name, named};
+use super::columns::named;
 use super::names::{Name, Suffix, derived, free};
 use super::notes::{fails, reads_unwritten};
 use super::piece::Piece;
@@ -11,13 +11,12 @@ use super::standing::StandingKey;
 
 /// `REFERENCES org (id) ON DELETE RESTRICT`.
 fn references(reading: &Reading, by: &RelationInfo) -> String {
-    let target = (by.target)();
     let names = reading.names();
-    let table = reading.table_of(target);
+    let table = reading.table_of((by.target)());
     format!(
         "REFERENCES {} ({}) ON DELETE {}",
         names.relation(&table),
-        names.one(&name(target, target.key[0])),
+        names.one(&by.found_by().name.to_string()),
         by.on_delete.to_string().to_uppercase()
     )
 }
@@ -35,12 +34,11 @@ pub(super) fn inline(
     format!("{named} {}", references(reading, by))
 }
 
-/// Whether what `by` points to stands, found by a whole unique index of its key: Postgres takes no
-/// foreign key to anything else.
+/// Whether what `by` points to stands, found by a whole unique index of its column: Postgres takes
+/// no foreign key to anything else.
 pub(super) fn may_point(reading: &Reading, by: &RelationInfo) -> bool {
-    let target = (by.target)();
-    let key = [Some(name(target, target.key[0]))];
-    let table = reading.table_of(target);
+    let key = [Some(by.found_by().name.to_string())];
+    let table = reading.table_of((by.target)());
     let shape = reading.shape(&table);
     shape.is_some_and(|shape| {
         let mut indexes = shape.indexes.iter();

@@ -17,13 +17,13 @@ mod repo_deletion;
 mod repo_insert;
 mod repo_insert_or_existing;
 mod repo_insert_or_update;
+mod repo_load;
 mod repo_scope;
 mod repo_select;
 mod repo_unscoped;
 mod repo_update;
 mod repo_update_many;
 mod repo_write;
-mod row_count;
 mod scratch_database;
 #[cfg(feature = "test-support")]
 mod testing;
@@ -44,14 +44,15 @@ pub mod __private {
     pub use crate::repo_insert::RepoInsert;
     pub use crate::repo_insert_or_existing::RepoInsertOrExisting;
     pub use crate::repo_insert_or_update::RepoInsertOrUpdate;
+    pub use crate::repo_load::RepoLoad;
     pub use crate::repo_select::RepoSelect;
     pub use crate::repo_unscoped::RepoUnscoped;
     pub use crate::repo_update::{RepoUpdate, Set, Unset};
     pub use crate::repo_update_many::RepoUpdateMany;
-    pub use crate::row_count::RowCount;
     pub use crate::scratch_database::ScratchDatabase;
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
+    pub use nest_rs_database::__private::RowCount;
     pub use nest_rs_orm_macros::migrations;
 }

@@ -100,8 +100,7 @@ pub(super) fn create(reading: &Reading, table: &Name, entities: &[&'static Entit
 
 /// Whether `by` points to the very key `table` is made with.
 fn itself(reading: &Reading, table: &Name, by: &RelationInfo, key: &[String]) -> bool {
-    let target = (by.target)();
-    reading.table_of(target) == *table && key == [name(target, target.key[0])]
+    reading.table_of((by.target)()) == *table && key == [by.found_by().name.to_string()]
 }
 
 /// The key of `entity` made that of `table`, which has none, or another: that one is the developer's

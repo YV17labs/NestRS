@@ -478,7 +478,11 @@ impl Drafting {
             | Differing::UnknownDeletedAt(..)
             | Differing::UnknownForeignKey(_)
             | Differing::UnknownTenant(_)
-            | Differing::UnlikeOnDelete(..) => return Err(refused(&met)),
+            | Differing::UnlikeOnDelete(..)
+            | Differing::NotAKey(..)
+            | Differing::NoRelationBack(_)
+            | Differing::SeveralRows(..)
+            | Differing::Endless(..) => return Err(refused(&met)),
         };
         Ok(Step {
             settles: met,
@@ -566,7 +570,11 @@ impl Drafting {
         match &met.what {
             Differing::UnlikeOnDelete(..)
             | Differing::UnknownTenant(_)
-            | Differing::UnknownDeletedAt(_, true) => Stage::Never,
+            | Differing::UnknownDeletedAt(_, true)
+            | Differing::NotAKey(..)
+            | Differing::NoRelationBack(_)
+            | Differing::SeveralRows(..)
+            | Differing::Endless(..) => Stage::Never,
             // A scratch database is its role's own, and a label is added type by type.
             Differing::Unreadable
             | Differing::Unwritable(_)

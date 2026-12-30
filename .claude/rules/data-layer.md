@@ -520,8 +520,13 @@ retryable; *at* `COMMIT` only a serialization conflict or deadlock is, and an
 in-doubt commit aborts, because replaying what may have landed writes twice.
 The framework replays only what it knows rolled back (`retry.rs` holds the
 two predicates), so **a timeout is retryable only when it cut the body**: a
-commit that did not answer within the driver's settle net is in doubt
-(`UnhonouredError::IN_DOUBT`), dead-lettered and reported `retryable=false`. **The promise is the transaction's, not the attempt's**:
+commit that did not answer within the driver's settle net, or met anything but
+an `ERROR` that undid it, is in doubt (`UnhonouredError::IN_DOUBT`;
+`is_refused_commit`), an atomic block's own on the pool as a unit's,
+dead-lettered, reported `retryable=false`, and never sent again by a resilience
+policy, a method's or a client's. Whatever decides another run reads it off the chain
+(`nest_rs_database::__private::is_in_doubt`), before any status or disposition and
+beneath what hides a cause from an answer. **The promise is the transaction's, not the attempt's**:
 work stepped outside it — an HTTP call, an S3 write — is replayed with the
 body.
 

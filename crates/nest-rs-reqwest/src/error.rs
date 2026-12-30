@@ -9,7 +9,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nest_rs_core::__private::{MarkedProblem, header_refused, held_by_io, link_as, told};
+use nest_rs_core::__private::{
+    KeptCause, MarkedProblem, header_refused, held_by_io, link_as, told,
+};
 use nest_rs_core::{Problem, ToProblem};
 use reqwest::{Response, StatusCode};
 
@@ -134,6 +136,21 @@ impl Error for Cause {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.handed_out()
     }
+}
+
+nest_rs_core::inventory::submit! { KeptCause::new(failure_kept) }
+
+/// The whole of the failure `link` tells, for who answers nobody: what the cause
+/// of a [`ReqwestError`] keeps, or reqwest-middleware's error.
+fn failure_kept<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+    if let Some(cause) = link.downcast_ref::<Cause>() {
+        return Some(&*cause.0);
+    }
+    #[cfg(feature = "middleware")]
+    if let Some(sent) = link_as::<reqwest_middleware::Error>(link) {
+        return Some(held(sent));
+    }
+    None
 }
 
 // Beneath reqwest-middleware's error, which holds a middleware's own failure, every
@@ -929,6 +946,31 @@ mod tests {
             let failed = ReqwestError::from(reqwest_middleware::Error::middleware(Refused(marked)));
             assert_eq!(failed.to_problem(), None);
             assert_eq!(find_in_chain::<Problem>(&failed), None);
+        }
+    }
+
+    /// What a middleware failed on is no answer to a client, and all of it is read by
+    /// who answers nobody: a commit in doubt beneath it is never sent again.
+    #[cfg(feature = "middleware")]
+    #[test]
+    fn who_answers_nobody_reads_the_whole_of_a_middlewares_failure() {
+        use nest_rs_core::__private::kept_links;
+
+        let lost = || Fetching(open());
+        let bare = || reqwest_middleware::Error::middleware(lost());
+        let wrapped = || {
+            let context = nest_rs_core::anyhow::Error::new(lost()).context("posting the audit");
+            reqwest_middleware::Error::Middleware(context)
+        };
+        for (sent, told) in [
+            (bare(), ReqwestError::from(bare())),
+            (wrapped(), ReqwestError::from(wrapped())),
+        ] {
+            for failed in [&sent as &(dyn Error + 'static), &told] {
+                assert!(find_in_chain::<Fetching>(failed).is_none(), "{failed:?}");
+                let kept = kept_links(failed).any(|link| link_as::<Fetching>(link).is_some());
+                assert!(kept, "{failed:?}");
+            }
         }
     }
 

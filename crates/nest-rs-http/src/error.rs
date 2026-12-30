@@ -11,7 +11,7 @@ use std::time::Duration;
 use http::{Extensions, StatusCode, Version};
 
 use nest_rs_config::Namespaced as _;
-use nest_rs_core::__private::{Withheld, find_in_chain};
+use nest_rs_core::__private::{KeptCause, Withheld, find_in_chain};
 use nest_rs_core::{DecodeError, Problem, ServedAddress, ToProblem, code};
 use nest_rs_guards::Denial;
 
@@ -234,6 +234,16 @@ struct Repr {
     extensions: Extensions,
     /// The chain `.opaque()` keeps for the operator, which no answer carries.
     withheld: Option<Withheld>,
+    /// The failure it says, for who answers nobody.
+    failure: Option<BoxError>,
+}
+
+nest_rs_core::inventory::submit! { KeptCause::new(failure_kept) }
+
+/// The failure `.opaque()` kept beneath `link`.
+fn failure_kept<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+    let failure = link.downcast_ref::<HttpError>()?.0.failure.as_deref()?;
+    Some(failure)
 }
 
 /// How an error rendering itself answers on the wire, from a borrow.
@@ -323,13 +333,15 @@ impl HttpError {
             cause,
             extensions: Extensions::new(),
             withheld: None,
+            failure: None,
         }))
     }
 
-    /// This error, keeping `withheld` from its client for the operator: what a
+    /// This error, keeping `failure` from its client for the operator: what a
     /// `5xx` answer of it files in place of its own chain.
-    pub(crate) fn withholding(mut self, withheld: Withheld) -> Self {
-        self.0.withheld = Some(withheld);
+    pub(crate) fn withholding(mut self, failure: BoxError) -> Self {
+        self.0.withheld = Some(Withheld::Failed(nest_rs_core::error_message(&*failure)));
+        self.0.failure = Some(failure);
         self
     }
 

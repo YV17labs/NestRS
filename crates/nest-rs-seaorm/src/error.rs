@@ -12,12 +12,13 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use nest_rs_core::__private::OpaqueCause;
+use nest_rs_core::__private::{KeptCause, OpaqueCause};
 use nest_rs_core::DecodeError;
-use nest_rs_database::AtomicError;
+use nest_rs_database::__private::said_above_doubt;
+use nest_rs_database::{AtomicError, UnhonouredError};
 use ref_cast::RefCast;
 use sea_orm::sqlx::error::{DatabaseError, ErrorKind};
-use sea_orm::sqlx::postgres::PgDatabaseError;
+use sea_orm::sqlx::postgres::{PgDatabaseError, PgSeverity};
 use sea_orm::{DbErr, RuntimeErr, SqlxError};
 use validator::ValidationErrors;
 
@@ -182,6 +183,15 @@ where
 }
 
 impl<T: 'static> Error for SaidFailure<T> where Self: fmt::Display {}
+
+nest_rs_core::inventory::submit! { KeptCause::new(internal_cause) }
+
+/// What `link` keeps where it is an [`Internal`](ServiceError::Internal)'s cause,
+/// as its chain hands it out.
+fn internal_cause<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+    let said = link.downcast_ref::<SaidFailure<OpaqueCause>>()?;
+    Some(&said.0)
+}
 
 impl ServiceError {
     /// **422** — a well-formed request the service rejects on business grounds.
@@ -360,6 +370,9 @@ pub enum RepoError {
         /// What the failure is, as every reader prints it.
         #[doc(hidden)]
         __said: Arc<str>,
+        /// Whether it is a `COMMIT` that may have been made.
+        #[doc(hidden)]
+        __in_doubt: bool,
     },
 }
 
@@ -368,6 +381,15 @@ impl RepoError {
     fn other(said: impl Into<Arc<str>>) -> Self {
         Self::Other {
             __said: said.into(),
+            __in_doubt: false,
+        }
+    }
+
+    /// A `COMMIT` nothing says was made, which no edge runs again.
+    pub(crate) fn in_doubt() -> Self {
+        Self::Other {
+            __said: "the atomic block could not be settled".into(),
+            __in_doubt: true,
         }
     }
 
@@ -395,7 +417,7 @@ impl fmt::Display for RepoError {
             | Self::SerializationFailure(diagnostics)
             | Self::QueryCanceled(diagnostics)
             | Self::Rejected(diagnostics) => fmt::Display::fmt(diagnostics, f),
-            Self::Other { __said } => f.write_str(__said),
+            Self::Other { __said, .. } => f.write_str(__said),
         }
     }
 }
@@ -410,7 +432,7 @@ impl fmt::Debug for RepoError {
                     .field("columns", columns)
                     .finish();
             }
-            Self::Other { __said } => return f.debug_tuple("Other").field(__said).finish(),
+            Self::Other { __said, .. } => return f.debug_tuple("Other").field(__said).finish(),
             Self::UniqueViolation(diagnostics) => ("UniqueViolation", diagnostics),
             Self::ForeignKeyViolation(diagnostics) => ("ForeignKeyViolation", diagnostics),
             Self::SerializationFailure(diagnostics) => ("SerializationFailure", diagnostics),
@@ -422,8 +444,17 @@ impl fmt::Debug for RepoError {
 }
 
 /// Everything a `RepoError` knows is in its sentence: no link below it holds the
-/// server's own words.
-impl Error for RepoError {}
+/// server's own words, only what an edge looks a chain for.
+impl Error for RepoError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Other {
+                __in_doubt: true, ..
+            } => Some(&UnhonouredError::IN_DOUBT),
+            _ => None,
+        }
+    }
+}
 
 /// sea-orm's error read into its class: a server's refusal by its SQLSTATE, a
 /// write `Repo` found no row for, or one a field grant refused, by what it
@@ -473,7 +504,13 @@ impl From<AtomicError> for RepoError {
             },
             other => other,
         };
-        Self::other(nest_rs_core::error_message(&err))
+        match said_above_doubt(&err) {
+            Some(said) => Self::Other {
+                __said: said.into(),
+                __in_doubt: true,
+            },
+            None => Self::other(nest_rs_core::error_message(&err)),
+        }
     }
 }
 
@@ -601,6 +638,27 @@ pub(crate) const DEADLOCK_DETECTED: &str = "40P01";
 /// Whether Postgres cancelled the statement `err` reports.
 pub(crate) fn is_cancelled(err: &DbErr) -> bool {
     server_error(err).is_some_and(|server| server.code().as_deref() == Some(CANCELLED))
+}
+
+/// The codes no `ERROR` met at a `COMMIT` proves it refused by: a connection
+/// lost (`08`), a transaction whose end is not known (`40003`), an operator, a
+/// stop or a bound (`57`), the system or the server itself (`58`, `XX`). Postgres
+/// says a cancel (`57014`) once the `COMMIT` is done, and a pooler that lost its
+/// server answers one of the others in its place.
+const PROVES_NO_REFUSAL: [&str; 5] = ["08", "40003", "57", "58", "XX"];
+
+/// Whether a `COMMIT` that met `err` was not made: an `ERROR` undoes the
+/// transaction, which Postgres never does to one it committed. A connection lost
+/// proves nothing, nor does a server or a session ending (`FATAL`, `PANIC`).
+pub(crate) fn is_refused_commit(err: &DbErr) -> bool {
+    server_error(err)
+        .and_then(<dyn DatabaseError>::try_downcast_ref::<PgDatabaseError>)
+        .is_some_and(|server| {
+            matches!(server.severity(), PgSeverity::Error)
+                && !PROVES_NO_REFUSAL
+                    .iter()
+                    .any(|unproven| server.code().starts_with(unproven))
+        })
 }
 
 /// The error the database server answered, when `err` carries one.
@@ -1719,6 +1777,42 @@ pub(crate) mod tests {
                 error_message(&internal),
                 format!("internal error: the atomic block failed: {said}")
             );
+        }
+    }
+
+    /// The port's box holding the doubt itself, or another driver's error over it: who
+    /// decides another run reads it whatever the block's error became.
+    #[test]
+    fn a_blocks_commit_in_doubt_stays_in_doubt_whatever_it_becomes() {
+        use nest_rs_database::__private::is_in_doubt;
+
+        for why in [
+            UnhonouredError::IN_DOUBT,
+            UnhonouredError::retryable("a conflict"),
+        ] {
+            let hidden = || OpaqueCause::because("the driver met", why);
+            let met = || {
+                [
+                    AtomicError::Database(Box::new(why)),
+                    AtomicError::Database(Box::new(hidden())),
+                ]
+            };
+            let doubt = why == UnhonouredError::IN_DOUBT;
+            for met in met() {
+                let service = ServiceError::from(met);
+                assert_eq!(is_in_doubt(&service), doubt, "{service:?}");
+                assert!(matches!(service, ServiceError::Internal { .. }));
+            }
+            for met in met() {
+                let repo = RepoError::from(met);
+                assert_eq!(is_in_doubt(&repo), doubt, "{repo:?}");
+                let said = error_message(&repo);
+                assert_eq!(said.matches(why.reason).count(), 1, "{said}");
+            }
+            for met in met() {
+                let opaque = ServiceError::internal_because("could not post", met);
+                assert_eq!(is_in_doubt(&opaque), doubt, "{opaque:?}");
+            }
         }
     }
 

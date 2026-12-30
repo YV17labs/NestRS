@@ -4,9 +4,8 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::error_message;
-use nest_rs_database::__private::{EngineError, ErrorClass};
+use nest_rs_database::__private::{EngineError, ErrorClass, said_above_doubt};
 use nest_rs_database::{AtomicError, UnhonouredError};
 
 /// What a caller of `Repo` branches on: the class of a failure, said by the server's code and
@@ -150,10 +149,10 @@ impl RepoError {
 
     /// The same, `met` saying what it is: an edge looks its chain for a `COMMIT` in doubt.
     fn unnamed(met: &(dyn Error + 'static)) -> Self {
-        match find_in_chain::<UnhonouredError>(met) {
-            Some(why) => Self::Other {
-                __said: met.to_string().into(),
-                __in_doubt: Some(*why),
+        match said_above_doubt(met) {
+            Some(said) => Self::Other {
+                __said: said.into(),
+                __in_doubt: Some(UnhonouredError::IN_DOUBT),
             },
             None => Self::other(error_message(met)),
         }
@@ -235,26 +234,43 @@ impl Error for Diagnostics {}
 
 #[cfg(test)]
 mod tests {
+    use nest_rs_core::__private::{OpaqueCause, find_in_chain};
+
     use super::*;
 
     #[test]
     fn a_commit_in_doubt_is_found_in_the_chain_and_said_once() {
-        let met = AtomicError::Database(Box::new(UnhonouredError::IN_DOUBT));
-        let met = RepoError::from(met);
-        assert_eq!(
-            find_in_chain::<UnhonouredError>(&met),
-            Some(&UnhonouredError::IN_DOUBT)
-        );
-        assert_eq!(
-            error_message(&met),
-            "the atomic block could not be settled: the unit's commit did not answer within its \
-             bound; its writes may have landed",
-        );
-        let met = RepoError::from(AtomicError::Escaped);
-        assert!(find_in_chain::<UnhonouredError>(&met).is_none());
-        assert_eq!(
-            error_message(&met),
-            "the atomic block's executor outlived it"
-        );
+        let doubt = UnhonouredError::IN_DOUBT;
+        let hidden = OpaqueCause::because("the driver met", doubt);
+        let retried = UnhonouredError::retryable("a conflict");
+        for (met, said) in [
+            (
+                AtomicError::Database(Box::new(doubt)),
+                "could not be settled",
+            ),
+            (
+                AtomicError::Database(Box::new(hidden)),
+                "could not be settled: the driver met",
+            ),
+        ] {
+            let met = RepoError::from(met);
+            assert_eq!(find_in_chain::<UnhonouredError>(&met), Some(&doubt));
+            let said = format!("the atomic block {said}: {}", doubt.reason);
+            assert_eq!(error_message(&met), said);
+        }
+        for (met, said) in [
+            (
+                AtomicError::Escaped,
+                "the atomic block's executor outlived it",
+            ),
+            (
+                AtomicError::Database(Box::new(retried)),
+                "the atomic block could not be settled: a conflict",
+            ),
+        ] {
+            let met = RepoError::from(met);
+            assert!(met.source().is_none(), "{met:?}");
+            assert_eq!(error_message(&met), said);
+        }
     }
 }

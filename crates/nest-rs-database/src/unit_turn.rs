@@ -133,8 +133,11 @@ impl Drop for UnitTurn {
             On::Transaction { .. } => {}
             // Whoever took the turn: a read may write too, by a function its SQL calls.
             On::Pool { pool, lease } => {
-                if lease.as_ref().is_some_and(|lease| lease.in_doubt()) {
-                    pool.unsaw();
+                if let Some(said) = lease.as_ref().and_then(|lease| lease.doubt()) {
+                    match said {
+                        true => pool.unseen().said(),
+                        false => pool.unseen().sent(),
+                    }
                 }
             }
         }

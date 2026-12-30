@@ -8,6 +8,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use nest_rs_core::{Continuation, TaskContext, Unanswered, within};
+use nest_rs_database::__private::UnseenCommits;
 use nest_rs_database::{
     ExecutorScope, OpenUnit, Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
 };
@@ -213,11 +214,30 @@ impl Settles {
     }
 
     /// Commit `lazy`, an atomic block's own transaction, then wait for the work
-    /// it held.
-    pub(crate) async fn commit(&self, lazy: Arc<LazyTransaction>) -> FinalizeOutcome {
+    /// it held: `unseen` counts that commit until it is answered, whether or not the
+    /// block still waits.
+    pub(crate) async fn commit(
+        &self,
+        lazy: Arc<LazyTransaction>,
+        unseen: Arc<UnseenCommits>,
+    ) -> FinalizeOutcome {
         let transport = lazy.transport();
-        let (answered, finished) = self.settling(lazy, true, std::convert::identity);
+        // Where no statement opened one, there is no `COMMIT` to doubt.
+        let commits = lazy.is_opened();
+        if commits {
+            unseen.sent();
+        }
+        let counted = Arc::clone(&unseen);
+        let (answered, finished) = self.settling(lazy, true, move |outcome| {
+            match outcome {
+                FinalizeOutcome::InDoubt => counted.said(),
+                _ if commits => counted.answered(),
+                _ => {}
+            }
+            outcome
+        });
         let Some(outcome) = heard(true, transport, self.net, answered).await else {
+            unseen.said();
             return FinalizeOutcome::InDoubt;
         };
         drop(finished.await);
@@ -233,7 +253,7 @@ impl Settles {
 }
 
 /// A unit on the pool: each statement commits on its own, and nothing settles
-/// but a failure over an atomic block's own commit nothing confirmed.
+/// but a failure over an atomic block's own commit left in doubt.
 struct OnPool {
     pool: Arc<InstalledPool>,
     transport: &'static str,
@@ -245,18 +265,11 @@ impl OpenUnit for OnPool {
     }
 
     fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> {
-        if !ok && self.pool.commits_unseen() {
-            tracing::error!(
-                target: crate::target::ORM,
-                transport = self.transport,
-                outcome = "in_doubt",
-                "the unit failed over a commit it saw no answer to; its writes may have landed",
-            );
-            return Box::pin(std::future::ready(Settlement::Unhonoured(
-                UnhonouredError::IN_DOUBT,
-            )));
+        let unseen = self.pool.unseen().filter(|_| !ok);
+        match unseen.and_then(|unseen| unseen.doubt(self.transport)) {
+            Some(why) => Box::pin(std::future::ready(Settlement::Unhonoured(why))),
+            None => Box::pin(Settled),
         }
-        Box::pin(Settled)
     }
 }
 
@@ -514,8 +527,8 @@ mod tests {
             if let Some(unseen) = blocks_unseen {
                 let block = nest_rs_database::HeldPool::transaction(&*pool);
                 assert!(matches!(seaorm(&*block), SeaOrmExecutor::Lazy(_)));
-                let count = pool.unseen().expect("the block counts its commit");
-                count.fetch_add(unseen, std::sync::atomic::Ordering::Relaxed);
+                let commits = pool.unseen().expect("the block counts its commit");
+                (0..unseen).for_each(|_| commits.sent());
             }
             let open = Box::new(OnPool {
                 pool,

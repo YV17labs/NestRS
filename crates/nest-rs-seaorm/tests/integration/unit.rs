@@ -5,8 +5,10 @@
 //! over a Postgres double, what a unit and an atomic block on the pool
 //! (`src/atomic.rs`) tell their caller of a `COMMIT`, and what runs after it.
 
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use nest_rs_core::__private::find_in_chain;
@@ -19,7 +21,7 @@ use nest_rs_http::StatusCode;
 use nest_rs_http::{HttpConfig, HttpModule, controller, routes};
 use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmUnitOfWork, ServiceError};
-use nest_rs_testing::{LogCapture, TestApp, wait_until};
+use nest_rs_testing::{CapturedEvent, LogCapture, TestApp, wait_until};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -273,13 +275,20 @@ async fn a_commit_nothing_vouches_for_is_in_doubt_for_a_unit_and_for_a_block_on_
 const NOT_CONFIRMED: &str =
     "the transaction's commit was not confirmed; its writes may have landed";
 
-/// Whose commit the one in-doubt line names.
+/// The lines of the driver's that tell a doubt.
+fn in_doubt_lines(logs: &LogCapture) -> Vec<CapturedEvent> {
+    let orm = nest_rs_seaorm::target::ORM;
+    let mut said = logs.events_at(tracing::Level::ERROR);
+    said.retain(|line| line.target == orm && line.field("outcome").as_deref() == Some("in_doubt"));
+    said
+}
+
+/// Whose commit the one in-doubt line names: a unit failed over a block's says it no second time.
 fn said_in_doubt(logs: &LogCapture) -> Option<String> {
-    let said = logs.find(nest_rs_seaorm::target::ORM, NOT_CONFIRMED);
+    let said = in_doubt_lines(logs);
     assert!(said.len() < 2, "{said:?}");
     let line = said.first()?;
-    assert_eq!(line.level, "error");
-    assert_eq!(line.field("outcome").as_deref(), Some("in_doubt"));
+    assert_eq!(line.message, NOT_CONFIRMED);
     line.field("transport")
 }
 
@@ -311,13 +320,20 @@ async fn what_waited_for_a_commit_in_doubt_is_counted_where_the_doubt_is_told() 
 }
 
 /// A `COMMIT` still unanswered at the settle net, a statement's bound and a second,
-/// is in doubt to the block as to a unit.
+/// is in doubt to the block as to a unit, and said once.
 #[tokio::test]
 async fn a_blocks_commit_silent_past_the_net_is_in_doubt() {
+    let logs = LogCapture::install();
     let (met, never) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let silent = committing(move || Reply::Held(Arc::clone(&met), Arc::clone(&never)));
     let told = job_on(TransactionPolicy::Pool, silent, atomic(write())).await;
     assert_eq!(told, Err(Some(UnhonouredError::IN_DOUBT)));
+    let net = "the unit's commit did not answer within its net; its writes may have landed";
+    let said = in_doubt_lines(&logs);
+    assert!(
+        matches!(&said[..], [line] if line.message == net),
+        "{said:?}"
+    );
 }
 
 /// The caller of the block given up on while its `COMMIT` runs, what the block held
@@ -356,6 +372,45 @@ async fn what_a_block_on_the_pool_held_runs_though_its_caller_is_cut_as_it_commi
         assert!(!ran.load(Ordering::SeqCst), "nothing committed yet");
         go.notify_one();
         wait_until(Duration::from_secs(5), || ran.load(Ordering::SeqCst)).await;
+    }
+}
+
+/// A caller given up on once its block's `COMMIT` was answered, or where it had none to
+/// send, saw what the block did: its unit fails as its body says, and is worth another run.
+#[tokio::test]
+async fn a_unit_cut_while_what_its_block_held_runs_is_in_no_doubt() {
+    // Cut as what it held runs, or before the task that runs it was scheduled.
+    for (writes, at_once) in [(true, false), (false, false), (false, true)] {
+        let told = job_on(TransactionPolicy::Pool, |_| Reply::Done, async move {
+            let started = Arc::new(Notify::new());
+            let running = Arc::clone(&started);
+            let block = atomic(async {
+                if writes {
+                    write().await?;
+                }
+                after_commit(async move {
+                    running.notify_one();
+                    std::future::pending::<()>().await;
+                })
+                .await;
+                Ok::<_, ServiceError>(())
+            });
+            let mut block = pin!(block);
+            if at_once {
+                let first = std::future::poll_fn(|cx| Poll::Ready(block.as_mut().poll(cx)));
+                assert!(first.await.is_pending());
+            } else {
+                tokio::select! {
+                    // Before the block hears its answer, as a deadline may be.
+                    biased;
+                    () = started.notified() => {}
+                    settled = block => panic!("what it held never ends: {settled:?}"),
+                }
+            }
+            Err(ServiceError::internal("the body ran out of time"))
+        })
+        .await;
+        assert_eq!(told, Err(None), "writes: {writes}, at once: {at_once}");
     }
 }
 

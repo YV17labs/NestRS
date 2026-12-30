@@ -1,8 +1,8 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
+use nest_rs_database::__private::UnseenCommits;
 use nest_rs_database::{AtomicBlock, AtomicError, Holds};
 
 use crate::executor::{FinalizeOutcome, InstalledTransaction, LazyTransaction};
@@ -73,31 +73,22 @@ impl AtomicBlock for AtomicExecutor {
 }
 
 /// Where a block of its own on a pool unit commits: on the binding's settle
-/// task, so the body's cut drops neither its `COMMIT` nor the work it held,
-/// counted until the block sees the answer.
+/// task, so the body's cut drops neither its `COMMIT` nor the work it held.
 #[derive(Clone)]
 pub(crate) struct PoolCommit {
     settles: Settles,
-    /// The pool unit's count of commits its body has not seen answered, or that
-    /// nothing confirmed.
-    unseen: Arc<AtomicUsize>,
+    /// The commits the pool unit's body has not seen answered.
+    unseen: Arc<UnseenCommits>,
 }
 
 impl PoolCommit {
-    pub(crate) fn new(settles: Settles, unseen: Arc<AtomicUsize>) -> Self {
+    pub(crate) fn new(settles: Settles, unseen: Arc<UnseenCommits>) -> Self {
         Self { settles, unseen }
     }
 
     /// Commit `own` on the settle task, which runs the work it held.
     async fn commit(self, own: Arc<LazyTransaction>) -> Result<(), AtomicError> {
-        self.unseen.fetch_add(1, Ordering::Relaxed);
-        let outcome = self.settles.commit(own).await;
-        // Left up by a body cut before here and by a commit nothing confirmed:
-        // its unit answers in doubt.
-        if !matches!(outcome, FinalizeOutcome::InDoubt) {
-            self.unseen.fetch_sub(1, Ordering::Relaxed);
-        }
-        settled(outcome)
+        settled(self.settles.commit(own, self.unseen).await)
     }
 }
 

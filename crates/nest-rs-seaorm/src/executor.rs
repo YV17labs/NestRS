@@ -2,11 +2,12 @@
 //! so it is not object-safe.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use nest_rs_core::{Continuation, RequestContinuation};
+use nest_rs_database::__private::UnseenCommits;
 use nest_rs_database::{
     AtomicBlock, Deferred, HeldPool, HeldTransaction, Holds, Outbox, OutboxKept,
 };
@@ -798,7 +799,7 @@ pub(crate) struct InstalledPool {
     /// On a framework pool unit, where a block of its own commits — the
     /// binding's settle task — and the commits of such blocks the body has not
     /// seen answered, or that nothing confirmed, allocated by the first block.
-    commits: Option<(Settles, OnceLock<Arc<AtomicUsize>>)>,
+    commits: Option<(Settles, OnceLock<Arc<UnseenCommits>>)>,
     /// The outbox a block of its own writes a push's jobs into, and a cancel
     /// here deletes a kept record from; a push on the pool itself is filed at
     /// once.
@@ -831,16 +832,10 @@ impl InstalledPool {
         self
     }
 
-    /// Whether the body ended over a block's commit it never saw answered.
-    pub(crate) fn commits_unseen(&self) -> bool {
-        self.unseen()
-            .is_some_and(|unseen| unseen.load(Ordering::Relaxed) > 0)
-    }
-
-    /// The count of block commits the body has not seen answered, or that nothing
-    /// confirmed, once a block counted one.
-    pub(crate) fn unseen(&self) -> Option<&Arc<AtomicUsize>> {
-        self.commits.as_ref().and_then(|(_, unseen)| unseen.get())
+    /// The commits of the body's blocks it has not seen answered, once it opened one.
+    pub(crate) fn unseen(&self) -> Option<&UnseenCommits> {
+        let (_, unseen) = self.commits.as_ref()?;
+        unseen.get().map(|unseen| &**unseen)
     }
 }
 

@@ -224,6 +224,7 @@ mod unit_pool;
 mod unit_transaction;
 #[cfg(feature = "postgres")]
 mod unit_turn;
+mod unseen_commits;
 #[cfg(feature = "postgres")]
 mod url;
 #[cfg(feature = "postgres")]
@@ -252,6 +253,7 @@ pub mod __private {
         with_request_executor,
     };
     pub use crate::unit::run_unit_bounded;
+    pub use crate::unseen_commits::UnseenCommits;
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;
 

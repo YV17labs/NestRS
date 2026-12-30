@@ -11,9 +11,9 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DbErr,
-    Delete, DeleteResult, EntityName, EntityTrait, FromQueryResult, IdenStatic, Insert,
-    IntoActiveModel, Iterable, ModelTrait, PrimaryKeyToColumn, PrimaryKeyTrait, QueryFilter,
-    QueryTrait, Select, Update, Value,
+    Delete, DeleteResult, EntityTrait, FromQueryResult, IdenStatic, Insert, IntoActiveModel,
+    Iterable, ModelTrait, PrimaryKeyToColumn, PrimaryKeyTrait, QueryFilter, QueryTrait, Select,
+    Update, Value,
 };
 
 use crate::column_default::fill_column_defaults;
@@ -63,28 +63,29 @@ pub(crate) fn ability_scope<E: EntityTrait>(action: Action) -> Condition {
     }
 }
 
-/// What an `Update` or a `Create` holds a write to: [`scope_for`], or, under a grant
+/// What a write holds the row it finds, or created, to: [`scope_for`], or, under a grant
 /// whose `.fields` narrows what its action writes, the rows on which the grants
-/// permit each column `active` chooses
+/// permit each column of `chosen`
 /// ([`condition_for_columns`](nest_rs_authz::Ability::condition_for_columns)),
-/// refused by name when none does, which sends nothing. Read before a hook, a pin or
-/// a default fills `active`: what they set is the server's. A job holds no ability
+/// refused by name when none does, which sends nothing. `chosen` is read before a hook,
+/// a pin or a default fills the row: what they set is the server's. A job holds no ability
 /// and no column is withheld from it.
-pub(crate) fn write_scope<A>(action: Action, active: &A) -> Result<Condition, DbErr>
-where
-    A: ActiveModelTrait,
-{
-    let subject = TypeId::of::<A::Entity>();
-    let Some(ability) =
-        current_ability().filter(|ability| !ability.grants_every_column(action, subject))
-    else {
-        return Ok(scope_for::<A::Entity>(action));
+pub(crate) fn write_scope<E: EntityTrait>(
+    action: Action,
+    chosen: &[E::Column],
+) -> Result<Condition, DbErr> {
+    let Some(ability) = current_ability() else {
+        return Ok(scope_for::<E>(action));
     };
-    let columns = chosen_columns(action, active);
-    match ability.condition_for_columns::<A::Entity>(action, &columns) {
-        Ok(scope) => Ok(live_within::<A::Entity>(action, scope)),
+    let chosen = if ability.grants_every_column(action, TypeId::of::<E>()) {
+        &[]
+    } else {
+        held_to_fields(action, chosen)
+    };
+    match condition_as_written::<E>(&ability, action, chosen) {
+        Ok(scope) => Ok(live_within::<E>(action, scope)),
         Err(refused) => {
-            let table = A::Entity::default().table_name();
+            let table = E::default().table_name();
             tracing::warn!(
                 target: crate::target::ORM,
                 entity = table,
@@ -526,15 +527,12 @@ impl<E: EntityTrait> Repo<E> {
         }
         // Read before the hook, as the scope is: what it sets is no choice of the caller's.
         let mut chosen = chosen_columns(action, &active);
-        let scope = match stamp {
-            None => write_scope(action, &active)?,
-            // A soft delete's stamp is the framework's, whatever a grant says.
-            Some(stamp) => {
-                active.set(stamp, Value::from(crate::now()));
-                chosen.retain(|column| column.as_str() != stamp.as_str());
-                scope_for::<E>(action)
-            }
-        };
+        // A soft delete's stamp is the framework's, whatever a grant says.
+        if let Some(stamp) = stamp {
+            active.set(stamp, Value::from(crate::now()));
+            chosen.retain(|column| column.as_str() != stamp.as_str());
+        }
+        let scope = write_scope::<E>(action, &chosen)?;
         let active = A::before_save(active, &conn, false).await?;
         contained_values(&active)?;
         let outside = sends_out_of_scope(action, held_to_fields(action, &chosen), &active);
@@ -578,7 +576,7 @@ impl<E: EntityTrait> Repo<E> {
         let conn = Self::conn()?;
         Ok(Delete::one(model)
             .validate()?
-            .filter(scope_for::<E>(Action::Delete))
+            .filter(write_scope::<E>(Action::Delete, &[])?)
             .exec(&conn)
             .await?)
     }
@@ -662,7 +660,9 @@ fn held_as_written<E: EntityTrait>(
     if read.is_empty() {
         return None;
     }
-    let condition = condition_as_written::<E>(&ability, action, held_to_fields(action, chosen));
+    // A column no grant permits is refused before the write: closed all the same.
+    let condition = condition_as_written::<E>(&ability, action, held_to_fields(action, chosen))
+        .unwrap_or_else(|_| Predicate::<E>::Deny.to_condition());
     let is_set = |column: &E::Column| {
         let column = column.into_iden();
         update.get_values().iter().any(|(set, _)| *set == column)
@@ -1807,7 +1807,7 @@ mod tests {
         let mut written = a_stamped_row().into_active_model();
         written.note = Set(Some("mine".to_owned()));
 
-        let system = with_job_executor(pool(), async { write_scope(Action::Update, &written) })
+        let system = with_job_executor(pool(), async { update_scope(&written) })
             .await
             .expect("system work");
         assert!(system.is_empty(), "unscoped");
@@ -1818,7 +1818,7 @@ mod tests {
         let principal = Arc::new(b.build().expect("valid test ability"));
         let narrowed = with_job_executor(
             pool(),
-            nest_rs_authz::with_ability(principal, async { write_scope(Action::Update, &written) }),
+            nest_rs_authz::with_ability(principal, async { update_scope(&written) }),
         )
         .await;
         assert!(
@@ -1933,6 +1933,11 @@ mod tests {
         assert_eq!(line.level, "warn");
     }
 
+    /// What `Repo::update` holds `written` to.
+    fn update_scope<A: ActiveModelTrait>(written: &A) -> Result<Condition, DbErr> {
+        write_scope::<A::Entity>(Action::Update, &chosen_columns(Action::Update, written))
+    }
+
     /// The `WHERE` of `written`'s statement, as `Repo::update` sends it.
     fn update_where<A>(written: A, scope: Condition) -> String
     where
@@ -1964,7 +1969,7 @@ mod tests {
 
         let scope = with_request_executor(
             pool(),
-            install_ability(ability, async { write_scope(Action::Update, &written) }),
+            install_ability(ability, async { update_scope(&written) }),
         )
         .await
         .expect("a grant permits each column");
@@ -1992,7 +1997,7 @@ mod tests {
             pool(),
             install_ability(ability, async {
                 (
-                    write_scope(Action::Update, &written).expect("nothing narrowed"),
+                    update_scope(&written).expect("nothing narrowed"),
                     scope_for::<tombstone::Entity>(Action::Update),
                 )
             }),
@@ -2020,7 +2025,7 @@ mod tests {
 
         let scope = with_request_executor(
             pool(),
-            install_ability(ability, async { write_scope(Action::Update, &written) }),
+            install_ability(ability, async { update_scope(&written) }),
         )
         .await
         .expect("the grant permits it");

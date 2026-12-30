@@ -90,8 +90,8 @@ statement beside the same one written by hand:
 | 50 rows and the one each points to | 42.5 us | 42.4 |
 | 20 children of each of 50 parents, among 5,000 | 213 us | 213 |
 | 200 children of each of 50, among 5,000 | 1.99 ms | 1.98 |
-| the last 20 of the 1,000 of each of 50 | 315 us | 340 |
-| the last 20 of the 100,000 of each of 50 | 288 us | 295 |
+| the last 20 of the 1,000 of each of 50 | 318 us | 324 |
+| the last 20 of the 100,000 of each of 50 | 324 us | 321 |
 
 A crate of fifty entities of thirteen columns, each pointing to two others and used by five
 functions, is built by `cargo build` in 3.8 s, and in the same time once each says the three

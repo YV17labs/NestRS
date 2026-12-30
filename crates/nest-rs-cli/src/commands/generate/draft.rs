@@ -118,31 +118,38 @@ fn binary(ws: &NestrsWorkspace) -> CliResult<Command> {
             path: binary.trim_prefix(&ws.root).to_path_buf(),
         });
     }
-    let variable = format!("{}_ENV", crate::context::env_prefix());
-    let environment = environment(&variable)?;
-    let mut draft = Command::new("cargo");
-    draft
-        .args(["run", "-p", "seed", "--bin", "draft", "--"])
-        .current_dir(&ws.root)
-        .env(variable, environment)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
+    let mut draft = in_environment(ws, environment()?);
+    draft.args(["run", "-p", "seed", "--bin", "draft", "--"]);
     Ok(draft)
 }
 
-/// The profile the draft runs in: the one the shell's `variable` says, else, as `db.just` does,
+/// A `cargo` of the workspace, given the developer's terminal and run in `environment`.
+pub(super) fn in_environment(ws: &NestrsWorkspace, environment: &str) -> Command {
+    let mut cargo = Command::new("cargo");
+    cargo
+        .current_dir(&ws.root)
+        .env(variable(), environment)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    cargo
+}
+
+fn variable() -> String {
+    format!("{}_ENV", crate::context::env_prefix())
+}
+
+/// The environment the app's binaries run in here: the one the shell says, else, as `db.just` does,
 /// the one whose `.env.development` names the services. None of a deployment.
-fn environment(variable: &str) -> CliResult<String> {
-    let declared = process_env(variable).unwrap_or_default();
+pub(super) fn environment() -> CliResult<&'static str> {
+    let variable = variable();
+    let declared = process_env(&variable).unwrap_or_default();
     let declared = declared.to_string_lossy().trim().to_owned();
     match cascade_environment(Some(&declared)) {
-        _ if declared.is_empty() => Ok("development".into()),
-        profile @ ("development" | "test") => Ok(profile.into()),
-        _ => Err(CliError::DraftDeployed {
-            variable: variable.into(),
-            declared,
-        }),
+        _ if declared.is_empty() => Ok("development"),
+        "development" => Ok("development"),
+        "test" => Ok("test"),
+        _ => Err(CliError::DraftDeployed { variable, declared }),
     }
 }
 

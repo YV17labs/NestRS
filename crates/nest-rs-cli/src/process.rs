@@ -1,6 +1,8 @@
-//! [`run`] — a command whose output the developer reads: Ctrl-C is its own, and the CLI ends after it.
+//! [`run`] and [`read`] — a command the developer waits for: Ctrl-C is its own, and the CLI ends after
+//! it.
 
-use std::process::{Command, ExitStatus};
+use std::io;
+use std::process::{Command, ExitStatus, Output};
 use std::sync::Once;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -15,17 +17,31 @@ const PRESSED: u8 = 2;
 /// Run `command`, the program `named`, and answer how it ended. One that fails after a Ctrl-C ends
 /// the CLI with its code: it said why.
 pub(crate) fn run(command: &mut Command, named: &'static str) -> CliResult<ExitStatus> {
+    waited(|| command.status(), |status| *status, named)
+}
+
+/// [`run`] `command`, and answer what it wrote where its output is piped.
+pub(crate) fn read(command: &mut Command, named: &'static str) -> CliResult<Output> {
+    waited(|| command.output(), |output| output.status, named)
+}
+
+fn waited<T>(
+    ran: impl FnOnce() -> io::Result<T>,
+    status: impl Fn(&T) -> ExitStatus,
+    named: &'static str,
+) -> CliResult<T> {
     hear();
     MEETS.store(RUNS, Ordering::SeqCst);
-    let ended = command.status();
+    let ended = ran();
     let met = MEETS.swap(ALONE, Ordering::SeqCst);
-    let status = ended.map_err(CliError::spawn(named))?;
+    let ended = ended.map_err(CliError::spawn(named))?;
+    let status = status(&ended);
     // It may end of the key before the thread that hears it here is given a turn.
     let is_stopped = met == PRESSED || code(status) == INTERRUPTED;
     if is_stopped && !status.success() {
         return Err(ended_as(status));
     }
-    Ok(status)
+    Ok(ended)
 }
 
 /// The end of the CLI with the code of what it ran, which said why.

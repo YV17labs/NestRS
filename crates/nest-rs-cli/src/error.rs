@@ -167,10 +167,27 @@ pub enum CliError {
     /// A migration name the migrations crate already registers.
     #[error(
         "a migration named `{name}` is registered already: `{}`. A change to its table takes \
-         a name of its own (`add_<column>_to_<table>`)",
+         a name of its own (`add_<column>_to_<table>`){or}",
         path.display()
     )]
-    MigrationExists { name: String, path: PathBuf },
+    MigrationExists {
+        name: String,
+        path: PathBuf,
+        /// What else may be done, where the migrations are files of SQL.
+        or: String,
+    },
+
+    /// A migration to take back, which the list does not hold.
+    #[error("no migration listed is named `{0}`")]
+    MigrationUnlisted(String),
+
+    /// How many migrations to take back the database of development holds.
+    #[error(
+        "nothing was removed: the database of `development` holds {0} of these. Undo {them} first: \
+         nestrs run db down {0}",
+        them = if *.0 == 1 { "it" } else { "them" }
+    )]
+    MigrationsHeld(usize),
 
     /// A name of the framework's own, for a migration that is a file of SQL.
     #[error("`{0}` starts with `nestrs_`, which names the framework's own: take another name")]
@@ -178,8 +195,8 @@ pub enum CliError {
 
     /// What only a list of SQL files takes, asked of a workspace whose migrations are not.
     #[error(
-        "`--rename`, `--keep`, `--drop`, `--empty`, `--squash` and `--check` belong to a list of SQL \
-         files, `migrations![…]`, and `{}` holds none",
+        "`--rename`, `--keep`, `--drop`, `--empty`, `--squash`, `--remove` and `--check` belong \
+         to a list of SQL files, `migrations![…]`, and `{}` holds none",
         path.display()
     )]
     NoMigrationList { path: PathBuf },
@@ -213,10 +230,10 @@ pub enum CliError {
     #[error("nothing was written: the migrations were edited while they were dumped: run it again")]
     MigrationsEdited,
 
-    /// A draft asked for in a deployed environment.
+    /// A draft, or one to take back, asked for in a deployed environment.
     #[error(
-        "nothing was written: `{variable}` is `{declared}` here, and a draft makes and drops a \
-         database on the server this shell names. Run it where `{variable}` is `development`, or \
+        "nothing was written: `{variable}` is `{declared}` here, and what drafts a migration or takes \
+         one back works on the server this shell names. Run it where `{variable}` is `development`, or \
          unset"
     )]
     DraftDeployed { variable: String, declared: String },

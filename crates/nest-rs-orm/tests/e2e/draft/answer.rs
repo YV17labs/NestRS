@@ -540,8 +540,8 @@ async fn an_answer_that_holds_for_nothing_is_refused_in_its_words() {
         (
             "--rename post.title=heading",
             "--rename post.title=heading: post.heading is there already. If a draft of today \
-             added it, remove that file and its line in the list first; if it is to leave, with \
-             what it holds, add --drop post.heading",
+             added it, take that draft back first: nestrs g migration <name> --remove; if it is to \
+             leave, with what it holds, add --drop post.heading",
         ),
         (
             "--rename post.title=subject",

@@ -85,7 +85,11 @@ impl App {
         let macros = "nest-rs-database.workspace = true\nnest-rs-orm-macros.workspace = true\n";
         let links =
             "features = { path = \"../features\" }\nmigrations = { path = \"../migrations\" }\n";
-        let features = package("features", macros).replace("default-run = \"features\"\n", "");
+        let library = |name: &str, dependencies: &str| {
+            let default = format!("default-run = {name:?}\n");
+            package(name, dependencies).replace(&default, "")
+        };
+        let (features, migrate) = (library("features", macros), library("migrations", ""));
         let dir = tempfile::tempdir().expect("a temp dir");
         let (target, lock) = target_of(dir.path()).expect("the lock");
         let app = Self {
@@ -99,8 +103,8 @@ impl App {
             ("apps/api/src/main.rs", "fn main() {}\n".into()),
             ("crates/features/Cargo.toml", features),
             ("crates/features/src/lib.rs", entities.into()),
-            ("crates/migrations/Cargo.toml", package("migrations", "")),
-            ("crates/migrations/src/main.rs", MIGRATE.into()),
+            ("crates/migrations/Cargo.toml", migrate),
+            ("crates/migrations/src/bin/migrate.rs", MIGRATE.into()),
             ("crates/seed/Cargo.toml", package("seed", links)),
             ("crates/seed/src/main.rs", "fn main() {}\n".into()),
             ("crates/seed/src/bin/draft.rs", DRAFT.into()),
@@ -130,11 +134,16 @@ impl App {
 
     /// What `nestrs g migration <words>` says, the environment naming the database at `url`.
     pub(crate) fn g_migration(&self, words: &[&str], url: &str) -> String {
-        self.g_migration_ends(words, url, 0)
+        self.g_migration_ends(words, url, 0).0
     }
 
-    /// The same, where it exits with `code`.
-    pub(crate) fn g_migration_ends(&self, words: &[&str], url: &str, code: i32) -> String {
+    /// The same where it exits with `code`, and what it says on stderr.
+    pub(crate) fn g_migration_ends(
+        &self,
+        words: &[&str],
+        url: &str,
+        code: i32,
+    ) -> (String, String) {
         let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
             .args(["g", "migration"])
             .args(words)
@@ -145,7 +154,7 @@ impl App {
             .expect("the command starts");
         let said = String::from_utf8_lossy_owned(output.stderr);
         assert_eq!(output.status.code(), Some(code), "{words:?}: {said}");
-        String::from_utf8_lossy_owned(output.stdout)
+        (String::from_utf8_lossy_owned(output.stdout), said)
     }
 
     /// Each source and each file of SQL of the crate `migrations`, by its path.
@@ -153,8 +162,8 @@ impl App {
         let folders = ["src", "sql"].map(|name| self.root().join("crates/migrations").join(name));
         let files = folders.into_iter().filter(|folder| folder.is_dir());
         let files = files.flat_map(|folder| fs::read_dir(folder).expect("the folder"));
-        let files = files.map(|file| {
-            let path = file.expect("a file").path();
+        let files = files.map(|file| file.expect("a file").path());
+        let files = files.filter(|path| path.is_file()).map(|path| {
             let text = fs::read_to_string(&path).expect("its text");
             (path, text)
         });
@@ -163,15 +172,22 @@ impl App {
 
     /// What `migrate up` says on the database at `url`.
     pub(crate) fn up(&self, url: &str) -> String {
+        self.migrate(&["up"], url)
+    }
+
+    /// What `migrate <words>` says there.
+    pub(crate) fn migrate(&self, words: &[&str], url: &str) -> String {
         let env = [(&*var_name("database", "URL"), url), ("RUST_LOG", "info")];
-        self.cargo(&["run", "-q", "-p", "migrations", "--", "up"], &env)
+        let migrate = ["run", "-q", "-p", "migrations", "--bin", "migrate", "--"];
+        self.cargo(&[&migrate, words].concat(), &env)
     }
 
     fn cargo(&self, words: &[&str], env: &[(&str, &str)]) -> String {
         let output = cargo_in(&self.target, self.root(), words, env).expect("cargo runs");
-        let said = String::from_utf8_lossy_owned(output.stderr);
-        assert!(output.status.success(), "{words:?}: {said}");
-        String::from_utf8_lossy_owned(output.stdout)
+        let (out, said) = (output.stdout, output.stderr);
+        let [out, said] = [out, said].map(String::from_utf8_lossy_owned);
+        assert!(output.status.success(), "{words:?}: {out}{said}");
+        out
     }
 }
 

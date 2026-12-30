@@ -317,8 +317,13 @@ pub struct MigrationTarget {
     #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder", "empty"])]
     pub squash: bool,
 
+    /// Take back the migration of that name and each one listed after it, where the database of
+    /// development holds none of them.
+    #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder", "empty", "squash"])]
+    pub remove: bool,
+
     /// Print what a draft would be, and exit with 1 where a migration is missing.
-    #[arg(long, hide = true, conflicts_with_all = ["name", "dry_run", "rename", "new", "keep", "drop", "reorder", "empty", "squash"])]
+    #[arg(long, hide = true, conflicts_with_all = ["name", "dry_run", "rename", "new", "keep", "drop", "reorder", "empty", "squash", "remove"])]
     pub check: bool,
 }
 
@@ -491,6 +496,7 @@ fn run_generate(cmd: GenerateCommand) -> CliResult<()> {
             },
             empty: t.empty,
             squash: t.squash,
+            remove: t.remove,
         }),
         Http(t) => adapter(Transport::Http, t),
         Graphql(t) => adapter(Transport::Graphql, t),

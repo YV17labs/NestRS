@@ -15,14 +15,14 @@ use crate::harness::{
 const LIB: &str = "crates/migrations/src/lib.rs";
 
 /// A workspace whose migrations are files of SQL, and the `cargo` it is run with.
-struct Workspace {
+pub(super) struct Workspace {
     dir: TempDir,
 }
 
 impl Workspace {
     /// One listing `names`, whose `cargo` writes `drafts` in the folder it is given and exits
     /// `code`.
-    fn new(names: &str, drafts: &[(&str, &str)], code: i32) -> Self {
+    pub(super) fn new(names: &str, drafts: &[(&str, &str)], code: i32) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Self { dir };
         let root = workspace.root();
@@ -56,12 +56,24 @@ impl Workspace {
         workspace
     }
 
-    fn root(&self) -> PathBuf {
+    /// Have its `cargo` print `text`, whatever it is asked.
+    pub(super) fn answering(self, text: &str) -> Self {
+        let answer = self.dir.path().join("answer");
+        fs::write(&answer, text).unwrap();
+        let cargo = self.dir.path().join("bin/cargo");
+        let stub = fs::read_to_string(&cargo).unwrap();
+        let printed = format!("cat '{}'", answer.display());
+        let stub = stub.replace("echo 'Post.slug: no column \"slug\"; added'", &printed);
+        fs::write(&cargo, stub).unwrap();
+        self
+    }
+
+    pub(super) fn root(&self) -> PathBuf {
         self.dir.path().join("acme")
     }
 
     /// What `nestrs g migration <words>` answers, under this `cargo`.
-    fn run(&self, words: &[&str], env: &[(&str, &str)]) -> Output {
+    pub(super) fn run(&self, words: &[&str], env: &[(&str, &str)]) -> Output {
         let bin = self.dir.path().join("bin");
         Command::new(env!("CARGO_BIN_EXE_nestrs"))
             .args(["g", "migration"])
@@ -73,7 +85,7 @@ impl Workspace {
             .unwrap()
     }
 
-    fn ok(&self, words: &[&str]) -> String {
+    pub(super) fn ok(&self, words: &[&str]) -> String {
         let output = self.run(words, &[]);
         let said = String::from_utf8_lossy_owned(output.stderr);
         assert!(output.status.success(), "{words:?}: {said}");
@@ -81,7 +93,7 @@ impl Workspace {
     }
 
     /// What it is refused with, the tree left as it was.
-    fn refused(&self, words: &[&str]) -> String {
+    pub(super) fn refused(&self, words: &[&str]) -> String {
         let before = files_under(&self.root());
         let output = self.run(words, &[]);
         assert!(!output.status.success(), "{words:?}");
@@ -90,16 +102,16 @@ impl Workspace {
     }
 
     /// Where the `cargo` ran, the environment it was in and the words it was given.
-    fn given(&self) -> Vec<String> {
+    pub(super) fn given(&self) -> Vec<String> {
         let given = fs::read_to_string(self.dir.path().join("given")).unwrap();
         given.lines().map(str::to_owned).collect()
     }
 
-    fn lib(&self) -> String {
+    pub(super) fn lib(&self) -> String {
         fs::read_to_string(self.root().join(LIB)).unwrap()
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(super) fn file(&self, name: &str) -> PathBuf {
         let path = format!("crates/migrations/sql/{name}.sql");
         self.root().join(path)
     }
@@ -109,7 +121,7 @@ impl Workspace {
     }
 }
 
-fn list(names: &str) -> String {
+pub(super) fn list(names: &str) -> String {
     format!(
         "//! The migrations.\n\nuse nest_rs::orm::{{Migration, migrations}};\n\n\
          pub const MIGRATIONS: &[Migration] = migrations![{names}];\n"
@@ -401,6 +413,8 @@ fn a_name_or_a_workspace_no_draft_is_of_is_refused_before_the_app_runs() {
     let refused = listed.refused(&["add_slug"]);
     let at = "crates/migrations/sql/20260101_000000_add_slug.sql";
     assert!(refused.contains(at), "{refused}");
+    let or = "or take that one back: nestrs g migration add_slug --remove";
+    assert!(refused.contains(or), "{refused}");
     let refused = listed.refused(&["nestrs_x"]);
     let own =
         "`nestrs_x` starts with `nestrs_`, which names the framework's own: take another name";

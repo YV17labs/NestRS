@@ -534,8 +534,9 @@ impl Drafting {
         let Some(dropped) = self.leaving(held) else {
             let held = held.said(&self.reading);
             let why = format!(
-                "{held} is there already. If a draft of today added it, remove that file and its \
-                 line in the list first; if it is to leave, with what it holds, add --drop {held}"
+                "{held} is there already. If a draft of today added it, take that draft back \
+                 first: nestrs g migration <name> --remove; if it is to leave, with what it holds, \
+                 add --drop {held}"
             );
             return Err(self.refused(nth, why));
         };

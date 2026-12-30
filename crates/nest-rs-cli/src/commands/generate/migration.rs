@@ -18,6 +18,7 @@ use super::cargo::{Dep, OUTBOX, SCHEDULE_CLAIMS, ensure_workspace_deps, migratio
 use super::draft::{self, Answers};
 use super::squash::squash;
 use super::support::{finish, list_dir};
+use super::taken_back::take_back;
 use crate::column::{ModelColumns, Table, read_model, table_name};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
@@ -37,6 +38,15 @@ pub(crate) struct MigrationOptions {
     pub empty: bool,
     /// Write one file in place of them all.
     pub squash: bool,
+    /// Take back the one of that name, and each one after it.
+    pub remove: bool,
+}
+
+impl MigrationOptions {
+    /// Whether it asks nothing of a list of SQL files alone.
+    fn is_plain(&self) -> bool {
+        !self.empty && !self.squash && !self.remove && self.answers.are_none()
+    }
 }
 
 /// The prefix of the framework's tables and of the names `g migration`
@@ -226,7 +236,7 @@ pub(crate) fn run(opts: MigrationOptions) -> CliResult<()> {
         (Some(name), Some(list)) => {
             return in_sql(&ws, &list, &Names::parse(name).snake, &opts);
         }
-        (Some(name), None) if !opts.empty && !opts.squash && opts.answers.are_none() => name,
+        (Some(name), None) if opts.is_plain() => name,
         (_, None) => {
             return Err(CliError::NoMigrationList {
                 path: shown.to_path_buf(),
@@ -254,11 +264,15 @@ fn in_sql(
         // Each name listed leaves with its file.
         return squash(ws, list, name, opts.dry_run);
     }
+    if opts.remove {
+        return take_back(ws, list, name, opts.dry_run);
+    }
     if let Some(listed) = list.listed(name) {
         let path = ws.migrations_sql().join(format!("{listed}.sql"));
         return Err(CliError::MigrationExists {
             name: name.to_owned(),
             path: path.trim_prefix(&ws.root).to_path_buf(),
+            or: format!(", or take that one back: nestrs g migration {name} --remove"),
         });
     }
     match opts.empty {
@@ -294,6 +308,7 @@ fn generate(ws: &NestrsWorkspace, names: &Names, subject: &Names, dry_run: bool)
         None => CliError::MigrationExists {
             name: names.snake.clone(),
             path: repeated.path,
+            or: String::new(),
         },
     };
     let stem = queue_migration(&mut s, ws, names, body, &mut deps, refuse)?;

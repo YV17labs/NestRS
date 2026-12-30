@@ -47,7 +47,7 @@ async fn a_schema_is_drafted_applied_and_drafted_again_as_its_entities_change() 
     let missing = "Post.slug: no column \"slug\"; added as text, may be null\n\
                    ERROR a migration is missing\n      to write   nestrs g migration <name>\n";
     let before = app.migrations();
-    let said = app.g_migration_ends(&["--check"], database.url(), 1);
+    let (said, _) = app.g_migration_ends(&["--check"], database.url(), 1);
     assert_eq!(said, missing);
     assert_eq!(app.migrations(), before);
     let said = draft("add_slug");
@@ -61,4 +61,42 @@ async fn a_schema_is_drafted_applied_and_drafted_again_as_its_entities_change() 
     let said = draft("nothing");
     assert!(said.starts_with("Nothing to draft."), "{said}");
     assert_eq!(app.g_migration(&["--check"], database.url()), said);
+}
+
+#[tokio::test]
+async fn a_draft_is_taken_back_where_the_database_holds_none_of_it() {
+    let app = App::new("taken", POST, &[]);
+    let database = database().await;
+    let url = database.url();
+    let bare = app.migrations();
+    app.g_migration(&["create_post"], url);
+    let before = app.migrations();
+    let entity = POST.replace(
+        "    title: String,\n",
+        "    #[column(index)]\n    title: String,\n    #[column(index)]\n    slug: Option<String>,\n",
+    );
+    app.write("crates/features/src/lib.rs", &entity);
+    app.g_migration(&["add_slug"], url);
+    let drafted = app.migrations();
+    assert_eq!(drafted.len(), before.len() + 3, "{drafted:#?}");
+
+    // The server does not answer: what it holds is not known.
+    let nowhere = "postgres://nestrs:nestrs@127.0.0.1:1/app";
+    let (said, _) = app.g_migration_ends(&["add_slug", "--remove"], nowhere, 1);
+    assert!(said.contains("ERROR"), "{said}");
+    app.up(url);
+    let (_, said) = app.g_migration_ends(&["add_slug", "--remove"], url, 1);
+    let why = "nothing was removed: the database of `development` holds 3 of these. Undo them \
+               first: nestrs run db down 3\n";
+    assert!(said.ends_with(why), "{said}");
+    assert_eq!(app.migrations(), drafted);
+
+    // It held a table no record tells of before the first `up`: whose it is must be named.
+    let down = |steps| app.migrate(&["down", steps, "--in", "production"], url);
+    down("3");
+    app.g_migration(&["add_slug", "--remove"], url);
+    assert_eq!(app.migrations(), before);
+    down("1");
+    app.g_migration(&["create_post", "--remove"], url);
+    assert_eq!(app.migrations(), bare);
 }

@@ -82,8 +82,16 @@ fn redis_url() -> String {
 fn redis_config() -> RedisConfig {
     RedisConfig {
         url: redis_url().into(),
-        connect_timeout: BUDGET,
         ..Default::default()
+    }
+}
+
+/// `config` under the suite's [`BUDGET`], for an app whose calls the test wants cut,
+/// or whose lease is too short for the default.
+fn within_budget(config: RedisConfig) -> RedisConfig {
+    RedisConfig {
+        connect_timeout: BUDGET,
+        ..config
     }
 }
 
@@ -140,8 +148,9 @@ fn budget_past_net(refused: anyhow::Error) -> nest_rs_core::BudgetPastNetError {
     refused
 }
 
-/// The budget the apps under test hold a command to: under two thirds of
-/// [`LEASE_LAPSED`], or the queue binding refuses the boot.
+/// The budget [`within_budget`] holds a command to: under two thirds of
+/// [`LEASE_LAPSED`], or the queue binding refuses the boot. A loaded machine can
+/// spend it on a dial alone, so a boot under it is asked again ([`until_answered`]).
 const BUDGET: Duration = Duration::from_millis(500);
 
 /// The logical databases the suite selects, all declared here so that no two
@@ -239,7 +248,7 @@ fn unique_key(tag: &str) -> String {
 }
 
 async fn connect() -> RedisConnection {
-    RedisConnection::connect(&at_default_budget(redis_config()))
+    RedisConnection::connect(&redis_config())
         .await
         .expect("connect to the dev container Redis")
 }
@@ -280,7 +289,7 @@ async fn connected(config: &RedisConfig) -> RedisConnection {
 
 /// [`connect`], on database `db`.
 async fn connect_on(db: u8) -> RedisConnection {
-    RedisConnection::connect(&at_default_budget(redis_config_on(db)))
+    RedisConnection::connect(&redis_config_on(db))
         .await
         .expect("connect to the dev container Redis")
 }
@@ -319,16 +328,6 @@ fn holding_the_slots() -> std::fs::File {
 fn slot_table() -> std::fs::File {
     std::fs::File::create(std::env::temp_dir().join("nestrs-e2e-cluster-slots.lock"))
         .expect("the slot table's lock file")
-}
-
-/// `config` at the framework's default budget, for the test's own commands:
-/// [`BUDGET`] is the setting the apps under test run with, and a loaded machine
-/// can spend half a second on a dial alone.
-fn at_default_budget(config: RedisConfig) -> RedisConfig {
-    RedisConfig {
-        connect_timeout: RedisConfig::default().connect_timeout,
-        ..config
-    }
 }
 
 /// The topology the suite runs on, as the scheme of its URL declares it.
@@ -1098,7 +1097,7 @@ struct Replica {
 /// [`LEASE_LAPSED`] and draining within [`WINDOW`]. The app is leaked: the
 /// transport borrows the container it owns, the way a process would hold it.
 async fn replica<M: nest_rs_core::Module + 'static>() -> Replica {
-    replica_of::<M>(|| brisk(HeadlessApp::builder())).await
+    replica_on::<M>(redis_config()).await
 }
 
 /// [`replica`], reaching Redis as `redis` says whatever the environment says:
@@ -1106,6 +1105,7 @@ async fn replica<M: nest_rs_core::Module + 'static>() -> Replica {
 /// the hermetic-test hatch, for a suite that needs a database or a user of its
 /// own while `<PREFIX>_REDIS__URL` points every other one at the shared database.
 async fn replica_on<M: nest_rs_core::Module + 'static>(redis: RedisConfig) -> Replica {
+    let redis = within_budget(redis);
     replica_of::<M>(|| brisk(HeadlessApp::builder().provide(redis.clone()))).await
 }
 
@@ -1119,7 +1119,7 @@ async fn replica_on<M: nest_rs_core::Module + 'static>(redis: RedisConfig) -> Re
 async fn patient_replica_on<M: nest_rs_core::Module + 'static>(redis: RedisConfig) -> Replica {
     replica_of::<M>(|| {
         HeadlessApp::builder()
-            .provide(at_default_budget(redis.clone()))
+            .provide(redis.clone())
             .provide(RedisQueueConfig::default())
             .provide(QueueConfig {
                 shutdown_timeout: WINDOW,
@@ -1199,7 +1199,7 @@ impl Mortal {
 async fn mortal_replica<M: nest_rs_core::Module + 'static>() -> Mortal {
     let (app, producer) = booted::<M>(
         HeadlessApp::builder()
-            .provide(at_default_budget(redis_config()))
+            .provide(redis_config())
             .provide(RedisQueueConfig::default())
             .provide(QueueConfig {
                 shutdown_timeout: WINDOW,
@@ -1626,7 +1626,7 @@ async fn documented_user(page: &str, role: &str, user: &str, db: u8) -> RedisCon
 /// is asked of a script of its own: the ACL checks the command, and a script's
 /// own commands only when it runs, which the run itself proves.
 async fn assert_may_load_a_script(config: &RedisConfig) {
-    let mut user = RedisConnection::connect(&at_default_budget(config.clone()))
+    let mut user = RedisConnection::connect(config)
         .await
         .expect("the page's user passes the boot's proof");
     let _: String = redis::cmd("SCRIPT")

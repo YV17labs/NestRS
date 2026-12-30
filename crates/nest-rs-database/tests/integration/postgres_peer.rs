@@ -213,6 +213,8 @@ impl PostgresPeer {
         tokio::spawn(async move {
             let double = Upstream::postgres("127.0.0.1", port);
             while let Ok((mut socket, _)) = listener.accept().await {
+                // Its reply else waits for the client to acknowledge its handshake.
+                socket.set_nodelay(true).expect("a socket's option");
                 let (acceptor, shared) = (acceptor.clone(), Arc::clone(&serving));
                 shared.accepted.fetch_add(1, Ordering::Relaxed);
                 let double = double.clone();

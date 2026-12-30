@@ -100,8 +100,9 @@ nextest prints each test's time: compare before and after.
   protocol, never a record; the client under test trusts both authorities.
 - **`TestAppBuilder::ephemeral_database::<Migrator>()`** (`orm` feature) —
   the one boot over SeaORM on a database of the test's own: created and
-  migrated for the test, held by the app and dropped after it; a test seeding
-  rows, or booting a second app on it, reads the connection back from the
+  migrated for the test, held by the app and dropped after it, or by a later run
+  once it is five minutes old and no session holds its advisory lock; a test
+  seeding rows, or booting a second app on it, reads the connection back from the
   booted app's container. `EphemeralDatabase` alone is for a test that boots no
   app, or whose subject is a pool opening its URL. A suite over the framework's
   own ORM boots on `.database(LIST)`, or takes a `TestDatabase` where it boots
@@ -203,7 +204,7 @@ one Postgres, one Redis and one store. Isolation is declared, never hoped for.
   `lapse` and `take`, and the two whose subject is a renewal on
   `KitLease::Brief`. A connection of the suite's
   own opens and is answered within the framework's default budget
-  (`suite_connection`, `at_default_budget`), wide of a stall; one telling a
+  (`suite_connection`, `redis_config`), wide of a stall; one telling a
   frozen node apart keeps `redis`'s, or bounds its probe itself. A failover's
   app keeps the suite's budget, its subject — a call to the frozen primary is
   cut within the freeze, where the default budget would wait it out and write
@@ -222,7 +223,9 @@ one Postgres, one Redis and one store. Isolation is declared, never hoped for.
   anything that changes data an operator cannot get back.
 - **A test waiting on a timer pauses tokio's clock** (`start_paused = true`),
   so a loaded machine moves none of its instants; the scheduler reads its wall
-  clock through tokio's, which a paused clock advances. The real clock is left
+  clock through tokio's, which a paused clock advances. One that also waits on a
+  socket or a thread holds it by `nest_rs_testing::__private::StillClock`, which
+  moves only once the test heard what it waited for. The real clock is left
   to a test that blocks a thread on purpose, and to a live service's clock —
   and there no margin on elapsed time is the proof, since a stalled runner
   fails it with the behaviour right: "at once" is the attempts a double

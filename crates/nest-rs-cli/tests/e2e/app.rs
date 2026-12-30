@@ -73,7 +73,7 @@ pub(crate) struct App {
 
 impl App {
     /// One declaring `entities` and listing `migrations`, built, and the only one to build until it
-    /// is dropped: the test opens a database then, and the reaper drops one older than five minutes.
+    /// is dropped.
     pub(crate) fn new(name: &str, entities: &str, migrations: &[(&str, &str)]) -> Self {
         let package = |name: &str, dependencies: &str| {
             format!(

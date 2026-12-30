@@ -373,6 +373,14 @@ impl Stands {
             Self::Begun(begun) => begun.lease().condemn(clears),
         }
     }
+
+    /// What it met of another transaction, where something was sent.
+    pub(crate) fn conflict(&mut self) -> Option<EngineError> {
+        match self {
+            Self::Unbegun { .. } => None,
+            Self::Begun(begun) => begun.lease().conflict(),
+        }
+    }
 }
 
 impl Ended {

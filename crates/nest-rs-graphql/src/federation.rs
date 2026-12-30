@@ -455,7 +455,7 @@ mod tests {
     use nest_rs_testing::LogCapture;
 
     use super::*;
-    use crate::testing::thread_cpu_time;
+    use nest_rs_testing::__private::thread_cpu_time;
 
     struct Query;
 

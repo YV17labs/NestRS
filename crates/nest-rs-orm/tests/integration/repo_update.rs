@@ -48,7 +48,7 @@ async fn an_update_reaches_its_callers_rows_and_asks_the_same_of_those_it_leaves
     });
     let related = |row: &str, at: u8| {
         format!(
-            r#"(t1."org_id" = ${at}::int8 AND EXISTS (SELECT 1 FROM "author" AS {row} WHERE {row}."id" = t1."author_id" AND {row}."deleted_at" IS NULL AND {row}."banned" = ${}::bool))"#,
+            r#"(t1."org_id" = ${at}::int8 AND EXISTS (SELECT 1 FROM "author" AS {row} WHERE {row}."id" = t1."author_id" AND {row}."deleted_at" IS NULL AND {row}."banned" = ${}::bool) IS TRUE)"#,
             at + 1
         )
     };

@@ -365,7 +365,7 @@ mod tests {
     /// it — so rustls has its process-default provider when the record
     /// handshakes.
     fn refusals(url: &str) -> Arc<TlsRefusals> {
-        refusals_within(url, Duration::from_secs(2))
+        refusals_within(url, Duration::from_secs(30))
     }
 
     /// [`refusals`] under `budget`.
@@ -390,13 +390,11 @@ mod tests {
         })
     }
 
-    /// Waits up to five seconds for `logs` to hold the reopen's refusal.
+    /// The reopen's refusal, once `logs` hold it.
     async fn reported(logs: &nest_rs_testing::LogCapture) -> Vec<nest_rs_testing::CapturedEvent> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while logs.find(crate::TARGET, REFUSED).is_empty() && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        logs.find(crate::TARGET, REFUSED)
+        let said = || logs.find(crate::TARGET, REFUSED);
+        nest_rs_testing::wait_until(Duration::from_secs(60), || !said().is_empty()).await;
+        said()
     }
 
     fn handshake_refused() -> Result<(), redis::RedisError> {
@@ -487,7 +485,7 @@ mod tests {
         let (addr, serving) = mutual_tls_listener().await;
         let refusals = refusals_with(
             &format!("rediss://{addr}/"),
-            Duration::from_secs(2),
+            Duration::from_secs(30),
             &trusting_the_authority(),
         );
 

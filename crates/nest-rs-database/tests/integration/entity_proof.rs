@@ -3,14 +3,13 @@
 
 use std::time::Duration;
 
-use futures_util::future::join_all;
 use nest_rs_core::App;
 use nest_rs_database::__private::DatabaseConfig;
 use nest_rs_database::__private::target::{DATABASE, ORM};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::LogCapture;
 
 use crate::postgres_peer::{Login, PostgresPeer, Refusal, Reply};
-use crate::still_clock::StillClock;
 
 /// What the statement on the catalog alone says.
 const CATALOG: &str = "nestrs.schemas";
@@ -71,21 +70,35 @@ async fn tables_that_were_not_read_are_asked_for_again_where_that_may_clear() {
         (Reply::Silent, silent, 1, false),
         (Reply::Refused(Refusal::error("42501")), withheld, 1, false),
     ];
-    let boots = cases.map(async |(reply, line, connections, again)| {
+    let clock = StillClock::hold();
+    for (reply, line, connections, again) in cases {
         let peer = PostgresPeer::start().await;
         peer.script(|script| script.replies = vec![(CATALOG, reply)]);
+        let said = || {
+            let said = logs.find(ORM, AGAIN).into_iter().filter(|said| {
+                let error = said.field("error").unwrap_or_default();
+                said.level == "warn" && error.contains(&peer.endpoint())
+            });
+            said.count()
+        };
+        let waited = async {
+            // Each attempt answered before the clock moves on to the next, then to the bound.
+            for attempt in 1..=2 {
+                if again {
+                    clock.until(|| said() == attempt).await;
+                } else {
+                    clock.until(|| asked(&peer) == 1).await;
+                }
+                clock.advance(Duration::from_millis(510)).await;
+            }
+        };
+        let (refused, ()) = tokio::join!(refused(&peer, Duration::from_secs(1)), waited);
         let line = format!("The tables of the database at peer/app were not read: {line}");
-        assert_eq!(refused(&peer, Duration::from_secs(1)).await, line);
+        assert_eq!(refused, line);
         assert_eq!(peer.accepted(), connections, "{line}");
         assert_eq!(asked(&peer) > 1, again, "{line}");
-        let said = logs.find(ORM, AGAIN).into_iter().filter(|said| {
-            let error = said.field("error").unwrap_or_default();
-            said.level == "warn" && error.contains(&peer.endpoint())
-        });
-        let each = if again { asked(&peer) } else { 0 };
-        assert_eq!(said.count(), each, "{line}");
-    });
-    join_all(boots).await;
+        assert_eq!(said(), if again { asked(&peer) } else { 0 }, "{line}");
+    }
 }
 
 #[tokio::test]

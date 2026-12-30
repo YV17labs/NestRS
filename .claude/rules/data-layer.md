@@ -582,10 +582,12 @@ the error's chain.
 
 Its entities, conditions, reads and writes
 (`.claude/decisions/the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`) keep
-these: a table is written with the filter of its live rows, and a write with the reading
-of the row it leaves, in `table.rs` alone; a relation read with rows is a table with its
-own filter, in the `ON` or in its own statement, and its keys go in one array
-(`.claude/decisions/the-orm-loads-its-relations.md`); a text reaches a statement as a
+these: a table is written with the filter of its live rows, and a write with the reading of
+the row it leaves, in `table.rs` alone; a relation read with rows is a table with its own
+filter, in the `ON` or in its own statement, and its keys go in one array
+(`.claude/decisions/the-orm-loads-its-relations.md`); nothing is joined to a row a statement locks, an
+`EXISTS` included, which PostgreSQL would ask again of the row it pointed to before
+(`.claude/decisions/the-orm-walks-and-locks.md`); a text reaches a statement as a
 `&'static str`, and a value through `Sql::bind`, which writes its type; many rows are one
 array a column, and one their statement leaves out is told by the path of one row; what a
 write sets a column to is an implementation of `Settable`, for an insert and an update
@@ -608,7 +610,8 @@ may read: a new field of one does not compile until `asks` answers for it. A gro
 `Statement::groups` alone, which fences what a row can fail
 (`.claude/decisions/the-orm-selects-values.md`).
 What a delete takes with it is `RepoDeletion`'s alone. The types hold the filter; review holds that
-a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`.
+a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`. The one statement `nest-rs-orm`
+sends outside `Repo` and the migrations is that of an advisory lock, which reads no row.
 
 An entity belongs to the innermost module whose folder holds it, and the boot compares those of
 the modules an app imports with their tables, so a schema that is not theirs refuses it

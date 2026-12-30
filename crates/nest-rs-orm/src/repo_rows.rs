@@ -1,7 +1,9 @@
 //! [`RepoRows`] — which rows a select asks for, and whose.
 
 use nest_rs_authz::Action;
-use nest_rs_database::__private::{Criteria, EntityInfo, ReadAs, Statement, UnitTurn};
+use nest_rs_database::__private::{
+    Criteria, EngineError, EntityInfo, RowReader, Statement, UnitTurn,
+};
 
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
@@ -9,7 +11,7 @@ use crate::repo_scope::RepoScope;
 /// The rows a select asks for, whatever it answers of them.
 #[derive(Clone)]
 pub(crate) struct RepoRows {
-    entity: &'static EntityInfo,
+    pub(crate) entity: &'static EntityInfo,
     pub(crate) asked: Criteria,
     /// Whether those a soft delete stamped are among them.
     pub(crate) deleted: bool,
@@ -62,16 +64,25 @@ impl RepoRows {
     }
 
     /// Every row that statement answers, each as `read` reads it.
-    pub(crate) async fn all<R: Send + 'static>(
+    pub(crate) async fn all<R>(
         self,
         told: Told,
-        read: ReadAs<R>,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<R, EngineError>,
     ) -> Result<Vec<R>, RepoError> {
-        let mut turn = UnitTurn::to_read().await?;
+        let mut turn = self.turn().await?;
         let (statement, true) = self.statement(told)? else {
             return Ok(Vec::new());
         };
         let lease = turn.lease().await?;
-        Ok(lease.answered(statement, |row| read.read(row)).await?)
+        Ok(lease.answered(statement, read).await?)
+    }
+
+    /// The turn its statement takes.
+    pub(crate) async fn turn(&self) -> Result<UnitTurn, RepoError> {
+        if !self.asked.locks() {
+            return Ok(UnitTurn::to_read().await?);
+        }
+        self.asked.lockable().map_err(RepoError::other)?;
+        Ok(UnitTurn::to_lock().await?)
     }
 }

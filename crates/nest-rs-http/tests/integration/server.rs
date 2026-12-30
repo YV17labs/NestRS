@@ -10,6 +10,7 @@ use bytes::Bytes;
 use nest_rs_core::module;
 use nest_rs_http::Body;
 use nest_rs_http::{HeaderValue, HttpConfig, StatusCode, controller, header, routes};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{LogCapture, wait_until};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -18,8 +19,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::transport::{
-    EchoSocket, PATIENCE, Serving, after, ask, connect, read_answer, read_head, read_to_end,
-    request, serve_module, small_window, still_open,
+    EchoSocket, PATIENCE, Serving, ask, connect, read_answer, read_head, read_to_end, request,
+    serve_module, small_window, still_open,
 };
 
 /// The line the loop files when the cap holds a connection back.
@@ -475,12 +476,16 @@ fn deadlines(header_read: u64, idle: u64, send: u64) -> HttpConfig {
 #[tokio::test]
 async fn a_socket_that_sends_nothing_is_closed_at_the_head_deadline() {
     let (port, cancel) = serve(deadlines(5, 60, 60)).await;
+    let clock = StillClock::hold();
     let mut silent = connect(port).await;
     accepted(port).await;
 
-    after(Duration::from_secs(4)).await;
-    assert!(still_open(&mut silent).await, "inside the head deadline");
-    after(Duration::from_secs(1) + PAST).await;
+    clock.pass(Duration::from_secs(4)).await;
+    assert!(
+        still_open(&clock, &mut silent).await,
+        "inside the head deadline"
+    );
+    clock.pass(Duration::from_secs(1) + PAST).await;
     assert_eq!(read_to_end(&mut silent).await, "", "closed, not answered");
     cancel.cancel();
 }
@@ -490,15 +495,19 @@ async fn a_socket_that_sends_nothing_is_closed_at_the_head_deadline() {
 #[tokio::test]
 async fn a_head_sent_a_byte_at_a_time_is_cut_at_the_head_deadline() {
     let (port, cancel) = serve(deadlines(5, 60, 60)).await;
+    let clock = StillClock::hold();
     let mut slow = connect(port).await;
     accepted(port).await;
 
     for byte in b"GET /server/ping".iter().take(4) {
         slow.write_all(&[*byte]).await.expect("a byte is sent");
-        after(Duration::from_secs(1)).await;
+        clock.pass(Duration::from_secs(1)).await;
     }
-    assert!(still_open(&mut slow).await, "inside the head deadline");
-    after(Duration::from_secs(1) + PAST).await;
+    assert!(
+        still_open(&clock, &mut slow).await,
+        "inside the head deadline"
+    );
+    clock.pass(Duration::from_secs(1) + PAST).await;
     assert_eq!(
         read_to_end(&mut slow).await,
         "",
@@ -513,10 +522,11 @@ async fn a_head_sent_a_byte_at_a_time_is_cut_at_the_head_deadline() {
 #[tokio::test]
 async fn an_idle_keep_alive_connection_lives_until_the_idle_deadline_not_the_head_one() {
     let (port, cancel) = serve(deadlines(1, 5, 60)).await;
+    let clock = StillClock::hold();
     let mut client = request(port, "/server/ping").await;
     assert_eq!(answer(&mut client).await, "pong");
 
-    after(Duration::from_secs(3)).await;
+    clock.pass(Duration::from_secs(3)).await;
     ask(&mut client, "/server/hello").await;
     assert_eq!(
         answer(&mut client).await,
@@ -524,9 +534,12 @@ async fn an_idle_keep_alive_connection_lives_until_the_idle_deadline_not_the_hea
         "still served after 3 s idle"
     );
 
-    after(Duration::from_secs(4)).await;
-    assert!(still_open(&mut client).await, "inside the idle deadline");
-    after(Duration::from_secs(1) + PAST).await;
+    clock.pass(Duration::from_secs(4)).await;
+    assert!(
+        still_open(&clock, &mut client).await,
+        "inside the idle deadline"
+    );
+    clock.pass(Duration::from_secs(1) + PAST).await;
     assert_eq!(
         read_to_end(&mut client).await,
         "",
@@ -541,17 +554,21 @@ async fn an_idle_keep_alive_connection_lives_until_the_idle_deadline_not_the_hea
 async fn a_slow_head_after_an_idle_period_is_cut_at_the_head_deadline() {
     let logs = LogCapture::install();
     let (port, cancel) = serve(deadlines(2, 60, 60)).await;
+    let clock = StillClock::hold();
     let mut client = request(port, "/server/ping").await;
     assert_eq!(answer(&mut client).await, "pong");
-    after(Duration::from_secs(5)).await;
+    clock.pass(Duration::from_secs(5)).await;
 
     client
         .write_all(b"GET /server/hello HTTP/1.1\r\n")
         .await
         .expect("half a head is sent");
-    after(Duration::from_secs(1)).await;
-    assert!(still_open(&mut client).await, "inside the head deadline");
-    after(Duration::from_secs(1) + PAST).await;
+    clock.pass(Duration::from_secs(1)).await;
+    assert!(
+        still_open(&clock, &mut client).await,
+        "inside the head deadline"
+    );
+    clock.pass(Duration::from_secs(1) + PAST).await;
     assert_eq!(
         read_to_end(&mut client).await,
         "",
@@ -571,20 +588,24 @@ async fn a_slow_head_after_an_idle_period_is_cut_at_the_head_deadline() {
 #[tokio::test]
 async fn a_slow_head_after_a_request_outliving_the_first_head_deadline_is_cut_at_its_own() {
     let (port, cancel) = serve(deadlines(2, 60, 60)).await;
+    let clock = StillClock::hold();
     let mut client = request(port, "/server/slow").await;
     tokio::time::timeout(PATIENCE, SLOW_RUNS.notified())
         .await
         .expect("the slow route runs");
-    after(SLOW + Duration::from_secs(1)).await;
+    clock.pass(SLOW + Duration::from_secs(1)).await;
     assert_eq!(answer(&mut client).await, "slow");
 
     client
         .write_all(b"GET /server/hello HTTP/1.1\r\n")
         .await
         .expect("half a head is sent");
-    after(Duration::from_secs(1)).await;
-    assert!(still_open(&mut client).await, "inside the head deadline");
-    after(Duration::from_secs(1) + PAST).await;
+    clock.pass(Duration::from_secs(1)).await;
+    assert!(
+        still_open(&clock, &mut client).await,
+        "inside the head deadline"
+    );
+    clock.pass(Duration::from_secs(1) + PAST).await;
     assert_eq!(
         read_to_end(&mut client).await,
         "",
@@ -616,6 +637,7 @@ async fn pipelined_requests_are_answered_in_order() {
 #[tokio::test]
 async fn an_h2_connection_with_no_stream_receives_goaway_at_the_idle_deadline() {
     let (port, cancel) = serve(deadlines(2, 5, 60)).await;
+    let clock = StillClock::hold();
     let (client, mut connection) = h2::client::handshake(connect(port).await)
         .await
         .expect("the HTTP/2 preface is accepted");
@@ -626,12 +648,12 @@ async fn an_h2_connection_with_no_stream_receives_goaway_at_the_idle_deadline() 
         .await
         .expect("the server answers a PING");
 
-    after(Duration::from_secs(4)).await;
+    clock.pass(Duration::from_secs(4)).await;
     assert!(
         !connection.is_finished(),
         "past the head deadline, inside the idle one"
     );
-    after(Duration::from_secs(1) + PAST).await;
+    clock.pass(Duration::from_secs(1) + PAST).await;
     let ended = tokio::time::timeout(PATIENCE, connection)
         .await
         .expect("the connection ends at the idle deadline")
@@ -684,9 +706,10 @@ async fn a_peer_that_stops_reading_is_disconnected_at_the_send_deadline() {
         ..deadlines(30, 75, 2)
     })
     .await;
+    let clock = StillClock::hold();
     let mut stalled = large_download(port).await;
 
-    after(Duration::from_secs(3 * 2)).await;
+    clock.pass(Duration::from_secs(3 * 2)).await;
     let mut next = request(port, "/server/ping").await;
     let head = tokio::time::timeout(PATIENCE, read_head(&mut next))
         .await
@@ -707,6 +730,7 @@ async fn a_peer_that_stops_reading_is_disconnected_at_the_send_deadline() {
 #[tokio::test]
 async fn a_slow_but_steady_reader_is_not() {
     let (port, cancel) = serve(deadlines(30, 75, 2)).await;
+    let clock = StillClock::hold();
     let mut reader = large_download(port).await;
     let mut chunk = vec![0_u8; 64 * 1024];
 
@@ -724,7 +748,7 @@ async fn a_slow_but_steady_reader_is_not() {
             );
             taken += read;
         }
-        after(Duration::from_millis(1500)).await;
+        clock.advance(Duration::from_millis(1500)).await;
     }
     let read = tokio::time::timeout(PATIENCE, reader.read(&mut chunk))
         .await
@@ -850,10 +874,11 @@ async fn reset(body: &mut h2::RecvStream) -> h2::Error {
 async fn an_h2_stream_whose_window_is_withheld_is_reset_at_the_send_deadline() {
     let logs = LogCapture::install();
     let (port, cancel) = serve(deadlines(30, 75, 2)).await;
+    let clock = StillClock::hold();
     let (client, connection) = h2_client(port, 16 * 1024).await;
     let mut parked = h2_get(&client, port, "/server/endless").await;
 
-    after(Duration::from_secs(3)).await;
+    clock.pass(Duration::from_secs(3)).await;
     let error = reset(&mut parked).await;
     assert_eq!(error.reason(), Some(h2::Reason::CANCEL), "{error}");
     let cut = logs.expect_one(nest_rs_http::target::HTTP, SEND_CUT);
@@ -880,10 +905,11 @@ async fn an_h2_stream_whose_window_is_withheld_is_reset_at_the_send_deadline() {
 #[tokio::test]
 async fn an_h2_download_in_one_chunk_whose_window_is_withheld_is_reset_at_the_send_deadline() {
     let (port, cancel) = serve(deadlines(30, 75, 2)).await;
+    let clock = StillClock::hold();
     let (client, _connection) = h2_client(port, 16 * 1024).await;
     let mut parked = h2_get(&client, port, "/server/large").await;
 
-    after(Duration::from_secs(3)).await;
+    clock.pass(Duration::from_secs(3)).await;
     let error = reset(&mut parked).await;
     assert_eq!(error.reason(), Some(h2::Reason::CANCEL), "{error}");
     cancel.cancel();
@@ -894,6 +920,7 @@ async fn an_h2_download_in_one_chunk_whose_window_is_withheld_is_reset_at_the_se
 #[tokio::test]
 async fn an_h2_download_in_one_chunk_read_steadily_outlives_the_idle_deadline() {
     let (port, cancel) = serve(deadlines(30, 3, 2)).await;
+    let clock = StillClock::hold();
     let (client, _connection) = h2_client(port, 1024 * 1024).await;
     let mut download = h2_get(&client, port, "/server/large").await;
 
@@ -911,7 +938,7 @@ async fn an_h2_download_in_one_chunk_read_steadily_outlives_the_idle_deadline() 
                 .release_capacity(chunk.len())
                 .expect("window released");
         }
-        after(Duration::from_millis(1500)).await;
+        clock.advance(Duration::from_millis(1500)).await;
     }
     let chunk = tokio::time::timeout(PATIENCE, download.data())
         .await
@@ -930,12 +957,13 @@ async fn an_h2_download_in_one_chunk_read_steadily_outlives_the_idle_deadline() 
 /// to go out under the idle deadline once the handler is done.
 #[tokio::test]
 async fn an_h2_response_whose_tail_waits_on_a_withheld_window_is_reset_at_the_send_deadline() {
+    let clock = StillClock::hold();
     for path in ["/server/tail", "/server/tail-stream"] {
         let (port, cancel) = serve(deadlines(30, 75, 2)).await;
         let (client, _connection) = h2_client(port, 16 * 1024).await;
         let mut parked = h2_get(&client, port, path).await;
 
-        after(Duration::from_secs(3)).await;
+        clock.pass(Duration::from_secs(3)).await;
         let error = reset(&mut parked).await;
         assert_eq!(error.reason(), Some(h2::Reason::CANCEL), "{path}: {error}");
         cancel.cancel();

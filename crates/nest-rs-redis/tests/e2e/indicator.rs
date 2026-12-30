@@ -13,11 +13,11 @@ use nest_rs_http::StatusCode;
 use nest_rs_redis::RedisModule;
 use nest_rs_testing::{TestApp, TestJson, wait_for};
 
-use crate::{at_default_budget, redis_config};
+use crate::{redis_config, within_budget};
 
 #[module(imports = [
     HealthModule,
-    RedisModule::for_root(at_default_budget(redis_config())),
+    RedisModule::for_root(redis_config()),
 ])]
 struct Probed;
 
@@ -46,7 +46,7 @@ async fn the_default_instance_answers_the_readiness_and_startup_probes_as_redis(
     }
 }
 
-#[module(imports = [HealthModule, RedisModule::for_root(redis_config())])]
+#[module(imports = [HealthModule, RedisModule::for_root(within_budget(redis_config()))])]
 struct ProbedWithinTheBudget;
 
 /// An app reading its readiness off the suite's Valkey within the suite's budget,
@@ -105,12 +105,12 @@ mod standalone {
     static CACHE_URL: OnceLock<String> = OnceLock::new();
 
     fn cache_config() -> RedisConfig {
-        at_default_budget(through(CACHE_URL.get().cloned().unwrap_or_default()))
+        through(CACHE_URL.get().cloned().unwrap_or_default())
     }
 
     #[module(imports = [
         HealthModule,
-        RedisModule::for_root(at_default_budget(redis_config())),
+        RedisModule::for_root(redis_config()),
         RedisModule::for_root((Cache, cache_config())),
     ])]
     struct CacheBehindAProxy;

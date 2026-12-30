@@ -3,14 +3,15 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, Lengthens, Loadable, NullsSaid, OfSelect, OrderBy, Relation,
-    RelationKind, RowCount, Rows, Selectable, SoftDeletable,
+    Condition, Entity, Groupable, Insertable, Lengthens, Loadable, NullsSaid, OfSelect, OrderBy,
+    Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable,
 };
 
 use crate::error::RepoError;
 use crate::repo_aggregate::RepoAggregate;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
+use crate::repo_group_by::RepoGroupBy;
 use crate::repo_insert::RepoInsert;
 use crate::repo_load::RepoLoad;
 use crate::repo_scope::RepoScope;
@@ -75,6 +76,11 @@ impl<E: Entity> RepoUnscoped<E> {
     /// What the live rows add up to.
     pub fn aggregate<V: Selectable<Rows<E>>>(self, values: V) -> RepoAggregate<V::Value> {
         self.live().aggregate(values)
+    }
+
+    /// The live rows, group by group.
+    pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+        self.live().group_by(keys)
     }
 
     /// How many live rows there are.

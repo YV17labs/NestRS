@@ -15,6 +15,7 @@ mod repo;
 mod repo_aggregate;
 mod repo_delete_many;
 mod repo_deletion;
+mod repo_group_by;
 mod repo_insert;
 mod repo_insert_or_existing;
 mod repo_insert_or_update;
@@ -44,6 +45,7 @@ pub mod __private {
     pub use crate::repo::Repo;
     pub use crate::repo_aggregate::RepoAggregate;
     pub use crate::repo_delete_many::RepoDeleteMany;
+    pub use crate::repo_group_by::RepoGroupBy;
     pub use crate::repo_insert::RepoInsert;
     pub use crate::repo_insert_or_existing::RepoInsertOrExisting;
     pub use crate::repo_insert_or_update::RepoInsertOrUpdate;

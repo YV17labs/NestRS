@@ -13,8 +13,8 @@ use nest_rs_database::__private::{
     RelationKind, Statement, Timestamp, Value,
 };
 use nest_rs_orm::__private::{
-    Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
-    unqualified,
+    Insertion, Repo, RepoDeleteMany, RepoError, RepoGroupBy, RepoInsert, RepoSelect,
+    RepoUpdateMany, Upsertion, unqualified,
 };
 use nest_rs_orm_macros::{condition, entity, expression};
 use nest_rs_testing::LogCapture;
@@ -328,6 +328,27 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             "an aggregate",
             || posts().aggregate(Post::id.sum()).statement(),
             (2, &[750]),
+        )
+        .await,
+        stated(
+            &lab,
+            "groups",
+            || {
+                let groups = posts().group_by(Post::id).with(Post::slug.max());
+                groups.having(Post::id.count().eq(1)).statement()
+            },
+            (2, POSTS),
+        )
+        .await,
+        stated(
+            &lab,
+            "groups a row may fail",
+            || {
+                let groups = posts().group_by(Post::id);
+                let each = expression!("1 / {Post::id}" as i64);
+                groups.with(each.max()).statement()
+            },
+            (2, POSTS),
         )
         .await,
         read(
@@ -1260,6 +1281,10 @@ fn all_of<E: Entity, R: Send + 'static>(select: RepoSelect<E, R>) -> Asking {
     Box::pin(async { select.all().await.map(drop) })
 }
 
+fn groups<R: Send + 'static>(groups: RepoGroupBy<Post, R>) -> Asking {
+    Box::pin(async { groups.all().await.map(drop) })
+}
+
 /// `$verb` of `Repo`, asked of everyone's rows where `$everyone` says so.
 macro_rules! asked {
     ($everyone:expr, $entity:ty, $verb:ident($($given:expr),*) $($then:tt)*) => {
@@ -1372,6 +1397,46 @@ const WAYS: &[Way] = &[
             sent(drafts.aggregate(Post::slug.min()))
         },
         &["status", "slug"],
+    ),
+    (
+        "a key of a group",
+        |every| groups(rows(every).group_by((Post::title, Post::slug))),
+        SLUG,
+    ),
+    (
+        "what a group adds up to",
+        |every| groups(rows(every).group_by(Post::title).with(Post::slug.max())),
+        SLUG,
+    ),
+    (
+        "which groups",
+        |every| {
+            groups(
+                rows(every)
+                    .group_by(Post::title)
+                    .having(Post::slug.max().gt("a")),
+            )
+        },
+        SLUG,
+    ),
+    (
+        "the order of groups",
+        |every| {
+            groups(
+                rows(every)
+                    .group_by(Post::title)
+                    .order_by(Post::slug.max().asc()),
+            )
+        },
+        SLUG,
+    ),
+    (
+        "the rows of a group",
+        |every| {
+            let first = rows::<Post>(every).order_by(Post::slug.asc()).limit(2);
+            groups(first.group_by(Post::title))
+        },
+        SLUG,
     ),
     (
         "a relation's filter",

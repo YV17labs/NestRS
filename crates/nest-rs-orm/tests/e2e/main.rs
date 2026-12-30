@@ -30,6 +30,7 @@ mod migrations;
 mod relay;
 mod repo_aggregate;
 mod repo_deletion;
+mod repo_group_by;
 mod repo_insert;
 mod repo_load;
 mod repo_scope;

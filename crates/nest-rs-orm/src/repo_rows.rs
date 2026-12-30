@@ -1,7 +1,7 @@
 //! [`RepoRows`] — which rows a select asks for, and whose.
 
 use nest_rs_authz::Action;
-use nest_rs_database::__private::{Criteria, EntityInfo, RowFilter};
+use nest_rs_database::__private::{Criteria, EntityInfo, ReadAs, RowFilter, Statement, UnitTurn};
 
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
@@ -36,5 +36,41 @@ impl RepoRows {
             true => filter.with_deleted(),
             false => filter,
         })
+    }
+
+    /// The statement answering them, or what `groups` asks of them.
+    pub(crate) fn statement(self, groups: Option<Criteria>) -> Result<Statement, RepoError> {
+        let filter = self.filtered(groups.as_ref())?;
+        Ok(self.stated(filter, groups))
+    }
+
+    /// The same: none where no row answers it whatever the table holds.
+    pub(crate) fn answerable(
+        self,
+        groups: Option<Criteria>,
+    ) -> Result<Option<Statement>, RepoError> {
+        let filter = self.filtered(groups.as_ref())?;
+        Ok((!filter.is_never()).then(|| self.stated(filter, groups)))
+    }
+
+    fn stated(self, filter: RowFilter, groups: Option<Criteria>) -> Statement {
+        match groups {
+            Some(groups) => Statement::groups(self.entity, filter, self.asked, groups),
+            None => Statement::rows(self.entity, filter, self.asked),
+        }
+    }
+
+    /// Every row that statement answers, each as `read` reads it.
+    pub(crate) async fn all<R: Send + 'static>(
+        self,
+        groups: Option<Criteria>,
+        read: ReadAs<R>,
+    ) -> Result<Vec<R>, RepoError> {
+        let mut turn = UnitTurn::to_read().await?;
+        let Some(statement) = self.answerable(groups)? else {
+            return Ok(Vec::new());
+        };
+        let lease = turn.lease().await?;
+        Ok(lease.answered(statement, |row| read.read(row)).await?)
     }
 }

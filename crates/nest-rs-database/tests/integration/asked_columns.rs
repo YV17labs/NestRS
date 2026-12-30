@@ -250,6 +250,21 @@ fn a_relation_asks_for_the_columns_it_goes_by_and_for_all_it_is_asked() {
 }
 
 #[test]
+fn a_group_asks_for_its_keys_and_for_what_it_is_told_by() {
+    let groups = |ask: fn(&mut Criteria)| {
+        of::<Post>(|asked| {
+            drop(asked.group_by::<Post, _>((Post::title, expression!("lower(slug)" as String))));
+            ask(asked);
+        })
+    };
+    assert_eq!(groups(|_| {}), ["post.title", "post.slug"]);
+    let having = groups(|asked| asked.filter(Post::votes.sum().gt(1)));
+    assert_eq!(having, ["post.votes", "post.title", "post.slug"]);
+    let order = groups(|asked| asked.order_groups::<Post, _, _>(Post::score.max().asc()));
+    assert_eq!(order, ["post.score", "post.title", "post.slug"]);
+}
+
+#[test]
 fn a_write_asks_for_what_it_computes_from_and_for_nothing_it_sets() {
     let writes = |changes: &Changeset| {
         let none = AskedColumns::of(Post::info(), &Criteria::new());

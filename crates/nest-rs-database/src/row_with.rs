@@ -78,7 +78,7 @@ impl<E, T: ColumnType> Adds<E> for Expression<E, T> {
     type Added = Answered<T>;
 
     fn added(self, asked: &mut Criteria) -> ReadAs<Self::Added> {
-        asked.answer::<T>(self.into())
+        asked.answer(self.into())
     }
 }
 

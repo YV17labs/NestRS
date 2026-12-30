@@ -176,7 +176,7 @@ impl Statement {
     }
 
     /// The one answering what `groups` asks of the rows of `entity` that `filter` reaches and `asked`
-    /// asks for, all together.
+    /// asks for: group by group where it says keys, or else all together.
     pub fn groups(
         entity: &'static EntityInfo,
         filter: RowFilter,
@@ -184,19 +184,31 @@ impl Statement {
         mut groups: Criteria,
     ) -> Self {
         let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        let keys: Vec<_> = groups.keys().cloned().collect();
+        // A server asks a `HAVING` of no aggregate among the conditions, and may add up below a join:
+        // of a row out of reach too.
+        let fenced = !keys.is_empty() && groups.can_fail() && !filter.own.is_always();
         selecting(entity, &filter, &mut groups, &mut sql);
         let conditions = mem::take(&mut asked.conditions);
         let meeting = |sql: &mut Sql| held(entity, &filter, conditions, " WHERE ", sql);
-        if asked.counts_off() {
-            // The bounds are of the rows, never of what they add up to.
+        let bounded = asked.counts_off();
+        if bounded || fenced {
+            let fence = if bounded {
+                ""
+            } else {
+                asked.bare();
+                " OFFSET 0"
+            };
             let own = sql.row();
             sql.push(" FROM ");
             whole((entity, &filter), meeting, asked, &mut sql);
+            sql.push(fence);
             sql.called(")", own);
         } else {
             sql.push(&texts(entity).from);
             meeting(&mut sql);
         }
+        grouped(&keys, groups, &mut sql);
         sql.ended(Kind::Read, "SELECT")
     }
 
@@ -320,6 +332,29 @@ fn beside(
             });
         });
     }
+}
+
+/// Write the `keys` of `groups`, which of the groups are asked for and in what order.
+fn grouped(keys: &[Expr], mut groups: Criteria, sql: &mut Sql) {
+    // Written twice, what a key is computed of would be two values to the server: its place stands
+    // for it.
+    let write = |by: Expr, sql: &mut Sql| match keys.iter().position(|key| *key == by) {
+        Some(place) if by.plain().is_none() => sql.nth(place + 1),
+        _ => by.write(sql),
+    };
+    let mut joint = " GROUP BY ";
+    for key in keys {
+        sql.push(joint);
+        write(key.clone(), sql);
+        joint = ", ";
+    }
+    let mut joint = " HAVING ";
+    for condition in mem::take(&mut groups.conditions) {
+        sql.push(joint);
+        condition.write(sql);
+        joint = " AND ";
+    }
+    groups.write_order(keys.iter().cloned(), sql, write);
 }
 
 /// Bring in `joins`, keep to the rows that `filter` reaches and `asked` asks for, and that hold in
@@ -516,7 +551,9 @@ fn shielded(
 
 /// Write the order of `asked` and how many of the rows `filter` reaches it wants.
 fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql: &mut Sql) {
-    asked.write_order(entity, sql, |by, sql| {
+    let key = entity.key.iter();
+    let key = key.map(|place| Expr::Column(entity.columns[*place].name));
+    asked.write_order(key, sql, |by, sql| {
         if by.can_fail() {
             shielded(entity, filter, sql, |sql| by.write(sql));
         } else {

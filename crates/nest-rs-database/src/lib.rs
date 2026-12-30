@@ -300,7 +300,7 @@ pub mod __private {
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_reader::RowReader,
         row_with::{Adds, Lengthens, RowWith},
-        selectable::{Answered, Selectable},
+        selectable::{Aggregated, Answered, Groupable, Grouped, Selectable},
         settable::{Granted, InGroup, Inserting, Kept, OfRows, Settable, Whose},
         soft_deletable::{Erased, SoftDeletable},
         statement::Statement,

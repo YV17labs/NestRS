@@ -180,7 +180,7 @@ impl Sql {
     /// Write what `by` is of the row of `entity` read here, a `sql`, one value more of what it
     /// answers.
     pub(crate) fn chosen(&mut self, entity: &'static EntityInfo, by: Expr, sql: SqlType) {
-        if let Expr::Column(name) | Expr::Generated(name) = by {
+        if let Some(name) = by.plain() {
             return self.reads_column(entity, entity.place(name));
         }
         self.joint();
@@ -276,6 +276,11 @@ impl Sql {
             Some(column) => self.bind(Value::Null(column.sql)),
             None => self.write(format_args!("excluded.\"{name}\"")),
         }
+    }
+
+    /// Write the place of the `nth` value it answers, the first being 1, which stands for it.
+    pub(crate) fn nth(&mut self, nth: usize) {
+        self.write(format_args!("{nth}"));
     }
 
     /// Write `name` alone, as the column a write sets is said.

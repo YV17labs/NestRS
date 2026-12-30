@@ -3,12 +3,13 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs, Relation,
-    RelationKind, RowCount, Rows, Selectable, SoftDeletable, Statement, UnitTurn, keyed,
+    Condition, Criteria, Entity, Groupable, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs,
+    Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable, Statement, UnitTurn, keyed,
 };
 
 use crate::error::RepoError;
 use crate::repo_aggregate::RepoAggregate;
+use crate::repo_group_by::RepoGroupBy;
 use crate::repo_rows::RepoRows;
 use crate::repo_scope::RepoScope;
 
@@ -121,6 +122,32 @@ impl<E: Entity> RepoSelect<E> {
         let mut asked = Criteria::new();
         let read = asked.select::<Rows<E>, V>(values);
         RepoAggregate::of(self.rows, asked, read)
+    }
+
+    /// A row for each group of those it asks for, the ones holding the same `keys`: a column, an
+    /// expression, or a tuple of two to eight of them, which it answers. [`RepoGroupBy`] says what
+    /// each group answers beside them, and which groups.
+    ///
+    /// ```
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     author_id: i64,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let by_author = Repo::<Post>::unscoped().group_by(Post::author_id);
+    /// let by_author: Vec<(i64, i64)> = by_author.with(Post::id.count()).all().await?;
+    /// // Each author of a post once.
+    /// let authors: Vec<i64> = Repo::<Post>::unscoped().group_by(Post::author_id).all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+        RepoGroupBy::new(self.rows, keys)
     }
 }
 
@@ -299,25 +326,12 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
-        let filter = self.rows.filtered(None)?;
-        Ok(Statement::rows(E::info(), filter, self.rows.asked))
-    }
-
-    /// The same, and how its answer is read: none where no row answers it whatever the table holds.
-    fn answerable(self) -> Result<Option<(Statement, ReadAs<R>)>, RepoError> {
-        let filter = self.rows.filtered(None)?;
-        let answerable = !filter.is_never();
-        Ok(answerable.then(|| {
-            (
-                Statement::rows(E::info(), filter, self.rows.asked),
-                self.read,
-            )
-        }))
+        self.rows.statement(None)
     }
 
     /// Every row it reads.
     pub async fn all(self) -> Result<Vec<R>, RepoError> {
-        Box::pin(self.run()).await
+        Box::pin(self.rows.all(None, self.read)).await
     }
 
     /// The first row it reads.
@@ -331,29 +345,20 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         Box::pin(self.run_keyed(id)).await
     }
 
-    async fn run(self) -> Result<Vec<R>, RepoError> {
-        let mut turn = UnitTurn::to_read().await?;
-        let Some((statement, read)) = self.answerable()? else {
-            return Ok(Vec::new());
-        };
-        let lease = turn.lease().await?;
-        Ok(lease.answered(statement, |row| read.read(row)).await?)
-    }
-
     async fn run_first(mut self) -> Result<Option<R>, RepoError> {
         self.rows.asked.one();
-        Ok(self.run().await?.pop())
+        Ok(self.rows.all(None, self.read).await?.pop())
     }
 
     async fn run_keyed(mut self, id: E::Key) -> Result<Option<R>, RepoError> {
         self.rows.asked.filter(keyed::<E>(id));
         let mut turn = UnitTurn::to_read().await?;
-        let Some((statement, read)) = self.answerable()? else {
+        let Some(statement) = self.rows.answerable(None)? else {
             return Ok(None);
         };
         let lease = turn.lease().await?;
         Ok(lease
-            .one(statement, E::info(), |row| read.read(row))
+            .one(statement, E::info(), |row| self.read.read(row))
             .await?)
     }
 }

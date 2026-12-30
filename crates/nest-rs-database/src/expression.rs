@@ -106,6 +106,14 @@ impl Expr {
         }
     }
 
+    /// The column it is, where it is one and nothing is computed from it here.
+    pub(crate) fn plain(&self) -> Option<ColumnName> {
+        match self {
+            Self::Column(name) | Self::Generated(name) => Some(*name),
+            _ => None,
+        }
+    }
+
     pub(crate) fn write(self, sql: &mut Sql) {
         match self {
             Self::Value(value) => sql.bind(value),

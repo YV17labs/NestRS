@@ -94,9 +94,10 @@ async fn nothing_is_asked_where_no_rule_opens_the_rows_counted() {
     }));
     let read = unit(nowhere.expect("a URL it takes"), none, async {
         let posts = || Repo::<Post>::scoped(Read);
-        Ok((posts().count().await?, posts().exists().await?))
+        let titles = posts().group_by(Post::title).all().await?;
+        Ok((posts().count().await?, posts().exists().await?, titles))
     });
-    assert_eq!(read.await.expect("no row"), (0, false));
+    assert_eq!(read.await.expect("no row"), (0, false, Vec::new()));
 }
 
 /// Neither changes how many rows there are.

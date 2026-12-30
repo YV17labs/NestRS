@@ -2,14 +2,14 @@
 //! runs in, and what is said where nothing does.
 
 use nest_rs_authz::__private::{AmbientAbility, RowRules};
-use nest_rs_authz::{AbilityBuilder, Delete, Manage, Read, Update};
-use nest_rs_database::__private::Value;
+use nest_rs_authz::{Ability, AbilityBuilder, Delete, Manage, Read, Update};
 use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{Condition, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
-use crate::blog::{Author, Failed, For, Post, PostStatus, ability};
+use crate::blog::{Author, Failed, For, Post, PostStatus, ability, forbidden};
 use crate::unserved;
 
 /// What the statement of `select` asks of a row, in a unit of `of`'s: nothing where it says no
@@ -207,6 +207,121 @@ async fn an_entity_no_rule_opens_answers_no_row_and_is_said_once() {
     });
     assert!(read.await.expect("an answer").is_none());
     logs.expect_one(ORM, said);
+}
+
+/// What a select of posts by their slug asks, for a caller whom two policies hold.
+async fn by_slug_of_both(one: Ability, other: Ability) -> Result<String, Failed> {
+    let select = || Repo::scoped(Read).filter(Post::slug.eq("a"));
+    let both = nest_rs_authz::with_ability(other.into(), async { select().statement() });
+    let written = unserved(For::Caller(one), both).await?;
+    Ok(unqualified(written.text()))
+}
+
+/// One grant is enough, whichever policy it is of, and under whichever action it opens a read.
+#[tokio::test]
+async fn a_column_one_grant_to_read_leaves_out_is_asked_for_by_no_statement() {
+    let logs = LogCapture::install();
+    let by_slug = || Repo::scoped(Read).filter(Post::slug.eq("a"));
+    let half = |wildcard| {
+        ability(move |rules| {
+            rules.can(Read, Post).when(Post::author_id.eq(1));
+            let columns = (Post::title, Post::status);
+            match wildcard {
+                true => drop(rules.can(Manage, Post).fields(columns)),
+                false => drop(rules.can(Read, Post).fields(columns)),
+            }
+            rules.can(Update, Post);
+            rules.cannot(Read, Post).when(Post::author_id.eq(2));
+        })
+    };
+    let whole = || ability(|rules| drop(rules.can(Read, Post)));
+    let refused = |answer: Result<String, Failed>| match answer {
+        Err(Failed::Repo(refused)) => forbidden::<()>(Err(refused)),
+        other => panic!("a refusal: {other:?}"),
+    };
+    let one =
+        |rules, select| async { asked(For::Caller(rules), select).await.map(|asked| asked.0) };
+    assert_eq!(refused(one(half(false), by_slug()).await), ["slug"]);
+    let line = logs.expect_one(ORM, "access denied — a column the caller's grants withhold");
+    for (field, held) in [("entity", "post"), ("columns", "slug"), ("action", "read")] {
+        assert_eq!(line.field(field).as_deref(), Some(held));
+    }
+    assert_eq!(refused(one(half(true), by_slug()).await), ["slug"]);
+    assert_eq!(
+        refused(one(half(false), Repo::scoped(Update).filter(Post::slug.eq("a"))).await),
+        ["slug"]
+    );
+    assert_eq!(
+        refused(by_slug_of_both(half(false), whole()).await),
+        ["slug"]
+    );
+    assert_eq!(
+        refused(by_slug_of_both(whole(), half(false)).await),
+        ["slug"]
+    );
+    // A row is named by its key, whatever a grant gives of it.
+    let keyed = Repo::scoped(Read).filter(Post::id.eq(1) & Post::title.eq("a"));
+    assert!(one(half(false), keyed).await.is_ok());
+    // No row is read where a policy opens none, so none tells anything.
+    let none = || ability(|rules| drop(rules.can(Update, Post)));
+    for held in [
+        by_slug_of_both(half(false), none()).await,
+        by_slug_of_both(none(), half(false)).await,
+    ] {
+        assert!(held.expect("a statement").contains("FALSE"));
+    }
+}
+
+/// A caller who may write the posts of author 3, and read those `read` says.
+fn writer(read: fn() -> Condition<Post>) -> For {
+    For::Caller(ability(|rules| {
+        let mut org = rules.tenant(7);
+        org.can(Read, Post).when(read());
+        org.can((Update, Delete), Post).when(Post::author_id.eq(3));
+    }))
+}
+
+#[tokio::test]
+async fn what_is_asked_under_another_action_is_asked_of_the_rows_its_caller_reads() {
+    let own = r#"(t1."org_id" = $1::int8 AND t1."author_id" = $2::int8)"#;
+    let titled = || Repo::scoped(Update).filter(Post::title.eq("a"));
+    let drafts = || Post::status.eq(PostStatus::Draft);
+    // The org both hold it to is asked once.
+    let read = own.replace(')', r#" AND t1."status" = $3::text)"#);
+    assert_eq!(
+        text(asked(writer(drafts), titled()).await),
+        format!(r#"{LIVE} AND {read} AND t1."title" = $4::text"#)
+    );
+    // By its key, and by nothing.
+    for (select, by) in [
+        (Repo::scoped(Update), ""),
+        (
+            Repo::scoped(Update).filter(Post::id.eq(1)),
+            r#" AND t1."id" = $3::int8"#,
+        ),
+    ] {
+        let plain = text(asked(writer(drafts), select).await);
+        assert_eq!(plain, format!("{LIVE} AND {own}{by}"));
+    }
+    // One who reads the rows they write, and no other.
+    let same = text(asked(writer(|| Post::author_id.eq(3)), titled()).await);
+    assert_eq!(
+        same,
+        format!(r#"{LIVE} AND {own} AND t1."title" = $3::text"#)
+    );
+    // Where they read none of them, nothing is sent: no server listens there.
+    let none = unserved(writer(Condition::never), async {
+        let titled = || Post::title.eq("a");
+        let found = Repo::<Post>::scoped(Update).filter(titled()).all().await?;
+        let changed = Repo::<Post>::update_many(titled()).set(Post::title, "b");
+        assert_eq!((found.len(), changed.await?), (0, 0));
+        Repo::<Post>::update(1).set(Post::title, Post::title).await
+    });
+    let none = none.await;
+    assert!(
+        matches!(none, Err(Failed::Repo(RepoError::NotFound))),
+        "{none:?}"
+    );
 }
 
 #[tokio::test]

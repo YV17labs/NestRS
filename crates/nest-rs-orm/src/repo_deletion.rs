@@ -78,13 +78,13 @@ impl RepoDeletion {
         id: E::Key,
     ) -> Result<Option<E>, RepoError> {
         let (write, entity) = (RepoWrite::begin().await?, E::info());
-        let reached = scope.filter(entity)?;
+        let mut asked = Criteria::default();
+        asked.filter(keyed::<E>(id));
+        let reached = scope.filter(entity, &asked)?;
         if reached.is_never() {
             scope.barred(entity);
             return write.ended(Err(RepoError::NotFound));
         }
-        let mut asked = Criteria::default();
-        asked.filter(keyed::<E>(id));
         let work = async |lease: &mut Lease| {
             let done = self.run(lease, entity, reached.clone(), asked.clone());
             let stands = match (self, done.await?) {

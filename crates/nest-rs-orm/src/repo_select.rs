@@ -188,7 +188,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     }
 
     fn filtered(&self) -> Result<RowFilter, RepoError> {
-        let filter = self.scope.filter(E::info())?;
+        let filter = self.scope.filter(E::info(), &self.asked)?;
         Ok(match self.deleted {
             true => filter.with_deleted(),
             false => filter,

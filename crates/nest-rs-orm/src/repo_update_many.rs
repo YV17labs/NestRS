@@ -80,7 +80,7 @@ impl<E: Entity> RepoUpdateMany<E, Set> {
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Option<Statement>, RepoError> {
         let (entity, mut changes) = (E::info(), self.changes.clone());
-        let reached = self.scope.changing(entity, &changes)?;
+        let reached = self.scope.changing(entity, &changes, &self.asked)?;
         Ok(reached.filter(|_| !changes.is_empty()).map(|reached| {
             changes.stamp(entity, entity.updated_at);
             Statement::update_many(entity, reached, self.asked.clone(), changes)
@@ -97,7 +97,7 @@ impl<E: Entity> RepoUpdateMany<E, Set> {
             let asked = update.take_references();
             match lease.wrote(update).await? {
                 (0, 0) => {
-                    let sought = self.scope.changing(entity, &self.changes)?;
+                    let sought = self.scope.changing(entity, &self.changes, &self.asked)?;
                     let sought = sought.map(|reached| (reached, self.asked));
                     unwritten(lease, self.scope, entity, asked, sought).await?;
                     Ok(0)

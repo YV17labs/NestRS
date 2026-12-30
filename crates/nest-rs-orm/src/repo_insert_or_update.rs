@@ -4,13 +4,13 @@ use std::pin::Pin;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Changeset, ColumnName, EngineError, Entity, EntityInfo, Granted, Lease, RowReader, Settable,
-    Statement, UniqueKey,
+    Changeset, ColumnName, Criteria, EngineError, Entity, EntityInfo, Granted, Lease, RowFilter,
+    RowReader, Settable, Statement, UniqueKey,
 };
 
 use crate::error::RepoError;
 use crate::insertion::Insertion;
-use crate::repo_insert::RepoInsert;
+use crate::repo_insert::{Meeting, RepoInsert, hides};
 use crate::repo_scope::RepoScope;
 use crate::repo_write::{LOST, RepoWrite, unwritten};
 use crate::upsertion::Upsertion;
@@ -93,20 +93,26 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
         self.insert.scope.by(Action::Update)
     }
 
+    /// Of the rows `held` asks for, those it updates.
+    fn reached(&self, held: &Criteria, changes: &Changeset) -> Result<RowFilter, RepoError> {
+        let reached = self.updating().changing(E::info(), changes, held)?;
+        Ok(reached.unwrap_or_else(RepoScope::nothing))
+    }
+
     /// The statement that inserts it, or updates the row it meets, for a test to read: the only
     /// one it sends, where something is said of that row.
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Statement, RepoError> {
         let (entity, mut changes) = (E::info(), self.changes());
-        let (allowed, row) = self.insert.row()?;
         if changes.is_empty() {
+            let Meeting { allowed, row, .. } = self.insert.meeting(&self.key, Action::Update)?;
             return Ok(Statement::insert_unless_met(
                 entity, allowed, row, &self.key,
             ));
         }
-        let met = self.updating().changing(entity, &changes)?;
+        let (allowed, row) = self.insert.row()?;
+        let met = self.reached(&Criteria::holding(&row, &self.key), &changes)?;
         changes.stamp(entity, entity.updated_at);
-        let met = met.unwrap_or_else(RepoScope::nothing);
         let upsert = Statement::insert_or_update(entity, allowed, row, &self.key, met, changes);
         Ok(upsert)
     }
@@ -135,10 +141,12 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
                 None => {
                     let keyed = !asked.is_empty();
                     unwritten(lease, self.insert.scope, entity, asked, None).await?;
-                    let met = self.updating().changing(entity, &self.changes())?;
-                    let met = met.unwrap_or_else(RepoScope::nothing);
-                    if keyed && !self.insert.meets_out_of(met, &self.key, lease).await? {
-                        return Err(lease.lost(LOST).into());
+                    if keyed {
+                        let held = Criteria::holding(&self.insert.row()?.1, &self.key);
+                        let met = self.reached(&held, &self.changes())?;
+                        if !hides(entity, met, held, lease).await? {
+                            return Err(lease.lost(LOST).into());
+                        }
                     }
                     // The plain insert says which key it broke.
                     let plain = self.insert.statement()?;

@@ -1,5 +1,6 @@
 //! [`Criteria`] — what a caller asks of the rows a statement finds.
 
+use crate::asked_columns::AskedColumns;
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node, Op};
@@ -44,10 +45,13 @@ impl Criteria {
         self.conditions.push(condition.node);
     }
 
-    /// The rows holding what `row` gives each of `key` too.
-    pub fn holding(&mut self, row: &Changeset, key: &[ColumnName]) {
+    /// The rows holding what `row` gives each of `key`.
+    pub fn holding(row: &Changeset, key: &[ColumnName]) -> Self {
         let held = |(column, to)| Node::compare(Expr::Column(column), Op::Eq, to);
-        self.conditions.extend(row.given(key).map(held));
+        Self {
+            conditions: row.given(key).map(held).collect(),
+            ..Self::new()
+        }
     }
 
     /// The rows of `entity` whose `relation` points to a row of one of `keys` too.
@@ -140,6 +144,25 @@ impl Criteria {
         let mut orders = self.orders.iter().chain(&self.closing);
         let fails = fails || orders.any(|order| order.by.can_fail());
         fails || self.with.iter().any(Related::can_fail)
+    }
+
+    /// Say in `columns` those it asks of the rows of `entity`, and of the ones they are related to.
+    pub(crate) fn asks(&self, entity: &'static EntityInfo, columns: &mut AskedColumns) {
+        let Self {
+            conditions,
+            orders,
+            closing,
+            limit: _,
+            offset: _,
+            with,
+        } = self;
+        conditions
+            .iter()
+            .for_each(|node| node.asks(entity, columns));
+        let orders = orders.iter().chain(closing);
+        orders.for_each(|order| order.by.asks(entity, columns));
+        with.iter()
+            .for_each(|related| related.asks(entity, columns));
     }
 
     /// Whether the rows it asks for are put in an order, or counted off.

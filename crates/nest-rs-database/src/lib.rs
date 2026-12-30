@@ -69,6 +69,8 @@
 
 #[cfg(feature = "postgres")]
 mod arithmetic;
+#[cfg(feature = "postgres")]
+mod asked_columns;
 mod atomic;
 #[cfg(feature = "postgres")]
 mod changeset;
@@ -242,6 +244,7 @@ pub mod __private {
 
     #[cfg(feature = "postgres")]
     pub use crate::{
+        asked_columns::AskedColumns,
         changeset::Changeset,
         column::Column,
         column_list::ColumnList,

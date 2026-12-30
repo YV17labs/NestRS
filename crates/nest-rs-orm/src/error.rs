@@ -21,7 +21,7 @@ pub enum RepoError {
     /// The write is not its caller's to do: it sets a column no grant of theirs permits, leaves one
     /// they grant undecided, or would leave a row where their rules let none be. Nothing of it is
     /// kept, and its unit commits nothing after it.
-    #[error("{}", not_theirs(.columns))]
+    #[error("{}", uncovered(.columns))]
     #[non_exhaustive]
     Forbidden {
         /// The columns that say so, as their table names them: of those the write sets, the ones no
@@ -78,11 +78,12 @@ pub enum RepoError {
     },
 }
 
-fn not_theirs(columns: &[String]) -> String {
-    match columns {
-        [] => "the caller may not write the row".to_owned(),
-        columns => format!("the caller may not write {}", columns.join(", ")),
-    }
+fn uncovered(columns: &[String]) -> String {
+    let what = match columns {
+        [] => "the row".to_owned(),
+        columns => columns.join(", "),
+    };
+    format!("the caller's grants do not cover {what}")
 }
 
 fn pointing(columns: &[String]) -> String {

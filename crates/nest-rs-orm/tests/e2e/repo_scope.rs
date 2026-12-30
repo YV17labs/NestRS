@@ -3,12 +3,14 @@
 
 use std::fmt::Write as _;
 use std::ops::Range;
+use std::pin::Pin;
 
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    BelongsTo, Condition, Entity, HasMany, Relation, RelationKind, Statement, Timestamp, Value,
+    BelongsTo, Condition, DatabaseConfig, DatabasePool, Entity, Expression, HasMany, Relation,
+    RelationKind, Statement, Timestamp, Value,
 };
 use nest_rs_orm::__private::{
     Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
@@ -1141,5 +1143,347 @@ async fn a_write_one_policy_grants_nothing_of_leaves_every_row_as_it_was() {
             ])
         });
         assert_eq!(written.await.expect("counts"), [0, 0, 0]);
+    }
+}
+
+type Asking = Pin<Box<dyn Future<Output = Result<(), RepoError>> + Send>>;
+
+/// One way of asking for a column, by everyone's rows or by those of [`half_told`], and the columns
+/// of it these withhold.
+type Way = (
+    &'static str,
+    fn(everyone: bool) -> Asking,
+    &'static [&'static str],
+);
+
+/// Every post of the org by three of its columns, and the caller's own whole; two columns of an
+/// author, and two of a comment.
+fn half_told() -> Ability {
+    ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, Post)
+            .fields((Post::id, Post::title, Post::author_id));
+        org.can(Read, Post).when(Post::author_id.eq(1));
+        org.can(Read, Author).fields((Author::id, Author::name));
+        org.can(Read, Comment).fields((Comment::id, Comment::body));
+        org.can((Create, Update, Delete), Post)
+            .when(Post::author_id.eq(1));
+    })
+}
+
+fn rows<E: Entity>(everyone: bool) -> RepoSelect<E> {
+    match everyone {
+        true => Repo::unscoped().limit(None),
+        false => Repo::scoped(Read),
+    }
+}
+
+fn sent<T: 'static>(
+    statement: impl IntoFuture<Output = Result<T, RepoError>, IntoFuture: Send + 'static>,
+) -> Asking {
+    let sent = statement.into_future();
+    Box::pin(async { sent.await.map(drop) })
+}
+
+fn all_of<E: Entity, R: Send + 'static>(select: RepoSelect<E, R>) -> Asking {
+    Box::pin(async { select.all().await.map(drop) })
+}
+
+/// `$verb` of `Repo`, asked of everyone's rows where `$everyone` says so.
+macro_rules! asked {
+    ($everyone:expr, $entity:ty, $verb:ident($($given:expr),*) $($then:tt)*) => {
+        match $everyone {
+            true => sent(Repo::<$entity>::unscoped().$verb($($given),*) $($then)*),
+            false => sent(Repo::<$entity>::$verb($($given),*) $($then)*),
+        }
+    };
+}
+
+/// The post `$slug` inserted by author 1, and what is asked of the one it meets.
+macro_rules! met {
+    ($everyone:expr, $slug:literal $($then:tt)*) => {
+        match $everyone {
+            true => {
+                let new = NewPost { slug: $slug.into(), title: "New".into() };
+                let new = Repo::<Post>::unscoped().insert(new).set(Post::org_id, 1);
+                sent(new.set(Post::author_id, 1) $($then)*)
+            }
+            false => sent(new($slug) $($then)*),
+        }
+    };
+}
+
+const SLUG: &[&str] = &["slug"];
+
+fn by_slug() -> Condition<Post> {
+    Post::slug.starts_with("p")
+}
+
+fn upper() -> Expression<Post, String> {
+    expression!("upper({Post::slug})" as String)
+}
+
+const WAYS: &[Way] = &[
+    (
+        "a filter",
+        |every| all_of(rows(every).filter(by_slug())),
+        SLUG,
+    ),
+    (
+        "a filter beside others",
+        |every| all_of(rows(every).filter(!(Post::id.eq(1) & (Post::title.eq("a") | by_slug())))),
+        SLUG,
+    ),
+    (
+        "an order",
+        |every| all_of(rows(every).order_by(Post::slug.asc())),
+        SLUG,
+    ),
+    (
+        "a computed order",
+        |every| all_of(rows(every).order_by(upper().desc())),
+        SLUG,
+    ),
+    (
+        "a text",
+        |every| all_of(rows::<Post>(every).filter(condition!("lower(Slug) = 'p1'"))),
+        SLUG,
+    ),
+    (
+        "a quoted text",
+        |every| {
+            all_of(rows::<Post>(every).order_by(expression!("\"slug\" || 'a'" as String).asc()))
+        },
+        SLUG,
+    ),
+    (
+        "a relation's filter",
+        |every| all_of(rows::<Author>(every).filter(Author::latest_post.has(by_slug()))),
+        SLUG,
+    ),
+    (
+        "a relation there is",
+        |every| {
+            let named = Author::posts.filter(by_slug()).exists();
+            all_of(rows::<Author>(every).filter(!named))
+        },
+        SLUG,
+    ),
+    (
+        "a relation's order",
+        |every| {
+            let first = Author::posts.order_by(upper().asc()).limit(1);
+            all_of(rows::<Author>(every).with(first))
+        },
+        SLUG,
+    ),
+    (
+        "what a relation declares",
+        |every| all_of(rows::<Author>(every).with(Author::published_posts)),
+        &["status"],
+    ),
+    (
+        "a relation of a relation",
+        |every| {
+            let named = Post::author.with(Author::posts.filter(by_slug()));
+            all_of(rows(every).with(named))
+        },
+        SLUG,
+    ),
+    (
+        "the column a relation goes by",
+        |every| all_of(rows::<Comment>(every).with(Comment::post)),
+        &["post_id"],
+    ),
+    (
+        "the one it goes by there",
+        |every| all_of(rows(every).filter(Post::comments.exists())),
+        &["post_id"],
+    ),
+    (
+        "a relation from a row",
+        |every| {
+            let of = Author::posts.filter(by_slug());
+            all_of(rows::<Post>(every).of(of, 1))
+        },
+        SLUG,
+    ),
+    (
+        "the one a row reaches by",
+        |every| all_of(rows::<Comment>(every).of(Post::comments, 110)),
+        &["post_id"],
+    ),
+    (
+        "a relation loaded",
+        |every| {
+            let author = Author {
+                id: 1,
+                org_id: 1,
+                name: "ada".into(),
+                banned: false,
+                deleted_at: None,
+            };
+            asked!(every, Author, load(author, Author::posts.filter(by_slug())))
+        },
+        SLUG,
+    ),
+    (
+        "every one of them",
+        |every| {
+            let of_ada = Comment::post.has(by_slug() & Post::author.has(Author::banned.eq(false)));
+            all_of(rows::<Comment>(every).filter(of_ada))
+        },
+        &["post_id", "slug", "banned"],
+    ),
+    (
+        "what an update finds",
+        |every| asked!(every, Post, update_many(by_slug()).set(Post::title, "a")),
+        SLUG,
+    ),
+    (
+        "the order it finds them in",
+        |every| {
+            let by = Post::slug.asc();
+            asked!(
+                every,
+                Post,
+                update_many(Post::id.eq(110))
+                    .set(Post::title, "a")
+                    .order_by(by)
+                    .limit(1)
+            )
+        },
+        SLUG,
+    ),
+    (
+        "what an update computes from",
+        |every| asked!(every, Post, update(110).set(Post::title, upper())),
+        SLUG,
+    ),
+    (
+        "what an update of many computes from",
+        |every| {
+            asked!(
+                every,
+                Post,
+                update_many(Post::id.eq(110)).set(Post::title, upper())
+            )
+        },
+        SLUG,
+    ),
+    (
+        "what a soft delete finds",
+        |every| asked!(every, Post, soft_delete_many(Post::slug.eq("p"))),
+        SLUG,
+    ),
+    (
+        "what a restore finds",
+        |every| asked!(every, Post, restore_many(Post::slug.eq("p"))),
+        SLUG,
+    ),
+    (
+        "what an erasure finds",
+        |every| asked!(every, Post, delete_many(Post::slug.eq("p"))),
+        SLUG,
+    ),
+    (
+        "the key of a row met",
+        |every| met!(every, "p110".or_existing(Post::slug)),
+        SLUG,
+    ),
+    (
+        "the key of a row updated",
+        |every| met!(every, "p110".or_update(Post::slug)),
+        SLUG,
+    ),
+    (
+        "the key of a row updated as said",
+        |every| met!(every, "p110".or_update(Post::slug).set(Post::title, "a")),
+        SLUG,
+    ),
+];
+
+/// A port no server listens on: what is refused there was never sent.
+fn nowhere() -> DatabasePool {
+    let config = DatabaseConfig {
+        url: "postgres://app@127.0.0.1:1/app?sslmode=disable".into(),
+        ..Default::default()
+    };
+    DatabasePool::new(&config).expect("a URL it takes")
+}
+
+#[tokio::test]
+async fn a_column_a_grant_leaves_out_is_asked_for_by_no_statement() {
+    let lab = Lab::holding(BLOG).await;
+    for (said, asks, withheld) in WAYS {
+        let asked = unit(nowhere(), For::Caller(half_told()), asks(false)).await;
+        let Err(Failed::Repo(refused)) = asked else {
+            panic!("{said}: {asked:?}");
+        };
+        assert_eq!(forbidden::<()>(Err(refused)), *withheld, "{said}");
+        let every = unit(lab.pool(), For::Job, asks(true)).await;
+        assert!(every.is_ok(), "{said}: {every:?}");
+    }
+}
+
+/// `Update` and `Delete` on every post of the org, `Read` on those of author 1.
+fn writer_of_all() -> For {
+    For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, Post).when(Post::author_id.eq(1));
+        org.can((Create, Update, Delete), Post);
+        org.can(Read, Author);
+    }))
+}
+
+/// 130 is by another, and its caller may write it, and not read it.
+#[tokio::test]
+async fn what_a_write_asks_of_a_row_its_caller_reads() {
+    let lab = Lab::holding(BLOG).await;
+    let titled = || Post::title.eq("Post 130");
+    let kept = unit(lab.pool(), writer_of_all(), async {
+        let many = Repo::<Post>::update_many(titled()).set(Post::title, "New");
+        assert_eq!(many.await?, 0);
+        assert_eq!(Repo::<Post>::soft_delete_many(titled()).await?, 0);
+        assert_eq!(Repo::<Post>::delete_many(titled()).await?, 0);
+        let computed = Repo::<Post>::update(130)
+            .set(Post::title, expression!("{Post::title} || '!'" as String));
+        let computed = computed.await;
+        assert!(matches!(computed, Err(RepoError::NotFound)), "{computed:?}");
+        let found = Repo::<Post>::scoped(Update).filter(titled());
+        assert!(found.all().await?.is_empty());
+        // A value asks nothing of the row, nor does its key.
+        let plain = Repo::<Post>::update(130).set(Post::title, "New").await?;
+        assert_eq!((plain.id, &*plain.title), (130, "New"));
+        let by_key = Repo::<Post>::update_many(Post::id.eq(130)).set(Post::title, "Newer");
+        assert_eq!(by_key.await?, 1);
+        assert_eq!(Repo::<Post>::scoped(Update).all().await?.len(), POSTS.len());
+        // What a write leaves is held to what they write alone: 110 is not theirs to read past it.
+        let given = Repo::<Post>::update_many(Post::title.eq("Post 110")).set(Post::author_id, 5);
+        assert_eq!(given.await?, 1);
+        Repo::<Post>::update(110).set(Post::author_id, 1).await?;
+        let own = Repo::<Post>::update_many(Post::title.eq("Post 110")).set(Post::title, "New");
+        assert_eq!(own.await?, 1);
+        Repo::<Post>::delete(130).await
+    });
+    kept.await.expect("what each says");
+    for update in [
+        || new("p140").set(Post::author_id, 1).or_update(Post::slug),
+        || {
+            new("p140")
+                .set(Post::author_id, 1)
+                .or_update(Post::slug)
+                .set(Post::title, "New")
+        },
+    ] {
+        let met = async {
+            update()
+                .set(Post::status, PostStatus::Draft)
+                .await
+                .map(drop)
+        };
+        let met = unit(lab.pool(), writer_of_all(), met).await;
+        let held = matches!(met, Err(Failed::Repo(RepoError::UniqueViolation(_))));
+        assert!(held, "{met:?}");
     }
 }

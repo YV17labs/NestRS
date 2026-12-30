@@ -97,7 +97,7 @@ impl<E: Entity> RepoUpdate<E, Set> {
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Option<Statement>, RepoError> {
         let (entity, mut changes) = (E::info(), self.changes.clone());
-        let reached = self.scope.changing(entity, &changes)?;
+        let reached = self.scope.changing(entity, &changes, &self.asked)?;
         Ok(reached.map(|reached| {
             if changes.is_empty() {
                 return Statement::rows(entity, reached, self.asked.clone());
@@ -120,7 +120,7 @@ impl<E: Entity> RepoUpdate<E, Set> {
                 Some((row, true)) => Ok(row),
                 Some((_, false)) => Err(self.scope.outside(entity, &self.changes.columns())),
                 None => {
-                    let sought = self.scope.changing(entity, &self.changes)?;
+                    let sought = self.scope.changing(entity, &self.changes, &self.asked)?;
                     let sought = sought.map(|reached| (reached, self.asked.clone()));
                     unwritten(lease, self.scope, entity, asked, sought).await?;
                     Err(unfound(lease, self.scope, entity, self.asked).await)

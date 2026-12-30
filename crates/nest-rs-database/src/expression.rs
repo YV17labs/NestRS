@@ -3,8 +3,10 @@
 
 use std::marker::PhantomData;
 
+use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
+use crate::entity::EntityInfo;
 use crate::order::Nulls;
 use crate::sql::Sql;
 use crate::value::{ColumnType, Value};
@@ -70,6 +72,27 @@ impl Expr {
                 held.columns(columns);
             }
             Self::Written(_, slots) => slots.iter().for_each(|slot| slot.columns(columns)),
+            Self::Value(_) | Self::Given(_) => {}
+        }
+    }
+
+    /// Say in `columns` those of a row of `entity` it is computed from, the ones its source names by
+    /// hand among them.
+    pub(crate) fn asks(&self, entity: &'static EntityInfo, columns: &mut AskedColumns) {
+        match self {
+            Self::Column(read) | Self::Generated(read) => columns.add(entity, *read),
+            Self::Caseless(held) => held.asks(entity, columns),
+            Self::Literal(held) => {
+                if let Self::Written(texts, _) = &**held {
+                    texts.iter().for_each(|text| columns.named(entity, text));
+                }
+                held.asks(entity, columns);
+            }
+            Self::Position(list, held) => {
+                list.asks(entity, columns);
+                held.asks(entity, columns);
+            }
+            Self::Written(_, slots) => slots.iter().for_each(|slot| slot.asks(entity, columns)),
             Self::Value(_) | Self::Given(_) => {}
         }
     }

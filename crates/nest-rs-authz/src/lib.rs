@@ -41,9 +41,13 @@ mod judged;
 mod narrowing;
 mod predicate;
 #[cfg(feature = "orm")]
+mod row_judge;
+#[cfg(feature = "orm")]
 mod row_rule;
 #[cfg(feature = "orm")]
 mod row_rules;
+#[cfg(test)]
+mod testing;
 
 /// This crate's span target.
 pub const TARGET: &str = "nest_rs::authz";
@@ -116,6 +120,8 @@ pub mod __private {
     #[cfg(feature = "orm")]
     pub use crate::{
         action::Actions,
+        judged::ExposedColumns,
+        row_judge::{RowJudge, RowJudgement},
         row_rule::{pinned_columns, read_by_each, row_condition, withheld_columns, written_rows},
         row_rules::{Everyone, OfTenant, Opening, RowRuleSpec, RowRules, Subjects},
     };

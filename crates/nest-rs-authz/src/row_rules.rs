@@ -11,6 +11,8 @@ use nest_rs_guards::Scope;
 
 use crate::action::{Action, Actions, Update};
 use crate::builder::{AbilityBuilder, Can, Cannot};
+use crate::error::{Defect, MalformedRuleError};
+use crate::judged::unanswerable_in;
 use crate::row_rule::RowRule;
 
 /// The rules one ability holds on the rows of entities, `O` being the rows each starts from:
@@ -231,6 +233,18 @@ impl<E: Entity, A, K> Drop for RowRuleSpec<'_, E, A, K> {
     fn drop(&mut self) {
         let entity = TypeId::of::<E>();
         for &action in &self.actions {
+            // Before the scopes, so that a rule no reply can answer is refused whatever the token.
+            if matches!(action, Action::Read | Action::Manage)
+                && let Some(columns) = &self.rule.columns
+                && let Some((column, field)) = unanswerable_in(E::info(), columns)
+            {
+                self.builder.malformed.push(MalformedRuleError {
+                    action,
+                    entity: E::info().name,
+                    kind: "grant",
+                    defect: Defect::Unanswerable { column, field },
+                });
+            }
             if let Some(missing) = self.builder.withheld(action, entity, &self.scopes) {
                 tracing::debug!(
                     target: crate::TARGET,

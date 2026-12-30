@@ -39,6 +39,7 @@ mod repo_load;
 mod repo_scope;
 mod repo_select;
 mod repo_update;
+mod row_judge;
 #[path = "../harness/sales.rs"]
 #[expect(
     dead_code,

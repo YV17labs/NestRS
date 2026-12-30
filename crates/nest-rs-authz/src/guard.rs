@@ -258,6 +258,7 @@ mod tests {
 
     use super::*;
     use crate::__private::install_ability;
+    use crate::testing::Handle;
     use crate::{Ability, AbilityBuilder, Action};
 
     mod post {
@@ -574,24 +575,6 @@ mod tests {
         with_ambient(Arc::new(held), checked(&PING))
             .await
             .expect("the rules are its caller's already");
-    }
-
-    struct Handle;
-
-    impl nest_rs_database::Executor for Handle {
-        fn holds(&self) -> nest_rs_database::Holds<'_> {
-            nest_rs_database::Holds::Pool(self)
-        }
-    }
-
-    impl nest_rs_database::HeldPool for Handle {
-        fn transaction(&self) -> Arc<dyn nest_rs_database::AtomicBlock> {
-            unreachable!("no test opens a block on this handle")
-        }
-
-        fn outbox(&self) -> Option<&dyn nest_rs_database::OutboxKept> {
-            None
-        }
     }
 
     /// Reads every post.

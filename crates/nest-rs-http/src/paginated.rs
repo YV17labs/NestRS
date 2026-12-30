@@ -2,6 +2,7 @@
 
 use std::fmt::Display;
 
+use http::Uri;
 use nest_rs_core::__private::{Holds, RowProbe};
 
 use crate::link::set_next_link;
@@ -12,8 +13,9 @@ use crate::view::HttpView;
 /// to it (RFC 8288, `rel="next"`), as a keyset list answers.
 ///
 /// The target is `<the path the caller addressed>?first=N&after=CURSOR`, a
-/// relative reference, so a global prefix and a version survive and the
-/// client-controlled `Host` is never named; the last page carries none.
+/// relative reference, so a global prefix and a version survive, as do the
+/// caller's other query parameters: a filtered list's next page is filtered.
+/// The client-controlled `Host` is never named; the last page carries none.
 /// Whoever answers it — a route, a self-mount's entry, a route registered by
 /// hand — has the header written, and `#[routes]` documents the `Link` and the
 /// body off the return type, an alias included.
@@ -66,7 +68,7 @@ impl<T> Paginated<T> {
 }
 
 /// The next page a [`Paginated`] answer carries until the tail answering it
-/// writes the `Link`, which needs the path the caller addressed.
+/// writes the `Link`, which needs the URI the caller addressed.
 #[derive(Clone, Debug)]
 struct NextPage {
     first: u64,
@@ -87,11 +89,11 @@ impl<T: IntoResponse> IntoResponse for Paginated<T> {
     }
 }
 
-/// Write the `Link` a [`Paginated`] answer carries, under the path
-/// `caller_path` reads, read only when one is carried.
-pub(crate) fn stamp_next_link<'a>(caller_path: impl FnOnce() -> &'a str, response: &mut Response) {
+/// Write the `Link` a [`Paginated`] answer carries, on the URI `caller` reads,
+/// read only when one is carried.
+pub(crate) fn stamp_next_link<'a>(caller: impl FnOnce() -> &'a Uri, response: &mut Response) {
     if let Some(NextPage { first, after }) = response.extensions_mut().remove::<NextPage>() {
-        set_next_link(response, caller_path(), first, &after);
+        set_next_link(response, caller(), first, &after);
     }
 }
 
@@ -103,7 +105,8 @@ mod tests {
 
     fn stamped(page: Paginated<&'static str>) -> Option<String> {
         let mut response = page.into_response();
-        stamp_next_link(|| "/tracks", &mut response);
+        let caller = Uri::from_static("/tracks");
+        stamp_next_link(|| &caller, &mut response);
         response
             .headers()
             .get(LINK)
@@ -112,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_another_follows_links_it_on_the_callers_path() {
+    fn a_page_another_follows_links_it_on_the_callers_uri() {
         assert_eq!(
             stamped(Paginated::new("[]", 20, Some("abc"))).as_deref(),
             Some("</tracks?first=20&after=abc>; rel=\"next\""),

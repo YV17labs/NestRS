@@ -48,7 +48,15 @@ $ curl -si '/posts?first=20&after=0193f1b2-...'
 
 Following the link is the whole protocol: it keeps the page size, carries the
 cursor, and is built on the path the caller addressed, global prefix and
-version included. The last page has no `Link`.
+version included. The last page has no `Link`. Every other parameter of the
+caller's query stays in it, so a list you filter yourself is filtered on each
+page:
+
+```bash frame="terminal"
+$ curl -si '/posts/drafts?tag=rust&first=20'
+HTTP/1.1 200 OK
+link: </posts/drafts?tag=rust&first=20&after=0193f1b2-...>; rel="next"
+```
 
 The query carries `first` (page size, defaulting to 20, clamped to
 `1..=100`) and `after` (the cursor the previous page's link carries, passed
@@ -143,8 +151,8 @@ impl PostsService {
 
 The route reads the query as `PageParams`, answers a cursor no page issued
 with the `400` every list answers, through `pipe_error`, and returns a
-`Paginated` answer, which writes the `Link` on the path the caller addressed
-and documents it, as the generated list does:
+`Paginated` answer, which writes the `Link` as the generated list does, and
+documents it:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
 #[get("/by-author/{author_id}")]
@@ -165,6 +173,10 @@ async fn by_author(
 applies, and a request without one denies every row (fail-closed).
 
 ## Limits
+
+The link repeats the caller's query, so a page's head is about as long as its
+request's. A proxy in front must hold it whole: nginx's `proxy_buffer_size` is 4
+or 8 KB by default.
 
 Keyset buys stability under concurrent inserts and O(1) reads on the PK
 index by giving up two things: **no total count**, and **no jump-to-page**.

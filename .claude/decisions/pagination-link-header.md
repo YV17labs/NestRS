@@ -20,7 +20,7 @@ carries none.
   break belongs in the major that makes it (7.0).
 
 Reopened when a list carries a filter the link must also carry — then the link
-keeps the caller's query whole.
+keeps the caller's query whole (the entry of 2026-12-30).
 
 ## 2026-10-22 — a cursor no page issued is refused, and its text stays the key's
 
@@ -59,3 +59,22 @@ a self-mount entry's, a route registered by hand — not by the `#[routes]` tail
 alone, and the document reads the body inside `Paginated` by its type, an
 alias included (`crud-reads-the-service.md`, its entry of this date, under the
 owner's agreement to the identity audit's second pass, 2026-10-31).
+
+## 2026-12-30 — the link keeps its caller's query
+
+A list filtering by `?tag=` linked a next page without it, so a client following
+the link read rows its filter excludes. Correctness decided: the target's query
+is the caller's, pair by pair as they spelled it, but for each pair whose decoded
+name is `first` or `after`, which this page's own two replace at the end. A byte
+RFC 3986 §3.4 allows in no query is percent-encoded, since `http::Uri` takes more
+and the header holds a URI: it decodes to the same value. A `,` or a `;` stays,
+which RFC 8288 reads inside the `<…>` and which a route may read undecoded. The
+path stays as sent, UTF-8 included: the router matches a literal segment
+undecoded.
+
+**Limits.** A token a caller put in the query comes back in the header of its
+answer. The request line had already given it to whoever keeps either, but for a
+shared cache keyed on less than the query, which would hand one caller's link to
+another. The head grows with the query, past what a proxy buffers by default for
+a filter of several kilobytes; a link without the filter would be a wrong page,
+and none a false end.

@@ -26,7 +26,7 @@ use crate::deprecation::deprecated_route;
 use crate::endpoint::BoxEndpoint;
 use crate::error::{Result, RouteError};
 use crate::guard_stage::{HttpGuardStage, StageKind};
-use crate::location::caller_path;
+use crate::location::caller_uri;
 use crate::request::Request;
 use crate::response::Response;
 use crate::routes::HttpRoutes;
@@ -57,7 +57,7 @@ impl<W: RouteWrapper> SiteTail for RouteTail<W> {
             Box::pin(self.pipes.apply(self.handler, req)).await?;
         }
         let mut response = self.wrapper.call(req).await?;
-        stamp_answer(|| caller_path(req), &mut response);
+        stamp_answer(|| caller_uri(req), &mut response);
         Ok(response)
     }
 }

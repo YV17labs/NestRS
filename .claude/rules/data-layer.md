@@ -293,7 +293,9 @@ read: under such a grant `Updatable::update` drops a column left as it stands fr
 statement, only where the caller may read it, or the refusal would tell it what the
 row holds. An update is held to its rules' `.when` on the row as stored too, by the
 statement's own `RETURNING`: a refusal, or a drop before it answers, leaves its transaction
-unable to commit (`.claude/decisions/field-grant-limits-a-write.md`). Held by `nest-rs-authz`'s
+unable to commit. A create or an update whose values alone leave an equality or a list its
+grants ask is refused unsent, or a unique key would tell of a row held there
+(`.claude/decisions/field-grant-limits-a-write.md`). Held by `nest-rs-authz`'s
 and `nest-rs-seaorm`'s tests.
 
 ## Write capability is segregated, never a placeholder

@@ -68,6 +68,14 @@ async fn db() -> DatabaseConnection {
     conn
 }
 
+/// `Create` on orgs before `org`, which only the database compares.
+fn orgs_before(org: i32) -> Arc<nest_rs_authz::Ability> {
+    let mut b = AbilityBuilder::new();
+    b.can(Action::Create, gadget::Entity)
+        .when(move |p| p.lt(gadget::Column::OrgId, org));
+    Arc::new(b.build().expect("valid test ability"))
+}
+
 fn org_scoped_ability(org: i32) -> Arc<nest_rs_authz::Ability> {
     let mut b = AbilityBuilder::new();
     b.can(Action::Create, gadget::Entity)
@@ -77,6 +85,15 @@ fn org_scoped_ability(org: i32) -> Arc<nest_rs_authz::Ability> {
 
 #[tokio::test]
 async fn out_of_scope_create_over_the_pool_executor_persists_nothing() {
+    a_create_in_org_two_persists_nothing(org_scoped_ability(1)).await;
+}
+
+#[tokio::test]
+async fn a_create_only_its_database_finds_out_of_scope_persists_nothing() {
+    a_create_in_org_two_persists_nothing(orgs_before(2)).await;
+}
+
+async fn a_create_in_org_two_persists_nothing(ability: Arc<nest_rs_authz::Ability>) {
     let conn = db().await;
     let id = Uuid::now_v7();
     let logs = nest_rs_testing::LogCapture::install();
@@ -84,7 +101,7 @@ async fn out_of_scope_create_over_the_pool_executor_persists_nothing() {
     // The WS-message shape: the pool, with no surrounding transaction.
     let result = with_request_executor(
         SeaOrmExecutor::Pool(conn.clone()).into(),
-        install_ability(org_scoped_ability(1), async {
+        install_ability(ability, async {
             GadgetsService.create(CreateGadget { id, org_id: 2 }).await
         }),
     )

@@ -108,8 +108,9 @@ if let Some(author) = actor.sub.user_id() {
 The fill never guesses. A column is filled only when every grant constraining
 it pins it to one value; two grants pinning it apart, or one constraining it
 with `is_in`, a comparison or `any`, leave it unset, and the re-check refuses
-the row. A value the input carries is never overwritten: the re-check judges
-it. Constants the server owns, such as a new post's status, are the entity's
+the row. A value the input carries is never overwritten: one that is not what the
+grants pin, another tenant's `org_id`, is refused before the insert is sent, and the
+re-check judges the rest. Constants the server owns, such as a new post's status, are the entity's
 `#[expose(default = …)]` ([above](#write-side--inputs-and-validation)).
 
 ## Going further

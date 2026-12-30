@@ -22,8 +22,8 @@ use nest_rs_seaorm::{Insertion, Repo, RepoError, SeaOrmConfig, SeaOrmUnitOfWork}
 use nest_rs_testing::EphemeralDatabase;
 use sea_orm::prelude::Uuid;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, Set, Value,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, IdenStatic,
+    IntoActiveModel, PaginatorTrait, QueryFilter, Set, Value,
 };
 
 use crate::harness::{ProbeMigrator, ProbeTables};
@@ -794,99 +794,149 @@ async fn a_denial_bars_the_row_a_hook_writes() {
     );
 }
 
+/// Its key addresses a row and is written nowhere: one the caller's grants do not hold is a row
+/// out of reach, and its unit goes on.
+#[tokio::test]
+async fn an_update_of_a_row_its_grants_hold_by_key_finds_no_other() {
+    let conn = db().await;
+    let org = Uuid::now_v7();
+    let (mine, other) = (an_article(&conn, org).await, an_article(&conn, org).await);
+    let retitled = |row: &article::Model| {
+        Repo::<article::Entity>::update(article::ActiveModel {
+            id: Set(row.id),
+            title: Set("second".to_owned()),
+            ..Default::default()
+        })
+    };
+
+    let unit = with_ability(Arc::new(managing_one(org, mine.id)), async {
+        let refused = retitled(&other).await;
+        assert!(matches!(refused, Err(RepoError::NotFound)), "{refused:?}");
+        retitled(&mine).await
+    });
+
+    let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
+    assert_eq!(stored(&conn, &mine).await, kept);
+    assert_eq!(stored(&conn, &other).await, other);
+}
+
 /// Its unit goes on past an atomic block alone, whether the block answers for the refusal
-/// or swallows it.
+/// or swallows it, and whether the database refused the row or it was never sent.
 #[tokio::test]
 async fn a_refused_update_is_undone_with_the_transaction_it_ran_in() {
     let conn = db().await;
     let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
-    let (row, beside) = (an_article(&conn, org).await, an_article(&conn, org).await);
-    let handing = || setting(&row, article::Column::OrgId, other);
-    let retitling = || setting(&beside, article::Column::Title, "second");
+    for (column, value) in [
+        (article::Column::OrgId, Value::from(other)),
+        (article::Column::Body, Value::from("sealed")),
+    ] {
+        let (row, beside) = (an_article(&conn, org).await, an_article(&conn, org).await);
+        let sent = [column.as_str()];
+        let refused = || setting(&row, column, value.clone());
+        let retitling = || setting(&beside, article::Column::Title, "second");
 
-    let unit = with_ability(Arc::new(updating_in(org)), async {
-        retitling().await?;
-        assert_refused(&handing().await, &["org_id"]);
-        Ok(())
-    });
-    assert!(in_a_unit(&conn, unit).await.is_err(), "nothing is kept");
-    assert_eq!(stored(&conn, &beside).await, beside);
-
-    let unit = with_ability(Arc::new(updating_in(org)), async {
-        assert_refused(&atomic(handing()).await, &["org_id"]);
-        let swallowing = atomic(async {
-            assert_refused(&handing().await, &["org_id"]);
-            Ok::<_, RepoError>(())
+        let unit = with_ability(Arc::new(updating_in(org)), async {
+            retitling().await?;
+            assert_refused(&refused().await, &sent);
+            Ok(())
         });
-        assert!(swallowing.await.is_err(), "nothing it wrote stands");
-        retitling().await
-    });
-    let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
-    assert_eq!(stored(&conn, &beside).await, kept);
-    assert_eq!(stored(&conn, &row).await, row);
+        assert!(in_a_unit(&conn, unit).await.is_err(), "nothing is kept");
+        assert_eq!(stored(&conn, &beside).await, beside);
+
+        let unit = with_ability(Arc::new(updating_in(org)), async {
+            assert_refused(&atomic(refused()).await, &sent);
+            let swallowing = atomic(async {
+                assert_refused(&refused().await, &sent);
+                Ok::<_, RepoError>(())
+            });
+            assert!(swallowing.await.is_err(), "nothing it wrote stands");
+            retitling().await
+        });
+        let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
+        assert_eq!(stored(&conn, &beside).await, kept);
+        assert_eq!(stored(&conn, &row).await, row);
+    }
 }
 
 /// The second grant names the state arrived at, and lets a row already in it change nothing
-/// but that state. One naming a state without the column that reaches it admits none there.
+/// but that state. One naming a state without the column that reaches it admits none there,
+/// whether the write's own values decide the second grant's rule or the database alone.
 #[tokio::test]
 async fn an_update_leaves_a_state_for_one_a_second_grant_names() {
     use article::Column::{Body, Title};
     let conn = db().await;
-    let row = an_article(&conn, Uuid::now_v7()).await;
-    let publishing = |column, value: &'static str| {
-        let ability = granting(|b| {
-            b.can(Action::Update, article::Entity)
-                .when(|p| p.eq(Title, "first"));
-            b.can(Action::Update, article::Entity)
-                .when(|p| p.eq(Title, "published"))
-                .fields([Title]);
-            b.can(Action::Update, article::Entity)
-                .when(|p| p.eq(Title, "archived"))
-                .fields([Body]);
-        });
-        under(&conn, ability, setting(&row, column, value))
-    };
+    for decided in [true, false] {
+        let row = an_article(&conn, Uuid::now_v7()).await;
+        let publishing = |column, value: &'static str| {
+            let ability = granting(|b| {
+                b.can(Action::Update, article::Entity)
+                    .when(|p| p.eq(Title, "first"));
+                b.can(Action::Update, article::Entity)
+                    .when(|p| {
+                        if decided {
+                            p.eq(Title, "published")
+                        } else {
+                            p.not(p.ne(Title, "published"))
+                        }
+                    })
+                    .fields([Title]);
+                b.can(Action::Update, article::Entity)
+                    .when(|p| p.eq(Title, "archived"))
+                    .fields([Body]);
+            });
+            under(&conn, ability, setting(&row, column, value))
+        };
 
-    assert_refused(&publishing(Title, "archived").await, &["title"]);
-    let left = publishing(Title, "published").await;
-    assert_eq!(left.expect("a grant names it").title, "published");
-    let closed = publishing(Body, "rewritten").await;
-    assert!(matches!(closed, Err(RepoError::NotFound)), "{closed:?}");
+        assert_refused(&publishing(Title, "archived").await, &["title"]);
+        let left = publishing(Title, "published").await;
+        assert_eq!(left.expect("a grant names it").title, "published");
+        let closed = publishing(Body, "rewritten").await;
+        assert!(matches!(closed, Err(RepoError::NotFound)), "{closed:?}");
+    }
 }
 
 /// What its caller sets beside the stamp is held to the `Delete` grants, whose `.fields`
-/// narrow no soft delete, and the stamp alone to none: this one reads it.
+/// narrow no soft delete, and the stamp alone to none: this one reads it. So it is where only
+/// the database decides the grant's rule.
 #[tokio::test]
 async fn a_soft_delete_hands_its_row_to_no_one() {
     let conn = db().await;
-    let mine = address("mine");
-    let id = Uuid::now_v7();
-    let member = |email: &str| member::ActiveModel {
-        id: Set(id),
-        email: Set(email.to_owned()),
-        deleted_at: Set(None),
-    };
-    let row = member(&mine).insert(&conn).await.expect("seed a member");
-    let deleting = |model: member::ActiveModel, live: bool| {
-        let ability = granting(|b| {
-            let mine = b
-                .can(Action::Delete, member::Entity)
-                .when(|p| p.eq(member::Column::Email, mine.as_str()))
-                .fields([member::Column::Id]);
-            if live {
-                mine.when(|p| p.is_null(member::Column::DeletedAt));
-            }
-        });
-        let delete = Repo::<member::Entity>::soft_delete(model, member::Column::DeletedAt);
-        under(&conn, ability, delete)
-    };
+    for decided in [true, false] {
+        let mine = address("mine");
+        let id = Uuid::now_v7();
+        let member = |email: &str| member::ActiveModel {
+            id: Set(id),
+            email: Set(email.to_owned()),
+            deleted_at: Set(None),
+        };
+        let row = member(&mine).insert(&conn).await.expect("seed a member");
+        let deleting = |model: member::ActiveModel, live: bool| {
+            let ability = granting(|b| {
+                let mine = b
+                    .can(Action::Delete, member::Entity)
+                    .when(|p| {
+                        if decided {
+                            p.eq(member::Column::Email, mine.as_str())
+                        } else {
+                            p.not(p.ne(member::Column::Email, mine.as_str()))
+                        }
+                    })
+                    .fields([member::Column::Id]);
+                if live {
+                    mine.when(|p| p.is_null(member::Column::DeletedAt));
+                }
+            });
+            let delete = Repo::<member::Entity>::soft_delete(model, member::Column::DeletedAt);
+            under(&conn, ability, delete)
+        };
 
-    let logs = nest_rs_testing::LogCapture::install();
-    assert_refused(&deleting(member("theirs"), true).await, &["email"]);
-    let hint = refusal(&logs).field("hint").expect("it says what to do");
-    assert!(hint.contains("`delete` rules"), "{hint}");
-    let alone = deleting(row.into_active_model(), true).await;
-    alone.expect("the stamp alone is held to nothing");
-    let again = deleting(member(&mine), false).await;
-    again.expect("the grant admits the row it leaves");
+        let logs = nest_rs_testing::LogCapture::install();
+        assert_refused(&deleting(member("theirs"), true).await, &["email"]);
+        let hint = refusal(&logs).field("hint").expect("it says what to do");
+        assert!(hint.contains("`delete` rules"), "{hint}");
+        let alone = deleting(row.into_active_model(), true).await;
+        alone.expect("the stamp alone is held to nothing");
+        let again = deleting(member(&mine), false).await;
+        again.expect("the grant admits the row it leaves");
+    }
 }

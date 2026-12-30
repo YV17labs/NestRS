@@ -42,6 +42,7 @@ mod repo_lock;
 mod repo_scope;
 mod repo_select;
 mod repo_update;
+mod retry;
 #[path = "../harness/sales.rs"]
 #[expect(
     dead_code,

@@ -37,6 +37,8 @@ pub struct Lease {
     /// Whether a statement that may write was sent since the last `BEGIN`: else a `COMMIT` nothing
     /// answers leaves nothing to doubt.
     wrote: bool,
+    /// What it met last of another transaction, since a savepoint was set last.
+    conflict: Option<EngineError>,
     /// Whether its connection came idle and nothing ran on it yet: it may have been
     /// lost since it last answered, without the pool knowing.
     untried: bool,
@@ -98,6 +100,7 @@ impl Lease {
             transaction: Transaction::Closed,
             around: Vec::new(),
             wrote: false,
+            conflict: None,
             untried,
             place: Some(place),
         }
@@ -239,7 +242,14 @@ impl Lease {
     /// the same asked again may be answered.
     pub fn lost(&mut self, said: &'static str) -> EngineError {
         self.condemn(true);
-        EngineError::met(ErrorClass::Conflict, said)
+        let met = EngineError::met(ErrorClass::Conflict, said);
+        self.conflict = Some(met.clone());
+        met
+    }
+
+    /// What it met last of another transaction, since a savepoint was set last.
+    pub(crate) fn conflict(&self) -> Option<EngineError> {
+        self.conflict.clone()
     }
 
     /// Leave the transaction, or the level open last, able only to roll back; `clears` says
@@ -479,6 +489,13 @@ impl Lease {
 
     /// Leave the transaction where `statement` does, refused with `met` or not.
     fn settle(&mut self, statement: &Statement, met: Option<&EngineError>) {
+        match (statement.kind, met) {
+            (Kind::Savepoint, None) => self.conflict = None,
+            (_, Some(met)) if met.class() == ErrorClass::Conflict => {
+                self.conflict = Some(met.clone());
+            }
+            _ => {}
+        }
         self.transaction = match (
             statement.kind,
             met.map(EngineError::class),

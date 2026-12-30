@@ -1,7 +1,7 @@
 //! Covers `src/repo.rs` and `src/repo_unscoped.rs`: what awaiting them costs their caller.
 
 use nest_rs_authz::Read;
-use nest_rs_orm::__private::{Repo, advisory_lock};
+use nest_rs_orm::__private::{Repo, advisory_lock, retry_on_conflict};
 
 use crate::blog::Post;
 
@@ -29,6 +29,12 @@ fn what_a_handler_awaits_is_small() {
             size_of_val(&rows().for_update().find_by_id(1)),
         ),
         ("advisory_lock", size_of_val(&advisory_lock("a"))),
+        (
+            "retry_on_conflict",
+            size_of_val(&retry_on_conflict(|| {
+                Repo::<Post>::update(1).set(Post::title, "a").into_future()
+            })),
+        ),
         ("count", size_of_val(&rows().count().into_future())),
         ("group, all", size_of_val(&rows().group_by(Post::id).all())),
         ("group, one", size_of_val(&rows().group_by(Post::id).one())),

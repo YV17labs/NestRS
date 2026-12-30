@@ -324,7 +324,6 @@ async fn a_walk_holds_no_connection_between_two_pieces() {
         &lab,
         DatabaseConfig {
             max_connections: 1,
-            connect_timeout: Duration::from_secs(1),
             ..DatabaseConfig::default()
         },
     );

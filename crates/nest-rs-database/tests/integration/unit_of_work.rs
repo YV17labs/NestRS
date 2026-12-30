@@ -509,6 +509,55 @@ async fn a_unit_that_swallowed_a_failure_says_whether_another_run_may_pass() {
     }
 }
 
+/// What its transaction met of another, if anything, in the words of its error.
+async fn conflict() -> Option<String> {
+    let met = UnitTurn::conflict().await?;
+    assert_eq!(met.class(), ErrorClass::Conflict);
+    Some(met.to_string())
+}
+
+/// Whether the server says it or a write finds it, and whoever reads the error of either.
+#[tokio::test]
+async fn a_conflict_is_told_until_another_block_opens() {
+    let peer = PostgresPeer::start().await;
+    peer.script(|script| {
+        let deadlock = Reply::Refused(Refusal::error("40P01"));
+        script.replies = vec![("SELECT 1", deadlock)];
+    });
+    let told = unit(peer.pool(), TransactionPolicy::PerUnit, async {
+        assert_eq!(conflict().await, None, "nothing was sent");
+        write().await;
+        assert_eq!(conflict().await, None, "nothing was met");
+        let undone = atomic(async {
+            assert!(asked().await.is_err());
+            let met = conflict().await.expect("the server's word");
+            assert!(met.contains("40P01"), "{met}");
+            Err::<(), _>(AtomicError::Escaped)
+        });
+        assert!(undone.await.is_err());
+        assert!(conflict().await.is_some(), "no other block opened");
+        let undone = atomic(async {
+            assert_eq!(conflict().await, None, "another block opened");
+            let mut turn = UnitTurn::to_read().await.expect("a unit runs here");
+            let met = turn
+                .lease()
+                .await
+                .expect("a connection")
+                .lost("the row is gone");
+            assert_eq!(met.class(), ErrorClass::Conflict);
+            drop(turn);
+            assert_eq!(conflict().await, Some(met.to_string()));
+            Err::<(), _>(AtomicError::Escaped)
+        });
+        undone.await.is_err()
+    });
+    assert_eq!(told.await, Ok(true));
+    let on_the_pool = unit(peer.pool(), TransactionPolicy::Pool, async {
+        asked().await.is_err() && conflict().await.is_none()
+    });
+    assert_eq!(on_the_pool.await, Ok(true));
+}
+
 /// It would be undone with the block it was sent beside.
 #[tokio::test]
 async fn a_write_beside_a_block_waits_for_the_block_to_settle() {

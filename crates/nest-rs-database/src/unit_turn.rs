@@ -109,6 +109,16 @@ impl UnitTurn {
         }
     }
 
+    /// What the transaction running here met last of another, since a block of it sent its first
+    /// statement: none on a pool, or where nothing was sent.
+    pub async fn conflict() -> Option<EngineError> {
+        let mut turn = Self::to_read().await.ok()?;
+        match &mut turn.on {
+            On::Transaction { stands, .. } => stands.conflict(),
+            On::Pool { .. } => None,
+        }
+    }
+
     /// Vouch for what the write did, or for its having done nothing.
     pub fn keep(mut self) {
         self.writing = false;

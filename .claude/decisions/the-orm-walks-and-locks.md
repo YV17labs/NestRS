@@ -1,12 +1,13 @@
-# The ORM walks a table by its key, and holds rows and names until its transaction ends
+# The ORM walks a table, holds rows and names, and runs a conflict again
 
 2026-12-30. `.chunks(500)` answers what `.all()` would, 500 rows at a time. `.for_update()` holds the
 rows a select reads until its transaction ends, and `advisory_lock(name)` a name where no row stands
-for what is held, an import or a reindex. Correctness decided what follows, then performance. No
+for what is held, an import or a reindex. `retry_on_conflict(work)` runs again what met another
+transaction. Correctness decided what follows, then performance. No
 app is handed any of it yet.
 
 It stands on `the-orm-holds-every-row-to-its-caller.md` and `the-orm-selects-values.md`. The rustdoc
-of `RepoSelect::chunks`, `for_update` and `for_share`, and of `advisory_lock`, says what each does.
+of `RepoSelect::chunks`, `for_update` and `for_share`, of `advisory_lock` and of `retry_on_conflict`, says what each does.
 
 ## A walk
 
@@ -98,3 +99,33 @@ of `RepoSelect::chunks`, `for_update` and `for_share`, and of `advisory_lock`, s
 
 - Two apps on one database share its names: a name says whose it is where they would meet.
 - A lock across processes that outlives a transaction is an item of its own (`ROADMAP.md` § 2).
+
+## A conflict
+
+**What it guarantees** (`lease.rs`, `unit_turn.rs`; `nest-rs-orm/src/retry.rs`):
+
+- The connection keeps the conflict it met since the last `SAVEPOINT` it answered, and
+  `retry_on_conflict` asks it before its block settles: an app's own error is run again though it hides
+  its cause, and a business error after a block that met one is not.
+- An attempt is an `atomic`, so one that does not stand leaves neither its writes, its locks nor the
+  events it held.
+- A `COMMIT` that met a conflict is run again; one nothing answered never is.
+- Three attempts, 5 then 10 milliseconds apart.
+
+**Refused:**
+
+- **Reading the error.** `thiserror(transparent)` hides its chain, and a predicate asked of the app is one
+  more thing it may answer wrongly.
+- **A number of attempts, or a wait, to choose.** An app has no way to know either.
+- **An edge that runs its unit again.** A handler may have called out, sent or pushed: whoever may run
+  again is a closure the developer writes (`one-execution-pipeline.md`). A queue attempt is its queue's
+  to run again, and a request its client's.
+
+**Known limits, and what closes each:**
+
+- A lock taken before the block is the unit's and stays: a deadlock over it comes back until the attempts
+  end. Take it inside.
+- A serializable unit that meets a conflict inside its own transaction is lost whole, whatever is run
+  again: only a block of its own, on a pool, starts anew.
+- A job an attempt pushed is filed at once, as in every unit of this pool, until it has its outbox
+  (`ROADMAP.md` § 11).

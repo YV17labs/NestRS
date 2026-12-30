@@ -34,6 +34,7 @@ mod repo_unscoped;
 mod repo_update;
 mod repo_update_many;
 mod repo_write;
+mod retry;
 mod scratch_database;
 #[cfg(feature = "test-support")]
 mod testing;
@@ -67,6 +68,7 @@ pub mod __private {
     pub use crate::repo_unscoped::RepoUnscoped;
     pub use crate::repo_update::{RepoUpdate, Set, Unset};
     pub use crate::repo_update_many::RepoUpdateMany;
+    pub use crate::retry::retry_on_conflict;
     pub use crate::scratch_database::ScratchDatabase;
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};

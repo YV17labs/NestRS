@@ -699,6 +699,7 @@ fn info(name: &'static str, sql: SqlType, nullable: bool) -> ColumnInfo {
         field: column,
         column,
         members: leak(vec![MemberInfo::of::<bool>(name)]),
+        size: None,
         nullable: false,
         generated: false,
         granted: false,

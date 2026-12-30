@@ -4,6 +4,7 @@
 use crate::changeset::Changeset;
 use crate::column::Column;
 use crate::column_name::ColumnName;
+use crate::column_size::ColumnSize;
 use crate::condition::{Condition, Node, Op};
 use crate::engine_error::EngineError;
 use crate::entity::ColumnInfo;
@@ -143,6 +144,7 @@ impl<T: Members> Field for Option<T> {
 pub struct MemberInfo {
     name: Option<&'static str>,
     pub(crate) sql: SqlType,
+    size: Option<ColumnSize>,
     nullable: bool,
 }
 
@@ -152,7 +154,16 @@ impl MemberInfo {
         Self {
             name,
             sql: <T::Scalar as Scalar>::SQL,
+            size: None,
             nullable: T::NULLABLE,
+        }
+    }
+
+    /// The same, holding `size` at most.
+    pub const fn sized(self, size: ColumnSize) -> Self {
+        Self {
+            size: Some(size),
+            ..self
         }
     }
 }
@@ -166,6 +177,8 @@ pub struct FieldInfo {
     pub column: &'static str,
     /// Its columns, in their order.
     pub members: &'static [MemberInfo],
+    /// How much it holds at most, where it says so: a member of a group says it itself.
+    pub size: Option<ColumnSize>,
     /// Whether each of them may be null.
     pub nullable: bool,
     /// Whether the database computes it.
@@ -200,6 +213,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
         field: "",
         name: ColumnName::new(""),
         sql: SqlType::Bool,
+        size: None,
         nullable: false,
         generated: false,
         granted: false,
@@ -214,6 +228,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
             let MemberInfo {
                 name,
                 sql,
+                size,
                 nullable,
             } = field.members[member];
             let name = ColumnName {
@@ -236,6 +251,11 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
                 field: field.field,
                 name,
                 sql,
+                size: if field.size.is_some() {
+                    field.size
+                } else {
+                    size
+                },
                 nullable: field.nullable || nullable,
                 generated: field.generated,
                 granted: field.granted,

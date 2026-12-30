@@ -1,0 +1,20 @@
+error[E0277]: `Place` is not the type of one column
+  --> tests/integration/diagnostics/database/column_size_of_a_group.rs:16:18
+   |
+16 |     pub made_in: Place,
+   |                  ^^^^^ unsatisfied trait bound
+   |
+help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `Place`
+  --> tests/integration/diagnostics/database/column_size_of_a_group.rs:6:1
+   |
+ 6 | pub struct Place {
+   | ^^^^^^^^^^^^^^^^
+   = note: a `#[column_group]` stands over several: name one of its members, `Customer::shipping.city`, and nest no group in a group
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
+note: required by a bound in `nest_rs::database::__private::ColumnSize::length`
+  --> $WORKSPACE/crates/nest-rs-database/src/column_size.rs
+   |
+   | impl ColumnSize {
+...
+   |     pub const fn length<T: ColumnType>(most: u32) -> Self {
+   |                            ^^^^^^^^^^ required by this bound in `ColumnSize::length`

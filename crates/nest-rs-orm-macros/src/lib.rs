@@ -8,6 +8,7 @@ use proc_macro::TokenStream;
 
 mod column_enum;
 mod column_group;
+mod column_size;
 mod column_type;
 mod entity;
 mod index;

@@ -91,6 +91,9 @@ pub(crate) fn child_role() -> Option<String> {
     std::env::var(CHILD_ROLE).ok()
 }
 
+/// Past any wait for a stream the child's exit closed.
+const CLOSES: Duration = Duration::from_secs(30);
+
 /// This test binary, re-run on `test` alone with `role`.
 pub(crate) struct ChildProcess {
     child: Child,
@@ -218,7 +221,7 @@ impl ChildProcess {
         let asked = Instant::now();
         loop {
             if let Some(status) = self.child.try_wait().expect("the child's status") {
-                while let Ok(line) = self.lines.recv_timeout(Duration::from_millis(500)) {
+                while let Ok(line) = self.lines.recv_timeout(CLOSES) {
                     self.seen.push(line);
                 }
                 return (status.code(), std::mem::take(&mut self.seen));
@@ -237,7 +240,7 @@ impl ChildProcess {
 
     /// Every line the child printed on stderr; call it once the child exited.
     pub(crate) fn stderr(&mut self) -> Vec<String> {
-        while let Ok(line) = self.errors.recv_timeout(Duration::from_millis(500)) {
+        while let Ok(line) = self.errors.recv_timeout(CLOSES) {
             self.seen_errors.push(line);
         }
         std::mem::take(&mut self.seen_errors)

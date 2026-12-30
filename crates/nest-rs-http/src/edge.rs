@@ -697,7 +697,7 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn overrunning_handler_answers_503_with_a_retry_after_and_headers() {
         let ep = edge(slow(), Some(Duration::from_millis(20)), None, nosniff());
         let resp = answer(&ep, get()).await;

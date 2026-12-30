@@ -288,6 +288,28 @@ pub(crate) async fn terminate_backend(killer: &DatabaseConnection, pid: i32) {
         .expect("terminate the probe's backend");
 }
 
+/// Cancel the statement `pid` runs from another connection: `57014` on it.
+pub(crate) async fn cancel_backend(canceller: &DatabaseConnection, pid: i32) {
+    canceller
+        .execute_unprepared(&format!("SELECT pg_cancel_backend({pid})"))
+        .await
+        .expect("cancel the probe's statement");
+}
+
+/// Waits for `pid` to run a `pg_sleep`, read from another connection.
+pub(crate) async fn asleep(observer: &DatabaseConnection, pid: i32) {
+    let sleeping = sea_orm::Statement::from_sql_and_values(
+        sea_orm::DatabaseBackend::Postgres,
+        "SELECT pid FROM pg_stat_activity WHERE pid = $1 AND wait_event = 'PgSleep'",
+        [pid.into()],
+    );
+    nest_rs_testing::wait_for(std::time::Duration::from_secs(60), || async {
+        let read = observer.query_one_raw(sleeping.clone()).await;
+        read.expect("pg_stat_activity answers").is_some()
+    })
+    .await;
+}
+
 /// What a piece of after-commit work saw when it ran.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Sighting {

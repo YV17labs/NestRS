@@ -200,7 +200,7 @@ one Postgres, one Redis and one store. Isolation is declared, never hoped for.
   `lapse` and `take`, and the two whose subject is a renewal on
   `KitLease::Brief`. A connection of the suite's
   own opens and is answered within the framework's default budget
-  (`suite_connection`, `at_default_budget`), wide of a stall; one telling a
+  (`suite_connection`, `redis_config`), wide of a stall; one telling a
   frozen node apart keeps `redis`'s, or bounds its probe itself. A failover's
   app keeps the suite's budget, its subject — a call to the frozen primary is
   cut within the freeze, where the default budget would wait it out and write

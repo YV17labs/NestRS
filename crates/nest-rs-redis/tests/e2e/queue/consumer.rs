@@ -79,8 +79,12 @@ impl KitBackend for RedisKit {
             lease: self.lease(lease),
         });
         match lease {
-            KitLease::Brief => builder,
-            KitLease::Lasting => builder.provide(crate::at_default_budget(crate::redis_config())),
+            KitLease::Brief => builder.provide(nest_rs_redis::RedisConfig {
+                // Under two thirds of the lease, or the queue binding refuses the boot.
+                connect_timeout: crate::LEASE_RENEWED / 2,
+                ..crate::redis_config()
+            }),
+            KitLease::Lasting => builder,
         }
         .module::<KitModule>()
     }
@@ -1418,7 +1422,7 @@ async fn a_dead_letter_filed_back_takes_its_unique_key_again_or_names_its_holder
     let _forgetting_user = crate::forgetting_user(&user);
     let config =
         crate::documented_user(crate::QUEUE_PAGE, "operator", &user, crate::DB_SHARED).await;
-    let mut operator = nest_rs_redis::RedisConnection::connect(&crate::at_default_budget(config))
+    let mut operator = nest_rs_redis::RedisConnection::connect(&config)
         .await
         .expect("the page's user passes the boot's proof");
     let dead = crate::key_of(&queue, "dead");
@@ -1800,17 +1804,10 @@ impl PagedProcessor {
 }
 
 #[module(
-    imports = [RedisModule::for_root(paged_redis()), RedisQueueModule, nest_rs_queue::QueueModule],
+    imports = [RedisModule::for_root(crate::redis_config()), RedisQueueModule, nest_rs_queue::QueueModule],
     providers = [PagedProcessor],
 )]
 struct PagedModule;
-
-/// The suite's Redis at the framework's default budget: this case pushes,
-/// reads and pages through ten thousand entries in single commands, where the
-/// suite's half second is sized for one job's.
-fn paged_redis() -> nest_rs_redis::RedisConfig {
-    crate::at_default_budget(crate::redis_config())
-}
 
 /// Past ten thousand pending entries, a look for lapsed leases reads one page
 /// of a thousand, and the next look reads on from where it stopped: its cost to
@@ -1828,7 +1825,7 @@ async fn a_look_for_lapsed_leases_reads_one_page_and_the_next_reads_on() {
     crate::forget(queue).await;
     let run = crate::this_run();
     let (first, second, running) = (run, run + 1, run + 2);
-    let producer = crate::producer_on(paged_redis()).await;
+    let producer = crate::producer_on(crate::redis_config()).await;
     producer
         .push(PagedQueue, PagedCommand { run: first })
         .await
@@ -1941,14 +1938,14 @@ mod standalone {
         let proxy = crate::MutingProxy::start().await;
         let replica = crate::replica_of::<GatedModule>(|| {
             HeadlessApp::builder()
-                .provide(crate::through(proxy.url()))
+                .provide(crate::within_budget(crate::through(proxy.url())))
                 .provide(RedisQueueConfig::default())
                 .provide(nest_rs_queue::QueueConfig {
                     shutdown_timeout: crate::WINDOW,
                 })
         })
         .await;
-        crate::producer_on(crate::at_default_budget(crate::redis_config()))
+        crate::producer_on(crate::redis_config())
             .await
             .push(GatedQueue, GatedCommand { run })
             .await

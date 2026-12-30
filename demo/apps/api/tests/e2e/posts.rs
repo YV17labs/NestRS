@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use features::notifications::{Entity as Notifications, NotificationsQueueModule};
 use features::posts::PostPublishedMail;
 use nest_rs::core::module;
@@ -279,7 +277,7 @@ async fn a_publish_notifies_its_org_and_mails_its_author_once_after_its_commit_a
     let copy = &pushed.attachments()[0];
     assert_eq!(copy.name(), "post.md");
     assert_eq!(copy.content(), Some(b"Big news".as_slice()));
-    wait_until(Duration::from_secs(20), || {
+    wait_until(HANGS, || {
         worker
             .mail()
             .sent::<PostPublishedMail>()
@@ -289,7 +287,7 @@ async fn a_publish_notifies_its_org_and_mails_its_author_once_after_its_commit_a
     .await;
     let _ = worker.mail().assert_sent::<PostPublishedMail>(&email);
 
-    wait_for(Duration::from_secs(20), || async {
+    wait_for(HANGS, || async {
         Notifications::find()
             .count(conn.as_ref())
             .await

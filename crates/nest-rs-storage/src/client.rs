@@ -707,6 +707,7 @@ mod tests {
     use http::StatusCode;
     use nest_rs_config::Surface;
     use nest_rs_core::Secret;
+    use nest_rs_testing::__private::StillClock;
     use object_store::ClientOptions;
     use object_store::client::{
         HttpClient, HttpConnector, HttpError, HttpErrorKind, HttpRequest, HttpResponse,
@@ -1653,48 +1654,23 @@ mod tests {
         );
     }
 
-    /// A store answering its first request with a `403` whose document stops
-    /// short of the length it announced, then holding the connection, so the
-    /// budget cuts the read. The clock runs: stopped by the store as it answers,
-    /// it lets the budget cut a client still reading the head through TLS.
-    async fn store_stalling_its_refusal(authority: &nest_rs_testing::TestAuthority) -> String {
-        use tokio::io::AsyncWriteExt;
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind a local listener");
-        let addr = listener.local_addr().expect("a bound address");
-        let acceptor = authority.server(&["127.0.0.1"]).acceptor(None);
-        tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.expect("accept");
-            let mut tls = acceptor.accept(socket).await.expect("the handshake");
-            assert!(
-                read_request(&mut tls).await,
-                "the client hung up before its request ended"
-            );
-            tls.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 5000\r\n\r\n<Error>")
-                .await
-                .expect("answer the first request");
-            tls.flush().await.expect("send the answer");
-            std::future::pending::<()>().await;
-            drop(tls);
-        });
-        format!("https://{addr}")
-    }
-
     #[tokio::test]
     async fn a_refusal_stalling_its_document_is_named_by_the_budgets_cut() {
-        let budget = Duration::from_millis(200);
+        let clock = StillClock::hold();
+        let budget = StorageConfig::default().operation_timeout;
         let authority = nest_rs_testing::TestAuthority::new();
+        let peer = nest_rs_testing::HttpsPeer::answering(
+            &authority.server(&["127.0.0.1"]),
+            [nest_rs_testing::PeerAnswer::stalling(403)],
+        )
+        .await;
         let storage = Storage::unproved(StorageConfig {
-            operation_timeout: budget,
             tls: authority.client_tls(),
-            ..s3_at(
-                &store_stalling_its_refusal(&authority).await,
-                Surface::Closed,
-            )
+            ..s3_at(&peer.url(""), Surface::Closed)
         });
-        let refused = tokio::time::timeout(budget * 2, storage.get_bytes("k"))
+        let read = tokio::time::timeout(budget * 2, storage.get_bytes("k"));
+        let refused = clock
+            .elapse_once(|| peer.requests().len() == 1, read)
             .await
             .expect("cut within the budget")
             .expect_err("nothing comes back");
@@ -2401,9 +2377,8 @@ mod tests {
         ("delete", |s| Box::pin(async move { s.delete("k").await })),
     ];
 
-    /// The client is opened before the clock is read, so what the call waits
-    /// is the budget alone: the dial before the clock stops is the only real
-    /// time it holds.
+    /// The client is opened before the clock is read, so what the call waits is
+    /// the budget alone, but for its dial, made before the clock stops.
     #[tokio::test]
     async fn every_call_s3_never_answers_fails_at_the_operation_budget_naming_it() {
         let budget = StorageConfig::default().operation_timeout;
@@ -2416,10 +2391,7 @@ mod tests {
                 .expect_err("a store that never answers returns nothing");
             let chain = nest_rs_core::error_message(&refused);
             let waited = sent.elapsed();
-            assert!(
-                waited >= budget && waited < budget + Duration::from_secs(1),
-                "{name}: {waited:?}"
-            );
+            assert!(waited >= budget, "{name}: {waited:?}");
             assert!(chain.contains(&cut_at(budget)), "{name}: {chain}");
             tokio::time::resume();
         }

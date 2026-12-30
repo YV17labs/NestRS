@@ -22,7 +22,7 @@ use nest_rs_testing::{HeadlessApp, LogCapture, TestAppBuilder, TestAuthority, pr
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
-use super::{SHORT, certificate, dialling, signing_in};
+use super::{certificate, dialling, signing_in};
 use crate::mailer::RolledBack;
 use crate::module::{LastWordModule, block_on};
 use crate::smtp_peer::SmtpPeer;
@@ -147,12 +147,7 @@ async fn sent(
     peer: &SmtpPeer,
     authority: &TestAuthority,
 ) -> Result<(), MailError> {
-    let config = MailConfig {
-        connect_timeout: SHORT,
-        command_timeout: SHORT,
-        ..naming_a_user(dialling(peer, authority))
-    };
-    let app = signed_in_by(source, config)
+    let app = signed_in_by(source, naming_a_user(dialling(peer, authority)))
         .build_headless()
         .await
         .unwrap_or_else(|refused| panic!("{refused:#}"));
@@ -243,7 +238,7 @@ async fn a_server_taking_no_token_or_asking_again_after_its_challenge_is_said() 
     assert!(said.contains("answered AUTH with 334"), "{said}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_source_that_fails_panics_or_never_answers_dials_no_server() {
     struct Panicking;
     #[async_trait]
@@ -276,7 +271,7 @@ async fn a_source_that_fails_panics_or_never_answers_dials_no_server() {
         ),
         (
             Arc::new(Silent),
-            &["the token source did not answer within 400ms"],
+            &["the token source did not answer within 10s"],
         ),
         (Arc::new(Panicking), &["the token source panicked"]),
     ];

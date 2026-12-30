@@ -14,6 +14,8 @@ use sea_orm::{EntityTrait, IdenStatic, Iterable, Value};
 use crate::action::Action;
 use crate::error::ColumnsRefusedError;
 use crate::predicate::{Predicate, Truth, no_row, nothing_invented};
+#[cfg(feature = "orm")]
+use crate::row_rule::RowRuleSet;
 
 /// The `(entity, action)` pairs whose pushed rows an undecidable rule already
 /// refused, so a stream refusing every item files one line, not one per item.
@@ -252,6 +254,18 @@ impl When {
         }
     }
 
+    /// Whether the values `set` gives say alone that a row holding them does not meet it.
+    fn excludes<E: EntityTrait>(&self, set: &dyn Fn(E::Column) -> Option<Value>) -> bool {
+        match self {
+            When::Predicate(predicate) => {
+                predicate_of::<E>(&**predicate).is_some_and(|predicate| predicate.excludes(set))
+            }
+            // The row an update starts from holds nothing it sets.
+            When::From(_) => false,
+            When::Both(mine, theirs) => mine.excludes::<E>(set) || theirs.excludes::<E>(set),
+        }
+    }
+
     /// Whether it reads `column` of a row an update writes; `true` when a predicate is not the
     /// keyed entity's, so an update it cannot be read for is judged, never let through.
     fn reads<E: EntityTrait>(&self, column: E::Column) -> bool {
@@ -300,6 +314,18 @@ pub(crate) struct RuleSet {
     /// [`RuleSpec::requires_scope`]: crate::RuleSpec::requires_scope
     withheld: HashMap<(Action, TypeId), Vec<Vec<Scope>>>,
     visitor: bool,
+    /// The rules on the entities the framework's own ORM reads.
+    #[cfg(feature = "orm")]
+    pub(crate) rows: RowRuleSet,
+}
+
+/// What a class is asked of a rule on it, whichever ORM reads its rows.
+struct RuleShape {
+    inverted: bool,
+    /// Whether some row does not meet it.
+    narrowed: bool,
+    /// Whether it names no column.
+    whole: bool,
 }
 
 /// The next [`Ability::id`]: never `0`, and never one an earlier ability held.
@@ -326,8 +352,14 @@ impl Ability {
     }
 
     /// Every rule set it holds, a row and a caller having to pass each.
-    fn sets(&self) -> impl Iterator<Item = &Arc<RuleSet>> {
+    pub(crate) fn sets(&self) -> impl Iterator<Item = &Arc<RuleSet>> {
         std::iter::once(&self.first).chain(&self.further)
+    }
+
+    /// Whether each rule set has a grant opening the concrete `action`: no row is reached where
+    /// one has none.
+    pub(crate) fn grants(&self, action: Action, class: TypeId) -> bool {
+        self.sets().all(|rules| rules.grants(action, class))
     }
 
     /// Which ability this is: two hold one id only if they are one.
@@ -536,8 +568,12 @@ impl Ability {
         if self.further.is_empty() {
             return of(&self.first);
         }
-        let readings = self.sets().map(|rules| of(rules));
-        all_setting(columns, readings).map(conjoined)
+        let readings = self
+            .sets()
+            .map(|rules| of(rules).map_err(|refused| refused.columns));
+        let conditions = all_setting(columns, readings);
+        let conditions = conditions.map_err(|columns| ColumnsRefusedError { columns });
+        conditions.map(conjoined)
     }
 
     /// The column values the grants of `action` on `E` pin by equality — CASL's
@@ -560,7 +596,7 @@ impl Ability {
         let class = TypeId::of::<E>();
         // An action one rule set grants nothing of admits no row, so its grants pin none.
         let granted = (self.actions_at_site(action, class).iter())
-            .filter(|&&action| self.sets().all(|rules| rules.grants(action, class)));
+            .filter(|&&action| self.grants(action, class));
         for rule in granted.flat_map(|&action| self.rules_for(action, class)) {
             let Some(when) = rule.when.as_ref().filter(|_| !rule.inverted) else {
                 continue;
@@ -654,25 +690,23 @@ fn conjoined(conditions: impl IntoIterator<Item = Condition>) -> Condition {
 
 /// What a write setting `columns` runs under where every one of `readings` must permit it:
 /// each one's condition, or every column any refuses, in the order asked.
-fn all_setting(
-    columns: &[&'static str],
-    readings: impl Iterator<Item = Result<Condition, ColumnsRefusedError>>,
-) -> Result<Vec<Condition>, ColumnsRefusedError> {
+pub(crate) fn all_setting<C: Copy + PartialEq, T>(
+    columns: &[C],
+    readings: impl Iterator<Item = Result<T, Vec<C>>>,
+) -> Result<Vec<T>, Vec<C>> {
     let mut conditions = Vec::new();
     let mut refused = Vec::new();
     for reading in readings {
         match reading {
             Ok(condition) => conditions.push(condition),
-            Err(refusal) => refused.extend(refusal.columns),
+            Err(columns) => refused.extend(columns),
         }
     }
     if refused.is_empty() {
         return Ok(conditions);
     }
     let asked = columns.iter().copied();
-    Err(ColumnsRefusedError {
-        columns: asked.filter(|column| refused.contains(column)).collect(),
-    })
+    Err(asked.filter(|column| refused.contains(column)).collect())
 }
 
 /// [`Ability`]'s reads, each by the rules one factory wrote.
@@ -702,15 +736,39 @@ impl RuleSet {
             .flatten()
     }
 
+    /// The shape of each rule a concrete `action` reads on `class`.
+    fn shapes_for(&self, action: Action, class: TypeId) -> impl Iterator<Item = RuleShape> {
+        let rules = self.rules_for(action, class).map(|rule| RuleShape {
+            inverted: rule.inverted,
+            narrowed: rule.when.is_some(),
+            whole: matches!(rule.fields, FieldSet::All),
+        });
+        #[cfg(feature = "orm")]
+        let rules = rules.chain(self.rows.of(action, class).map(|rule| RuleShape {
+            inverted: rule.inverted,
+            narrowed: rule.narrowed(),
+            whole: rule.columns.is_none(),
+        }));
+        rules
+    }
+
+    /// Whether some rule names `action` itself on `class`, and not the wildcard alone.
+    fn names(&self, action: Action, class: TypeId) -> bool {
+        let named = self.rules.contains_key(&(action, class));
+        #[cfg(feature = "orm")]
+        let named = named || self.rows.names(action, class);
+        named
+    }
+
     /// The concrete actions a site gated on `action` holds a caller to. All four
     /// for [`Action::Manage`], but where no rule names one of them: each then
     /// reads the wildcard's rules alike, and `Read` says it for the others.
-    fn actions_at_site(&self, action: Action, class: TypeId) -> &'static [Action] {
+    pub(crate) fn actions_at_site(&self, action: Action, class: TypeId) -> &'static [Action] {
         match action {
             Action::Manage
                 if !Action::CONCRETE
                     .iter()
-                    .any(|&concrete| self.rules.contains_key(&(concrete, class))) =>
+                    .any(|&concrete| self.names(concrete, class)) =>
             {
                 &[Action::Read]
             }
@@ -754,8 +812,8 @@ impl RuleSet {
     fn can_class(&self, action: Action, class: TypeId) -> bool {
         self.actions_at_site(action, class).iter().all(|&action| {
             let mut granted = false;
-            for rule in self.rules_for(action, class) {
-                if rule.inverted && rule.when.is_none() {
+            for rule in self.shapes_for(action, class) {
+                if rule.inverted && !rule.narrowed {
                     return false;
                 }
                 granted |= !rule.inverted;
@@ -766,23 +824,23 @@ impl RuleSet {
 
     /// Whether some grant opens the concrete `action`, a denial or not beside it.
     fn grants(&self, action: Action, class: TypeId) -> bool {
-        self.rules_for(action, class).any(|rule| !rule.inverted)
+        self.shapes_for(action, class).any(|rule| !rule.inverted)
     }
 
     fn denied_outright(&self, action: Action, class: TypeId) -> bool {
         self.actions_at_site(action, class).iter().any(|&action| {
-            self.rules_for(action, class)
-                .any(|rule| rule.inverted && rule.when.is_none())
+            self.shapes_for(action, class)
+                .any(|rule| rule.inverted && !rule.narrowed)
         })
     }
 
     fn grants_every_column(&self, action: Action, class: TypeId) -> bool {
         self.actions_at_site(action, class).iter().all(|&action| {
             let mut grants = self
-                .rules_for(action, class)
+                .shapes_for(action, class)
                 .filter(|rule| !rule.inverted)
                 .peekable();
-            grants.peek().is_some() && grants.all(|rule| matches!(rule.fields, FieldSet::All))
+            grants.peek().is_some() && grants.all(|rule| rule.whole)
         })
     }
 
@@ -834,8 +892,10 @@ impl RuleSet {
             every => {
                 let readings = every.iter().map(|&action| {
                     self.condition_of_columns(action, class, columns, Rule::standing)
+                        .map_err(|refused| refused.columns)
                 });
-                let conditions = all_setting(columns, readings)?;
+                let conditions = all_setting(columns, readings)
+                    .map_err(|columns| ColumnsRefusedError { columns })?;
                 Ok(conditions
                     .into_iter()
                     .fold(Condition::all(), Condition::add))
@@ -1110,6 +1170,30 @@ fn predicate_of<E: EntityTrait>(predicate: &(dyn Any + Send + Sync)) -> Option<&
         );
     }
     predicate
+}
+
+/// Whether the values `set` gives say alone that the row a write of `action`, a concrete one,
+/// leaves is outside its caller's grants: under one rule set at least, no grant permitting some
+/// column of `chosen`, its caller's, admits them. It reads no row.
+pub fn is_outside<E: EntityTrait>(
+    ability: &Ability,
+    action: Action,
+    chosen: &[E::Column],
+    set: &dyn Fn(E::Column) -> Option<Value>,
+) -> bool {
+    ability.sets().any(|rules| {
+        let grants = rules.rules_for(action, TypeId::of::<E>());
+        let admitting: Vec<&FieldSet> = grants
+            .filter(|rule| !rule.inverted)
+            .filter(|rule| !(rule.when.as_ref()).is_some_and(|when| when.excludes::<E>(set)))
+            .map(|rule| &rule.fields)
+            .collect();
+        let permitted = |column: &E::Column| {
+            let column = column.as_str();
+            admitting.iter().any(|fields| fields.permits(column))
+        };
+        admitting.is_empty() || !chosen.iter().all(permitted)
+    })
 }
 
 /// What the row an update writes is held to ([`written_row`]).
@@ -3398,6 +3482,51 @@ mod tests {
             .condition_for_columns::<post::Entity>(Action::Update, &[ParentId, Title, OrgId, Id])
             .unwrap_err();
         assert_eq!(refused.columns, ["parent_id", "org_id", "id"]);
+    }
+
+    /// One policy is enough, whichever holds it, and a grant says nothing of a column its
+    /// `.fields` leaves out.
+    #[test]
+    fn a_write_is_outside_where_no_grant_of_one_policy_admits_what_it_sets() {
+        use post::Column::{OrgId, Title};
+        let of_org = |org: i32| {
+            building(|b| {
+                b.can(Action::Update, post::Entity)
+                    .when(|p| p.eq(OrgId, org));
+            })
+        };
+        let anywhere = building(|b| drop(b.can(Action::Update, post::Entity)));
+        let outside = |ability: &Ability, chosen: &[post::Column], org: i32| {
+            is_outside::<post::Entity>(ability, Action::Update, chosen, &|column| match column {
+                OrgId => Some(org.into()),
+                _ => None,
+            })
+        };
+
+        assert!(outside(&of_org(7), &[OrgId], 8));
+        assert!(!outside(&of_org(7), &[OrgId], 7));
+        assert!(!outside(&anywhere, &[OrgId], 8));
+        for both in [
+            of_org(7).narrowed_to(&anywhere),
+            anywhere.narrowed_to(&of_org(7)),
+        ] {
+            assert!(outside(&both, &[OrgId], 8));
+            assert!(!outside(&both, &[OrgId], 7));
+        }
+
+        let titling_elsewhere = building(|b| {
+            b.can(Action::Update, post::Entity).when(|p| p.eq(OrgId, 7));
+            b.can(Action::Update, post::Entity)
+                .when(|p| p.eq(OrgId, 8))
+                .fields([OrgId]);
+            b.cannot(Action::Update, post::Entity)
+                .when(|p| p.eq(OrgId, 9));
+        });
+        assert!(!outside(&titling_elsewhere, &[OrgId], 8));
+        assert!(outside(&titling_elsewhere, &[OrgId, Title], 8));
+        assert!(!outside(&titling_elsewhere, &[OrgId, Title], 7));
+        let hook_moves_it = outside(&titling_elsewhere, &[], 10);
+        assert!(hook_moves_it, "its caller chose no column");
     }
 
     mod renamed {

@@ -1,7 +1,8 @@
 //! A value whose column's type the database does not own, and an array of any one value.
 
 use nest_rs_core::{Secret, wire_enum};
-use nest_rs_database::__private::{Condition, Scalar, Select, SqlType, Value};
+use nest_rs_database::__private::{Condition, Scalar, SqlType, Value};
+use nest_rs_orm::__private::{Repo, unqualified};
 use nest_rs_orm_macros::{column_enum, column_type, entity};
 
 #[column_enum(type = "desk.status")]
@@ -71,8 +72,9 @@ fn an_enum_is_its_labels_and_crosses_as_a_text() {
         ),
     ];
     for (condition, operand, value) in conditions {
-        let statement = Select::unscoped().filter(condition).statement();
-        let (head, written) = statement.text().split_once(" WHERE ").expect("a filter");
+        let statement = Repo::unscoped().filter(condition).statement().unwrap();
+        let text = unqualified(statement.text());
+        let (head, written) = text.split_once(" WHERE ").expect("a filter");
         assert_eq!(
             head,
             r#"SELECT t1."id", COALESCE(t1."status", NULL::"desk"."status")::text, t1."kind", t1."origin", COALESCE(t1."past", NULL::"desk"."status"[])::text[] FROM "ticket" AS t1"#
@@ -80,8 +82,9 @@ fn an_enum_is_its_labels_and_crosses_as_a_text() {
         assert_eq!((written, statement.values()), (operand, &[value][..]));
     }
     let said = Ticket::status.in_order_of([Status::Closed, Status::Open]);
-    let statement = Select::unscoped().order_by(said).statement();
-    let (_, order) = statement.text().split_once(" ORDER BY ").expect("an order");
+    let statement = Repo::unscoped().order_by(said).statement().unwrap();
+    let text = unqualified(statement.text());
+    let (_, order) = text.split_once(" ORDER BY ").expect("an order");
     let place = r#"array_position($1::text[]::"desk"."status"[], t1."status")"#;
     assert!(order.starts_with(place), "{order}");
 
@@ -146,8 +149,9 @@ fn an_array_holds_a_secret_bytes_or_a_type_of_the_app_s() {
         ),
     ];
     for (condition, operand, value) in conditions {
-        let statement = Select::unscoped().filter(condition).statement();
-        let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
+        let statement = Repo::unscoped().filter(condition).statement().unwrap();
+        let text = unqualified(statement.text());
+        let (_, written) = text.split_once(" WHERE ").expect("a filter");
         assert_eq!((written, statement.values()), (operand, &[value][..]));
     }
 

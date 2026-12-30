@@ -38,8 +38,9 @@ mod relation;
 /// and `#[column(name = "updated_at")]`.
 ///
 /// Beside `Post` stands `NewPost`, what an insert takes: every column but the key `id`, the
-/// three dates and those marked `default`, `granted` or `generated`. The insert's `.set`
-/// reaches each one left out, but a generated one. `NewPost::from(post)` copies a row, and
+/// three dates and those marked `default`, `granted`, `tenant` or `generated`. A field left `None`
+/// is a null, whatever the table's default. The insert's `.set` reaches each one left out, but a
+/// generated one. `NewPost::from(post)` copies a row, and
 /// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew.
 ///
 /// An entity belongs to the innermost module whose folder holds it. An app that imports this
@@ -55,9 +56,12 @@ mod relation;
 ///   an `i32` or an `i64` is the database's, by an identity column. None is an `Option` nor a
 ///   `Secret`: a row is found by its key, which closes every order.
 /// - `default`, `default = PostStatus::Draft` — an insert may leave the column out: the
-///   table's own default fills it, or the value does, computed at each insert.
-/// - `granted` — an insert leaves the column out: what its caller is granted fills it, which
-///   comes with `Repo`, and `.set` does until then.
+///   table's own default fills it, or the value does, computed at each insert. A group
+///   takes a value alone, `default = Address { … }`.
+/// - `granted` — an insert leaves the column out: what its caller is granted fills it, where
+///   their grants hold it to one value, and `.set` says it where they do not.
+/// - `tenant` — the row belongs to the tenant this column names, which an insert leaves out as
+///   one `granted`: a rule written on that tenant reaches its rows alone. A row has one.
 /// - `generated` — the database computes the column: it is read, never written, so it is
 ///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`).
 /// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
@@ -74,10 +78,12 @@ mod relation;
 /// - `on_delete = cascade` — deleting the row pointed to deletes this one; `set_null`
 ///   empties the key instead, and `restrict`, when unsaid, refuses to delete it.
 ///
-/// The entity gets `Clone` and `Debug`, as `NewPost` does, and one constant per column, under
-/// the field's name and visibility: a method of the entity cannot take a column's name. Any
-/// other derive stands under `#[entity]`: above it, it would read the relations, which are
-/// taken off.
+/// The entity gets `Clone` and `Debug`, as `NewPost` does, and one constant per column and per
+/// relation, under the field's name and visibility: a method of the entity cannot take a
+/// column's name. A condition asks something of the row a relation points to,
+/// `Post::author.has(User::banned.eq(false))`. `Post` is a value too, which a rule on its rows
+/// names. Any other derive stands under `#[entity]`: above it, it would read the relations,
+/// which are taken off.
 #[proc_macro_attribute]
 pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entity::entity(args.into(), input.into())).into()
@@ -145,7 +151,11 @@ pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
 /// holding some and missing a member that is no `Option` is refused by that member's name.
 ///
 /// An update sets it whole or by a member, `Customer::shipping.city`; a member that is no
-/// `Option` takes no `None`, the group under an `Option` does.
+/// `Option` takes no `None`, the group under an `Option` does. An insert saying a member says the
+/// group whole, the others being null, or what a grant holds them to where the group is marked
+/// `granted`, one that none decides being refused by its name: grant it whole too,
+/// `Customer::shipping`, since a grant leaving out a member of one that is no `Option` refuses
+/// every insert.
 ///
 /// A group is no key, stands in no index, is not generated, and holds no group nor document.
 ///
@@ -170,6 +180,9 @@ pub fn column_group(args: TokenStream, input: TokenStream) -> TokenStream {
 /// to run a query it is given as a text), close a parenthesis it did not open, or hold a
 /// comment, a second statement, a placeholder or a backslash is a compile error. A
 /// function of the app's own that reads a table is not known here.
+///
+/// Its operators and its functions are looked for on the app's search path, where another role may
+/// have left a nearer one (CVE-2018-1058). What a comparison of a column writes is the server's.
 #[proc_macro]
 pub fn condition(input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(literal::condition(input.into())).into()

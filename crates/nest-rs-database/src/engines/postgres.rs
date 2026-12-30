@@ -1,5 +1,6 @@
 //! [`PostgresEngine`] — Postgres, one connection at a time through sqlx's.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::{BoxFuture, ready};
@@ -15,11 +16,13 @@ use sqlx::{
 };
 
 use crate::config::{DatabaseConfig, Pooler};
-use crate::engine::{Answer, Catalog, Engine, Session};
-use crate::engine_error::{At, EngineError, ErrorClass};
+use crate::engine::{Answer, Catalog, Engine, Ran, Session};
+use crate::engine_error::{At, EngineError, ErrorClass, Names};
 use crate::engines::{postgres_catalog, postgres_value};
 use crate::entity::{ColumnInfo, EntityInfo};
-use crate::statement::Statement;
+use crate::sql::operator;
+use crate::statement::{Kind, Statement};
+use crate::target::DATABASE;
 use crate::url::Address;
 
 /// The variables of libpq's that sqlx reads and leaves no way to unset.
@@ -62,10 +65,9 @@ impl Engine for PostgresEngine {
         config: &'a DatabaseConfig,
     ) -> BoxFuture<'a, Result<Box<dyn Session>, EngineError>> {
         async {
-            let opened = options(address, config).connect().await;
-            let session = opened.map_err(|met| refused_at_opening(&met, config))?;
+            let connection = connected(options(address, config), config).await?;
             Ok(Box::new(PostgresSession {
-                connection: session,
+                connection,
                 persistent: config.pooler.is_none(),
             }) as Box<dyn Session>)
         }
@@ -129,15 +131,87 @@ struct PostgresSession {
     persistent: bool,
 }
 
+impl PostgresSession {
+    /// What the server answers `statement`, read to its end.
+    async fn answer(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
+        let text = AssertSqlSafe(statement.text.clone());
+        let mut answer = Answer::default();
+        let Some(bound) = &statement.bound else {
+            let done = self.connection.execute(sqlx::raw_sql(text)).await;
+            answer.rows = done.map_err(|met| refused(&met))?.rows_affected();
+            return Ok(answer);
+        };
+        let arguments = postgres_value::arguments(&bound.values)?;
+        let query = sqlx::query_with::<Postgres, _>(text, arguments).persistent(self.persistent);
+        let refused = |met| held_alike(&met, bound.entity).unwrap_or_else(|| refused(&met));
+        let mut answers = self.connection.fetch_many(query);
+        // To its end, whatever a row holds: the connection is then the next caller's.
+        while let Some(next) = answers.try_next().await.map_err(refused)? {
+            match next {
+                Either::Left(done) => answer.rows = done.rows_affected(),
+                Either::Right(row) => {
+                    if let Ok(values) = &mut answer.values
+                        && let Err(met) = postgres_value::read(&row, bound, values)
+                    {
+                        answer.values = Err(met);
+                    }
+                }
+            }
+        }
+        Ok(answer)
+    }
+
+    /// What the server answers `commit`, by the commands it completed: a session it ends, or a
+    /// cancel, is held until the next line it logs, which it may write once the last is done.
+    async fn committed(mut self: Box<Self>, commit: &Statement) -> Ran {
+        let text = sqlx::raw_sql(AssertSqlSafe(commit.text.clone()));
+        let (mut completed, mut answers) = (0, self.connection.fetch_many(text));
+        let met = loop {
+            match answers.try_next().await {
+                Ok(Some(_)) => completed += 1,
+                Ok(None) => break None,
+                Err(met) => break Some(refused(&met)),
+            }
+        };
+        drop(answers);
+        match (completed, met) {
+            (COMMANDS, None) => (Some(self), Ok(Answer::default())),
+            (_, None) => {
+                let said = "the server did not say that the commit was made";
+                (
+                    None,
+                    Err(EngineError::met(ErrorClass::ConnectionLost, said)),
+                )
+            }
+            (COMMANDS, Some(met)) => {
+                tracing::warn!(
+                    target: DATABASE,
+                    error = %error_message(&met),
+                    "connection closed as its commit was made",
+                );
+                (None, Ok(Answer::default()))
+            }
+            // Its savepoint is what was refused, and the transaction stands.
+            (0, Some(met)) => (None, Err(met)),
+            (_, Some(met)) => (Some(self), Err(met)),
+        }
+    }
+}
+
+/// How many commands [`Statement::commit`] sends, the `COMMIT` last.
+const COMMANDS: usize = 2;
+
 impl Session for PostgresSession {
     fn bound(&mut self) -> BoxFuture<'_, Result<Option<Duration>, EngineError>> {
         async {
             // In milliseconds, where `SHOW` picks a unit; `0` is off.
             let row = self
                 .connection
-                .fetch_one(sqlx::raw_sql(
-                    "SELECT setting::int8 FROM pg_settings WHERE name = 'statement_timeout'",
-                ))
+                .fetch_one(sqlx::raw_sql(concat!(
+                    "SELECT setting::bigint FROM pg_catalog.pg_settings WHERE name",
+                    operator!("="),
+                    "'statement_timeout'"
+                )))
                 .await
                 .map_err(|met| refused(&met))?;
             let millis: i64 = row.try_get(0).map_err(|met| refused(&met))?;
@@ -152,47 +226,13 @@ impl Session for PostgresSession {
         asked.map(|met| met.map_err(|met| refused(&met))).boxed()
     }
 
-    fn run(&mut self, statement: &Statement) -> BoxFuture<'_, Result<Answer, EngineError>> {
-        let text = AssertSqlSafe(statement.text.clone());
-        let Some(bound) = &statement.bound else {
-            let ran = self.connection.execute(sqlx::raw_sql(text));
-            return ran
-                .map(|answer| match answer {
-                    Ok(done) => Ok(Answer {
-                        rows: done.rows_affected(),
-                        values: Ok(Vec::new()),
-                    }),
-                    Err(met) => Err(refused(&met)),
-                })
-                .boxed();
-        };
-        let arguments = match postgres_value::arguments(&bound.values) {
-            Ok(arguments) => arguments,
-            Err(met) => return ready(Err(met)).boxed(),
-        };
-        let query = sqlx::query_with::<Postgres, _>(text, arguments).persistent(self.persistent);
-        let entity = bound.entity;
-        let mut answers = self.connection.fetch_many(query);
+    fn run(mut self: Box<Self>, statement: Arc<Statement>) -> BoxFuture<'static, Ran> {
         async move {
-            let mut answer = Answer {
-                rows: 0,
-                values: Ok(Vec::new()),
-            };
-            let refused = |met| held_alike(&met, entity).unwrap_or_else(|| refused(&met));
-            // To its end, whatever a row holds: the connection is then the next caller's.
-            while let Some(next) = answers.try_next().await.map_err(refused)? {
-                match next {
-                    Either::Left(done) => answer.rows = done.rows_affected(),
-                    Either::Right(row) => {
-                        if let Ok(values) = &mut answer.values
-                            && let Err(met) = postgres_value::read(&row, entity, values)
-                        {
-                            answer.values = Err(met);
-                        }
-                    }
-                }
+            if statement.kind == Kind::Commit {
+                return self.committed(&statement).await;
             }
-            Ok(answer)
+            let answer = self.answer(&statement).await;
+            (Some(self as Box<dyn Session>), answer)
         }
         .boxed()
     }
@@ -221,8 +261,31 @@ impl Session for PostgresSession {
     }
 }
 
+/// The oldest server there is `RETURNING old` on, which a write is judged by.
+const OLDEST: u32 = 18;
+
+/// The connection `options` open, to a server the framework runs on.
+pub(crate) async fn connected(
+    options: PgConnectOptions,
+    config: &DatabaseConfig,
+) -> Result<PgConnection, EngineError> {
+    let connected = options.connect().await;
+    let connection = connected.map_err(|met| refused_at_opening(&met, config))?;
+    // `180006` is 18.6. A pooler says the one of the server behind it.
+    let version = connection
+        .server_version_num()
+        .map(|version| version / 10_000);
+    match version {
+        Some(version) if version < OLDEST => Err(EngineError::met(
+            ErrorClass::TooOld,
+            format!("the server is PostgreSQL {version}, and {OLDEST} is the oldest it runs on"),
+        )),
+        _ => Ok(connection),
+    }
+}
+
 /// What a connection met as it opened.
-pub(crate) fn refused_at_opening(met: &SqlxError, config: &DatabaseConfig) -> EngineError {
+fn refused_at_opening(met: &SqlxError, config: &DatabaseConfig) -> EngineError {
     let server = match met {
         SqlxError::Tls(why) => return EngineError::met(ErrorClass::Tls, error_message(&**why)),
         SqlxError::Io(why) if ClientTls::negotiation_failed(why) => {
@@ -269,14 +332,27 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     let Some(server) = server(met) else {
         return unanswered(met, ErrorClass::ConnectionLost);
     };
+    if server.severity() == PgSeverity::Panic {
+        // The whole server goes down under it, so its code refuses nothing: a `COMMIT` that met one
+        // may be made as the server comes back.
+        let said = format!("the server went down on {}", server.code());
+        return EngineError::met(ErrorClass::ConnectionLost, said);
+    }
     let class = match (server.severity(), server.code()) {
-        (PgSeverity::Fatal | PgSeverity::Panic, _) => ErrorClass::ConnectionLost,
+        (PgSeverity::Fatal, _) => ErrorClass::ConnectionLost,
         (_, "25P02") => ErrorClass::TransactionAborted,
         (_, "55P03") => ErrorClass::Contended,
+        (_, "40001" | "40P01") => ErrorClass::Conflict,
+        (_, "57014") => ErrorClass::Cancelled,
         (_, UNIQUE_VIOLATION) => ErrorClass::UniqueViolation,
+        // The second is what `ON DELETE RESTRICT` raises.
+        (_, "23503" | "23001") => ErrorClass::ForeignKeyViolation,
+        // A null, a check, and the class of what no column holds.
+        (_, "23502" | "23514") => ErrorClass::Rejected,
+        (_, code) if code.starts_with("22") => ErrorClass::Rejected,
         _ => ErrorClass::Refused,
     };
-    let names: Vec<String> = [
+    let said: Vec<String> = [
         ("constraint", server.constraint()),
         ("table", server.table()),
         ("column", server.column()),
@@ -284,18 +360,28 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     .into_iter()
     .filter_map(|(what, name)| Some(format!("{what} {:?}", name?)))
     .collect();
-    let names = (!names.is_empty()).then(|| format!(" on {}", names.join(", ")));
-    let refused = EngineError::refused(class, server.code(), &names.unwrap_or_default());
+    let said = (!said.is_empty()).then(|| format!(" on {}", said.join(", ")));
+    let refused = EngineError::refused(class, server.code(), &said.unwrap_or_default());
+    let refused = refused.naming(named(server));
     match (server.code(), server.position()) {
         // Another type, one of the same kind, no such type, no such schema.
         ("42804" | "42846" | "42704" | "3F000", Some(PgErrorPosition::Original(at))) => {
             refused.pointing(At::Text(at))
         }
+        ("42P01", Some(PgErrorPosition::Original(at))) => refused.pointing(At::Table(at)),
         _ => refused,
     }
 }
 
 const UNIQUE_VIOLATION: &str = "23505";
+
+fn named(server: &PgDatabaseError) -> Names {
+    Names {
+        constraint: server.constraint().map(Into::into),
+        table: server.table().map(Into::into),
+        column: server.column().map(Into::into),
+    }
+}
 
 /// That another row of `entity` holds the same values of a unique key, by the fields they are
 /// in: the server's detail names their columns, `Key (org_id, slug)=(…)`, then quotes the
@@ -323,11 +409,8 @@ fn held_alike(met: &SqlxError, entity: &EntityInfo) -> Option<EngineError> {
         ": another row holds the same {}",
         fields.collect::<Vec<_>>().join(" and ")
     );
-    Some(EngineError::refused(
-        ErrorClass::UniqueViolation,
-        UNIQUE_VIOLATION,
-        &said,
-    ))
+    let refused = EngineError::refused(ErrorClass::UniqueViolation, UNIQUE_VIOLATION, &said);
+    Some(refused.naming(named(server)))
 }
 
 fn server(met: &SqlxError) -> Option<&PgDatabaseError> {

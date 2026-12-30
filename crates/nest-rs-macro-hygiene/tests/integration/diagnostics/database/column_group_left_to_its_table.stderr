@@ -1,0 +1,61 @@
+error[E0080]: evaluation panicked: a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `default` off
+  --> tests/integration/diagnostics/database/column_group_left_to_its_table.rs:16:15
+   |
+12 | #[entity]
+   | --------- in this attribute macro expansion
+...
+16 |     pub home: Address,
+   |               ^^^^^^^ evaluation of `<Shop as nest_rs::database::__private::Entity>::info::FIELDS` failed inside this call
+   |
+note: inside `nest_rs::database::__private::left_to_its_table`
+  --> $RUST/core/src/panic.rs
+   |
+   |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: $WORKSPACE/crates/nest-rs-database/src/field.rs
+   |
+   | /     assert!(
+   | |         members[0].name.is_none(),
+   | |         "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `defaul...
+   | |     );
+   | |_____- in this macro invocation
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_group_left_to_its_table.rs:12:1
+   |
+12 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `default` off
+  --> tests/integration/diagnostics/database/column_group_left_to_its_table.rs:23:18
+   |
+19 | #[entity]
+   | --------- in this attribute macro expansion
+...
+23 |     pub billing: Option<Address>,
+   |                  ^^^^^^ evaluation of `<Stall as nest_rs::database::__private::Entity>::info::FIELDS` failed inside this call
+   |
+note: inside `nest_rs::database::__private::left_to_its_table`
+  --> $RUST/core/src/panic.rs
+   |
+   |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: $WORKSPACE/crates/nest-rs-database/src/field.rs
+   |
+   | /     assert!(
+   | |         members[0].name.is_none(),
+   | |         "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `defaul...
+   | |     );
+   | |_____- in this macro invocation
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_group_left_to_its_table.rs:19:1
+   |
+19 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

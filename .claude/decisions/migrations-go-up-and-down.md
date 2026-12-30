@@ -81,3 +81,8 @@ for a `SIGKILL`.
 - A server whose messages are not in English gives a `DO` block's first line, not the line
   inside it.
 - A second signal's line names `migrate`, not the migration. Windows has Ctrl-C alone.
+
+## 2026-12-25 — PostgreSQL 18 is the floor
+
+A run opens the session the pool opens, which refuses an older server as it connects, by the version
+the handshake gives. A server that gives none is let in.

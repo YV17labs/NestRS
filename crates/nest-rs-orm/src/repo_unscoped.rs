@@ -1,0 +1,137 @@
+//! [`RepoUnscoped`] — an entity's rows, whoever asks.
+
+use std::marker::PhantomData;
+
+use nest_rs_database::__private::{
+    Condition, Entity, Insertable, NullsSaid, OrderBy, SoftDeletable,
+};
+
+use crate::error::RepoError;
+use crate::repo_delete_many::RepoDeleteMany;
+use crate::repo_deletion::RepoDeletion;
+use crate::repo_insert::RepoInsert;
+use crate::repo_scope::RepoScope;
+use crate::repo_select::RepoSelect;
+use crate::repo_update::RepoUpdate;
+use crate::repo_update_many::RepoUpdateMany;
+use crate::row_count::RowCount;
+
+const EVERYONE: RepoScope = RepoScope::Everyone;
+
+/// Everyone's rows of `E`, by the methods of [`Repo`](crate::repo::Repo): what each does is said
+/// there, and here it asks no one's rules.
+///
+/// For a job that works for no one, a read before anyone is known (the user a credential names),
+/// one that must see the rows its caller may not (whether a slug is taken), and what an app keeps
+/// on a row whatever its caller may do (when they were last seen).
+#[must_use = "it reads and writes nothing until it is asked to"]
+pub struct RepoUnscoped<E>(pub(crate) PhantomData<fn() -> E>);
+
+impl<E: Entity> RepoUnscoped<E> {
+    fn live(self) -> RepoSelect<E> {
+        RepoSelect::new(EVERYONE)
+    }
+
+    /// The live rows, and those deleted among them.
+    pub fn with_tombstones(self) -> RepoSelect<E>
+    where
+        E: SoftDeletable,
+    {
+        self.live().with_deleted()
+    }
+
+    /// The live rows meeting `condition`.
+    pub fn filter(self, condition: Condition<E>) -> RepoSelect<E> {
+        self.live().filter(condition)
+    }
+
+    /// The live rows in `order`.
+    pub fn order_by<N: NullsSaid>(self, order: OrderBy<E, N>) -> RepoSelect<E> {
+        self.live().order_by(order)
+    }
+
+    /// At most `limit` live rows; `None` for all of them.
+    pub fn limit(self, limit: impl RowCount) -> RepoSelect<E> {
+        self.live().limit(limit)
+    }
+
+    /// The live rows past the first `offset`; `None` for none skipped.
+    pub fn offset(self, offset: impl RowCount) -> RepoSelect<E> {
+        self.live().offset(offset)
+    }
+
+    /// Every live row.
+    pub async fn all(self) -> Result<Vec<E>, RepoError> {
+        self.live().all().await
+    }
+
+    /// The first live row.
+    pub async fn one(self) -> Result<Option<E>, RepoError> {
+        self.live().one().await
+    }
+
+    /// The live row whose key is `id`.
+    pub async fn find_by_id(self, id: E::Key) -> Result<Option<E>, RepoError> {
+        self.live().find_by_id(id).await
+    }
+
+    /// `new` becomes a row, which says each column marked `granted` or `tenant` itself, by `.set`.
+    pub fn insert(self, new: impl Insertable<Entity = E>) -> RepoInsert<E, ()> {
+        RepoInsert::new(EVERYONE, new)
+    }
+
+    /// The live row whose key is `id`, to change.
+    pub fn update(self, id: E::Key) -> RepoUpdate<E> {
+        RepoUpdate::new(EVERYONE, id)
+    }
+
+    /// Every live row meeting `condition`, to change.
+    pub fn update_many(self, condition: Condition<E>) -> RepoUpdateMany<E> {
+        RepoUpdateMany::new(EVERYONE, condition)
+    }
+
+    /// Erase the row whose key is `id`, deleted already or not.
+    pub async fn delete(self, id: E::Key) -> Result<(), RepoError> {
+        RepoDeletion::Erase.of_one::<E>(EVERYONE, id).await?;
+        Ok(())
+    }
+
+    /// Erase every row meeting `condition`, deleted already or not: what a job purges.
+    pub fn delete_many(self, condition: Condition<E>) -> RepoDeleteMany<E> {
+        RepoDeleteMany::new(EVERYONE, RepoDeletion::Erase, condition)
+    }
+
+    /// Delete the row whose key is `id`, which stays.
+    pub async fn soft_delete(self, id: E::Key) -> Result<(), RepoError>
+    where
+        E: SoftDeletable,
+    {
+        RepoDeletion::Stamp.of_one::<E>(EVERYONE, id).await?;
+        Ok(())
+    }
+
+    /// Delete every live row meeting `condition`, which stay.
+    pub fn soft_delete_many(self, condition: Condition<E>) -> RepoDeleteMany<E>
+    where
+        E: SoftDeletable,
+    {
+        RepoDeleteMany::new(EVERYONE, RepoDeletion::Stamp, condition)
+    }
+
+    /// Give back the deleted row whose key is `id`, and the rows its delete took.
+    pub async fn restore(self, id: E::Key) -> Result<E, RepoError>
+    where
+        E: SoftDeletable,
+    {
+        let row = RepoDeletion::Restore.of_one(EVERYONE, id).await?;
+        row.ok_or(RepoError::NotFound)
+    }
+
+    /// Give back every deleted row meeting `condition`.
+    pub fn restore_many(self, condition: Condition<E>) -> RepoDeleteMany<E>
+    where
+        E: SoftDeletable,
+    {
+        RepoDeleteMany::new(EVERYONE, RepoDeletion::Restore, condition)
+    }
+}

@@ -1,0 +1,35 @@
+//! Covers `src/repo.rs` and `src/repo_unscoped.rs`: what awaiting them costs their caller.
+
+use nest_rs_authz::Read;
+use nest_rs_orm::__private::Repo;
+
+use crate::blog::Post;
+
+/// A handler holds the futures it awaits: what a statement takes is on the heap.
+#[test]
+fn what_a_handler_awaits_is_small() {
+    let rows = || Repo::<Post>::scoped(Read);
+    let sizes = [
+        ("delete", size_of_val(&Repo::<Post>::delete(1))),
+        ("soft_delete", size_of_val(&Repo::<Post>::soft_delete(1))),
+        ("restore", size_of_val(&Repo::<Post>::restore(1))),
+        ("find_by_id", size_of_val(&Repo::<Post>::find_by_id(1))),
+        ("all", size_of_val(&Repo::<Post>::all())),
+        ("filter, find_by_id", size_of_val(&rows().find_by_id(1))),
+        ("filter, one", size_of_val(&rows().one())),
+        ("filter, all", size_of_val(&rows().all())),
+        (
+            "update",
+            size_of_val(&Repo::<Post>::update(1).set(Post::title, "a").into_future()),
+        ),
+        (
+            "unscoped, delete",
+            size_of_val(&Repo::<Post>::unscoped().delete(1)),
+        ),
+        (
+            "unscoped, find_by_id",
+            size_of_val(&Repo::<Post>::unscoped().find_by_id(1)),
+        ),
+    ];
+    assert!(sizes.iter().all(|(_, size)| *size <= 256), "{sizes:?}");
+}

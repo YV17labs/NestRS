@@ -6,13 +6,14 @@ use std::time::Duration;
 use anyhow::Context as _;
 use nest_rs_config::{ConfigError, Namespaced as _};
 use sqlx::postgres::{PgConnectOptions, PgConnection};
-use sqlx::{AssertSqlSafe, ConnectOptions as _, Connection as _, Executor as _, Row as _};
+use sqlx::{AssertSqlSafe, Connection as _, Executor as _, Row as _};
 
 use crate::config::DatabaseConfig;
 use crate::connection::answered;
 use crate::dialer::{Dialer, retried};
 use crate::engine_error::{EngineError, ErrorClass};
-use crate::engines::{refused, refused_at_opening, signed_in};
+use crate::engines::{connected, refused, signed_in};
+use crate::sql::operator;
 use crate::target::DATABASE;
 use crate::url::Address;
 
@@ -34,7 +35,9 @@ const SETTINGS: [(&str, &str); 9] = [
 
 /// When the server began, alike whatever a session's time zone: what tells it from another at
 /// the same address.
-const SERVER: &str = "extract(epoch FROM pg_postmaster_start_time())::text";
+const SERVER: &str = "extract(epoch FROM pg_catalog.pg_postmaster_start_time())::text";
+
+const SAME: &str = operator!("=");
 
 /// A session, as the server that holds it knows it.
 #[derive(Debug)]
@@ -98,8 +101,8 @@ impl DirectDialer {
             .connect(self.options(address).options(SETTINGS))
             .await?;
         let asked = AssertSqlSafe(format!(
-            "SELECT setting::int8, pg_backend_pid(), {SERVER} FROM pg_settings \
-             WHERE name = 'client_connection_check_interval'"
+            "SELECT setting::bigint, pg_catalog.pg_backend_pid(), {SERVER} \
+             FROM pg_catalog.pg_settings WHERE name{SAME}'client_connection_check_interval'"
         ));
         let read = connection
             .fetch_one(sqlx::raw_sql(asked))
@@ -121,7 +124,7 @@ impl DirectDialer {
 
     /// Cancel what `session` runs, through a second connection dialled once.
     pub async fn cancel(&self, session: &SessionId) -> Result<(), EngineError> {
-        self.beside("pg_cancel_backend($1)", session)
+        self.beside("pg_catalog.pg_cancel_backend($1)", session)
             .await
             .map(drop)
     }
@@ -130,7 +133,11 @@ impl DirectDialer {
     /// answered, for `wait` at most. A refusal is an answer, and says nothing against the
     /// session: it is said at `warn`, and the session taken as held.
     pub async fn holds(&self, session: &SessionId, wait: Duration) -> Result<bool, EngineError> {
-        const HELD: &str = "EXISTS (SELECT FROM pg_stat_activity WHERE pid = $1)";
+        const HELD: &str = concat!(
+            "EXISTS (SELECT FROM pg_catalog.pg_stat_activity WHERE pid",
+            operator!("="),
+            "$1)"
+        );
         retried(wait, || async {
             match self.beside(HELD, session).await {
                 Err(met) if met.code().is_some() || !met.class().may_clear() => {
@@ -152,7 +159,7 @@ impl DirectDialer {
     /// through a second connection dialled once. Another server is asked nothing: no.
     async fn beside(&self, asked: &str, session: &SessionId) -> Result<bool, EngineError> {
         let address = self.dialer.address();
-        let asked = AssertSqlSafe(format!("SELECT {asked} WHERE {SERVER} = $2"));
+        let asked = AssertSqlSafe(format!("SELECT {asked} WHERE {SERVER}{SAME}$2"));
         answered(self.dialer.config.connect_timeout, async {
             let mut connection = self.connect(self.options(&address)).await?;
             let answer: Option<bool> = sqlx::query_scalar(asked)
@@ -204,8 +211,7 @@ impl DirectDialer {
     }
 
     async fn connect(&self, options: PgConnectOptions) -> Result<PgConnection, EngineError> {
-        let connected = options.connect().await;
-        connected.map_err(|met| refused_at_opening(&met, &self.dialer.config))
+        connected(options, &self.dialer.config).await
     }
 }
 

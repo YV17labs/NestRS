@@ -1,37 +1,37 @@
 error[E0308]: mismatched types
-  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:17:47
+  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:17:45
    |
-17 |     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
-   |                                        ------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Condition<Post>`, found `Condition<Comment>`
-   |                                        |
-   |                                        arguments to this method are incorrect
+17 |     let _ = Repo::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+   |                                      ------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Condition<Post>`, found `Condition<Comment>`
+   |                                      |
+   |                                      arguments to this method are incorrect
    |
    = note: expected struct `Condition<Post>`
               found struct `Condition<Comment>`
 note: method defined here
-  --> $WORKSPACE/crates/nest-rs-database/src/select.rs
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_unscoped.rs
    |
-   |     pub fn filter(mut self, condition: Condition<E>) -> Self {
+   |     pub fn filter(self, condition: Condition<E>) -> RepoSelect<E> {
    |            ^^^^^^
-note: the `filter` call is resolved to the method in `nest_rs::database::__private::Select<E>`, shadowing the method of the same name on trait `std::iter::Iterator`
-  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:17:40
+note: the `filter` call is resolved to the method in `nest_rs_orm::__private::RepoUnscoped<E>`, shadowing the method of the same name on trait `std::iter::Iterator`
+  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:17:38
    |
-17 |     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
-   |                                        ^^^^^^ refers to `nest_rs::database::__private::Select::<E>::filter`
+17 |     let _ = Repo::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+   |                                      ^^^^^^ refers to `nest_rs_orm::__private::RepoUnscoped::<E>::filter`
    = note: additionally, there are 4 other available methods that aren't in scope
 help: you might have meant to call one of the other methods; you can use the fully-qualified path to call one of them explicitly
    |
-17 -     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
-17 +     let _ = <_ as std::iter::Iterator>::filter::<_>(Select::<Post>::unscoped().filter(, );
+17 -     let _ = Repo::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+17 +     let _ = <_ as std::iter::Iterator>::filter::<_>(Repo::<Post>::unscoped().filter(, );
    |
-17 -     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
-17 +     let _ = <_ as nest_rs::http::futures_util::StreamExt>::filter::<_, _>(Select::<Post>::unscoped().filter(, );
+17 -     let _ = Repo::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+17 +     let _ = <_ as nest_rs::http::futures_util::StreamExt>::filter::<_, _>(Repo::<Post>::unscoped().filter(, );
    |
-17 -     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
-17 +     let _ = <_ as nest_rs::seaorm::sea_orm::QueryFilter>::filter::<_>(Select::<Post>::unscoped().filter(, );
+17 -     let _ = Repo::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+17 +     let _ = <_ as nest_rs::seaorm::sea_orm::QueryFilter>::filter::<_>(Repo::<Post>::unscoped().filter(, );
    |
-17 -     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
-17 +     let _ = <_ as futures_lite::stream::StreamExt>::filter::<_>(Select::<Post>::unscoped().filter(, );
+17 -     let _ = Repo::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+17 +     let _ = <_ as futures_lite::stream::StreamExt>::filter::<_>(Repo::<Post>::unscoped().filter(, );
    |
    = and 1 other candidate
 
@@ -53,10 +53,10 @@ note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`
    = note: this error originates in the macro `condition` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `u64` is neither a column of `_` nor a value a statement binds
-  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:19:47
+  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:19:45
    |
-19 |     let _ = Select::<Post>::unscoped().filter(condition!("now() > {1_u64}"));
-   |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `nest_rs::database::__private::Slot<_, u64>` is not implemented for `u64`
+19 |     let _ = Repo::<Post>::unscoped().filter(condition!("now() > {1_u64}"));
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `nest_rs::database::__private::Slot<_, u64>` is not implemented for `u64`
    |
    = note: a slot holds a column, a value of a column's type, or a `Vec` or a slice of them
 note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`

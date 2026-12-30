@@ -8,16 +8,17 @@ use nest_rs_core::client_operation::{
     DB_QUERY_SUMMARY, DB_SYSTEM_NAME, DatabaseFailure, PendingClientOperation, SERVER_ADDRESS,
     SERVER_PORT, is_recorded_here,
 };
+use nest_rs_core::error_message;
 use nest_rs_core::operation_log::duration_ms;
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::connection::Connection;
+use crate::connection::{Connection, GivenUp};
 use crate::dialer::{Dialer, retried};
 use crate::engine::{Answer, Catalog};
 use crate::engine_error::{EngineError, ErrorClass};
-use crate::entity::{Entity, EntityInfo};
+use crate::entity::EntityInfo;
 use crate::pool::Shared;
-use crate::row_reader;
+use crate::row_reader::{self, RowReader};
 use crate::statement::{Kind, Statement};
 use crate::target::ORM;
 
@@ -26,31 +27,45 @@ pub struct Lease {
     pool: Arc<Shared>,
     connection: Connection,
     transaction: Transaction,
+    /// What stands around the level open last, the transaction itself first.
+    around: Vec<Transaction>,
+    /// Whether a statement that may write was sent since the last `BEGIN`: else a `COMMIT` nothing
+    /// answers leaves nothing to doubt.
+    wrote: bool,
     /// Whether its connection came idle and nothing ran on it yet: it may have been
     /// lost since it last answered, without the pool knowing.
     untried: bool,
     place: Option<OwnedSemaphorePermit>,
 }
 
-/// Where the lease's transaction stands.
+/// Where the lease's transaction stands, or the level of it open last.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Transaction {
     Closed,
     Open {
         writes: bool,
-        /// Whether a statement of it was never sent, or was a write whose answer no field reads.
+        /// Whether a statement of it was never sent, or was one that may write whose answer no
+        /// field reads or its caller gave up on.
         missing: bool,
     },
-    /// A refusal undid it, and the server takes nothing more of it but its end.
-    Aborted,
+    /// Something undid it, and it can only roll back.
+    Aborted {
+        /// Whether the same thing asked again may be answered.
+        clears: bool,
+    },
+    /// A `COMMIT` of it was sent, and nothing says whether it was made.
+    InDoubt,
 }
+
+/// What the line of a lone write's commit names in place of an edge.
+const WRITE: &str = "write";
 
 impl Transaction {
     /// Why a `COMMIT` of it is a `ROLLBACK`: it would keep nothing, or what it wrote without
     /// the rest.
     fn undone(self) -> Option<&'static str> {
         match self {
-            Self::Aborted => {
+            Self::Aborted { .. } => {
                 Some("the transaction was aborted by an earlier refusal, and rolled back")
             }
             Self::Open {
@@ -76,6 +91,8 @@ impl Lease {
             pool,
             connection,
             transaction: Transaction::Closed,
+            around: Vec::new(),
+            wrote: false,
             untried,
             place: Some(place),
         }
@@ -85,85 +102,191 @@ impl Lease {
     /// many rows it read or wrote.
     ///
     /// The first statement of a lease is sent once more where the connection it was
-    /// lent turns out dead, if it is a read or a `BEGIN`: nothing it did can be done
-    /// twice. The pool sends no other twice.
+    /// lent turns out dead, if it is a `BEGIN` or a read that calls nothing that may write:
+    /// nothing it did can be done twice. The pool sends no other twice.
     ///
-    /// Dropped before it answers, it closes the connection it ran on: what the server
-    /// was doing goes on there until its own bound.
+    /// Dropped before it answers, it is read to its end while this lease is held, and the next
+    /// statement waits for that. One that opens or ends a transaction closes its connection
+    /// instead, and the lease runs nothing more.
     pub async fn run(&mut self, statement: &Statement) -> Result<u64, EngineError> {
         let counted = |answer: Answer| answer.values.map(|_| answer.rows);
-        self.read(statement, counted).await
+        self.read(&Arc::new(statement.clone()), counted).await
     }
 
-    /// The rows of `E` that `statement` answers.
-    pub(crate) async fn rows<E: Entity>(
+    /// What `read` makes of each row `statement` answers.
+    pub async fn answered<T>(
         &mut self,
-        statement: &Statement,
-    ) -> Result<Vec<E>, EngineError> {
-        self.read(statement, row_reader::rows).await
+        statement: Statement,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+    ) -> Result<Vec<T>, EngineError> {
+        self.checked(statement, read, Ok).await
     }
 
-    /// The one row of `E` that `statement` finds by a key, where there is one. Where the table
-    /// lets several hold it, that is refused, and none is written.
-    pub(crate) async fn one<E: Entity>(
+    /// What `read` makes of the one row of `entity` that `statement` finds by a key, where there
+    /// is one. Where the table lets several hold it, that is refused, and none is written.
+    pub async fn one<T>(
         &mut self,
-        statement: &Statement,
-    ) -> Result<Option<E>, EngineError> {
-        let read = |answer| {
-            let mut rows = row_reader::rows(answer)?;
+        statement: Statement,
+        entity: &'static EntityInfo,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+    ) -> Result<Option<T>, EngineError> {
+        let one = |mut rows: Vec<T>| {
             if rows.len() > 1 {
-                let name = E::info().name;
+                let name = entity.name;
                 let said = format!("several rows of `{name}` hold the key it is found by");
                 return Err(EngineError::met(ErrorClass::Refused, said));
             }
             Ok(rows.pop())
         };
-        self.read(statement, read).await
+        self.checked(statement, read, one).await
     }
 
-    /// The one row of `E` that `statement` inserts.
-    pub(crate) async fn row<E: Entity>(&mut self, statement: &Statement) -> Result<E, EngineError> {
-        let none = || {
-            let said = format!(
-                "a trigger of its table kept the row of `{}` out",
-                E::info().name
-            );
-            EngineError::met(ErrorClass::Refused, said)
+    /// How many rows `statement` writes, and how many of them are not kept, where it asks.
+    pub async fn wrote(&mut self, statement: Statement) -> Result<(u64, u64), EngineError> {
+        if !statement.tallies() {
+            return Ok((self.run(&statement).await?, 0));
+        }
+        let read = |row: &mut RowReader<'_>| {
+            let (wrote, refused) = (row.read::<i64>()?, row.read::<i64>()?);
+            Ok((wrote.unsigned_abs(), refused.unsigned_abs()))
         };
-        let read = |answer| row_reader::rows(answer)?.pop().ok_or_else(none);
-        self.read(statement, read).await
+        let tally = self.answered(statement, read).await?.pop();
+        Ok(tally.unwrap_or_default())
     }
 
-    /// What `work` answers in the transaction open, or in one of its own, kept where it is `Ok`.
-    pub(crate) async fn in_transaction<T>(
+    /// What `read` makes of the one row of `entity` that `statement` inserts.
+    pub async fn inserted<T>(
         &mut self,
-        work: impl AsyncFnOnce(&mut Self) -> Result<T, EngineError>,
+        statement: Statement,
+        entity: &'static EntityInfo,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
+        let one = |mut rows: Vec<T>| {
+            rows.pop().ok_or_else(|| {
+                let name = entity.name;
+                let said = format!("a trigger of its table kept the row of `{name}` out");
+                EngineError::met(ErrorClass::Refused, said)
+            })
+        };
+        self.checked(statement, read, one).await
+    }
+
+    /// What `check` makes of the rows `statement` answers, each as `read` reads it.
+    async fn checked<T, A>(
+        &mut self,
+        statement: Statement,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+        check: impl FnOnce(Vec<T>) -> Result<A, EngineError>,
+    ) -> Result<A, EngineError> {
+        let statement = Arc::new(statement);
+        let read = |answer| match &statement.bound {
+            Some(bound) => check(row_reader::rows(answer, bound, read)?),
+            None => check(Vec::new()),
+        };
+        self.read(&statement, read).await
+    }
+
+    /// What `work` writes and answers in the transaction open, or in one of its own, kept where it
+    /// is `Ok`.
+    pub async fn in_transaction<T, E: From<EngineError>>(
+        &mut self,
+        work: impl AsyncFnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
         if self.transaction != Transaction::Closed {
             return work(self).await;
         }
-        self.answer(&Statement::begin()).await?;
+        self.open().await?;
         match work(self).await {
-            Ok(done) => self.answer(&Statement::commit()).await.map(|_| done),
+            Ok(done) => match self.end(true).await {
+                Ok(()) => Ok(done),
+                Err(met) if self.in_doubt() => {
+                    unanswered(WRITE, &met);
+                    Err(met.in_doubt().into())
+                }
+                Err(met) => Err(met.into()),
+            },
             Err(met) => {
-                drop(self.answer(&Statement::rollback()).await);
+                drop(self.end(false).await);
                 Err(met)
             }
         }
     }
 
+    /// Open a transaction, or a level of the one open, which rolls back alone.
+    pub(crate) async fn open(&mut self) -> Result<(), EngineError> {
+        let statement = match self.transaction {
+            Transaction::Closed => Statement::begin(),
+            _ => Statement::savepoint(self.around.len() + 1),
+        };
+        self.answer(&Arc::new(statement)).await.map(drop)
+    }
+
+    /// End the level open last, or the transaction where none is, what it wrote kept or not.
+    pub(crate) async fn end(&mut self, keep: bool) -> Result<(), EngineError> {
+        let statement = match (self.around.len(), keep) {
+            (0, true) => Statement::commit(),
+            (0, false) => Statement::rollback(),
+            (depth, true) => Statement::release(depth),
+            (depth, false) => Statement::undo(depth),
+        };
+        self.answer(&Arc::new(statement)).await.map(drop)
+    }
+
+    /// Leave the level open last as it stands on the server: what is around it can only roll
+    /// back, which undoes it too; `clears` as [`condemn`](Self::condemn) says.
+    pub(crate) fn leave(&mut self, clears: bool) {
+        if let Some(around) = self.around.pop() {
+            self.transaction = around;
+            self.condemn(clears);
+        }
+    }
+
+    /// Leave the transaction, or the level open last, able only to roll back; `clears` says
+    /// whether the same thing asked again may be answered. What condemned it first stands.
+    pub(crate) fn condemn(&mut self, clears: bool) {
+        if matches!(self.transaction, Transaction::Open { .. }) {
+            self.transaction = Transaction::Aborted { clears };
+        }
+    }
+
+    /// Whether its `COMMIT` was sent over what it may have written, and nothing says that it was
+    /// made.
+    pub(crate) fn in_doubt(&self) -> bool {
+        self.transaction == Transaction::InDoubt
+    }
+
+    /// Whether a `COMMIT` that `met` this may have been made: a server that refuses one says so
+    /// under a code, which a pooler gives for the server it lost too.
+    fn may_be_made(&self, met: &EngineError) -> bool {
+        let lost = matches!(
+            met.class(),
+            ErrorClass::ConnectionLost | ErrorClass::Unanswered
+        );
+        self.wrote && lost && (met.code().is_none() || self.pool.dialer.config.pooler.is_some())
+    }
+
+    /// Whether what it holds can no longer be kept, and then whether the same thing asked again
+    /// may be answered. A statement its caller gave up on ends first.
+    pub(crate) async fn undone(&mut self) -> Option<bool> {
+        self.catch_up().await;
+        match self.transaction {
+            Transaction::Aborted { clears } => Some(clears),
+            stands => stands.undone().map(|_| false),
+        }
+    }
+
     /// What `read` makes of the answer to `statement`.
     ///
-    /// Outside a transaction, a write of an entity's runs in one of its own, so that a row no
-    /// field reads is not kept. So does any statement of one behind a pooler: sqlx prepares in
-    /// one exchange and runs in the next, which the pooler may give another of its connections
-    /// (`.claude/upstream/sqlx.md`).
+    /// Outside a transaction, one of an entity's that may write runs in one of its own, so that
+    /// nothing it wrote is kept where no field reads a row, or where its answer is lost. So does
+    /// any statement of an entity's behind a pooler: sqlx prepares in one exchange and runs in the
+    /// next, which the pooler may give another of its connections (`.claude/upstream/sqlx.md`).
     async fn read<T>(
         &mut self,
-        statement: &Statement,
+        statement: &Arc<Statement>,
         read: impl FnOnce(Answer) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
-        let writes = statement.kind == Kind::Write;
+        let writes = statement.may_write();
         let run = async |lease: &mut Self| {
             let answer = lease.answer(statement).await?;
             read(answer).map_err(|met| {
@@ -173,7 +296,7 @@ impl Lease {
                 if let Transaction::Open { missing, .. } = &mut lease.transaction {
                     *missing = true;
                 }
-                let said = format!("{met}, so the write is not kept");
+                let said = format!("{met}, so nothing it wrote is kept");
                 EngineError::met(met.class(), said)
             })
         };
@@ -195,22 +318,65 @@ impl Lease {
 
     /// What the server answers `statement`, a `COMMIT` its transaction may not have being a
     /// `ROLLBACK`.
-    async fn answer(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
+    async fn answer(&mut self, statement: &Arc<Statement>) -> Result<Answer, EngineError> {
+        self.catch_up().await;
         let commit = statement.kind == Kind::Commit;
         let Some(why) = self.transaction.undone().filter(|_| commit) else {
             return self.said(statement).await;
         };
-        self.said(&Statement::rollback()).await?;
+        self.said(&Arc::new(Statement::rollback())).await?;
         Err(EngineError::met(ErrorClass::TransactionAborted, why))
     }
 
+    /// Hear how a statement its caller gave up on ended: refused, it undid the transaction as any
+    /// other does.
+    pub(crate) async fn catch_up(&mut self) {
+        let wait = self.pool.dialer.config.statement_wait();
+        let given_up = self.connection.given_up(wait).await;
+        if let Some(GivenUp {
+            statement,
+            started,
+            met,
+        }) = given_up
+        {
+            drop(self.heard(&statement, started, Err(met)));
+        }
+    }
+
     /// What the server answers `statement`, said in its one line and recorded once.
-    async fn said(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
+    async fn said(&mut self, statement: &Arc<Statement>) -> Result<Answer, EngineError> {
         let started = Instant::now();
         let operation = operation(&self.pool.dialer, statement);
+        let stood = self.transaction;
+        self.wrote = statement.may_write() || self.wrote && statement.kind != Kind::Begin;
+        // Until it answers: a caller giving up on it does not know what it did.
+        match (statement.kind, stood) {
+            (_, Transaction::Open { .. }) if statement.may_write() => {
+                self.transaction = Transaction::Open {
+                    writes: true,
+                    missing: true,
+                };
+            }
+            (Kind::Commit, _) if self.wrote => self.transaction = Transaction::InDoubt,
+            _ => {}
+        }
         let answer = self.sent(statement).await;
+        self.transaction = stood;
+        let answer = self.heard(statement, started, answer);
+        operation.ended_with(answer.as_ref().map(drop).map_err(failure));
+        answer
+    }
+
+    /// What the server answered `statement`, sent as it `started`: the transaction left where that
+    /// leaves it, and its line said.
+    fn heard(
+        &mut self,
+        statement: &Statement,
+        started: Instant,
+        answer: Result<Answer, EngineError>,
+    ) -> Result<Answer, EngineError> {
         let answer = answer.map_err(|met| statement.located(met));
-        self.settle(statement.kind, answer.as_ref().err());
+        self.settle(statement, answer.as_ref().err());
         let met = match &answer {
             Ok(answer) => answer.values.as_ref().err(),
             Err(met) => Some(met),
@@ -219,21 +385,21 @@ impl Lease {
             target: ORM,
             summary = %statement,
             rows = answer.as_ref().ok().map(|answer| answer.rows),
-            error = met.map(|met| nest_rs_core::error_message(met)),
+            error = met.map(|met| error_message(met)),
             duration_ms = duration_ms(started),
             text = statement.text(),
             "statement",
         );
-        operation.ended_with(answer.as_ref().map(drop).map_err(failure));
         answer
     }
 
-    async fn sent(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
+    async fn sent(&mut self, statement: &Arc<Statement>) -> Result<Answer, EngineError> {
         let config = &self.pool.dialer.config;
         let (wait, began) = (config.statement_wait(), tokio::time::Instant::now());
         let left = || wait.saturating_sub(began.elapsed());
-        let again =
-            std::mem::take(&mut self.untried) && matches!(statement.kind, Kind::Read | Kind::Begin);
+        let repeatable =
+            matches!(statement.kind, Kind::Read | Kind::Begin) && !statement.may_write();
+        let again = std::mem::take(&mut self.untried) && repeatable;
         match self.connection.run(statement, wait).await {
             Err(met) if again && met.class() == ErrorClass::ConnectionLost => {
                 let wait = left().min(config.connect_timeout);
@@ -245,29 +411,65 @@ impl Lease {
         }
     }
 
-    /// Leave the transaction where a statement of `kind` does, refused with `met` or not.
-    fn settle(&mut self, kind: Kind, met: Option<&EngineError>) {
-        self.transaction = match (kind, met.map(EngineError::class), self.transaction) {
+    /// Leave the transaction where `statement` does, refused with `met` or not.
+    fn settle(&mut self, statement: &Statement, met: Option<&EngineError>) {
+        self.transaction = match (
+            statement.kind,
+            met.map(EngineError::class),
+            self.transaction,
+        ) {
             (Kind::Begin, None, Transaction::Closed) => Transaction::Open {
                 writes: false,
                 missing: false,
             },
-            // A `COMMIT` the server refuses ends its transaction all the same.
-            (Kind::Commit, ..) | (Kind::Rollback, None, _) => Transaction::Closed,
-            // Never sent, so the server's transaction stands.
+            (Kind::Commit, Some(_), _) if met.is_some_and(|met| self.may_be_made(met)) => {
+                Transaction::InDoubt
+            }
+            // A `COMMIT` the server refuses ends its transaction all the same, or its connection.
+            (Kind::Commit, ..) | (Kind::Rollback, None, _) => {
+                self.around.clear();
+                Transaction::Closed
+            }
+            (Kind::Savepoint, None, stands) => {
+                self.around.push(stands);
+                Transaction::Open {
+                    writes: false,
+                    missing: false,
+                }
+            }
+            (Kind::Release, None, level) => match (self.around.pop(), level) {
+                (
+                    Some(Transaction::Open { writes, missing }),
+                    Transaction::Open {
+                        writes: wrote,
+                        missing: missed,
+                    },
+                ) => Transaction::Open {
+                    writes: writes || wrote,
+                    missing: missing || missed,
+                },
+                (around, _) => around.unwrap_or(Transaction::Closed),
+            },
+            (Kind::Undo, None, _) => self.around.pop().unwrap_or(Transaction::Closed),
+            // Never sent, so the server's transaction stands: a read called nothing, whatever its
+            // SQL holds, and a write is missing from it.
             (
                 _,
                 Some(ErrorClass::Unwritable | ErrorClass::TooLarge),
                 Transaction::Open { writes, .. },
             ) => Transaction::Open {
-                writes: writes || kind == Kind::Write,
+                writes: writes || statement.kind == Kind::Write,
                 missing: true,
             },
-            (_, Some(_), Transaction::Open { .. }) => Transaction::Aborted,
-            (Kind::Write, None, Transaction::Open { missing, .. }) => Transaction::Open {
-                writes: true,
-                missing,
+            (_, Some(class), Transaction::Open { .. }) => Transaction::Aborted {
+                clears: class.may_clear(),
             },
+            (_, None, Transaction::Open { missing, .. }) if statement.may_write() => {
+                Transaction::Open {
+                    writes: true,
+                    missing,
+                }
+            }
             (_, _, stands) => stands,
         };
     }
@@ -284,6 +486,17 @@ impl Drop for Lease {
             self.pool.give_back(connection, place);
         }
     }
+}
+
+/// The line of a `COMMIT` nothing answered, `transport` naming whose it was.
+pub(crate) fn unanswered(transport: &'static str, met: &EngineError) {
+    tracing::error!(
+        target: ORM,
+        transport,
+        outcome = "in_doubt",
+        error = %error_message(met),
+        "the transaction's commit was not answered; its writes may have landed",
+    );
 }
 
 /// The client operation `statement` is recorded as, described only where something

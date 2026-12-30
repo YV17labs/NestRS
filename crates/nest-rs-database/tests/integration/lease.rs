@@ -9,8 +9,9 @@ use std::time::Duration;
 use nest_rs_core::client_operation::{ClientOperation, DB_QUERY_SUMMARY};
 use nest_rs_database::__private::target::{DATABASE, ORM};
 use nest_rs_database::__private::{
-    Condition, DatabaseConfig, DatabasePool, ErrorClass, Insert, Lease, Select, Statement,
+    Condition, DatabaseConfig, DatabasePool, EngineError, Entity as _, ErrorClass, Lease, Statement,
 };
+use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{condition, entity};
 use nest_rs_testing::LogCapture;
 
@@ -113,7 +114,7 @@ async fn a_panic_of_the_driver_is_said_once_and_loses_its_connection() {
 fn sent(peer: &PostgresPeer, text: &str) -> usize {
     let heard = peer.heard();
     let queries = heard.iter().flat_map(|heard| &heard.queries);
-    queries.filter(|query| *query == text).count()
+    queries.filter(|query| query.ends_with(text)).count()
 }
 
 /// A lease of `pool` on a connection that came idle.
@@ -163,9 +164,15 @@ struct Post {
 }
 
 /// A read binding one value more than a statement carries.
-fn crowded() -> Select<Post> {
+fn crowded() -> RepoSelect<Post> {
     let ids = (0..65_536).map(|id| Post::id.eq(id));
-    Select::unscoped().filter(ids.fold(Condition::never(), |any, one| any | one))
+    Repo::unscoped().filter(ids.fold(Condition::never(), |any, one| any | one))
+}
+
+/// What `select` reads on `lease`.
+async fn read(select: RepoSelect<Post>, lease: &mut Lease) -> Result<Vec<Post>, EngineError> {
+    let statement = select.statement().expect("everyone's rows");
+    lease.answered(statement, Post::read).await
 }
 
 /// Whether anything `peer` was sent was prepared, as whatever holds a value is.
@@ -194,7 +201,7 @@ impl Step {
             Self::Read => READ,
             Self::Write => WRITE,
             Self::Crowded => {
-                let refused = crowded().all(lease).await.map(drop);
+                let refused = read(crowded(), lease).await.map(drop);
                 let refused = refused.expect_err("it holds too much").class();
                 assert_eq!(refused, ErrorClass::TooLarge);
                 assert!(!refused.may_clear());
@@ -202,7 +209,10 @@ impl Step {
             }
             Self::Unwritable => {
                 let new = NewPost { title: "\0".into() };
-                let refused = Insert::unscoped(new).run(lease).await.map(drop);
+                let insert = Repo::unscoped().insert(new).statement();
+                let insert = insert.expect("nobody's rules are read");
+                let refused = lease.inserted(insert, Post::info(), Post::read).await;
+                let refused = refused.map(drop);
                 let said = refused.expect_err("no text holds it").to_string();
                 assert!(said.starts_with("`Post.title` is not written"), "{said}");
                 return;
@@ -264,7 +274,7 @@ async fn a_text_no_column_holds_is_never_sent_and_its_transaction_goes_on() {
         Post::title.is_in(["a", &marked]),
         condition!("lower({Post::title}) = {marked}"),
     ] {
-        let refused = Select::<Post>::unscoped().filter(asked).one(&mut lease);
+        let refused = read(Repo::unscoped().filter(asked), &mut lease);
         let refused = refused.await.map(drop).expect_err("no text holds it");
         assert_eq!(refused.class(), ErrorClass::Unwritable);
         assert!(!refused.class().may_clear());
@@ -276,6 +286,30 @@ async fn a_text_no_column_holds_is_never_sent_and_its_transaction_goes_on() {
     assert_eq!((peer.accepted(), sent(&peer, "COMMIT")), (1, 1));
     assert!(!prepared(&peer), "it was never sent");
     assert!(!logs.quotes(MARKED), "{:#?}", logs.events());
+}
+
+#[tokio::test]
+async fn a_row_met_by_a_column_two_may_hold_alike_is_refused_unsent_naming_it() {
+    let peer = PostgresPeer::start().await;
+    let mut lease = idle(&peer.pool()).await;
+    let new = || NewPost {
+        title: MARKED.into(),
+    };
+    for met in [
+        (Repo::unscoped().insert(new()).or_existing(Post::title)).statement(),
+        (Repo::unscoped().insert(new()).or_update(Post::title)).statement(),
+    ] {
+        let refused = lease.run(&met.expect("nobody's rules are read")).await;
+        let refused = refused.expect_err("two posts may hold one title");
+        assert_eq!(refused.class(), ErrorClass::Unwritable);
+        let said = refused.to_string();
+        assert!(
+            said.contains("`Post.title`") && said.contains("names none of them"),
+            "{said}"
+        );
+        assert!(!said.contains(MARKED), "{said}");
+    }
+    assert!(!prepared(&peer), "it was never sent");
 }
 
 /// The dial it was being sent again on ends with the pool.
@@ -324,4 +358,39 @@ async fn a_connection_left_halfway_is_lent_to_no_other() {
     drop(lease);
     pool.lease().await.expect("its place is free");
     assert_eq!(peer.accepted(), 3);
+}
+
+/// Nobody is left who knows whether its transaction is open.
+#[tokio::test]
+async fn a_connection_whose_transaction_was_cut_as_it_opened_or_ended_is_used_no_more() {
+    let clock = StillClock::hold();
+    for (cut, text) in [
+        (Statement::begin(), "BEGIN"),
+        (Statement::commit(), "COMMIT"),
+        (Statement::rollback(), "ROLLBACK"),
+    ] {
+        let peer = PostgresPeer::start().await;
+        let late = Reply::Late(Duration::from_secs(2));
+        peer.script(|script| script.replies = vec![(text, late)]);
+        let pool = peer.pool();
+        let used = {
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                let mut lease = pool.lease().await.expect("a connection");
+                if text != "BEGIN" {
+                    lease.run(&Statement::begin()).await.expect("it opens");
+                }
+                let halfway = tokio::time::timeout(Duration::from_secs(1), lease.run(&cut)).await;
+                halfway.expect_err("it takes two");
+                lease.run(&READ).await.map_err(|met| met.class())
+            })
+        };
+        clock.until(|| sent(&peer, text) > 0).await;
+        clock.advance_until(|| used.is_finished()).await;
+        let used = used.await.expect("it ends");
+        assert_eq!(used, Err(ErrorClass::ConnectionLost), "{text}");
+        assert_eq!(sent(&peer, TEXT), 0, "{text}");
+        pool.lease().await.expect("its place is free");
+        assert_eq!(peer.accepted(), 2, "{text}");
+    }
 }

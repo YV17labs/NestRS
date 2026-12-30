@@ -5,6 +5,7 @@ use std::fmt;
 use nest_rs_core::__private::LineSafe;
 
 use crate::entity::EntityInfo;
+use crate::relation::{OnDelete, RelationInfo};
 use crate::sql::quoted;
 use crate::table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape};
 
@@ -35,28 +36,37 @@ pub enum Differing {
     NoColumn,
     /// The column is of this type.
     Type(String),
-    /// Whether the column may be null, which its field says otherwise.
+    /// The column may be null and its field is no `Option`, or takes no null and its field is one.
     Nullable(bool),
     /// The database computes the column, and the app gives it a value.
     Generated,
     /// Nothing fills the column, and the app leaves it to the database.
     Unfilled,
+    /// The column has a default, and an insert writes a null over it.
+    Defaulted,
     /// The column's type lacks this label.
     NoLabel(String),
     /// The column's type has this label, which no variant reads.
     UnknownLabel(String),
-    /// The table has this column, never null, which nothing fills and no field reads.
+    /// The table has this column, which takes no null and nothing fills, and no field reads.
     UnknownRequired(String),
     /// The table has this column, which says since when a row is deleted, and no field reads
     /// it: `true` where another entity of the table does.
     UnknownDeletedAt(String, bool),
+    /// Another entity of the table says whose tenant a row is by this column, and this one does
+    /// not.
+    UnknownTenant(String),
     /// No index does what this one says.
     NoIndex(IndexShape),
-    /// The one index that does what this one says holds the live rows alone, which the entity
-    /// does not tell from the others.
+    /// The one index that does what this one says holds the live rows alone, and more is found by
+    /// it: the entity does not tell them from the others, or a relation's key is looked through for
+    /// each row that points to one deleted.
     LiveIndex(IndexShape),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
+    /// Another entity of the table, this one, does the second where the row this column points to is
+    /// deleted, and the relation says the first.
+    UnlikeOnDelete(OnDelete, &'static str, OnDelete),
     /// The foreign key does the first where the row it points to is deleted, and the relation
     /// says the second.
     OnDelete(String, String),
@@ -69,18 +79,39 @@ pub fn differences(
     schemas: &str,
     held: &[Option<TableShape>],
 ) -> Vec<Difference> {
-    let deleted_at = entities.iter().zip(held).filter_map(|(entity, held)| {
-        let column = &entity.columns[entity.deleted_at?];
-        Some((&*held.as_ref()?.name, column.name.to_string()))
-    });
-    let deleted_at: Vec<_> = deleted_at.collect();
+    let said = |place: fn(&EntityInfo) -> Option<usize>| -> Vec<(&str, String)> {
+        let said = entities.iter().zip(held).filter_map(|(entity, held)| {
+            let column = &entity.columns[place(entity)?];
+            Some((&*held.as_ref()?.name, column.name.to_string()))
+        });
+        said.collect()
+    };
+    let deleted_at = said(|entity| entity.deleted_at);
+    let tenants = said(|entity| entity.tenant);
+    let of_the_table = |name: &str| -> Vec<&'static EntityInfo> {
+        let named = |held: &Option<TableShape>| held.as_ref().is_some_and(|held| held.name == name);
+        let of = entities.iter().zip(held).filter(|(_, held)| named(held));
+        of.map(|(entity, _)| *entity).collect()
+    };
     let met = entities.iter().zip(held).flat_map(|(entity, held)| {
         let of_one = match held {
             None => {
                 let named = entity.table.to_string().contains('.');
                 vec![(None, Differing::NoTable((!named).then(|| schemas.into())))]
             }
-            Some(held) => compared(&TableShape::from(*entity), held, &deleted_at),
+            Some(held) => {
+                let mut met = compared(&TableShape::from(*entity), held, &deleted_at);
+                let own = entity
+                    .tenant
+                    .map(|place| entity.columns[place].name.to_string());
+                let mut others = tenants
+                    .iter()
+                    .filter(|(of, by)| *of == held.name && own.as_ref() != Some(by));
+                let other = others.next().map(|(_, by)| by.clone());
+                met.extend(other.map(|by| (None, Differing::UnknownTenant(by))));
+                met.extend(unlike(entity, &of_the_table(&held.name)));
+                met
+            }
         };
         of_one.into_iter().map(|(column, what)| Difference {
             entity,
@@ -89,6 +120,30 @@ pub fn differences(
         })
     });
     met.collect()
+}
+
+/// Each relation of `entity` by whose key one of `others`, the entities of its table, says that a
+/// delete does something else.
+fn unlike(
+    entity: &'static EntityInfo,
+    others: &[&'static EntityInfo],
+) -> Vec<(Option<usize>, Differing)> {
+    let key = |of: &EntityInfo, by: &RelationInfo| of.columns[by.key].name;
+    let mut met = Vec::new();
+    for own in entity.relations {
+        let unlike = others.iter().find_map(|other| {
+            let mut theirs = other.relations.iter();
+            let theirs = theirs
+                .find(|by| key(other, by) == key(entity, own) && by.on_delete != own.on_delete);
+            Some(Differing::UnlikeOnDelete(
+                own.on_delete,
+                other.name,
+                theirs?.on_delete,
+            ))
+        });
+        met.extend(unlike.map(|unlike| (Some(own.key), unlike)));
+    }
+    met
 }
 
 /// What `held` does not hold as `said`, each beside the place of the column it is about.
@@ -119,11 +174,13 @@ fn compared(
         if !held.readable && !unreadable {
             differs(Differing::Unreadable);
         }
-        if held.nullable != said.nullable {
-            differs(Differing::Nullable(held.nullable));
+        if held.nullable && !said.nullable || held.required && said.nullable {
+            differs(Differing::Nullable(!said.nullable));
         }
         if held.generated && !said.filled {
             differs(Differing::Generated);
+        } else if held.defaulted && !held.required && said.nullable && !said.defaulted {
+            differs(Differing::Defaulted);
         }
         if said.filled && !held.filled {
             differs(Differing::Unfilled);
@@ -147,12 +204,18 @@ fn compared(
         let read = deleted_at.contains(&(&held.name, name.clone()));
         if read || name == "deleted_at" {
             met.push((None, Differing::UnknownDeletedAt(name, read)));
-        } else if !column.nullable && !column.filled {
+        } else if column.required && !column.filled {
             met.push((None, Differing::UnknownRequired(name)));
         }
     }
-    let live_alone = |held: &IndexShape| held.live.as_deref().is_some_and(|by| place(by).is_none());
     for (at, index) in said.indexes.iter().enumerate() {
+        let mut keys = said.foreign_keys.iter().map(|key| &key.columns[0].0);
+        let of_relation = !index.unique && keys.any(|key| index.columns == [Some(key.clone())]);
+        let live_alone = |held: &IndexShape| {
+            held.live
+                .as_deref()
+                .is_some_and(|by| of_relation || place(by).is_none())
+        };
         let serving = held.indexes.iter().filter(|held| held.serves(index));
         let (live, whole): (Vec<_>, Vec<_>) = serving.partition(|held| live_alone(held));
         if whole
@@ -219,12 +282,14 @@ impl Difference {
     /// Whether the app does not start on it. It starts on what a deployment may mean: a right
     /// withheld, a migration in two releases, one rolled back under an app that worked. There
     /// a write may be refused, and a row whose label no variant reads, each at its statement;
-    /// a search may be slow, a deleted row read, and a deletion may do what the table says.
+    /// a search may be slow, a deleted row read, a default unused, and a deletion may do what the
+    /// table says.
     pub fn refuses(&self) -> bool {
         !matches!(
             self.what,
             Differing::Unwritable(_)
                 | Differing::Nullable(false)
+                | Differing::Defaulted
                 | Differing::UnknownLabel(_)
                 | Differing::UnknownRequired(_)
                 | Differing::UnknownDeletedAt(_, false)
@@ -274,14 +339,21 @@ impl fmt::Display for Difference {
             Differing::Nullable(true) => {
                 f.write_str("the column may be null, and the field is no Option")
             }
-            Differing::Nullable(false) => {
-                f.write_str("the column is never null, and the field is an Option")
-            }
+            Differing::Nullable(false) => f.write_str(
+                "the column takes no null, and the field is an Option: a `None` is refused",
+            ),
             Differing::Generated => {
                 f.write_str("the column is generated, and the field does not say so")
             }
             Differing::Unfilled => {
                 f.write_str("the column has no default, and an insert leaves it to the database")
+            }
+            Differing::Defaulted => {
+                f.write_str("the column has a default, and a `None` writes a null over it: ")?;
+                f.write_str(match column.and_then(|column| column.name.member) {
+                    Some(_) => "drop it, or say it on the group, `#[column(default = ...)]`",
+                    None => "mark the field `#[column(default)]` to leave it to the table",
+                })
             }
             Differing::NoLabel(label) => write!(f, "{sql} has no label {label:?}"),
             Differing::UnknownLabel(label) => {
@@ -289,17 +361,28 @@ impl fmt::Display for Difference {
             }
             Differing::UnknownRequired(name) => write!(
                 f,
-                "no field is {name:?}, which is never null and which nothing fills: an insert is \
+                "no field is {name:?}, which takes no null and which nothing fills: an insert is \
                  refused"
             ),
             Differing::UnknownDeletedAt(name, _) => {
                 write!(f, "no field is {name:?}: it reads the deleted rows too")
             }
+            Differing::UnknownTenant(name) => write!(
+                f,
+                "no field marked `tenant` is {name:?}: it reads the rows of every tenant"
+            ),
             Differing::NoIndex(index) => write!(f, "no {index}"),
             Differing::LiveIndex(index) => {
                 write!(f, "the {index} leaves the deleted rows out")
             }
             Differing::NoForeignKey(key) => write!(f, "no {key}"),
+            Differing::UnlikeOnDelete(own, other, theirs) => write!(
+                f,
+                "its relation says `on_delete = {}`, and {other}'s, by the same column of the \
+                 same table, `{}`",
+                own.said(),
+                theirs.said()
+            ),
             Differing::OnDelete(held, said) => write!(
                 f,
                 "the foreign key is on delete {held}, and the relation says {said}"

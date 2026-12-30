@@ -18,4 +18,5 @@ fn main() {
     let _ = Post::votes.contains("3");
     let _ = Post::votes.eq(&Some(3));
     let _ = Post::token.eq("x");
+    let _ = Post::votes.eq(None);
 }

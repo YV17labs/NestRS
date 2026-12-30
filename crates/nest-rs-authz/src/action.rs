@@ -61,6 +61,45 @@ pub trait ActionMarker: Send + Sync + 'static {
     const ACTION: Action;
 }
 
+/// The actions one rule names: `Read`, or `(Read, Update)`.
+#[cfg(feature = "orm")]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is no action",
+    note = "a rule names one of `Create`, `Read`, `Update`, `Delete` and `Manage`, or a tuple of them, `(Read, Update)`"
+)]
+pub trait Actions {
+    /// Each of them.
+    fn list(self) -> Vec<Action>;
+}
+
+#[cfg(feature = "orm")]
+impl Actions for Action {
+    fn list(self) -> Vec<Action> {
+        vec![self]
+    }
+}
+
+#[cfg(feature = "orm")]
+macro_rules! several {
+    ($($action:ident)+) => {
+        #[diagnostic::do_not_recommend]
+        impl<$($action: Actions),+> Actions for ($($action,)+) {
+            #[expect(non_snake_case, reason = "each part goes by its type's own letter")]
+            fn list(self) -> Vec<Action> {
+                let ($($action,)+) = self;
+                [$($action.list()),+].concat()
+            }
+        }
+    };
+}
+
+#[cfg(feature = "orm")]
+several!(A B);
+#[cfg(feature = "orm")]
+several!(A B C);
+#[cfg(feature = "orm")]
+several!(A B C D);
+
 macro_rules! action_marker {
     ($name:ident) => {
         #[doc = concat!("Type marker for [`Action::", stringify!($name), "`].")]
@@ -68,6 +107,12 @@ macro_rules! action_marker {
         pub struct $name;
         impl ActionMarker for $name {
             const ACTION: Action = Action::$name;
+        }
+        #[cfg(feature = "orm")]
+        impl Actions for $name {
+            fn list(self) -> Vec<Action> {
+                vec![Action::$name]
+            }
         }
     };
 }

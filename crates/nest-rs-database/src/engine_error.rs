@@ -1,6 +1,10 @@
 //! [`EngineError`] — why the database, or the way to it, did not answer.
 
 use std::borrow::Cow;
+use std::error::Error;
+use std::fmt;
+
+use crate::error::UnhonouredError;
 
 /// What a failure is, whichever engine met it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,16 +24,30 @@ pub enum ErrorClass {
     Pooler,
     /// The server lets a statement run past the pool's bound.
     Unbounded,
+    /// The server is older than the oldest the framework runs on.
+    TooOld,
     /// No connection of the pool's came free in time.
     Exhausted,
+    /// Its unit of work runs one statement at a time, and another kept the turn too long: it was
+    /// never sent, and undoes nothing.
+    NoTurn,
     /// The pool is closed.
     Closed,
     /// The connection was lost before the answer came.
     ConnectionLost,
     /// The answer did not come in time.
     Unanswered,
+    /// Nothing says whether the `COMMIT` was made: what it wrote may stand.
+    InDoubt,
     /// An earlier refusal undid the transaction, which keeps nothing.
     TransactionAborted,
+    /// Another transaction met this one, which starts over: two serializable ones no order
+    /// explains, or two waiting for each other.
+    Conflict,
+    /// The server gave up on it, at its bound or because an operator asked it to.
+    Cancelled,
+    /// No unit of work of this pool's runs here.
+    NoUnit,
     /// A column holds what its field does not read.
     Unreadable,
     /// A value is one no column holds, and its statement was never sent.
@@ -40,6 +58,10 @@ pub enum ErrorClass {
     Contended,
     /// Another row holds the same values of a key no two do.
     UniqueViolation,
+    /// A row points to none, or one still points to the row deleted.
+    ForeignKeyViolation,
+    /// A value is one its column, or a check of its table, does not take.
+    Rejected,
     /// The server refused it, and its code says why.
     Refused,
 }
@@ -52,22 +74,33 @@ impl ErrorClass {
             Self::Unreachable
                 | Self::TooManyConnections
                 | Self::Exhausted
+                | Self::NoTurn
                 | Self::ConnectionLost
                 | Self::Unanswered
                 | Self::Contended
+                | Self::Conflict
+                | Self::Cancelled
         )
     }
 }
 
 /// What the database, or the way to it, answered in place of what it was asked:
 /// never a value a row holds, nor a credential.
-#[derive(Debug, thiserror::Error)]
-#[error("{said}")]
+#[derive(Clone, Debug)]
 pub struct EngineError {
     class: ErrorClass,
     code: Option<Box<str>>,
+    names: Box<Names>,
     said: Cow<'static, str>,
     pub(crate) at: Option<At>,
+}
+
+/// What of the schema a server names in a refusal: never a value a row holds.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Names {
+    pub(crate) constraint: Option<Box<str>>,
+    pub(crate) table: Option<Box<str>>,
+    pub(crate) column: Option<Box<str>>,
 }
 
 /// Where in a statement a refusal points, which [`Statement::located`] makes a field.
@@ -77,8 +110,23 @@ pub struct EngineError {
 pub(crate) enum At {
     /// So many characters into its text, the first being 1.
     Text(usize),
+    /// The same, where the name of a table that is not there starts.
+    Table(usize),
     /// At the value bound there, the first being 0.
     Value(usize),
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl Error for EngineError {
+    /// What an edge looks a chain for, never to run the same thing twice.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        (self.class == ErrorClass::InDoubt).then_some(&UnhonouredError::IN_DOUBT)
+    }
 }
 
 impl EngineError {
@@ -87,6 +135,7 @@ impl EngineError {
         Self {
             class,
             code: None,
+            names: Box::default(),
             said: said.into(),
             at: None,
         }
@@ -98,8 +147,17 @@ impl EngineError {
         Self {
             class,
             code: Some(code.into()),
+            names: Box::default(),
             said: said.into(),
             at: None,
+        }
+    }
+
+    /// The same, `names` being what the server named.
+    pub(crate) fn naming(self, names: Names) -> Self {
+        Self {
+            names: Box::new(names),
+            ..self
         }
     }
 
@@ -107,6 +165,14 @@ impl EngineError {
     pub(crate) fn pointing(self, at: At) -> Self {
         Self {
             at: Some(at),
+            ..self
+        }
+    }
+
+    /// The same, met by a `COMMIT` that may have been made.
+    pub(crate) fn in_doubt(self) -> Self {
+        Self {
+            class: ErrorClass::InDoubt,
             ..self
         }
     }
@@ -138,5 +204,20 @@ impl EngineError {
     /// The server's own code, a SQLSTATE on Postgres (`23505`).
     pub fn code(&self) -> Option<&str> {
         self.code.as_deref()
+    }
+
+    /// The constraint the server named.
+    pub fn constraint(&self) -> Option<&str> {
+        self.names.constraint.as_deref()
+    }
+
+    /// The table the server named.
+    pub fn table(&self) -> Option<&str> {
+        self.names.table.as_deref()
+    }
+
+    /// The column the server named.
+    pub fn column(&self) -> Option<&str> {
+        self.names.column.as_deref()
     }
 }

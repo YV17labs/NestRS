@@ -1,93 +1,167 @@
 error[E0063]: missing field `preferences` in initializer of `NewPost`
-  --> tests/integration/diagnostics/database/insert_refused.rs:24:13
+  --> tests/integration/diagnostics/database/insert_refused.rs:28:13
    |
-24 |     let _ = NewPost { title: "A".into() };
+28 |     let _ = NewPost { title: "A".into() };
    |             ^^^^^^^ missing `preferences`
 
-error[E0277]: `Post` is no row to insert
-  --> tests/integration/diagnostics/database/insert_refused.rs:25:30
+error[E0560]: struct `NewPost` has no field named `org_id`
+  --> tests/integration/diagnostics/database/insert_refused.rs:29:23
    |
-25 |     let _ = Insert::unscoped(post);
-   |             ---------------- ^^^^ a struct of the columns nobody else gives
+29 |     let _ = NewPost { org_id: 7, ..new.clone() };
+   |                       ^^^^^^ `NewPost` does not have this field
+   |
+   = note: available fields are: `title`, `preferences`
+
+error[E0277]: `Post` is no row to insert
+  --> tests/integration/diagnostics/database/insert_refused.rs:30:34
+   |
+30 |     let _ = Repo::<Post>::insert(post);
+   |             -------------------- ^^^^ a struct of the columns nobody else gives
    |             |
    |             required by a bound introduced by this call
    |
 help: the trait `nest_rs::database::__private::Insertable` is not implemented for `Post`
-  --> tests/integration/diagnostics/database/insert_refused.rs:14:1
+  --> tests/integration/diagnostics/database/insert_refused.rs:16:1
    |
-14 | pub struct Post {
+16 | pub struct Post {
    | ^^^^^^^^^^^^^^^
    = note: write `NewPost { title, body }`, the struct `#[entity]` makes beside `Post`; `NewPost::from(post)` copies a row
 help: the following other types implement trait `nest_rs::database::__private::Insertable`
-  --> tests/integration/diagnostics/database/insert_refused.rs:6:1
+  --> tests/integration/diagnostics/database/insert_refused.rs:8:1
    |
- 6 | #[entity]
+ 8 | #[entity]
    | ^^^^^^^^^ `NewUser`
 ...
-13 | #[entity]
+15 | #[entity]
    | ^^^^^^^^^ `NewPost`
-note: required by a bound in `nest_rs::database::__private::Insert::<E>::unscoped`
-  --> $WORKSPACE/crates/nest-rs-database/src/insert.rs
+...
+48 | #[entity]
+   | ^^^^^^^^^ `NewCountry`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::insert`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
    |
-   | impl<E: Entity> Insert<E> {
-   |     /// `new`, whoever asks: what a caller may insert comes with `Repo`.
-   |     pub fn unscoped(new: impl Insertable<Entity = E>) -> Self {
-   |                               ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Insert::<E>::unscoped`
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn insert(new: impl Insertable<Entity = E>) -> RepoInsert<E, Granted> {
+   |                             ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::insert`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, i64>` to a `nest_rs::database::__private::Expression<Post, i64>`
-  --> tests/integration/diagnostics/database/insert_refused.rs:27:17
+error[E0599]: the associated function or constant `all` exists for struct `nest_rs_orm::__private::Repo<NewPost>`, but its trait bounds were not satisfied
+  --> tests/integration/diagnostics/database/insert_refused.rs:31:30
    |
-27 |     let _ = new.set(Post::views, Post::views + 1);
+15 | #[entity]
+   | --------- doesn't satisfy `NewPost: nest_rs::database::__private::Entity`
+...
+31 |     let _ = Repo::<NewPost>::all();
+   |                              ^^^ associated function or constant cannot be called on `nest_rs_orm::__private::Repo<NewPost>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | pub struct Repo<E>(PhantomData<fn() -> E>);
+   | ------------------ doesn't satisfy `nest_rs_orm::__private::Repo<NewPost>: Iterator`
+   |
+   = note: the following trait bounds were not satisfied:
+           `NewPost: nest_rs::database::__private::Entity`
+           `nest_rs_orm::__private::Repo<NewPost>: Iterator`
+           which is required by `&mut nest_rs_orm::__private::Repo<NewPost>: Iterator`
+note: the trait `nest_rs::database::__private::Entity` must be implemented
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | pub trait Entity: Sized + Send + Sync + 'static {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, i64>` to a `nest_rs::database::__private::Expression<Post, i64>`
+  --> tests/integration/diagnostics/database/insert_refused.rs:33:17
+   |
+33 |     let _ = new.set(Post::views, Post::views + 1);
    |                 ^^^ ----------- `nest_rs::database::__private::Column<Post, i64>` doesn't satisfy the trait bound
    |                 |
    |                 no such write
    |
-   = help: the trait `nest_rs::database::__private::Settable<Post, (), nest_rs::database::__private::Expression<Post, i64>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
+   = help: the trait `nest_rs::database::__private::Settable<Post, nest_rs::database::__private::Granted, nest_rs::database::__private::Expression<Post, i64>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
    = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
-   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
-note: required by a bound in `nest_rs::database::__private::Insert::<E>::set`
-  --> $WORKSPACE/crates/nest-rs-database/src/insert.rs
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::set`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
    |
-   | impl<E: Entity> Insert<E> {
+   | impl<E: Entity, W> RepoInsert<E, W> {
 ...
-   |     pub fn set<V, S>(self, what: impl Settable<E, (), V, S>, value: V) -> Self {
-   |                                       ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Insert::<E>::set`
+   |     pub fn set<V, S>(self, what: impl Settable<E, W, V, S>, value: V) -> Self {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>` to a `nest_rs::database::__private::Timestamp`
+  --> tests/integration/diagnostics/database/insert_refused.rs:38:39
+   |
+38 |     let _ = Repo::insert(new.clone()).set(Post::created_at, then);
+   |                                       ^^^ ---------------- `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>` doesn't satisfy the trait bound
+   |                                       |
+   |                                       no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, nest_rs::database::__private::Granted, nest_rs::database::__private::Timestamp, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::set`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
+   |
+   | impl<E: Entity, W> RepoInsert<E, W> {
+...
+   |     pub fn set<V, S>(self, what: impl Settable<E, W, V, S>, value: V) -> Self {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>` to a `{integer}`
+  --> tests/integration/diagnostics/database/insert_refused.rs:39:31
+   |
+39 |     let _ = Repo::insert(new).set(Post::id, 7);
+   |                               ^^^ -------- `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>` doesn't satisfy the trait bound
+   |                               |
+   |                               no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, nest_rs::database::__private::Granted, {integer}, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::set`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
+   |
+   | impl<E: Entity, W> RepoInsert<E, W> {
+...
+   |     pub fn set<V, S>(self, what: impl Settable<E, W, V, S>, value: V) -> Self {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::JsonPath<Post, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Json<Vec<std::string::String>>>>` to a `_`
-  --> tests/integration/diagnostics/database/insert_refused.rs:31:47
+  --> tests/integration/diagnostics/database/insert_refused.rs:43:43
    |
-31 |     let _ = Insert::unscoped(new.clone()).set(Post::preferences.path("a"), "b");
-   |                                           --- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ no such write
-   |                                           |
-   |                                           required by a bound introduced by this call
+43 |     let _ = Repo::insert(new.clone()).set(Post::preferences.path("a"), "b");
+   |                                       --- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ no such write
+   |                                       |
+   |                                       required by a bound introduced by this call
    |
    = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
-   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
-help: the trait `Settable<Post, (), _, _>` is not implemented for `nest_rs::database::__private::JsonPath<Post, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Json<Vec<std::string::String>>>>`
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+help: the trait `Settable<Post, nest_rs::database::__private::Granted, _, _>` is not implemented for `nest_rs::database::__private::JsonPath<Post, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Json<Vec<std::string::String>>>>`
       but trait `Settable<Post, Post, _, _>` is implemented for it
   --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
    |
    | impl<E, T, V: Serialize> Settable<E, E, V, V> for JsonPath<E, Column<E, T>> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: for that trait implementation, expected `Post`, found `()`
-note: required by a bound in `nest_rs::database::__private::Insert::<E>::set`
-  --> $WORKSPACE/crates/nest-rs-database/src/insert.rs
+   = help: for that trait implementation, expected `Post`, found `nest_rs::database::__private::Granted`
+note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::set`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
    |
-   | impl<E: Entity> Insert<E> {
+   | impl<E: Entity, W> RepoInsert<E, W> {
 ...
-   |     pub fn set<V, S>(self, what: impl Settable<E, (), V, S>, value: V) -> Self {
-   |                                       ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Insert::<E>::set`
+   |     pub fn set<V, S>(self, what: impl Settable<E, W, V, S>, value: V) -> Self {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::set`
 
 error[E0277]: `nest_rs::database::__private::Column<User, std::string::String>` names no columns of `Post`
-  --> tests/integration/diagnostics/database/insert_refused.rs:32:55
+  --> tests/integration/diagnostics/database/insert_refused.rs:44:51
    |
-32 |     let _ = Insert::unscoped(new.clone()).or_existing(User::email);
-   |                                           ----------- ^^^^^^^^^^^ unsatisfied trait bound
-   |                                           |
-   |                                           required by a bound introduced by this call
+44 |     let _ = Repo::insert(new.clone()).or_existing(User::email);
+   |                                       ----------- ^^^^^^^^^^^ unsatisfied trait bound
+   |                                       |
+   |                                       required by a bound introduced by this call
    |
    = note: a row is met by a unique column, `User::email`, or by the columns one `unique(…)` names, `(Member::org_id, Member::user_id)`
+   = note: no insert gives a column the database computes: name a unique one that `New…` gives
 help: the trait `UniqueKey<Post>` is not implemented for `nest_rs::database::__private::Column<User, std::string::String>`
       but trait `UniqueKey<User>` is implemented for it
   --> $WORKSPACE/crates/nest-rs-database/src/unique_key.rs
@@ -95,29 +169,51 @@ help: the trait `UniqueKey<Post>` is not implemented for `nest_rs::database::__p
    | impl<E, T> UniqueKey<E> for Column<E, T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = help: for that trait implementation, expected `User`, found `Post`
-note: required by a bound in `nest_rs::database::__private::Insert::<E>::or_existing`
-  --> $WORKSPACE/crates/nest-rs-database/src/insert.rs
+note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::or_existing`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
    |
-   | impl<E: Entity> Insert<E> {
+   | impl<E: Entity, W> RepoInsert<E, W> {
 ...
-   |     pub fn or_existing(self, key: impl UniqueKey<E>) -> InsertOrExisting<E> {
-   |                                        ^^^^^^^^^^^^ required by this bound in `Insert::<E>::or_existing`
+   |     pub fn or_existing(self, key: impl UniqueKey<E>) -> RepoInsertOrExisting<E, W> {
+   |                                        ^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::or_existing`
 
 error[E0277]: `&str` names no columns of `Post`
-  --> tests/integration/diagnostics/database/insert_refused.rs:33:47
+  --> tests/integration/diagnostics/database/insert_refused.rs:45:43
    |
-33 |     let _ = Insert::unscoped(new).or_existing("title");
-   |                                   ----------- ^^^^^^^ the trait `nest_rs::database::__private::UniqueKey<Post>` is not implemented for `&str`
-   |                                   |
-   |                                   required by a bound introduced by this call
+45 |     let _ = Repo::insert(new).or_existing("title");
+   |                               ----------- ^^^^^^^ the trait `nest_rs::database::__private::UniqueKey<Post>` is not implemented for `&str`
+   |                               |
+   |                               required by a bound introduced by this call
    |
    = note: a row is met by a unique column, `User::email`, or by the columns one `unique(…)` names, `(Member::org_id, Member::user_id)`
+   = note: no insert gives a column the database computes: name a unique one that `New…` gives
    = help: the following other types implement trait `nest_rs::database::__private::UniqueKey<E>`:
              (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 6
-note: required by a bound in `nest_rs::database::__private::Insert::<E>::or_existing`
-  --> $WORKSPACE/crates/nest-rs-database/src/insert.rs
+note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::or_existing`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
    |
-   | impl<E: Entity> Insert<E> {
+   | impl<E: Entity, W> RepoInsert<E, W> {
 ...
-   |     pub fn or_existing(self, key: impl UniqueKey<E>) -> InsertOrExisting<E> {
-   |                                        ^^^^^^^^^^^^ required by this bound in `Insert::<E>::or_existing`
+   |     pub fn or_existing(self, key: impl UniqueKey<E>) -> RepoInsertOrExisting<E, W> {
+   |                                        ^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::or_existing`
+
+error[E0277]: `nest_rs::database::__private::Expression<Country, std::string::String>` names no columns of `Country`
+  --> tests/integration/diagnostics/database/insert_refused.rs:57:41
+   |
+57 |     let _ = Repo::insert(new).or_update(Country::folded);
+   |                               --------- ^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |                               |
+   |                               required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::UniqueKey<Country>` is not implemented for `nest_rs::database::__private::Expression<Country, std::string::String>`
+   = note: a row is met by a unique column, `User::email`, or by the columns one `unique(…)` names, `(Member::org_id, Member::user_id)`
+   = note: no insert gives a column the database computes: name a unique one that `New…` gives
+   = help: the following other types implement trait `nest_rs::database::__private::UniqueKey<E>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 6
+note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::or_update`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
+   |
+   | impl<E: Entity, W> RepoInsert<E, W> {
+...
+   |     pub fn or_update(self, key: impl UniqueKey<E>) -> RepoInsertOrUpdate<E, W> {
+   |                                      ^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::or_update`

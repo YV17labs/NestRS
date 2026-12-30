@@ -22,16 +22,21 @@ struct User {
 #[column_group]
 struct Address {
     city: String,
+    floor: Option<i32>,
 }
 
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(unique(org_id, slug), index(org_id, title))]
 struct Post {
     id: Uuid,
+    #[column(tenant)]
     org_id: Uuid,
     title: String,
     slug: String,
     status: Status,
+    lang: Option<String>,
+    #[column(default = "calm")]
+    tone: Option<String>,
     votes: i32,
     #[column(generated)]
     words: i32,
@@ -79,12 +84,24 @@ struct Badge {
     rank: i32,
 }
 
-/// It reads the rows of [`Post`], and leaves out what says that one is deleted.
+/// It reads the rows of [`Post`], and leaves out what says that one is deleted, and whose it is.
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "post")]
 struct Card {
     id: Uuid,
     title: String,
+}
+
+/// It writes the rows of [`Post`] too, and says otherwise what becomes of one whose author goes.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(table = "post")]
+struct Draft {
+    id: Uuid,
+    #[column(tenant)]
+    org_id: Uuid,
+    author_id: Uuid,
+    author: BelongsTo<User>,
+    deleted_at: Option<Timestamp>,
 }
 
 /// Each line met by `entities` where `tables` stand, and whether it refuses the boot.
@@ -108,8 +125,10 @@ fn unknown(name: &str) -> ColumnShape {
         sql: vec!["text".into()],
         labels: Vec::new(),
         nullable: true,
+        required: false,
         generated: false,
         filled: false,
+        defaulted: false,
         readable: true,
     }
 }
@@ -117,7 +136,7 @@ fn unknown(name: &str) -> ColumnShape {
 #[test]
 fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold() {
     type Case = (fn(&mut TableShape), &'static [(&'static str, bool)]);
-    let cases: [Case; 29] = [
+    let cases: [Case; 31] = [
         (|_| {}, &[]),
         (
             |post| post.view = true,
@@ -160,9 +179,10 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             )],
         ),
         (
-            |post| column(post, "deleted_at").nullable = false,
+            // Its old rows may hold one, and no field that is an Option minds.
+            |post| column(post, "deleted_at").required = true,
             &[(
-                "Post.deleted_at: the column is never null, and the field is an Option",
+                "Post.deleted_at: the column takes no null, and the field is an Option: a `None` is refused",
                 false,
             )],
         ),
@@ -179,6 +199,24 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
                 "Post.words: the column has no default, and an insert leaves it to the database",
                 true,
             )],
+        ),
+        (
+            // What fills a new row stands over a default, and one no `None` can reach is no loss.
+            |post| {
+                post.columns
+                    .iter_mut()
+                    .for_each(|column| column.defaulted = true)
+            },
+            &[
+                (
+                    "Post.lang: the column has a default, and a `None` writes a null over it: mark the field `#[column(default)]` to leave it to the table",
+                    false,
+                ),
+                (
+                    "Post.sent_from.floor: the column has a default, and a `None` writes a null over it: drop it, or say it on the group, `#[column(default = ...)]`",
+                    false,
+                ),
+            ],
         ),
         (
             |post| column(post, "status").labels = vec!["draft".into(), "archived".into()],
@@ -219,7 +257,7 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
         (
             |post| {
                 post.columns.push(ColumnShape {
-                    nullable: false,
+                    required: true,
                     filled: true,
                     ..unknown("seq")
                 })
@@ -229,12 +267,12 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
         (
             |post| {
                 post.columns.push(ColumnShape {
-                    nullable: false,
+                    required: true,
                     ..unknown("legacy")
                 })
             },
             &[(
-                r#"Post: no field is "legacy", which is never null and which nothing fills: an insert is refused"#,
+                r#"Post: no field is "legacy", which takes no null and which nothing fills: an insert is refused"#,
                 false,
             )],
         ),
@@ -268,6 +306,14 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
         ),
         (|post| post.indexes[3].columns.push(None), &[]),
         (|post| post.indexes[2].live = Some("deleted_at".into()), &[]),
+        (
+            // A deletion looks through it for the deleted rows too, and so does its foreign key.
+            |post| post.indexes[3].live = Some("deleted_at".into()),
+            &[(
+                "Post.author_id: the index on (author_id) leaves the deleted rows out",
+                false,
+            )],
+        ),
         (
             |post| post.foreign_keys[0].on_delete = "restrict".into(),
             &[(
@@ -351,14 +397,49 @@ fn a_column_an_insert_leaves_to_the_database_is_one_it_fills() {
 }
 
 #[test]
-fn an_entity_leaving_out_what_says_a_row_is_deleted_is_refused_beside_one_that_says_it() {
+fn an_entity_leaving_out_what_says_a_row_is_deleted_or_whose_is_refused_beside_one_that_says_it() {
     let table = || Some(TableShape::from(Post::info()));
-    let line = r#"Card: no field is "deleted_at": it reads the deleted rows too"#;
-    let of = |met: Vec<(String, bool)>| met.into_iter().find(|(said, _)| said == line);
+    let lines = [
+        r#"Card: no field is "deleted_at": it reads the deleted rows too"#,
+        r#"Card: no field marked `tenant` is "org_id": it reads the rows of every tenant"#,
+    ];
+    let of = |met: Vec<(String, bool)>| {
+        let refuses = |line| met.iter().find(|(said, _)| said == line).map(|met| met.1);
+        lines.map(refuses)
+    };
     let beside = met(&[Card::info(), Post::info()], &[table(), table()]);
-    assert_eq!(of(beside), Some((line.to_owned(), true)));
+    assert_eq!(of(beside), [Some(true), Some(true)]);
     let alone = met(&[Card::info()], &[table()]);
-    assert_eq!(of(alone), Some((line.to_owned(), false)));
+    assert_eq!(of(alone), [Some(false), None]);
+}
+
+/// A delete reads the relations of the entities linked, and one of the two would decide for both.
+#[test]
+fn two_entities_of_a_table_say_one_thing_of_what_a_delete_does_to_it() {
+    let table = || Some(TableShape::from(Post::info()));
+    let said = |met: Vec<(String, bool)>| -> Vec<(String, bool)> {
+        let of_a_delete = met
+            .into_iter()
+            .filter(|(line, _)| line.contains("on_delete"));
+        of_a_delete.collect()
+    };
+    let line = |of, other, own, theirs| {
+        let line = format!(
+            "{of}.author_id: its relation says `on_delete = {own}`, and {other}'s, by the same \
+             column of the same table, `{theirs}`"
+        );
+        (line, true)
+    };
+    let both = met(&[Draft::info(), Post::info()], &[table(), table()]);
+    let expected = [
+        line("Draft", "Post", "restrict", "cascade"),
+        line("Post", "Draft", "cascade", "restrict"),
+    ];
+    assert_eq!(said(both), expected);
+    assert_eq!(
+        said(met(&[Post::info(), Post::info()], &[table(), table()])),
+        []
+    );
 }
 
 #[test]

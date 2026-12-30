@@ -13,6 +13,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::config::DatabaseConfig;
 use crate::connection::Connection;
@@ -51,6 +52,8 @@ pub(crate) struct Shared {
     /// The one used last at the end.
     idle: Mutex<Vec<Connection>>,
     closing: CancellationToken,
+    /// The ends of transactions, which no caller cuts.
+    settles: TaskTracker,
     waiting: AtomicU64,
     timeouts: AtomicU64,
 }
@@ -159,6 +162,7 @@ impl DatabasePool {
             places: Arc::new(Semaphore::new(most)),
             idle: Mutex::default(),
             closing: CancellationToken::new(),
+            settles: TaskTracker::new(),
             waiting: AtomicU64::new(0),
             timeouts: AtomicU64::new(0),
         });
@@ -169,6 +173,11 @@ impl DatabasePool {
     /// Its database, after its endpoint: `localhost:5432/blog`.
     pub(crate) fn name(&self) -> &str {
         &self.0.name
+    }
+
+    /// Where the ends of its transactions run.
+    pub(crate) fn settles(&self) -> &TaskTracker {
+        &self.0.settles
     }
 
     /// How long [`lease`](Self::lease) holds its caller at most.
@@ -202,11 +211,13 @@ impl DatabasePool {
         lent
     }
 
-    /// Lend nothing more, wait for what is lent for the settle's time at most, and say
-    /// goodbye on every connection. One still lent then is said at `warn`, and closes
-    /// as its lease is dropped.
+    /// Wait for every transaction settling and the work held for its commit, then lend nothing
+    /// more, wait for what is lent for the settle's time at most, and say goodbye on every
+    /// connection. One still lent then is said at `warn`, and closes as its lease is dropped.
     pub async fn close(&self) {
         let pool = &self.0;
+        pool.settles.close();
+        pool.settles.wait().await;
         pool.closing.cancel();
         let idle = std::mem::take(&mut *pool.idle());
         let every = pool.places.acquire_many(pool.dialer.config.max_connections);

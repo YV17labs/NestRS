@@ -40,6 +40,10 @@ mod judged;
 )]
 mod narrowing;
 mod predicate;
+#[cfg(feature = "orm")]
+mod row_rule;
+#[cfg(feature = "orm")]
+mod row_rules;
 
 /// This crate's span target.
 pub const TARGET: &str = "nest_rs::authz";
@@ -100,7 +104,7 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
-    pub use crate::ability::{WrittenRow, written_row};
+    pub use crate::ability::{WrittenRow, is_outside, written_row};
     pub use crate::contained::{Uncontained, contained_text, contained_value};
     pub use crate::context::{AmbientAbility, install_ability, visitors_read_unnamed};
     #[cfg(feature = "graphql")]
@@ -108,6 +112,12 @@ pub mod __private {
     pub use crate::judged::{
         Judged, JudgedRow, Judgement, PushedItem, PushedItemFallback, PushedRows, Refused,
         WireColumns, judge,
+    };
+    #[cfg(feature = "orm")]
+    pub use crate::{
+        action::Actions,
+        row_rule::{pinned_columns, row_condition, written_rows},
+        row_rules::{Everyone, OfTenant, Opening, RowRuleSpec, RowRules, Subjects},
     };
     pub use inventory;
     pub use nest_rs_core::__private::{RefusedAnswer, WireRow};

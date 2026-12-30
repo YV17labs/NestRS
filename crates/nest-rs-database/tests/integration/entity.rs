@@ -58,6 +58,7 @@ fn column(field: &'static str, name: &'static str, sql: SqlType, nullable: bool)
         generated: false,
         granted: false,
         filled: false,
+        given: true,
     }
 }
 
@@ -67,6 +68,7 @@ fn an_entity_says_its_table_its_columns_and_its_key() {
     let number = ColumnInfo {
         generated: true,
         filled: true,
+        given: false,
         ..column("number", "number", SqlType::BigInt, false)
     };
     assert_eq!(invoice.name, "Invoice");
@@ -89,6 +91,7 @@ fn an_entity_says_its_table_its_columns_and_its_key() {
     let folded = ColumnInfo {
         generated: true,
         filled: true,
+        given: false,
         ..column("folded", "folded", SqlType::Text, true)
     };
     assert_eq!(country.columns[2], folded);
@@ -100,7 +103,10 @@ fn an_entity_says_its_table_its_columns_and_its_key() {
     assert_eq!(tag.key, [0, 2]);
 
     let draft = Draft::info();
-    let deleted_at = column("deleted_at", "deleted_at", SqlType::Timestamp, true);
+    let deleted_at = ColumnInfo {
+        given: false,
+        ..column("deleted_at", "deleted_at", SqlType::Timestamp, true)
+    };
     assert_eq!(draft.columns[1], deleted_at);
     assert_eq!(draft.deleted_at, Some(1));
 

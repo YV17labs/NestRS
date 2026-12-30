@@ -1,6 +1,7 @@
 //! What each order writes, and the key that closes it.
 
-use nest_rs_database::__private::{Entity, Select, SqlType, Value};
+use nest_rs_database::__private::{Entity, SqlType, Value};
+use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -22,18 +23,18 @@ struct PostTag {
 }
 
 /// What `select` writes past the rows of its entity.
-fn written<E: Entity>(select: Select<E>) -> (String, Vec<Value>) {
-    let head = Select::<E>::unscoped().statement();
-    let statement = select.statement();
+fn written<E: Entity>(select: RepoSelect<E>) -> (String, Vec<Value>) {
+    let head = Repo::<E>::unscoped().limit(None).statement().unwrap();
+    let statement = select.statement().unwrap();
     let past = statement.text().strip_prefix(head.text());
     let past = past.expect("the select of its rows");
-    (past.to_owned(), statement.values().to_vec())
+    (unqualified(past), statement.values().to_vec())
 }
 
 #[test]
 fn an_order_says_where_its_nulls_go_and_is_closed_by_the_key() {
-    let posts = Select::<Post>::unscoped;
-    let tags = Select::<PostTag>::unscoped;
+    let posts = || Repo::<Post>::unscoped().limit(None);
+    let tags = || Repo::<PostTag>::unscoped().limit(None);
     let words = vec![String::from("a")];
     let listed = Value::List(&SqlType::Text, vec![Value::Text("a".into())]);
     for ((text, values), expected, bound) in [

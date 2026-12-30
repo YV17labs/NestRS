@@ -127,7 +127,9 @@ pub enum AtomicError {
     Unsupported,
     /// The database refused to settle the block — its `RELEASE` or
     /// `ROLLBACK TO`, or the `COMMIT` of a block that is a transaction of its
-    /// own — and nothing it wrote stands. Inside a unit of work, that unit is
+    /// own — and nothing it wrote stands, unless it holds
+    /// [`UnhonouredError::IN_DOUBT`]: nothing answered that `COMMIT`, and what the
+    /// block wrote may stand. Inside a unit of work, that unit is
     /// left unable to commit; nested in another block, that block alone, which
     /// can only roll back. A refused `SAVEPOINT` is not this: the block's first
     /// statement fails with the database's error. The driver's error stays for
@@ -176,11 +178,14 @@ impl fmt::Debug for AtomicError {
     }
 }
 
-// By hand, as `OutboxError`'s.
+// By hand, as `OutboxError`'s, but for what quotes nothing and an edge looks its chain for.
 impl Error for AtomicError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Database(source) => Some(SaidFailure::of(source)),
+            Self::Database(source) => match source.downcast_ref::<UnhonouredError>() {
+                Some(why) => Some(why),
+                None => Some(SaidFailure::of(source)),
+            },
             Self::Unsupported | Self::Poisoned { .. } | Self::Escaped => None,
         }
     }

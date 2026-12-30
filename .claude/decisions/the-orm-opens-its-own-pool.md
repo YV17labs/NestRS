@@ -15,8 +15,8 @@ until that ORM is handed to apps. Correctness and simplicity decided what follow
 - The maximum holds on the server too: `client_connection_check_interval` has it let go
   within a second of a statement its caller gave up, one waiting on a lock included.
 - A connection idle for a second is asked before it is lent. The first read or
-  `BEGIN` of a lease is sent once more where its idle connection turns out dead; a
-  write never.
+  `BEGIN` of a lease is sent once more where its idle connection turns out dead; what
+  may write never.
 - An exchange cut halfway, or a transaction left open, closes its connection: the next
   caller is lent nothing of it.
 - A password the server refuses is read again from the URL's file, once a second at
@@ -63,3 +63,87 @@ health indicator: the change that opens it to apps brings one.
 pooler, a read that binds a value runs in a transaction of its own unless one is open.
 sqlx prepares it in one exchange and runs it in the next, and the pooler may give the two to
 different connections (`upstream/sqlx.md`).
+
+## 2026-12-25 — a unit of work runs on this pool
+
+`DatabaseUnitOfWork` runs what every edge opens, under the port's own contract. Correctness decided
+what follows, then performance.
+
+**What it guarantees** (`src/unit_of_work.rs`, `src/unit_transaction.rs`, `src/unit_pool.rs`,
+`src/unit_turn.rs`):
+
+- A unit sends nothing before its first statement, which opens its transaction: one that never asks
+  the database costs it nothing. A level of it is a savepoint only where the app writes `atomic`.
+- It commits where its body succeeds, no statement of it failed, no write of it was refused or
+  dropped before its answer, and no handle on it outlives it. A body that reports a success over one
+  of these gets the unit's failure. A write given up on before it was sent, as it waits for its turn,
+  for the transaction to open or for an earlier read to end, undoes nothing, in a unit as in a
+  block. A read given up on is heard to its end: one that fails undoes what it ran in, as any other
+  does.
+- A failure in an `atomic` block undoes that block alone. One dropped open, or that the server does
+  not settle, leaves what is around it able only to roll back; where the connection was lost there,
+  the unit is worth another run.
+- A transaction ends on a task of the pool's that no caller cuts, which then runs what was held for
+  the commit, and the pool waits for it as it closes. A unit whose handle escaped is answered at
+  once, and rolled back as its turn comes.
+- A `COMMIT` nothing answers is in doubt: said once, never sent again, and never worth another run.
+  So is one whose caller stopped waiting, where the unit then fails. It is one answer for a unit, for
+  a block in a transaction of its own and for a lone write on the pool, and the marker is in the
+  error's chain, where the queue looks for it.
+- Where the transaction only read, a `COMMIT` nothing answers is a connection lost, worth another
+  run: nothing it did can stand.
+- A `SELECT` may call a function that writes, so one holding SQL an app wrote (`condition!`,
+  `expression!`) is no read here: it is held to all that a write is, but for one refused before it
+  was sent, which called nothing. It costs a `BEGIN` and a `COMMIT` where its unit has no
+  transaction: correctness decides. What the framework writes (`+`, `.len()`, `.append()`,
+  `.date_in()`) calls functions of `pg_catalog` that write nothing, and is a read.
+- A `COMMIT` of a transaction that failed is answered by an undo, with no error
+  (`.claude/upstream/sqlx.md`). It leaves as `SAVEPOINT nestrs_commit; COMMIT`, one message, where
+  the savepoint is refused if the transaction failed. It costs no round trip.
+- It is judged by which of the two commands the server completed, never by a code alone:
+
+  | Completed | Then | What it means |
+  |---|---|---|
+  | both | the end, or any error | it was made; an error closes the connection |
+  | the savepoint | a code | it was refused, and its class says whether to run again |
+  | neither | a code | it was not made; the transaction stands, and closes with its connection |
+  | fewer than both | a `PANIC`, whatever its code | in doubt |
+  | fewer than both | an error with no code, or no error | in doubt |
+  | whatever it did | no end in time | in doubt |
+
+  A `PANIC` says that the server went down as it wrote its log, not that it refused: seen on
+  PostgreSQL 18.6, the log's flush failing, where the row stood once the server was back. Met by a
+  statement, a savepoint's own among them, it is a connection lost: no `COMMIT` was sent, so the
+  server comes back without the transaction, which is worth another run.
+
+  Behind a pooler a code that ends the session is in doubt too, both completed apart: the pooler
+  gives it for a server it lost.
+- Under `TransactionPolicy::Pool` each statement that may write, and each `atomic` block, has a
+  transaction of its own.
+- Statements of a unit run one at a time, each in the order it asked. Where one, or a block, keeps
+  the turn for longer than a statement may take, the next is refused, unsent, and undoes nothing at
+  any depth. The wait starts again each time the turn changes hands, so statements sent beside one
+  another each have theirs.
+
+**Refused:**
+
+- A net of the driver's own around a settle. Every wait of it is bounded, and `settle_net`, two
+  statements' waits and a second, stands past their sum, so an edge never says in doubt what the
+  driver then answers.
+- To read a code as a `COMMIT` not made. PostgreSQL holds a termination, or a cancel, until the next
+  line it logs, and `log_min_duration_statement` has it log one once the `COMMIT` is done: the write
+  stood, was told refused, and was run again.
+
+**Known limits:**
+
+- A job pushed inside a unit on this pool is filed at once, whether or not the unit commits: it
+  keeps no outbox yet. No app is handed the pool before it does.
+- What holds a turn past its bound costs the statement after it its own: a block that lasts longer
+  than a statement may, sent beside it; one sent on the unit from inside its own block; one kept
+  without being awaited; and a first one while it waits, the unit's for a connection, a block's for
+  the turn of what it sits in.
+- A statement kept by a task that outlives its unit holds the unit's connection, and its locks,
+  until the task lets go. The unit's line is said then, after its answer.
+- The pool's close waits for work held for a commit as long as it runs: the app's shutdown budget
+  bounds it.
+- A lone write on the pool takes three round trips, a `BEGIN` and a `COMMIT` around it.

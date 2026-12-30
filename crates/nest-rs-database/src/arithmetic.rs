@@ -7,6 +7,7 @@ use crate::comparison::Compared;
 use crate::decimal::Decimal;
 use crate::expression::{Expr, Expression};
 use crate::order::Nulls;
+use crate::sql::operator;
 use crate::value::{ColumnType, Numeric};
 
 /// `10 - Post::used`, as `Post::used - 10`.
@@ -17,7 +18,7 @@ macro_rules! from_a_number {
 
             fn $method(self, other: $of<E, T>) -> Self::Output {
                 let sides = vec![Compared::<E, $rust>::compared(self), other.into()];
-                Expression::new(Expr::Written(&["", $sign, ""], sides))
+                Expression::new(Expr::Written(&["", operator!($sign), ""], sides))
             }
         }
     )+};
@@ -35,7 +36,7 @@ macro_rules! arithmetic {
 
             fn $method(self, other: V) -> Self::Output {
                 let sides = vec![self.into(), other.compared()];
-                Expression::new(Expr::Written(&["", $sign, ""], sides))
+                Expression::new(Expr::Written(&["", operator!($sign), ""], sides))
             }
         }
 
@@ -44,6 +45,6 @@ macro_rules! arithmetic {
 }
 
 arithmetic! {
-    Column: Add add " + ", Sub sub " - ", Mul mul " * ";
-    Expression: Add add " + ", Sub sub " - ", Mul mul " * ";
+    Column: Add add "+", Sub sub "-", Mul mul "*";
+    Expression: Add add "+", Sub sub "-", Mul mul "*";
 }

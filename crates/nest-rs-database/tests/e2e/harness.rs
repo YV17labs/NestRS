@@ -6,9 +6,9 @@ use nest_rs_config::ConfigService;
 use nest_rs_core::{App, Module};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    DatabaseConfig, DatabasePool, Json, Lease, Statement, Timestamp,
+    DatabaseConfig, DatabasePool, EngineError, Entity, Json, Lease, Statement, Timestamp, keyed,
 };
-use nest_rs_orm::__private::{Migration, TestDatabase, migrations};
+use nest_rs_orm::__private::{Migration, RepoSelect, TestDatabase, migrations};
 use nest_rs_orm_macros::{column_group, entity};
 use nest_rs_testing::{EphemeralDatabase, LogCapture, load_project_env};
 use sea_orm::ConnectionTrait as _;
@@ -19,6 +19,31 @@ use uuid::Uuid;
 /// Every row of the table [`notes`] creates.
 pub(crate) const NOTES: Statement =
     Statement::read("SELECT", Some("notes"), "SELECT id FROM notes");
+
+/// What a select reads on a lease its test holds, past the unit of work `Repo` runs it in.
+pub(crate) trait OnLease<E: Entity> {
+    /// Every row it reads.
+    async fn all_on(self, lease: &mut Lease) -> Result<Vec<E>, EngineError>;
+    /// The first row it reads.
+    async fn one_on(self, lease: &mut Lease) -> Result<Option<E>, EngineError>;
+    /// The row whose key is `id`, where it is one of them.
+    async fn find_on(self, id: E::Key, lease: &mut Lease) -> Result<Option<E>, EngineError>;
+}
+
+impl<E: Entity> OnLease<E> for RepoSelect<E> {
+    async fn all_on(self, lease: &mut Lease) -> Result<Vec<E>, EngineError> {
+        let statement = self.statement().expect("everyone's rows ask for no caller");
+        lease.answered(statement, E::read).await
+    }
+
+    async fn one_on(self, lease: &mut Lease) -> Result<Option<E>, EngineError> {
+        Ok(self.limit(1).all_on(lease).await?.pop())
+    }
+
+    async fn find_on(self, id: E::Key, lease: &mut Lease) -> Result<Option<E>, EngineError> {
+        self.filter(keyed::<E>(id)).one_on(lease).await
+    }
+}
 
 /// Each line the statements said since the last call, as its summary.
 pub(crate) fn said(logs: &LogCapture, past: &mut usize) -> Vec<String> {

@@ -1,29 +1,84 @@
 //! [`Sql`] — a statement being written.
 
-use crate::changeset::Changeset;
+use std::borrow::Cow;
+use std::fmt::{self, Write as _};
+use std::mem;
+
 use crate::column_name::ColumnName;
-use crate::entity::EntityInfo;
-use crate::statement::{Binding, Mark};
-use crate::value::Value;
+use crate::entity::{ColumnInfo, EntityInfo};
+use crate::row_filter::{Reaches, live_alone};
+use crate::statement::{Binding, Kind, Mark, Statement};
+use crate::value::{SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
 /// another column may bear.
 pub(crate) const ROW: &str = "t1";
+
+/// An operator between its two operands, the server's own. One with no schema is looked for on the
+/// app's search path, where another role may have left one nearer to a `varchar`, to an enum, to an
+/// array or to a domain (CVE-2018-1058): so is a function, which says `pg_catalog.` everywhere.
+macro_rules! operator {
+    ($operator:literal) => {
+        concat!(" OPERATOR(pg_catalog.", $operator, ") ")
+    };
+}
+pub(crate) use operator;
 
 /// `name` as a statement writes it, after its schema where it has one.
 pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('.', "\".\""))
 }
 
-/// A text made of texts of the source and of `$n::type`, each value bound beside it:
-/// nothing here takes a text a caller built.
-pub(crate) struct Sql {
-    pub(crate) collection: &'static str,
-    pub(crate) text: String,
-    pub(crate) bound: Binding,
-    /// What the insert an update stands for gives.
-    pub(crate) given: Changeset,
+/// The row a column is read off.
+#[derive(Clone, Copy)]
+pub(crate) enum Row {
+    /// The one of the `n`th table the statement names, its own being the first.
+    Of(usize),
+    /// The one a write found, as it stood.
+    Old,
 }
+
+/// What a statement calls it.
+impl fmt::Display for Row {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Of(table) => write!(f, "t{table}"),
+            Self::Old => f.write_str("old"),
+        }
+    }
+}
+
+/// Whose word a condition is, and what more rows met through a relation of it would do.
+#[derive(Clone, Copy, PartialEq)]
+enum Voice {
+    /// What a caller asks for, or an app of everyone's rows.
+    Asked,
+    /// A rule's, where they would open more of its rows.
+    Opens,
+    /// A rule's, under a `!` or a denial, where they would bar more of them.
+    Bars,
+}
+
+/// A text made of texts of the source and of `$n::type`, each value bound beside it: nothing
+/// here takes a text a caller built.
+pub(crate) struct Sql {
+    collection: &'static str,
+    text: String,
+    bound: Binding,
+    /// The row its columns are read off here.
+    row: Row,
+    /// How many tables it names.
+    tables: usize,
+    /// What the rows of a table it reaches from here are held to.
+    reaches: Reaches,
+    /// Whose word is written here.
+    voice: Voice,
+    /// Where an insert gives what `.given()` reads, the columns that may be null it leaves unsaid.
+    unsaid: Option<Vec<&'static ColumnInfo>>,
+}
+
+const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and this \
+                         write has none";
 
 impl Sql {
     /// The statement on `collection`, the table of `entity`, that `head` starts, which
@@ -40,9 +95,26 @@ impl Sql {
                 entity,
                 values: Vec::new(),
                 written: Vec::new(),
-                read: 0,
+                read: None,
+                beside: Vec::new(),
+                calls: false,
             },
-            given: Changeset::default(),
+            row: Row::Of(1),
+            tables: 1,
+            reaches: live_alone,
+            voice: Voice::Asked,
+            unsaid: None,
+        }
+    }
+
+    /// The statement it is, once written.
+    pub(crate) fn ended(self, kind: Kind, operation: &'static str) -> Statement {
+        Statement {
+            kind,
+            operation,
+            collection: Some(self.collection),
+            text: Cow::Owned(self.text),
+            bound: Some(self.bound),
         }
     }
 
@@ -52,8 +124,18 @@ impl Sql {
 
     /// Write `columns`, the ones each row it answers holds.
     pub(crate) fn reads(&mut self, columns: &'static str) {
-        self.bound.read = self.text.len();
+        self.bound.read = Some(self.text.len());
         self.push(columns);
+    }
+
+    /// Say that each row it answers holds a `sql` after its columns, which is written next.
+    pub(crate) fn answers(&mut self, sql: SqlType) {
+        self.bound.beside.push(sql);
+    }
+
+    /// Say that it holds SQL written out, which may call what writes.
+    pub(crate) fn calls(&mut self) {
+        self.bound.calls = true;
     }
 
     /// Say that what follows is written into the column at `place`, or into none.
@@ -65,14 +147,90 @@ impl Sql {
         });
     }
 
-    /// Write the column `name` of the row read or written.
+    /// Write the column `name` of the row its columns are read off here.
     pub(crate) fn column(&mut self, name: ColumnName) {
-        self.text.push_str(&format!("{ROW}.\"{name}\""));
+        let row = self.row;
+        self.write(format_args!("{row}.\"{name}\""));
+    }
+
+    /// Say that an insert gives what `.given()` reads from here, and leaves `unsaid` the columns
+    /// that may be null: `excluded` holds what fills a new row there.
+    pub(crate) fn gives(&mut self, unsaid: Vec<&'static ColumnInfo>) {
+        self.unsaid = Some(unsaid);
+    }
+
+    /// Write what the insert gives the column `name`, or refuse it where there is none.
+    pub(crate) fn given(&mut self, name: ColumnName) {
+        let Some(unsaid) = &self.unsaid else {
+            return self.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
+        };
+        match unsaid.iter().find(|column| column.name == name) {
+            Some(column) => self.bind(Value::Null(column.sql)),
+            None => self.write(format_args!("excluded.\"{name}\"")),
+        }
     }
 
     /// Write `name` alone, as the column a write sets is said.
     pub(crate) fn name(&mut self, name: ColumnName) {
-        self.text.push_str(&format!("\"{name}\""));
+        self.write(format_args!("\"{name}\""));
+    }
+
+    /// Write `table`, the name of one more, and what its rows are called: the row whose columns
+    /// are then read. `table.rs` alone asks for it.
+    pub(crate) fn table(&mut self, table: &'static str) -> Row {
+        self.tables += 1;
+        let row = Row::Of(self.tables);
+        self.write(format_args!("{table} AS {row}"));
+        row
+    }
+
+    /// The row its columns are read off here.
+    pub(crate) fn row(&self) -> Row {
+        self.row
+    }
+
+    /// What `write` writes, its columns read off `row`.
+    pub(crate) fn off(&mut self, row: Row, write: impl FnOnce(&mut Self)) {
+        let around = mem::replace(&mut self.row, row);
+        write(self);
+        self.row = around;
+    }
+
+    /// What the rows of a table it reaches from here are held to.
+    pub(crate) fn reaches(&self) -> Reaches {
+        self.reaches
+    }
+
+    /// What `write` writes, the rows of a table it reaches being held to `reaches`.
+    pub(crate) fn reaching(&mut self, reaches: Reaches, write: impl FnOnce(&mut Self)) {
+        let around = mem::replace(&mut self.reaches, reaches);
+        write(self);
+        self.reaches = around;
+    }
+
+    /// What `write` writes, the word of a rule: a relation of it is the policy's, which no grant on
+    /// what it reaches narrows.
+    pub(crate) fn ruled(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = mem::replace(&mut self.voice, Voice::Opens);
+        self.reaching(live_alone, write);
+        self.voice = around;
+    }
+
+    /// What `write` writes, which stands under a `!`.
+    pub(crate) fn negated(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = self.voice;
+        self.voice = match around {
+            Voice::Asked => Voice::Asked,
+            Voice::Opens => Voice::Bars,
+            Voice::Bars => Voice::Opens,
+        };
+        write(self);
+        self.voice = around;
+    }
+
+    /// Whether what is written here bars the rows meeting it.
+    pub(crate) fn bars(&self) -> bool {
+        self.voice == Voice::Bars
     }
 
     /// Bind `value`, and write the place it stands at, its type beside it: sqlx keeps a
@@ -83,7 +241,11 @@ impl Sql {
         let refused = value.unwritable().map(|why| Value::Refused(sql, why));
         self.bound.values.push(refused.unwrap_or(value));
         let place = self.bound.values.len();
-        self.text
-            .push_str(&format!("${place}{}::{sql}", sql.cast()));
+        self.write(format_args!("${place}{}::{sql}", sql.cast()));
+    }
+
+    fn write(&mut self, text: fmt::Arguments<'_>) {
+        let written = self.text.write_fmt(text);
+        debug_assert!(written.is_ok(), "a text takes whatever it is given");
     }
 }

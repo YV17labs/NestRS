@@ -155,6 +155,20 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         }
 
         #[diagnostic::do_not_recommend]
+        impl<__E, __N> ::nest_rs_database::__private::ColumnList<__E> for #columns<__E, __N>
+        where
+            __N: ::nest_rs_database::__private::Nulls,
+            #(#held),*
+        {
+            fn name(
+                self,
+                columns: &mut ::std::vec::Vec<::nest_rs_database::__private::ColumnName>,
+            ) {
+                #(::nest_rs_database::__private::ColumnList::<__E>::name(self.#members, columns);)*
+            }
+        }
+
+        #[diagnostic::do_not_recommend]
         impl<__E, __R, __N> ::nest_rs_database::__private::Settable<__E, __R, #group, ()>
             for #columns<__E, __N>
         where

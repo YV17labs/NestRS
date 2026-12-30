@@ -69,7 +69,7 @@ async fn a_refusal_says_its_code_and_the_names_of_the_schema_and_no_value() {
         ),
         (
             write("SELECT pg_sleep(30)"),
-            ErrorClass::Refused,
+            ErrorClass::Cancelled,
             "database error 57014",
         ),
         (

@@ -1676,7 +1676,15 @@ A second `.when` or `.fields` on one rule now narrows it, where the last one sai
 the others, and a rule holding a rejected relation inside `not`, `all`, `any` or `related`
 fails to build ([Leaving a state](/authz/#leaving-a-state)).
 
-**What to search for:** `Action::Update`, `Action::Manage`, `.cannot(`
+### Matching an update that names another tenant
+
+A `Repo::update` setting a column its caller's grants pin, `org_id`, to a value they do not hold
+answers `RepoError::Forbidden` unsent, whether or not its row is there: match it where a service
+matched `NotFound`, and run the update in `atomic` to go on past it. A `BEFORE` trigger rewriting
+that value into the caller's own runs too late: move its line to the entity's `before_save`
+([When the database refuses](/seaorm/#when-the-database-refuses)).
+
+**What to search for:** `Action::Update`, `Action::Manage`, `.cannot(`, `CREATE TRIGGER`
 
 ## 35. Take the queue that can store a job encrypted
 

@@ -4,6 +4,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use anyhow::ensure;
+use futures_util::future::BoxFuture;
 use nest_rs_config::{__private::is_loopback, Config as _, ConfigError, Namespaced as _, Surface};
 use nest_rs_core::{Attempt, Backoff, Proving, Unproved, process_seed, prove};
 use tokio::sync::Mutex;
@@ -60,8 +61,13 @@ impl Dialer {
         Arc::clone(&address.unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// A connection, dialled once, or twice where the password was renewed.
-    pub(crate) async fn dial_once(&self) -> Result<Connection, EngineError> {
+    /// A connection, dialled once, or twice where the password was renewed. Boxed: each statement's
+    /// future holds one, for the connection it may find lost.
+    pub(crate) fn dial_once(&self) -> BoxFuture<'_, Result<Connection, EngineError>> {
+        Box::pin(self.dialled_once())
+    }
+
+    async fn dialled_once(&self) -> Result<Connection, EngineError> {
         let (asked, address) = (Instant::now(), self.address());
         let refused = match self.open(&address).await {
             Err(met) if met.class() == ErrorClass::Credentials => met,
@@ -244,6 +250,9 @@ impl Dialer {
                 DatabaseConfig::STATEMENT_TIMEOUT.var(of),
                 self.config.statement_timeout.as_secs(),
             ),
+            ErrorClass::TooOld => {
+                format!("The database at {endpoint} is older than the ORM runs on: upgrade it")
+            }
             class if class.may_clear() => format!(
                 "The database at {endpoint} did not answer within the {:?} of {}: check that it \
                  runs and that {url} names it",

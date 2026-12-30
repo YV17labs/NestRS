@@ -1,9 +1,10 @@
 //! What a place in a document answers, whatever stands there.
 
-use nest_rs_database::__private::{Condition, Decimal, Json, Select};
+use nest_rs_database::__private::{Condition, Decimal, Json};
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::{entity, expression};
 
-use crate::harness::{empty, execute, pool};
+use crate::harness::{OnLease as _, empty, execute, pool};
 
 #[expect(dead_code, reason = "its rows are told apart by their id")]
 #[entity]
@@ -57,8 +58,8 @@ async fn a_path_asks_a_document_and_another_shape_answers_nothing() {
         (!Account::preferences.has_key("theme"), &[4, 5, 6, 7]),
     ];
     for (place, (condition, ids)) in conditions.into_iter().enumerate() {
-        let kept = Select::unscoped().filter(condition);
-        let kept = kept.order_by(Account::id.asc()).all(&mut lease).await;
+        let kept = Repo::unscoped().filter(condition);
+        let kept = kept.order_by(Account::id.asc()).all_on(&mut lease).await;
         let kept = kept.expect("it reads");
         let kept: Vec<i64> = kept.iter().map(|account| account.id).collect();
         assert_eq!(kept, ids, "condition {place}");

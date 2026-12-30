@@ -276,8 +276,9 @@ one list in order, and `X-Real-IP` names one hop, so its last line is read:
 
 Every host on one IPv6 link then shares a bucket, as every host behind one IPv4
 NAT does. A refusal's line, `guard denied the request` on `nest_rs::throttler`
-with `reason = "limit_exceeded"`, carries the route template and the wait, never
-the path a client sent nor its address.
+with `reason = "limit_exceeded"`, names the client counted as
+[`client_ip`](/logging/#tracing-a-request-to-its-source), with the route template and the
+wait, never the path a client sent.
 
 ## Counting across replicas
 

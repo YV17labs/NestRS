@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use crate::column::Column;
 use crate::comparison::{Given, list};
 use crate::expression::{Expr, Expression};
-use crate::settable::InGroup;
+use crate::settable::{InGroup, OfRows};
 use crate::value::{ColumnType, Ordered, Ranked};
 
 /// The rows of `E` in the order of a column or of an expression. `N` is [`Said`] once it
@@ -26,17 +26,25 @@ pub struct Unsaid;
 pub trait Nulls {
     /// A `T`, or an `Option` of what it holds where the column may be null.
     type Of<T: ColumnType>: ColumnType<Scalar = T::Scalar>;
+    /// The same where there may be no row to compute it of.
+    type OfRows<T: ColumnType>: ColumnType<Scalar = T::Scalar>;
     /// The same for a member of a group, which a write sets to what a `T` holds alone.
     type Member<T: ColumnType>: ColumnType<Scalar = T::Scalar>;
 }
 
+/// A `T` computed of an `O`, missing wherever it may be.
+pub(crate) type Computed<T, O> =
+    <<O as ColumnType>::Nulls as Nulls>::Of<<<O as ColumnType>::OfNoRow as Nulls>::OfRows<T>>;
+
 impl Nulls for Said {
     type Of<T: ColumnType> = T;
+    type OfRows<T: ColumnType> = T;
     type Member<T: ColumnType> = T;
 }
 
 impl Nulls for Unsaid {
     type Of<T: ColumnType> = Option<T::Scalar>;
+    type OfRows<T: ColumnType> = OfRows<T>;
     type Member<T: ColumnType> = InGroup<T>;
 }
 

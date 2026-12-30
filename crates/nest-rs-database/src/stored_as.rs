@@ -7,6 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::comparison::Containing;
 use crate::condition::Condition;
 use crate::expression::Expr;
+use crate::rows::Extreme;
 use crate::value::{
     Array, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual, Value, Whole, is_no,
 };
@@ -116,7 +117,7 @@ macro_rules! as_what_it_is_stored_as {
     )+};
 }
 
-as_what_it_is_stored_as!(Equal, Listed, Ordered, Ranked, Textual, Numeric);
+as_what_it_is_stored_as!(Equal, Listed, Ordered, Ranked, Textual, Numeric, Extreme);
 
 #[diagnostic::do_not_recommend]
 impl<S: StoredAs<As: Array>> Array for S {

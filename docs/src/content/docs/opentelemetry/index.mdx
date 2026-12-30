@@ -180,19 +180,19 @@ attributes:
 | `http.route` | the matched template, so a backend groups on something low-cardinality |
 | `http.response.status_code`, `http.response.body.size` | the answer's status and size |
 | `network.protocol.version` | `1.1`, `2` |
-| `user_agent.original` | the client's user agent |
+| `client.address`, `user_agent.original` | [the access line's `client_ip` and `user_agent`](/logging/#tracing-a-request-to-its-source) |
 
 Once a guard identified the caller, the span carries `enduser.id`, the identity
 your lines carry as `actor_id`. The conventions flag it as personal data, and it
 leaves on the span of every unit served for that caller, a job it enqueued
 included, to every collector the export reaches; a principal naming no actor
-sends none. No `client.address` is recorded, since an address is personal data
-a collector keeps.
+sends none. `client.address` is personal data too, so bound how long your
+collector keeps both.
 
 The span keeps the values the client chose that the conventions ask for,
-`url.path`, `user_agent.original` and `http.request.method_original`, a stated
-exception to the rule the [access line](/logging/#reading-the-http-access-line)
-follows. A header recorded beyond them, under `http.request.header.<key>`, is
+`url.path`, `user_agent.original` and `http.request.method_original`, where the
+[access line](/logging/#reading-the-http-access-line) keeps the user agent alone.
+A header recorded beyond them, under `http.request.header.<key>`, is
 one that parsed: a `traceparent` the transport did not continue as its four hex
 fields, and a trusted proxy's `X-Request-Id` only as a UUID or 16 to 64 hex
 digits, which is all the span can check.
@@ -337,7 +337,7 @@ Each span exports the names in its row, and
 | Span | Stable, or NestRS's own | In development |
 |---|---|---|
 | every unit's | `trace_id`, `span_id`, `parent_span_id`, `error.type`, `dropped_client_spans_count` | `enduser.id` |
-| `http.request` | `http.request.method`, `http.request.method_original`, `url.path`, `url.scheme`, `http.route`, `http.response.status_code`, `network.protocol.version`, `user_agent.original`, `http.request.header.traceparent`, `http.request.header.x-request-id` | `http.response.body.size`, and `QUERY` as a value of `http.request.method` |
+| `http.request` | `http.request.method`, `http.request.method_original`, `url.path`, `url.scheme`, `http.route`, `http.response.status_code`, `network.protocol.version`, `client.address`, `user_agent.original`, `http.request.header.traceparent`, `http.request.header.x-request-id` | `http.response.body.size`, and `QUERY` as a value of `http.request.method` |
 | `ws.connect`, `ws.disconnect`, `ws.message` | `ws.connection_id`, and on a message `ws.event` | — |
 | `graphql.operation` | — | `graphql.operation.type`, `graphql.operation.name` |
 | `graphql.field` | — | `graphql.operation.role`, `graphql.field.name`: NestRS's own, under the GraphQL conventions' namespace |

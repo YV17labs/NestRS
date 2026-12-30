@@ -508,3 +508,69 @@ mod behind_a_proxy {
         }
     }
 }
+
+/// A guard admitting the deployment's own network by `cx.peer()`: the address of
+/// a proxy that named no client is not the caller's, so it admits nobody.
+mod a_guard_admitting_a_network {
+    use nest_rs_core::{Layer, UnitContext, async_trait, injectable};
+    use nest_rs_guards::{Denial, Guard, GuardFor};
+    use nest_rs_http::{HttpView, StatusCode};
+
+    use super::*;
+
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct OwnNetworkGuard;
+
+    #[async_trait]
+    impl Guard for OwnNetworkGuard {
+        async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            match cx.peer().and_then(|peer| peer.address) {
+                Some(IpAddr::V4(address)) if address.octets()[0] == 10 => Ok(()),
+                _ => Err(Denial::forbidden("another network")),
+            }
+        }
+    }
+
+    impl GuardFor<HttpView> for OwnNetworkGuard {}
+
+    #[controller(path = "/internal")]
+    struct InternalController;
+
+    #[routes]
+    impl InternalController {
+        #[get("/")]
+        #[public]
+        #[use_guards(OwnNetworkGuard)]
+        async fn read(&self) -> &'static str {
+            "internal"
+        }
+    }
+
+    #[module(providers = [OwnNetworkGuard, InternalController])]
+    struct InternalModule;
+
+    #[tokio::test]
+    async fn admits_no_caller_for_the_address_of_its_proxy() {
+        let app = TestApp::builder()
+            .module::<InternalModule>()
+            .provide(HttpConfig {
+                trusted_proxies: vec![trusted_proxy!("10.0.0.1")],
+                ..HttpConfig::default()
+            })
+            .build()
+            .await
+            .expect("the module boots");
+        for (peer, answered) in [
+            ("10.0.0.2:40000", StatusCode::OK),
+            ("10.0.0.1:40000", StatusCode::FORBIDDEN),
+        ] {
+            app.http()
+                .get("/internal")
+                .peer_addr(peer.parse().expect("a socket address"))
+                .send()
+                .await
+                .assert_status(answered);
+        }
+    }
+}

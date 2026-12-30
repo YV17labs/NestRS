@@ -5247,13 +5247,14 @@ The `sleep` action needs Kubernetes 1.30. Its seconds count inside the grace.
 
 ```diff lang="text"
 -INFO nest_rs::operation: http.request method=GET path="/posts/42" status=200 user_agent="curl/8.14.1"
-+INFO nest_rs::operation: http.request verb=GET path="/posts/{id}" status=200
-+INFO nest_rs::operation: http.request verb=GET path="/posts/{id}" outcome="cancelled"
++INFO nest_rs::operation: http.request verb=GET path="/posts/{id}" status=200 client_ip=203.0.113.7 user_agent="curl/8.14.1"
++INFO nest_rs::operation: http.request verb=GET path="/posts/{id}" outcome="cancelled" client_ip=203.0.113.7 user_agent="curl/8.14.1"
 ```
 
-A panic says `outcome="panic"`, and the user agent moved to the span.
+A panic says `outcome="panic"`. `client_ip` is personal data, which your app now writes: bound how
+long you keep those lines ([tracing a request to its source](/logging/#tracing-a-request-to-its-source)).
 
-**What to search for:** `method=`, `user_agent`, in your dashboards
+**What to search for:** `method=`, in your dashboards
 
 ### Filtering on a boot line
 
@@ -5297,7 +5298,7 @@ A guard's denial names the unit it refused, field by field:
 ```diff lang="text"
 -WARN nest_rs::layers: guard denied the request guard="…AuthnGuard<…>" status=401
 -WARN nest_rs::authz: response masking failed
-+WARN nest_rs::authn: guard denied the request guard="AuthnGuard<JwtStrategy<Claims>>" host="PostsController" method="list" verb="GET" path="/posts" status=401
++WARN nest_rs::authn: guard denied the request guard="AuthnGuard<JwtStrategy<Claims>>" host="PostsController" method="list" verb="GET" path="/posts" client_ip=203.0.113.7 status=401
 +WARN nest_rs::authz: a reply's row is withheld from its caller entity="posts" host="PostsController" method="list"
 ```
 

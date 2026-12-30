@@ -1780,6 +1780,24 @@ A developer runs it on their own machine, like every other provider
   captured before it was narrowed included. So does a job opened by what was captured under an
   ability and runs in a request reading under none, which lost it.
   ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
+- **The access line names who sent the request.** Since 7.0 no line and no span held the
+  client's address, and the access line had lost its user agent, so nothing traced an attack, or
+  a run of failed sign-ins, back to its source. `http.request` says `client_ip` and `user_agent`
+  however the request ended, its span `client.address` beside `user_agent.original`, and a
+  guard's denial of a request, the rate limit's among them, `client_ip`; every other line inside
+  the request holds the same `trace_id`. A request the CORS policy refuses gets no access line,
+  so its refusal says both fields itself, and the lines of a connection dropped or cut off say
+  `client_ip`. The address is the one `ClientIp` answers, read from a forwarding header behind a
+  trusted proxy alone. The user agent is the client's own text: it is cut at 512 bytes, on the
+  span too, and escaped as every value is, so it forges no line. `cx.peer()` gains `proxy`, the
+  trusted proxy that named no client: a denial and the access line both say it then, and
+  `address` stays empty, so a guard admitting an address admits no caller for its proxy's.
+  **After the update your app writes its clients' addresses, which are personal data**: bound
+  how long you keep those lines and spans, and behind a proxy list it in
+  `<PREFIX>_HTTP__TRUSTED_PROXIES`, or every line names the proxy.
+  Also fixed in 7.2.0, but for `cx.peer()`'s `proxy` and an HTTP/2 stream cut at the send
+  deadline, which 7.x has not.
+  ([Tracing a request to its source](https://nestrs.dev/main/logging/#tracing-a-request-to-its-source))
 
 ### Fixed
 

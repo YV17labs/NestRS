@@ -188,10 +188,14 @@ carrying a marked value to `nest_rs_testing::printed`, every reader at once.
 reaches them as the server's own name for it — the route template, a method
 from the conventions' known set or a route's, the event or tool a handler
 declares — or `operation_log::OTHER` where the server declares none, and a
-refused value is said by kind, with the settings that would admit it. The span
-keeps what the telemetry conventions require or recommend, the one stated
-exception (`.claude/decisions/payload-never-quoted.md`). Held by each edge's
-line tests.
+refused value is said by kind, with the settings that would admit it. The HTTP
+access line has two stated exceptions, `client_ip` and `user_agent`, which never
+leave it (`.claude/decisions/access-line-names-its-client.md`); a guard's denial
+of a request says `client_ip` too, every other line inside the request reaches
+them by its `trace_id`, and a refusal in front of the edge, which none joins,
+says them itself. The span keeps what the telemetry conventions require or
+recommend (`.claude/decisions/payload-never-quoted.md`). Held by each edge's line
+tests.
 
 **A library's events are under the same rule**, since the framework's
 subscribers write them: the crate that wires a library quoting a client's

@@ -195,7 +195,7 @@ async fn an_update_its_caller_may_not_do_sends_nothing_and_only_a_refusal_ends_i
                 false => slug.set(Post::title, "B").await.map(drop),
             };
             let refused = refused.expect_err("no grant permits it");
-            assert_eq!(refused.to_string(), "the caller may not write slug");
+            assert_eq!(refused.to_string(), "the caller's grants do not cover slug");
             Ok(())
         });
         let kept = kept.await;

@@ -4,13 +4,13 @@ use std::pin::Pin;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Changeset, ColumnName, EngineError, Entity, EntityInfo, Granted, Lease, RowFilter, RowReader,
-    Settable, Statement, Timestamp, UniqueKey,
+    Changeset, ColumnName, Criteria, EngineError, Entity, EntityInfo, Granted, Lease, RowFilter,
+    RowReader, Settable, Statement, Timestamp, UniqueKey,
 };
 
 use crate::error::RepoError;
 use crate::insertion::Insertion;
-use crate::repo_insert::RepoInsert;
+use crate::repo_insert::{Meeting, RepoInsert, hides};
 use crate::repo_scope::RepoScope;
 use crate::repo_write::{LOST, RepoWrite, unwritten};
 use crate::upsertion::Upsertion;
@@ -94,13 +94,15 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Statement, RepoError> {
         let (entity, mut changes) = (E::info(), self.changes());
-        let (allowed, row) = self.insert.row()?;
         if changes.is_empty() {
+            let Meeting { allowed, row, .. } = self.insert.meeting(&self.key, Action::Update)?;
             return Ok(Statement::insert_unless_met(
                 entity, allowed, row, &self.key,
             ));
         }
-        let met = updating(self.insert.scope, entity, &changes)?;
+        let (allowed, row) = self.insert.row()?;
+        let held = Criteria::holding(&row, &self.key);
+        let met = updating(self.insert.scope, entity, &changes, &held)?;
         changes.stamp(entity, entity.updated_at, Timestamp::now());
         let upsert = Statement::insert_or_update(entity, allowed, row, &self.key, met, changes);
         Ok(upsert)
@@ -141,9 +143,12 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             None => {
                 let keyed = !asked.is_empty();
                 unwritten(lease, scope, entity, asked, None).await?;
-                let met = updating(scope, entity, &self.changes())?;
-                if keyed && !self.insert.meets_out_of(met, &self.key, lease).await? {
-                    return Err(lease.lost(LOST).into());
+                if keyed {
+                    let held = Criteria::holding(&self.insert.row()?.1, &self.key);
+                    let met = updating(scope, entity, &self.changes(), &held)?;
+                    if !hides(entity, met, held, lease).await? {
+                        return Err(lease.lost(LOST).into());
+                    }
                 }
                 // The plain insert says which key it broke.
                 let plain = self.insert.statement()?;
@@ -165,14 +170,15 @@ pub(crate) fn brought(entity: &EntityInfo, key: &[ColumnName], chosen: &[ColumnN
     given
 }
 
-/// The rows of `entity` that may become what `changes` says, for the caller an upsert of `scope`
-/// inserts for.
+/// Of the rows of `entity` that `held` asks for, those that may become what `changes` says, for the
+/// caller an upsert of `scope` inserts for.
 pub(crate) fn updating(
     scope: RepoScope,
     entity: &'static EntityInfo,
     changes: &Changeset,
+    held: &Criteria,
 ) -> Result<RowFilter, RepoError> {
-    let met = scope.by(Action::Update).changing(entity, changes)?;
+    let met = scope.by(Action::Update).changing(entity, changes, held)?;
     Ok(met.unwrap_or_else(RepoScope::nothing))
 }
 

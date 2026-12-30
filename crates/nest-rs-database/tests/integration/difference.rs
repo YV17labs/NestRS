@@ -125,6 +125,7 @@ fn unknown(name: &str) -> ColumnShape {
         sql: vec!["text".into()],
         labels: Vec::new(),
         nullable: true,
+        required: false,
         generated: false,
         filled: false,
         defaulted: false,
@@ -178,9 +179,10 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             )],
         ),
         (
-            |post| column(post, "deleted_at").nullable = false,
+            // Its old rows may hold one, and no field that is an Option minds.
+            |post| column(post, "deleted_at").required = true,
             &[(
-                "Post.deleted_at: the column is never null, and the field is an Option: a `None` is refused",
+                "Post.deleted_at: the column takes no null, and the field is an Option: a `None` is refused",
                 false,
             )],
         ),
@@ -255,7 +257,7 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
         (
             |post| {
                 post.columns.push(ColumnShape {
-                    nullable: false,
+                    required: true,
                     filled: true,
                     ..unknown("seq")
                 })
@@ -265,12 +267,12 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
         (
             |post| {
                 post.columns.push(ColumnShape {
-                    nullable: false,
+                    required: true,
                     ..unknown("legacy")
                 })
             },
             &[(
-                r#"Post: no field is "legacy", which is never null and which nothing fills: an insert is refused"#,
+                r#"Post: no field is "legacy", which takes no null and which nothing fills: an insert is refused"#,
                 false,
             )],
         ),

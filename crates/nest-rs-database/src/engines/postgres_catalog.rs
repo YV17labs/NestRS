@@ -72,10 +72,11 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
                 SELECT FROM pg_constraint
                 WHERE conrelid = c.oid AND contype = 'n' AND NOT convalidated
                     AND conkey[1] = a.attnum),
+            'required', required,
             'generated', a.attgenerated <> '' OR a.attidentity = 'a',
             'filled', given NOT LIKE 'NULL::%' OR a.attidentity <> '' OR a.attgenerated <> ''
                 OR c.triggered,
-            'defaulted', given NOT LIKE 'NULL::%' AND NOT required,
+            'defaulted', given NOT LIKE 'NULL::%',
             'readable', has_schema_privilege(c.relnamespace, 'USAGE')
                 AND has_schema_privilege(s.oid, 'USAGE')
                 AND has_column_privilege(c.oid, a.attnum, 'SELECT'))

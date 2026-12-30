@@ -259,7 +259,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
 pub const fn left_to_its_table(members: &[MemberInfo]) -> bool {
     assert!(
         members[0].name.is_none(),
-        "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = Address {{ ... }})]`, or take `default` off"
+        "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `default` off"
     );
     true
 }

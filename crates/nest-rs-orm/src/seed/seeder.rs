@@ -14,6 +14,12 @@ use nest_rs_database::__private::target::ORM;
 /// `seed` is one unit of system work: what it writes is kept where it answers `Ok`, and undone where
 /// not. It is run again and again, so each row says what it meets, by `.or_existing(…)` or
 /// `.or_update(…)`, and never by a plain insert, which a second run finds taken.
+///
+/// It may give a key by hand, `.set(Country::id, 40)`: once it wrote, each column the database counts
+/// goes on past the highest key its table holds, and never back. Left as they are: a temporary table, a
+/// sequence that counts down, a column no unique index begins with, and what the role may not read or
+/// set. That is as the seeder ends, so rows of one table whose keys are given and rows whose keys are
+/// counted go in two seeders.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no seeder yet",
     label = "it says no row to write",

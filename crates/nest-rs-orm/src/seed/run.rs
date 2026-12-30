@@ -156,16 +156,13 @@ pub(crate) async fn seeded<M: Module>(
         .module::<M>();
     // The app hears a signal while it boots, and closes what it opened.
     let app = app.build().await.map_err(unbooted)?;
-    let seeders = reached(app.container())
-        .map_err(unbooted)
-        .and_then(|seeders| asked(seeders, until, &short_type_name::<M>()).map_err(Ended::refused));
-    let ran = match seeders {
-        Ok(seeders) => match app.init().await {
-            Ok(()) => each(&seeders, app.container()).await,
-            Err(met) => Err(unbooted(met)),
-        },
-        Err(refused) => Err(refused),
+    let ran = async {
+        let listed = reached(app.container()).map_err(unbooted)?;
+        let seeders = asked(listed, until, &short_type_name::<M>()).map_err(Ended::refused)?;
+        app.init().await.map_err(unbooted)?;
+        each(&seeders, app.container()).await
     };
+    let ran = ran.await;
     app.close().await;
     let (seeders, wrote) = ran?;
     tracing::info!(

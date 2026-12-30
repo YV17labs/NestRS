@@ -49,10 +49,10 @@ fn name(host: &str) -> String {
 
 /// The struct declared, or the refusal naming what was written.
 fn declared(item: Item) -> syn::Result<ItemStruct> {
-    let shape = match &item {
-        Item::Struct(item) if !item.generics.params.is_empty() => "a generic struct",
-        Item::Struct(item) => return Ok(item.clone()),
-        other => item_shape(other).unwrap_or("not a struct"),
+    let shape = match item {
+        Item::Struct(item) if item.generics.params.is_empty() => return Ok(item),
+        Item::Struct(_) => "a generic struct",
+        ref other => item_shape(other).unwrap_or("not a struct"),
     };
     Err(syn::Error::new_spanned(
         &item,

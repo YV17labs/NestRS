@@ -1,16 +1,14 @@
-//! Covers `src/draft/drafting.rs` on an app of hundreds of tables, whose first migration is drafted
-//! whole.
+//! Covers `src/draft/drafting.rs` and `rehearsal.rs` on an app of many tables, whose first migration
+//! is drafted whole.
 
 use std::any::TypeId;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     ColumnInfo, ColumnName, EntityInfo, IndexInfo, OnDelete, RelationInfo, SqlType, Table,
 };
 use nest_rs_testing::LogCapture;
-use tokio::time::timeout;
 
 use super::Bench;
 
@@ -85,17 +83,41 @@ fn entities(count: usize) -> Vec<&'static EntityInfo> {
     made
 }
 
-/// An app that comes from another tool drafts all of its tables at once: one more costs what
-/// stands, never what is missing beside it.
+/// An app that comes from another tool drafts all of its tables at once.
 #[tokio::test]
-async fn three_hundred_tables_are_drafted_in_a_bounded_time_and_it_says_how_far_it_is() {
-    const BOUND: Duration = Duration::from_secs(120);
-    let logs = LogCapture::install_global();
-    let entities = entities(300);
+async fn a_table_is_read_as_it_is_made_and_as_another_points_to_it_and_never_again() {
+    const COUNT: usize = 40;
+    let logs = LogCapture::install();
+    let entities = entities(COUNT);
     let mut bench = Bench::new("").await;
-    let drawn = timeout(BOUND, bench.drawn(&entities)).await;
-    let (files, said) = drawn.expect("the time a table takes grows with what is missing");
-    assert_eq!((files.len(), said.len()), (1, entities.len()), "{said:#?}");
+    let (files, said) = bench.drawn(&entities).await;
+    assert_eq!((files.len(), said.len()), (1, COUNT), "{said:#?}");
+    let read = |what: &str| -> usize {
+        let readings = logs.find(ORM, "catalog read").into_iter();
+        let read = readings.map(|reading| reading.field(what).expect(what));
+        read.map(|read| read.parse::<usize>().expect(what)).sum()
+    };
+    // And whole three times: none stood at the first, whose entities were asked for.
+    let (tables, asked) = (read("tables"), read("entities"));
+    assert!(tables <= 4 * COUNT, "{tables} readings of a table");
+    assert!(asked <= 5 * COUNT, "{asked} readings of an entity's");
+}
+
+/// Each table is slow to make here, so that a draft of any machine outlasts what it is silent for.
+#[tokio::test]
+async fn a_long_draft_says_how_far_it_is() {
+    let logs = LogCapture::install();
+    let entities = entities(TARGETS.len());
+    let mut bench = Bench::new(
+        "CREATE FUNCTION slow() RETURNS event_trigger LANGUAGE plpgsql AS $$
+         BEGIN PERFORM pg_sleep(0.4); END $$;
+         CREATE EVENT TRIGGER slow ON ddl_command_start WHEN TAG IN ('CREATE TABLE')
+             EXECUTE FUNCTION slow();",
+    )
+    .await;
+    bench.drawn(&entities).await;
     let told = logs.find(ORM, "drafting");
-    assert!(!told.is_empty(), "nothing said it was at work");
+    let told = told.first().expect("it says that it is at work");
+    let count = |what| told.field(what).expect(what).parse::<usize>().expect(what);
+    assert_eq!(count("settled") + count("left"), entities.len());
 }

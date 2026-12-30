@@ -236,6 +236,11 @@ impl Sql {
         self.bound.readings.push(Reading::Computed { sql, at });
     }
 
+    /// Say at which places each row it answers holds its key.
+    pub(crate) fn keyed_at(&mut self, places: Vec<usize>) {
+        self.bound.key = places;
+    }
+
     /// Say that it holds SQL written out, which may call what writes.
     pub(crate) fn calls(&mut self) {
         self.bound.calls = true;
@@ -371,7 +376,11 @@ impl Sql {
     /// prepared statement by its text alone (`.claude/upstream/sqlx.md`). One no column is to
     /// be given becomes its refusal here, which no statement holding it is sent past.
     pub(crate) fn bind(&mut self, value: Value) {
-        let sql = value.sql();
+        self.bind_as(value.sql(), value);
+    }
+
+    /// The same, `sql` being the type of the column it was read from: an enum is read as a text.
+    pub(crate) fn bind_as(&mut self, sql: SqlType, value: Value) {
         let refused = value.unwritable().map(|why| Value::Refused(sql, why));
         self.bound.values.push(refused.unwrap_or(value));
         let place = self.bound.values.len();

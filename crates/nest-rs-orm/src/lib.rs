@@ -14,6 +14,7 @@ mod migrations;
 mod process;
 mod repo;
 mod repo_aggregate;
+mod repo_chunks;
 mod repo_delete_many;
 mod repo_deletion;
 mod repo_group_by;
@@ -48,6 +49,7 @@ pub mod __private {
     pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run_migrate};
     pub use crate::repo::Repo;
     pub use crate::repo_aggregate::RepoAggregate;
+    pub use crate::repo_chunks::RepoChunks;
     pub use crate::repo_delete_many::RepoDeleteMany;
     pub use crate::repo_group_by::RepoGroupBy;
     pub use crate::repo_insert::RepoInsert;

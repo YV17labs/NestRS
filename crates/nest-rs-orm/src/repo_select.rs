@@ -4,11 +4,13 @@ use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
     Condition, Criteria, Entity, Groupable, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs,
-    Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable, Statement, UnitTurn, keyed,
+    Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable, Statement, UnitTurn,
+    Writable, keyed,
 };
 
 use crate::error::RepoError;
 use crate::repo_aggregate::RepoAggregate;
+use crate::repo_chunks::RepoChunks;
 use crate::repo_group_by::RepoGroupBy;
 use crate::repo_rows::RepoRows;
 use crate::repo_scope::RepoScope;
@@ -37,8 +39,8 @@ use crate::repo_scope::RepoScope;
 /// ```
 #[must_use = "nothing is read until it runs"]
 pub struct RepoSelect<E, R = E> {
-    rows: RepoRows,
-    read: ReadAs<R>,
+    pub(crate) rows: RepoRows,
+    pub(crate) read: ReadAs<R>,
     of: PhantomData<fn() -> E>,
 }
 
@@ -323,6 +325,52 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         RepoAggregate::exists(self.rows)
     }
 
+    /// The same rows in the order of the key, `size` at a time, each `next` answering some: what
+    /// [`all`](Self::all) would, end to end, and never more in memory than a piece.
+    ///
+    /// The key goes up, or down where `order_by` says so of it. No other order is taken, since the loop
+    /// may move a row in it, nor a window; the order a relation brings gives way. All else stands, a
+    /// `limit` and an `offset` being those of the whole.
+    ///
+    /// Each piece is a statement of its own, which starts after the last key read: a row is answered
+    /// once, though the loop changes or erases it, and one inserted meanwhile is answered where it is
+    /// ahead. A loop that inserts into the table it walks so goes down, or never ends. A piece is
+    /// under the bound of a statement and the rules of the unit that asks for it, and one refused is
+    /// asked again by the next `next`.
+    ///
+    /// Outside a transaction no connection is held between two pieces. Inside one the whole walk is
+    /// the transaction's, so a long one belongs in a job that says `transactional = false`, and writes
+    /// what each piece asks for in an [`atomic`](fn@nest_rs_database::atomic).
+    ///
+    /// ```
+    /// use nest_rs_database::__private::Timestamp;
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct User {
+    ///     id: i64,
+    ///     last_seen_at: Timestamp,
+    ///     active: bool,
+    /// }
+    ///
+    /// # async fn close(then: Timestamp) -> Result<(), RepoError> {
+    /// let users = || Repo::<User>::unscoped();
+    /// let mut unseen = users().filter(User::last_seen_at.lt(then)).chunks(500);
+    /// while let Some(unseen) = unseen.next().await? {
+    ///     let ids = unseen.into_iter().map(|user| user.id);
+    ///     users().update_many(User::id.is_in(ids)).set(User::active, false).await?;
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn chunks(self, size: u64) -> RepoChunks<E, R>
+    where
+        E: Writable,
+    {
+        RepoChunks::new(self, size)
+    }
+
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
@@ -331,7 +379,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
 
     /// Every row it reads.
     pub async fn all(self) -> Result<Vec<R>, RepoError> {
-        Box::pin(self.rows.all(None, self.read)).await
+        Box::pin(self.run()).await
     }
 
     /// The first row it reads.
@@ -345,9 +393,14 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         Box::pin(self.run_keyed(id)).await
     }
 
+    async fn run(self) -> Result<Vec<R>, RepoError> {
+        let read = self.read;
+        self.rows.all(None, |row| read.read(row)).await
+    }
+
     async fn run_first(mut self) -> Result<Option<R>, RepoError> {
         self.rows.asked.one();
-        Ok(self.rows.all(None, self.read).await?.pop())
+        Ok(self.run().await?.pop())
     }
 
     async fn run_keyed(mut self, id: E::Key) -> Result<Option<R>, RepoError> {

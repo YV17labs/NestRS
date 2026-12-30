@@ -305,6 +305,15 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         let read = read.expect("its rows");
         assert!(matches!(&read[..], [first, _] if first.code == "crate"));
     }
+    let walked = unit(pool.clone(), seven(), async {
+        let mut walk = Repo::<Parcel>::scoped(Read).chunks(1);
+        let mut codes = Vec::new();
+        while let Some(read) = walk.next().await? {
+            codes.extend(read.into_iter().map(|parcel| parcel.code));
+        }
+        Ok(codes)
+    });
+    assert_eq!(walked.await.expect("one by one"), ["box", "crate"]);
     let added = unit(pool.clone(), seven(), async {
         let weight = Parcel::weight;
         let of_all = (

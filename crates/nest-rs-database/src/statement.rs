@@ -63,6 +63,8 @@ pub(crate) struct Binding {
     pub(crate) calls: bool,
     /// The keys it gives a row, where it asks for what they point to.
     pub(crate) references: Vec<Reference>,
+    /// Where each row it answers holds its key, in a walk.
+    pub(crate) key: Vec<usize>,
 }
 
 impl Binding {
@@ -77,6 +79,7 @@ impl Binding {
             apart: Vec::new(),
             calls: false,
             references: Vec::new(),
+            key: Vec::new(),
         }
     }
 

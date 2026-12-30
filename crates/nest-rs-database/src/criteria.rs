@@ -31,6 +31,8 @@ pub struct Criteria {
     pub(crate) chosen: bool,
     /// How many of `members`, the first, tell the group a row is of.
     pub(crate) keys: usize,
+    /// Whether each of them tells its key, whatever it answers.
+    pub(crate) walks: bool,
 }
 
 /// What a select answers of a row, beside its own columns or in their place.
@@ -57,6 +59,7 @@ impl Criteria {
             members: Vec::new(),
             chosen: false,
             keys: 0,
+            walks: false,
         }
     }
 
@@ -178,12 +181,64 @@ impl Criteria {
 
     /// One row at most.
     pub fn one(&mut self) {
-        self.limit = Some(self.limit.map_or(1, |limit| limit.min(1)));
+        self.at_most(1);
+    }
+
+    /// The first `limit` of them at most.
+    pub fn at_most(&mut self, limit: u64) {
+        self.limit = Some(self.limit.map_or(limit, |said| said.min(limit)));
+    }
+
+    /// How many there are at most, where a limit says it.
+    pub fn most(&self) -> Option<u64> {
+        self.limit
     }
 
     /// Past the first `offset` rows; `None` for none skipped.
     pub fn offset(&mut self, offset: Option<u64>) {
         self.offset = offset;
+    }
+
+    /// The rows of `entity` in the order of its key, each telling it, and no other order. One a
+    /// relation brings gives way; another that is asked for is why not, as a window is.
+    pub fn by_key(&mut self, entity: &'static EntityInfo) -> Result<(), String> {
+        let descending = self.orders.first().is_some_and(|first| first.descending);
+        let key = entity.key.iter().map(|place| Order {
+            by: Expr::Column(entity.columns[*place].name),
+            descending,
+            nulls: "",
+        });
+        let key: Vec<Order> = key.collect();
+        if !key.starts_with(&self.orders) {
+            return Err(format!(
+                "a walk of `{}` goes by its key, up or down, and by no other order: read the rows \
+                 whole with `all`, or order the walk by the key",
+                entity.name
+            ));
+        }
+        let window = |member: &Member| matches!(member, Member::Value(by, _) if by.is_window());
+        if self.members.iter().any(window) {
+            return Err(format!(
+                "a walk of `{}` computes no window, which each piece would count from its own first \
+                 row: read the rows whole with `all`",
+                entity.name
+            ));
+        }
+        self.orders = key;
+        self.closing.clear();
+        self.walks = true;
+        Ok(())
+    }
+
+    /// Those that come after the one whose key is `last`, in the order of the key of `entity` that
+    /// [`by_key`](Self::by_key) says: the ones an offset passes over come before it.
+    pub fn after(&mut self, entity: &'static EntityInfo, last: Vec<Value>) {
+        let key = entity.key.iter().map(|place| &entity.columns[*place]);
+        self.conditions.push(Node::After {
+            key: key.zip(last).collect(),
+            descending: self.orders.iter().any(|order| order.descending),
+        });
+        self.offset = None;
     }
 
     /// The same, and what `said` asks where they are used: its orders come first.
@@ -197,6 +252,7 @@ impl Criteria {
             members,
             chosen,
             keys: _,
+            walks: _,
         } = said;
         self.conditions.extend(conditions);
         self.orders.splice(0..0, orders);
@@ -254,6 +310,7 @@ impl Criteria {
             members,
             chosen: _,
             keys: _,
+            walks: _,
         } = self;
         conditions
             .iter()

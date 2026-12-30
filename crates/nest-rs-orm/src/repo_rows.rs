@@ -1,7 +1,9 @@
 //! [`RepoRows`] — which rows a select asks for, and whose.
 
 use nest_rs_authz::Action;
-use nest_rs_database::__private::{Criteria, EntityInfo, ReadAs, RowFilter, Statement, UnitTurn};
+use nest_rs_database::__private::{
+    Criteria, EngineError, EntityInfo, RowFilter, RowReader, Statement, UnitTurn,
+};
 
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
@@ -61,16 +63,16 @@ impl RepoRows {
     }
 
     /// Every row that statement answers, each as `read` reads it.
-    pub(crate) async fn all<R: Send + 'static>(
+    pub(crate) async fn all<R>(
         self,
         groups: Option<Criteria>,
-        read: ReadAs<R>,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<R, EngineError>,
     ) -> Result<Vec<R>, RepoError> {
         let mut turn = UnitTurn::to_read().await?;
         let Some(statement) = self.answerable(groups)? else {
             return Ok(Vec::new());
         };
         let lease = turn.lease().await?;
-        Ok(lease.answered(statement, |row| read.read(row)).await?)
+        Ok(lease.answered(statement, read).await?)
     }
 }

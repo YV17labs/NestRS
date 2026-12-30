@@ -140,6 +140,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
 
         impl ::nest_rs_database::__private::#deletable for #entity {}
 
+        impl ::nest_rs_database::__private::Writable for #entity {}
+
         impl<Next: ::core::marker::Send + 'static> ::nest_rs_database::__private::RowWith<Next>
             for #entity
         {

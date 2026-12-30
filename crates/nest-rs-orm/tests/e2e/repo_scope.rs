@@ -237,7 +237,13 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
     let unposted = !Author::posts.has(any_of([110, 151, 250]));
     let last = posts().order_by(Post::id.desc()).limit(1);
     let comments = Repo::<Comment>::scoped(Read).filter(Comment::post.has(unbanned()));
+    // 151, deleted, and 210, of org 2, come after the first of them.
+    let mut walk = posts().chunks(4);
+    let first = For::Caller(ability(|of| rules(of, 1)));
+    let first = unit(lab.pool(), first, walk.next()).await;
+    assert_eq!(first.expect("a piece").map(|posts| posts.len()), Some(4));
     let paths = [
+        stated(&lab, "a piece", || walk.statement(), (2, &[140, 150])).await,
         read(&lab, "all", posts(), (2, POSTS)).await,
         read(&lab, "one", last, (2, &[150])).await,
         read(

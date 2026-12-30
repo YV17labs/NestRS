@@ -4,11 +4,12 @@ use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
     Condition, Entity, Groupable, Insertable, IntoNewRow, Lengthens, Loadable, NullsSaid, OfSelect,
-    OrderBy, Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable,
+    OrderBy, Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable, Writable,
 };
 
 use crate::error::RepoError;
 use crate::repo_aggregate::RepoAggregate;
+use crate::repo_chunks::RepoChunks;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_group_by::RepoGroupBy;
@@ -111,6 +112,14 @@ impl<E: Entity> RepoUnscoped<E> {
         R: Send + 'static,
     {
         RepoLoad::new(EVERYONE, rows, relation)
+    }
+
+    /// The live rows, `size` at a time, in the order of the key.
+    pub fn chunks(self, size: u64) -> RepoChunks<E>
+    where
+        E: Writable,
+    {
+        self.live().chunks(size)
     }
 
     /// Every live row.

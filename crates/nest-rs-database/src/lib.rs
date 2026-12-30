@@ -224,6 +224,8 @@ mod unit_turn;
 mod url;
 #[cfg(feature = "postgres")]
 mod value;
+#[cfg(feature = "postgres")]
+mod writable;
 
 pub use atomic::{AtomicBlock, atomic};
 pub use error::{AtomicError, OutboxError, UnhonouredError};
@@ -330,6 +332,7 @@ pub mod __private {
             Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,
             Value, Whole, is_no, text_in_sql,
         },
+        writable::Writable,
     };
 
     /// The span targets this crate owns.

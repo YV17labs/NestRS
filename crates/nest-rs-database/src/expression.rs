@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use crate::asked_columns::AskedColumns;
+use crate::asked_columns::{AskedColumns, words};
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
@@ -65,6 +65,15 @@ impl Expr {
             Self::Sure(_, slots) => slots.iter().any(Self::can_fail),
             Self::Written(..) | Self::Generated(_) => true,
         }
+    }
+
+    /// Whether its source writes a window, which is computed over the rows a statement finds.
+    pub(crate) fn is_window(&self) -> bool {
+        let Self::Literal(held) = self else {
+            return false;
+        };
+        let over = |text: &&str| words(text).any(|word| word.eq_ignore_ascii_case("over"));
+        matches!(&**held, Self::Written(texts, _) if texts.iter().any(over))
     }
 
     /// Say in `columns` each one it is computed from.

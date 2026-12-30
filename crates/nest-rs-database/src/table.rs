@@ -285,6 +285,19 @@ fn selecting(
     sql.reaching(filter.reaches, |sql| {
         beside((entity, from), members, &mut joins, sql);
     });
+    if asked.walks {
+        let key = entity.key.iter().map(|place| match from {
+            Some(from) => from + place,
+            // It may not be one of the values chosen, which are read before it.
+            None => {
+                let last = sql.width();
+                sql.reads_column(entity, *place);
+                last
+            }
+        });
+        let key = key.collect();
+        sql.keyed_at(key);
+    }
     joins
 }
 

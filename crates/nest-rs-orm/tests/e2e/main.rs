@@ -29,6 +29,7 @@ mod lab;
 mod migrations;
 mod relay;
 mod repo_aggregate;
+mod repo_chunks;
 mod repo_deletion;
 mod repo_group_by;
 mod repo_insert;

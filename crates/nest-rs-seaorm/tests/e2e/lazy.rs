@@ -211,9 +211,9 @@ async fn a_boundary_abandoned_mid_statement_says_so() {
 }
 
 /// A connection lost with the transaction clean fails the `COMMIT` without
-/// saying whether it landed, so it is never replayed.
+/// saying whether it landed.
 #[tokio::test]
-async fn a_commit_whose_outcome_is_unknown_stays_deterministic() {
+async fn a_commit_whose_outcome_is_unknown_is_in_doubt() {
     let pool = crate::harness::connect().await;
     let killer = crate::harness::connect().await;
 
@@ -231,12 +231,6 @@ async fn a_commit_whose_outcome_is_unknown_stays_deterministic() {
     // Killed after the last statement, so the failure lands on the `COMMIT`.
     crate::harness::terminate_backend(&killer, pid).await;
 
-    match lazy.finalize(true).await {
-        FinalizeOutcome::CommitFailed(err) => assert!(
-            !nest_rs_seaorm::retry::is_retryable_conflict(&err),
-            "a commit that may have landed is never replayed, whatever the \
-             statement-level classification says about the same error: {err}",
-        ),
-        other => panic!("expected the commit itself to fail, got {other:?}"),
-    }
+    let settled = lazy.finalize(true).await;
+    assert!(matches!(settled, FinalizeOutcome::InDoubt), "{settled:?}");
 }

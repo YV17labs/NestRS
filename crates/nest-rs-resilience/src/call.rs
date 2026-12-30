@@ -15,6 +15,7 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
+use nest_rs_database::__private::is_in_doubt;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use self::placed::{Placed, placed, placed_mut, unplaced};
@@ -497,7 +498,8 @@ where
 /// direction otherwise, and is sent again when the run may and `judging`
 /// retries it, after the wait it asks, whichever it counts for. A key left
 /// out reads the class the `Err` carries, which is read once, on an `Err`
-/// alone, with that wait ([`class::read`]). A call sent once asks neither
+/// alone, with that wait ([`class::read`]). A commit in doubt is never sent
+/// again, whatever either says: what it wrote may stand. A call sent once asks neither
 /// retry predicate. No chain is said here: what an `Err` failed on is read
 /// off the answer where it is told.
 pub(crate) fn judged<R, J>(judging: &J, again: bool, answer: &Result<R::Ok, R::Err>) -> Verdict
@@ -514,7 +516,7 @@ where
     let reading = OnceCell::new();
     let read = || *reading.get_or_init(|| class::read(error, judging.own_problem(error)));
     let records = judging.records(error, || read().fails());
-    let retries = again && judging.retries(error, || read().fails());
+    let retries = again && judging.retries(error, || read().fails()) && !is_in_doubt(error);
     match (records, retries) {
         (true, true) => Verdict::Failed {
             asked: read().asked,
@@ -614,6 +616,7 @@ mod tests {
     use std::time::Duration;
 
     use nest_rs_core::Problem;
+    use nest_rs_database::UnhonouredError;
 
     use super::*;
     use crate::error::ResilienceError;
@@ -760,5 +763,36 @@ mod tests {
             judged::<Muted, _>(&judging(PhantomData::<Muted>), true, &Err(Mute)),
             Verdict::Failed { asked: None }
         );
+    }
+
+    /// A commit in doubt may have been made, so no key sends its call again:
+    /// each still decides whether the breaker counts it. What a database undid
+    /// is one more failure.
+    #[test]
+    fn a_commit_in_doubt_ends_the_run_whatever_a_key_says() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("the ledger failed")]
+        struct Unposted(#[source] UnhonouredError);
+        type Posted = Answer<u32, Unposted>;
+
+        let left_out = judging(PhantomData::<Posted>);
+        let written = judging(PhantomData::<Posted>).retry_if(every);
+        let uncounted = judging(PhantomData::<Posted>).retry_if_record_if(every, none);
+        let in_doubt = Err(Unposted(UnhonouredError::IN_DOUBT));
+        let undone = Err(Unposted(UnhonouredError::retryable(
+            "a serialization failure",
+        )));
+        for (answer, counted, ignored) in [
+            (&in_doubt, Verdict::Final, Verdict::Ignored),
+            (
+                &undone,
+                Verdict::Failed { asked: None },
+                Verdict::IgnoredAgain { asked: None },
+            ),
+        ] {
+            assert_eq!(judged::<Posted, _>(&left_out, true, answer), counted);
+            assert_eq!(judged::<Posted, _>(&written, true, answer), counted);
+            assert_eq!(judged::<Posted, _>(&uncounted, true, answer), ignored);
+        }
     }
 }

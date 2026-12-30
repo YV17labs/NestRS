@@ -167,7 +167,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/main/resilience/)
   failure, and nothing is read on a call that answers. The rule whole:
   [what counts as a failure](https://nestrs.dev/main/resilience/#what-counts-as-a-failure).
 - **Classifying an answer, key by key.** A key written decides its axis alone,
-  whatever the class. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an
+  whatever the class, but for a database commit in doubt in the `Err`'s chain, which
+  nothing sends again: the call could write twice. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an
   `Err` it refuses ending the run, and `retry_ok_if = F` (`Fn(&T) -> bool`)
   which `Ok` is — a dependency answering "not ready yet" as a success — the
   last `Ok` answering once the retries are spent, both beside `idempotent`
@@ -1834,6 +1835,33 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- A `COMMIT` over SeaORM that nothing confirmed, its connection lost or its server stopped as it
+  answered, is told in doubt, and never run again. An `atomic` block on the pool failed as if
+  nothing it wrote stood, so a queue ran the attempt again and made its effect twice; a unit
+  said `transaction commit failed` over rows that were there. An `ERROR` Postgres answers is
+  still a refusal, but for those that do not say it was undone, a cancel (`57014`) among them.
+  Such a job is now dead-lettered with `outcome="in_doubt"`, and a block's cancelled `COMMIT` is a
+  `RepoError::Other`, a `500`, where it was a `QueryCanceled`, a `503`. Also fixed in 7.2.0.
+  ([A deadline cuts the body, never the commit](https://nestrs.dev/main/database/#a-deadline-cuts-the-body-never-the-commit))
+- What an `atomic` block on the pool held for its commit runs though its caller is cut while it
+  commits, where the row stood and its events were never sent, with no line. A commit in doubt
+  sends none, and its line counts them, under `discarded`. Also fixed in 7.2.0.
+- A job whose body went on past an `atomic` block failed by a connection lost on its `RELEASE` or
+  its `ROLLBACK TO` is retried, as after any other statement, where it was dead-lettered.
+  Also fixed in 7.2.0.
+- A `#[resilient]` method, a call by hand and a request `ResilienceMiddleware` runs are not
+  sent again over a commit in doubt either, SeaORM's or our own ORM's, which only a version
+  holding a resilience policy needs: 7.2.0 has neither.
+- A commit in doubt is seen beneath what hides a failure's cause from a client: a
+  `ServiceError::internal_because`, an `.opaque()` on HTTP or WebSocket, a `ReqwestError`. A job
+  answering one was run again, and wrote twice. Also fixed on 7.x after 7.2.0, but for
+  `ReqwestError`, which 7.x has not.
+- An `atomic` block on the pool whose caller is cut once its `COMMIT` was answered, while what
+  the block held runs, or that sent no statement at all, is no longer told in doubt: its job is
+  retried, where it was dead-lettered. Also fixed on 7.x after 7.2.0.
+- A commit in doubt inside a unit on the pool files one `error` line, where the unit repeated
+  the commit's own. A dead-lettered job's says `its commit was not confirmed`, where `did not
+  answer in time` was untrue of a connection lost at once. Also fixed on 7.x after 7.2.0.
 - What a factory opened closes before all it declared it reads, and what a listed provider
   opened before all it injects, whatever the order of `imports`: a client could find its pool
   closed.

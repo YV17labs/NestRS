@@ -50,8 +50,6 @@
 //! A deliberate error a client can act on (a validation rejection, a `404`) is
 //! returned directly, as a `ProblemDetails`.
 
-use nest_rs_core::__private::Withheld;
-
 use crate::error::HttpError;
 use crate::problem::ProblemDetails;
 
@@ -73,10 +71,9 @@ where
 {
     fn opaque(self) -> Result<T, HttpError> {
         self.map_err(|err| {
-            let said = nest_rs_core::error_message(&*nest_rs_core::boxed_error(err));
             // The document every undescribed server failure answers, so the shape
             // gives nothing away.
-            HttpError::from(ProblemDetails::internal()).withholding(Withheld::Failed(said))
+            HttpError::from(ProblemDetails::internal()).withholding(nest_rs_core::boxed_error(err))
         })
     }
 }
@@ -130,6 +127,19 @@ mod tests {
             "the cause the body withholds is exactly what the log has to carry, got {:?}",
             event.fields,
         );
+    }
+
+    /// Who decides whether to run the call again answers nobody, and reads the
+    /// failure itself: a commit in doubt beneath it is never sent again.
+    #[test]
+    fn who_answers_nobody_reads_the_failure_kept() {
+        use nest_rs_core::__private::{find_in_chain, kept_links, link_as};
+
+        let err = Err::<(), _>(Leaky).opaque().expect_err("a failure");
+        assert!(kept_links(&err).any(|link| link_as::<Leaky>(link).is_some()));
+        assert!(find_in_chain::<Leaky>(&err).is_none(), "never an answer's");
+        let printed = nest_rs_testing::printed(&err);
+        assert!(!printed.contains("password_hash"), "{printed}");
     }
 
     /// The `500` every opaque failure answers: its class's code, no detail.

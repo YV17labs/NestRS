@@ -1,7 +1,6 @@
 //! [`UnitPool`] — the pool as a unit of work holds it.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::atomic::AtomicBlock;
 use crate::engine_error::EngineError;
@@ -10,6 +9,7 @@ use crate::lease::Lease;
 use crate::outbox::OutboxKept;
 use crate::pool::DatabasePool;
 use crate::unit_transaction::{Around, Ended, Installed, UnitTransaction};
+use crate::unseen_commits::UnseenCommits;
 
 /// What the lines of an atomic block's own transaction name in place of an edge.
 const ATOMIC: &str = "atomic";
@@ -19,8 +19,7 @@ const ATOMIC: &str = "atomic";
 #[derive(Clone)]
 pub(crate) struct UnitPool {
     pool: DatabasePool,
-    /// How many commits no caller has seen answered.
-    unseen: Arc<AtomicUsize>,
+    unseen: Arc<UnseenCommits>,
 }
 
 impl UnitPool {
@@ -44,15 +43,9 @@ impl UnitPool {
         self.pool.lease().await
     }
 
-    /// Whether no caller saw a commit answered, a block's or a write's: what it wrote may have
-    /// landed.
-    pub(crate) fn commits_unseen(&self) -> bool {
-        self.unseen.load(Ordering::Relaxed) > 0
-    }
-
-    /// A write ended whose commit nothing answered, or whose caller did not wait for that.
-    pub(crate) fn unsaw(&self) {
-        self.unseen.fetch_add(1, Ordering::Relaxed);
+    /// What no caller has seen answered of it.
+    pub(crate) fn unseen(&self) -> &UnseenCommits {
+        &self.unseen
     }
 
     /// Settle a block's own `transaction`, then wait for what it held to have run.
@@ -65,14 +58,19 @@ impl UnitPool {
         if transaction.is_untouched() && !escaped {
             return Ended::Settled { kept: ok };
         }
-        let commits = usize::from(ok && !escaped);
-        self.unseen.fetch_add(commits, Ordering::Relaxed);
-        let (ended, task) = Arc::clone(transaction).settling(ok, escaped);
-        let ended = ended.await;
-        // Left up by a caller cut before here and by a commit nothing answered: its unit is in doubt.
-        if !matches!(ended, Ended::InDoubt(_)) {
-            self.unseen.fetch_sub(commits, Ordering::Relaxed);
+        // Where no statement opened one, there is no `COMMIT` to doubt.
+        let commits = ok && !escaped && transaction.is_begun();
+        if commits {
+            self.unseen.sent();
         }
+        let unseen = Arc::clone(&self.unseen);
+        let transaction = Arc::clone(transaction);
+        let (ended, task) = transaction.settling(ok, escaped, move |ended| match ended {
+            Ended::InDoubt(_) => unseen.said(),
+            _ if commits => unseen.answered(),
+            _ => {}
+        });
+        let ended = ended.await;
         if ended.kept() {
             drop(task.await);
         }

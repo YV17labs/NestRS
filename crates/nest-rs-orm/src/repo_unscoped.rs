@@ -4,17 +4,19 @@ use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
     Condition, Entity, Groupable, Insertable, IntoNewRow, Lengthens, Loadable, NullsSaid, OfSelect,
-    OrderBy, Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable,
+    OrderBy, Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable, Writable,
 };
 
 use crate::error::RepoError;
 use crate::repo_aggregate::RepoAggregate;
+use crate::repo_chunks::RepoChunks;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_group_by::RepoGroupBy;
 use crate::repo_insert::RepoInsert;
 use crate::repo_insert_many::RepoInsertMany;
 use crate::repo_load::RepoLoad;
+use crate::repo_lock::RepoLock;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_update::RepoUpdate;
@@ -111,6 +113,30 @@ impl<E: Entity> RepoUnscoped<E> {
         R: Send + 'static,
     {
         RepoLoad::new(EVERYONE, rows, relation)
+    }
+
+    /// The live rows, `size` at a time, in the order of the key.
+    pub fn chunks(self, size: u64) -> RepoChunks<E>
+    where
+        E: Writable,
+    {
+        self.live().chunks(size)
+    }
+
+    /// The live rows, held until the transaction ends.
+    pub fn for_update(self) -> RepoLock<E>
+    where
+        E: Writable,
+    {
+        self.live().for_update()
+    }
+
+    /// The live rows, kept as they are until the transaction ends.
+    pub fn for_share(self) -> RepoLock<E>
+    where
+        E: Writable,
+    {
+        self.live().for_share()
     }
 
     /// Every live row.

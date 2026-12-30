@@ -181,6 +181,8 @@ mod row_count;
 #[cfg(feature = "postgres")]
 mod row_filter;
 #[cfg(feature = "postgres")]
+mod row_lock;
+#[cfg(feature = "postgres")]
 mod row_reader;
 #[cfg(feature = "postgres")]
 mod row_with;
@@ -228,6 +230,8 @@ mod unit_turn;
 mod url;
 #[cfg(feature = "postgres")]
 mod value;
+#[cfg(feature = "postgres")]
+mod writable;
 
 pub use atomic::{AtomicBlock, atomic};
 pub use error::{AtomicError, OutboxError, UnhonouredError};
@@ -312,6 +316,7 @@ pub mod __private {
         relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
+        row_lock::{IfHeld, RowLock},
         row_reader::RowReader,
         row_with::{Adds, Lengthens, RowWith},
         rows::{Extreme, Rows, Summed},
@@ -335,6 +340,7 @@ pub mod __private {
             Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,
             Value, Whole, is_no, text_in_sql,
         },
+        writable::Writable,
     };
 
     /// The span targets this crate owns.

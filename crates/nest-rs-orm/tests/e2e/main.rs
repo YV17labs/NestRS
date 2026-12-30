@@ -12,6 +12,7 @@
 #[path = "../harness/accounts.rs"]
 #[expect(dead_code, reason = "no test reads a row of it")]
 mod accounts;
+mod advisory_lock;
 #[path = "../harness/blog.rs"]
 #[expect(
     dead_code,
@@ -29,6 +30,7 @@ mod lab;
 mod migrations;
 mod relay;
 mod repo_aggregate;
+mod repo_chunks;
 mod repo_deletion;
 mod repo_group_by;
 mod repo_insert;
@@ -36,9 +38,11 @@ mod repo_insert_many;
 mod repo_insert_many_or_existing;
 mod repo_insert_many_or_update;
 mod repo_load;
+mod repo_lock;
 mod repo_scope;
 mod repo_select;
 mod repo_update;
+mod retry;
 #[path = "../harness/sales.rs"]
 #[expect(
     dead_code,
@@ -48,6 +52,7 @@ mod sales;
 mod search_path;
 mod slug;
 mod testing;
+mod waited_write;
 
 /// The blog of two orgs, as its entities declare it and filled alike for both.
 const BLOG: &[nest_rs_orm::__private::Migration] =

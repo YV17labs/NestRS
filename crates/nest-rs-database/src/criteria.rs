@@ -11,6 +11,7 @@ use crate::read_as::ReadAs;
 use crate::relation::{Origin, Related, Relation};
 use crate::relation_info::RelationInfo;
 use crate::relation_kind::RelationKind;
+use crate::row_lock::{IfHeld, RowLock};
 use crate::selectable::{Groupable, Grouped, Selectable};
 use crate::sql::Sql;
 use crate::value::{ColumnType, Scalar, SqlType, Value};
@@ -31,6 +32,10 @@ pub struct Criteria {
     pub(crate) chosen: bool,
     /// How many of `members`, the first, tell the group a row is of.
     pub(crate) keys: usize,
+    /// Whether each of them tells its key, whatever it answers.
+    pub(crate) walks: bool,
+    /// What is held on each of them, and what is done of one another transaction holds.
+    lock: Option<(RowLock, IfHeld)>,
 }
 
 /// What a select answers of a row, beside its own columns or in their place.
@@ -46,6 +51,8 @@ const NOT_OF_THE_KEYS: &str = "an order of groups goes by one of their keys as `
                                takes it, by what is computed of columns that are keys, or by what \
                                they add up to: make what it goes by a key, or take its `.max()`";
 
+const PASSED_OVER: &str = "a lock takes no `offset`: the rows it passes over would be locked too";
+
 impl Criteria {
     /// Those asking nothing.
     pub const fn new() -> Self {
@@ -58,6 +65,8 @@ impl Criteria {
             members: Vec::new(),
             chosen: false,
             keys: 0,
+            walks: false,
+            lock: None,
         }
     }
 
@@ -179,12 +188,84 @@ impl Criteria {
 
     /// One row at most.
     pub fn one(&mut self) {
-        self.limit = Some(self.limit.map_or(1, |limit| limit.min(1)));
+        self.at_most(1);
+    }
+
+    /// The first `limit` of them at most.
+    pub fn at_most(&mut self, limit: u64) {
+        self.limit = Some(self.limit.map_or(limit, |said| said.min(limit)));
+    }
+
+    /// How many there are at most, where a limit says it.
+    pub fn most(&self) -> Option<u64> {
+        self.limit
     }
 
     /// Past the first `offset` rows; `None` for none skipped.
     pub fn offset(&mut self, offset: Option<u64>) {
         self.offset = offset;
+    }
+
+    /// The rows of `entity` in the order of its key, each telling it, and no other order. One a
+    /// relation brings gives way; another that is asked for is why not, as a window is.
+    pub fn by_key(&mut self, entity: &'static EntityInfo) -> Result<(), String> {
+        let descending = self.orders.first().is_some_and(|first| first.descending);
+        let key = entity.key.iter().map(|place| Order {
+            by: Expr::Column(entity.columns[*place].name),
+            descending,
+            nulls: "",
+        });
+        let key: Vec<Order> = key.collect();
+        if !key.starts_with(&self.orders) {
+            return Err(format!(
+                "a walk of `{}` goes by its key, up or down, and by no other order: read the rows \
+                 whole with `all`, or order the walk by the key",
+                entity.name
+            ));
+        }
+        let window = |member: &Member| matches!(member, Member::Value(by, _) if by.is_window());
+        if self.members.iter().any(window) {
+            return Err(format!(
+                "a walk of `{}` computes no window, which each piece would count from its own first \
+                 row: read the rows whole with `all`",
+                entity.name
+            ));
+        }
+        self.orders = key;
+        self.closing.clear();
+        self.walks = true;
+        Ok(())
+    }
+
+    /// Those that come after the one whose key is `last`, in the order of the key of `entity` that
+    /// [`by_key`](Self::by_key) says: the ones an offset passes over come before it.
+    pub fn after(&mut self, entity: &'static EntityInfo, last: Vec<Value>) {
+        let key = entity.key.iter().map(|place| &entity.columns[*place]);
+        self.conditions.push(Node::After {
+            key: key.zip(last).collect(),
+            descending: self.orders.iter().any(|order| order.descending),
+        });
+        self.offset = None;
+    }
+
+    /// Hold `lock` on each of them, once no other transaction holds one of them against it.
+    pub fn lock(&mut self, lock: RowLock) {
+        self.lock = Some((lock, IfHeld::Wait));
+    }
+
+    /// The same, `if_held` saying what is done of one that is held.
+    pub fn if_held(&mut self, if_held: IfHeld) {
+        self.lock = self.lock.map(|(lock, _)| (lock, if_held));
+    }
+
+    /// That what it asks for may be locked alone, or why not.
+    pub fn lockable(&self) -> Result<(), &'static str> {
+        self.offset.map_or(Ok(()), |_| Err(PASSED_OVER))
+    }
+
+    /// Whether they are locked.
+    pub fn locks(&self) -> bool {
+        self.lock.is_some()
     }
 
     /// The same, and what `said` asks where they are used: its orders come first.
@@ -198,6 +279,8 @@ impl Criteria {
             members,
             chosen,
             keys: _,
+            walks: _,
+            lock: _,
         } = said;
         self.conditions.extend(conditions);
         self.orders.splice(0..0, orders);
@@ -255,6 +338,8 @@ impl Criteria {
             members,
             chosen: _,
             keys: _,
+            walks: _,
+            lock: _,
         } = self;
         conditions
             .iter()
@@ -275,7 +360,8 @@ impl Criteria {
     }
 
     /// Write its order, which those of `key` none of its orders names close, in the last one's
-    /// direction, then how many: nothing where neither was asked. `write` writes what it goes by.
+    /// direction, then how many, then the lock it takes, in the order of `key` where it says none:
+    /// two that take the same rows would else wait for each other. `write` writes what it goes by.
     pub(crate) fn write_order(
         mut self,
         key: impl IntoIterator<Item = Expr>,
@@ -283,7 +369,8 @@ impl Criteria {
         write: impl Fn(Expr, &mut Sql),
     ) {
         self.orders.append(&mut self.closing);
-        if let Some(descending) = self.orders.last().map(|last| last.descending) {
+        let last = self.orders.last().map(|last| last.descending);
+        if let Some(descending) = last.or(self.lock.map(|_| false)) {
             for by in key {
                 if !self.orders.iter().any(|order| order.by == by) {
                     self.orders.push(Order {
@@ -307,6 +394,10 @@ impl Criteria {
                 sql.push(word);
                 sql.bind(Value::BigInt(i64::try_from(rows).unwrap_or(i64::MAX)));
             }
+        }
+        if let Some((lock, if_held)) = self.lock {
+            sql.push(lock.sql());
+            sql.push(if_held.sql());
         }
     }
 }

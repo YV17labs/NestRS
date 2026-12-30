@@ -63,6 +63,8 @@ pub(crate) struct Binding {
     pub(crate) calls: bool,
     /// The keys it gives a row, where it asks for what they point to.
     pub(crate) references: Vec<Reference>,
+    /// Where each row it answers holds its key, in a walk.
+    pub(crate) key: Vec<usize>,
 }
 
 impl Binding {
@@ -77,6 +79,7 @@ impl Binding {
             apart: Vec::new(),
             calls: false,
             references: Vec::new(),
+            key: Vec::new(),
         }
     }
 
@@ -343,6 +346,20 @@ impl Statement {
         let name = format!("{LEVEL}{depth}");
         let text = format!("ROLLBACK TO SAVEPOINT {name}; RELEASE SAVEPOINT {name}");
         Self::level(Kind::Undo, "ROLLBACK TO", text)
+    }
+
+    /// The one holding the name numbered `key` until its transaction ends, or, where it does not
+    /// wait, holding it where no other does: it then answers a row.
+    pub fn advisory_lock(key: i64, waits: bool) -> Self {
+        let text = match waits {
+            true => {
+                format!("SELECT 1 FROM pg_catalog.pg_advisory_xact_lock('{key}'::pg_catalog.int8)")
+            }
+            false => format!(
+                "SELECT 1 WHERE pg_catalog.pg_try_advisory_xact_lock('{key}'::pg_catalog.int8)"
+            ),
+        };
+        Self::level(Kind::Read, "SELECT", text)
     }
 
     fn level(kind: Kind, operation: &'static str, text: String) -> Self {

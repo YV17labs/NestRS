@@ -123,6 +123,74 @@ async fn a_key_out_of_reach_is_answered_as_one_that_is_not_there() {
     assert_eq!(said[0].field("hint"), None);
 }
 
+/// What a rule asks of the author of the post a key points to is asked of the one it has once the
+/// insert that waited for it goes on, never of the one it had.
+#[tokio::test]
+async fn a_key_to_a_row_waited_for_is_judged_on_the_row_as_it_is() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "INSERT INTO author (id, org_id, name) VALUES (6, 1, 'zoe'), (7, 1, 'kim');
+         UPDATE author SET banned = id = 5; ANALYZE author; ANALYZE post",
+    )
+    .await;
+    let mut other = lab.session().await;
+    let banned = |banned: bool| Post::author.has(Author::banned.eq(banned));
+    let mut wrong = Vec::new();
+    for asked in ["opened by one", "opened by none", "barred by one"] {
+        // To one who is banned, or to another who is not.
+        for (many, to) in [(false, 5), (false, 7), (true, 5), (true, 7)] {
+            lab.execute("UPDATE post SET author_id = 6 WHERE id = 140")
+                .await;
+            let rules = ability(|rules| {
+                rules.tenant(1).can(Create, Comment);
+                match asked {
+                    "opened by one" => drop(rules.tenant(1).can(Read, Post).when(banned(false))),
+                    "opened by none" => drop(rules.tenant(1).can(Read, Post).when(!banned(true))),
+                    _ => {
+                        rules.can(Read, Post);
+                        rules.cannot(Read, Post).when(banned(true));
+                    }
+                }
+            });
+            // As a soft delete holds it: what an insert takes of a row lets any other change of it by.
+            let change = format!(
+                "BEGIN; SELECT 1 FROM post WHERE id = 140 FOR UPDATE;
+                 UPDATE post SET author_id = {to} WHERE id = 140"
+            );
+            crate::lab::run(&mut other, &change).await;
+            let given = unit(lab.pool(), For::Caller(rules), async {
+                let new = || NewComment {
+                    post_id: 140,
+                    reply_to: None,
+                    pinned_by: None,
+                    body: "New".into(),
+                };
+                match many {
+                    false => Repo::<Comment>::insert(new()).await.map(drop),
+                    true => {
+                        let both = Repo::<Comment>::insert_many([new(), new()]);
+                        both.await.map(drop)
+                    }
+                }
+            });
+            let commits = async {
+                lab.until_true(crate::repo_chunks::WAITS_FOR_A_LOCK).await;
+                crate::lab::run(&mut other, "COMMIT").await;
+            };
+            let (given, ()) = tokio::join!(given, commits);
+            let right = match &given {
+                Ok(()) => to == 7,
+                Err(Failed::Repo(RepoError::UnknownReference { .. })) => to == 5,
+                Err(_) => false,
+            };
+            if !right {
+                wrong.push(format!("{asked}, {many}, to {to}: {given:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The row met is answered or updated as its caller may, and is not the one its keys are asked of.
 #[tokio::test]
 async fn a_row_met_that_its_caller_reads_is_answered_whatever_the_keys_said() {

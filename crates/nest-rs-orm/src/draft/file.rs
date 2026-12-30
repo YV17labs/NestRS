@@ -1,5 +1,6 @@
 //! [`DraftFile`] — a migration as it is written, but for its date.
 
+use super::notes::note;
 use super::piece::{Piece, Place, Undone};
 
 /// How many bytes of a file's name are kept, before its date.
@@ -40,7 +41,7 @@ fn written(group: &[Piece]) -> String {
     };
     let up: Vec<_> = group.iter().map(|piece| piece.up.join("\n")).collect();
     let undone = match &group[0].undone {
-        Undone::Never(why) => format!("-- cannot be undone: {why}"),
+        Undone::Never(why) => note(&format!("cannot be undone: {why}")),
         Undone::By(_) => {
             let down = group.iter().rev().filter_map(|piece| match &piece.undone {
                 Undone::By(down) => Some(down.join("\n")),
@@ -96,7 +97,7 @@ mod tests {
         let expected = [
             (
                 "in-review_of_x",
-                "LOSE in-review of\nx;\n\n-- cannot be undone: in-review of\nx is gone\n",
+                "LOSE in-review of\nx;\n\n-- cannot be undone: in-review of\\nx is gone\n",
             ),
             (
                 "add_slug",

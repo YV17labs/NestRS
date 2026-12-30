@@ -49,9 +49,7 @@ pub(super) fn build(reading: &Reading, table: &Name, index: &IndexShape) -> Piec
     let columns: Vec<_> = index.columns.iter().flatten().map(String::as_str).collect();
     let fails = index.unique.then(|| {
         let columns = columns.join(", ");
-        note(&format!(
-            "fails while two rows that stand hold the same {columns}"
-        ))
+        note(&format!("fails if two rows have the same {columns}"))
     });
     let gone = reading.names().relation(&name);
     Piece {

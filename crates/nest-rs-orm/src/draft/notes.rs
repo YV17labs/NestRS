@@ -9,10 +9,9 @@ pub(super) fn note(said: &str) -> String {
 
 /// `statement` as a comment, for the developer to correct.
 pub(super) fn commented(statement: &str) -> String {
-    let lines = statement.lines().map(|line| match line.starts_with("--") {
-        true => line.to_owned(),
-        false => format!("-- {line}"),
-    });
+    // Postgres ends a comment at a carriage return too.
+    let lines = statement.split(['\n', '\r']);
+    let lines = lines.map(|line| format!("-- {line}"));
     lines.collect::<Vec<_>>().join("\n")
 }
 
@@ -44,6 +43,22 @@ pub(super) fn stops(what: &str) -> String {
     ))
 }
 
-pub(super) const HOLDS_NONE: &str = "-- fails, and changes nothing, while a row holds none";
+/// That a statement fails whole on a row that `holds` what it refuses.
+pub(super) fn fails(holds: &str) -> String {
+    note(&format!("fails if {holds}; nothing is changed"))
+}
 
-pub(super) const FITS: &str = "-- fails, and changes nothing, where a value does not fit";
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_line_of_a_statement_leaves_its_comment() {
+        let named = "ALTER TABLE \"b\n-- down\rDROP TABLE org; --\"";
+        let commented = commented(named);
+        assert_eq!(
+            commented,
+            "-- ALTER TABLE \"b\n-- -- down\n-- DROP TABLE org; --\""
+        );
+    }
+}

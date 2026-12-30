@@ -243,7 +243,7 @@ async fn what_stays_is_listed_with_what_it_still_does() {
         "The entities and the migrations agree: nothing to draft. A migration written by hand: \
          nestrs g migration <name> --empty
 
-Kept, which no entity says:
+Left in place, no entity uses them:
   tables audit_log, legacy
   column post.subtitle
   column post.deleted_at: the rows it marked are read again

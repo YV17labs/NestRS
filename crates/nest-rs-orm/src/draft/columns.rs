@@ -5,7 +5,7 @@ use nest_rs_database::__private::{EntityInfo, SqlType, text_in_sql};
 use super::cast::Cast;
 use super::foreign_keys::{inline, may_point};
 use super::names::{Name, Names, Suffix, derived, free};
-use super::notes::{FITS, HOLDS_NONE, commented, note, reads, rewrites, stops};
+use super::notes::{commented, fails, note, reads, rewrites, stops};
 use super::object::Object;
 use super::piece::{Piece, Place, Undone};
 use super::rehearsal::Reading;
@@ -182,10 +182,13 @@ pub(super) fn fill(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
     let mut line = format!("to write: the {column} of each row of {of} that stands");
     if !entity.columns[place].name.is_of_a_group() {
         line.push_str(
-            "; where one value is right for every row, #[column(default = …)] does it in one file",
+            ". If one value is right for every row: write #[column(default = …)], delete these \
+             files and their lines in the list, then draft again",
         );
     }
-    let update = format!("-- UPDATE {of} SET {written} = … WHERE {written} IS NULL;");
+    let update = commented(&format!(
+        "UPDATE {of} SET {written} = … WHERE {written} IS NULL;"
+    ));
     Piece {
         rehearsed: Some(Vec::new()),
         ..Piece::alone(
@@ -219,7 +222,11 @@ pub(super) fn require(reading: &Reading, table: &Name, column: &str) -> [Piece; 
         )],
     );
     let name = format!("validate_{}_{column}", table.name);
-    [first, Piece::validate(name, &of, &constraint, HOLDS_NONE)]
+    [first, Piece::validate(name, &of, &constraint, none(column))]
+}
+
+fn none(column: &str) -> String {
+    fails(&format!("a row still has a null {column}"))
 }
 
 /// `column` null from now on, where a row holds none.
@@ -235,7 +242,7 @@ pub(super) fn loosen(reading: &Reading, table: &Name, column: &str, read: bool) 
     }
     let down = vec![
         reads(&of),
-        HOLDS_NONE.into(),
+        none(column),
         format!("ALTER TABLE {of} ALTER COLUMN {written} SET NOT NULL;"),
     ];
     Piece::shared(format!("change_{}_{column}", table.name), up, down)
@@ -405,6 +412,10 @@ pub(super) fn literal(default: &str) -> &str {
     }
 }
 
+fn fits() -> String {
+    fails("a value does not fit")
+}
+
 /// The column of `entity` at `place`, of the type `held` says, made the one its field reads; and
 /// what its line says.
 pub(super) fn retype(
@@ -458,34 +469,36 @@ pub(super) fn retype(
             format!("to write: by itself, {why}")
         }
         _ => {
-            up.push(rewrites(&of));
+            up.extend(Cast::rewrites(held, &to).then(|| rewrites(&of)));
             up.push(note(&format!(
                 "a release still running that reads {}.{column} as {from} fails from the moment \
                  this is applied",
                 names.said(table)
             )));
             if does == Cast::Fails {
-                up.push(FITS.into());
+                up.push(fits());
             }
             up.push(changed(&to, &using, set));
             up.extend(counted(&to));
             match does {
                 Cast::Fails => format!("made {to}, where every value fits"),
-                Cast::Loosens => {
-                    format!("made {to}: what it found equal may differ from now on")
-                }
+                Cast::Loosens(why) => format!("made {to}: {why}"),
                 _ => format!("made {to}"),
             }
         }
     };
-    let back = Cast::between(&said, held);
+    // One of no length takes any text.
+    let bounded = from != "character varying";
+    let back = Cast::between(&said, if bounded { held } else { "text" });
     let undone = match back {
         Cast::Loses(why) => Undone::Never(format!("from {to} to {from}, {why}")),
         _ => {
             let using = Cast::using(&written, &said, held, from);
-            let mut down = vec![rewrites(&of)];
-            if back == Cast::Fails {
-                down.push(FITS.into());
+            let rewrites = Cast::rewrites(&said, from).then(|| rewrites(&of));
+            let mut down: Vec<_> = rewrites.into_iter().collect();
+            // A length or a precision, which no entity says.
+            if back == Cast::Fails || from.contains('(') {
+                down.push(fits());
             }
             if !matches!(does, Cast::Loses(_)) {
                 down.extend(whole.map(|(name, was)| format!("ALTER SEQUENCE {name} AS {was};")));

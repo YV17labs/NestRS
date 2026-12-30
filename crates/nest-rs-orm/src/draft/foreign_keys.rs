@@ -4,7 +4,7 @@ use nest_rs_database::__private::{EntityInfo, ForeignKeyShape, RelationInfo};
 
 use super::columns::{name, named};
 use super::names::{Name, Suffix, derived, free};
-use super::notes::reads_unwritten;
+use super::notes::{fails, reads_unwritten};
 use super::piece::Piece;
 use super::rehearsal::Reading;
 use super::standing::StandingKey;
@@ -98,7 +98,7 @@ fn checked(reading: &Reading, table: &Name, constraint: &str) -> Piece {
         format!("validate_{constraint}"),
         &names.relation(table),
         &names.one(constraint),
-        "-- fails, and changes nothing, while a row points at nothing",
+        fails("a row points at nothing"),
     )
 }
 

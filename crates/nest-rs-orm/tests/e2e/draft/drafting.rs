@@ -113,7 +113,7 @@ async fn a_column_and_its_index_are_added() {
             "ALTER TABLE post ADD COLUMN slug text;\n\n\
              -- down\nALTER TABLE post DROP COLUMN slug;\n",
             "-- outside a transaction\n\
-             -- fails while two rows that stand hold the same slug\n\
+             -- fails if two rows have the same slug\n\
              CREATE UNIQUE INDEX CONCURRENTLY post_slug_live_key ON post (slug) \
              WHERE deleted_at IS NULL;\n\n\
              -- down\nDROP INDEX CONCURRENTLY post_slug_live_key;\n",
@@ -200,8 +200,9 @@ async fn a_required_column_is_filled_by_the_developer_then_held_to_its_rows() {
         [
             "ALTER TABLE post ADD COLUMN org_id uuid REFERENCES org (id) ON DELETE RESTRICT;\n\n\
              -- down\nALTER TABLE post DROP COLUMN org_id;\n",
-            "-- to write: the org_id of each row of post that stands; where one value is right \
-             for every row, #[column(default = …)] does it in one file\n\
+            "-- to write: the org_id of each row of post that stands. If one value is right \
+             for every row: write #[column(default = …)], delete these files and their lines in \
+             the list, then draft again\n\
              -- UPDATE post SET org_id = … WHERE org_id IS NULL;\n\n\
              -- down\n-- nothing: the column leaves with the file that added it\n",
             "-- a release still running that does not fill it is refused its inserts from the \
@@ -209,7 +210,7 @@ async fn a_required_column_is_filled_by_the_developer_then_held_to_its_rows() {
              ALTER TABLE post ADD CONSTRAINT post_org_id_not_null NOT NULL org_id NOT VALID;\n\n\
              -- down\nALTER TABLE post ALTER COLUMN org_id DROP NOT NULL;\n",
             "-- reads every row of post, which is read and written meanwhile\n\
-             -- fails, and changes nothing, while a row holds none\n\
+             -- fails if a row still has a null org_id; nothing is changed\n\
              ALTER TABLE post VALIDATE CONSTRAINT post_org_id_not_null;\n\n\
              -- down\n-- nothing: the constraint leaves with the file that added it\n",
             "-- outside a transaction\n\
@@ -333,7 +334,7 @@ async fn what_may_be_null_is_what_its_field_says() {
          -- down\n\
          ALTER TABLE note ALTER COLUMN city DROP NOT NULL;\n\n\
          -- reads every row of note, which no one reads nor writes meanwhile\n\
-         -- fails, and changes nothing, while a row holds none\n\
+         -- fails if a row still has a null body; nothing is changed\n\
          ALTER TABLE note ALTER COLUMN body SET NOT NULL;\n"
     );
 }
@@ -417,7 +418,7 @@ async fn a_serial_key_made_larger_takes_its_sequence_along() {
          ALTER SEQUENCE part_id_seq AS bigint;\n\n\
          -- down\n\
          -- rewrites every row of part, which no one reads nor writes meanwhile\n\
-         -- fails, and changes nothing, where a value does not fit\n\
+         -- fails if a value does not fit; nothing is changed\n\
          ALTER SEQUENCE part_id_seq AS integer;\n\
          ALTER TABLE part ALTER COLUMN id TYPE integer;\n"
     );
@@ -461,7 +462,7 @@ async fn a_text_becomes_a_type_that_refuses_what_does_not_fit() {
         "-- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
          -- a release still running that reads sheet.state as text fails from the moment this is \
          applied\n\
-         -- fails, and changes nothing, where a value does not fit\n\
+         -- fails if a value does not fit; nothing is changed\n\
          ALTER TABLE sheet\n    ALTER COLUMN state DROP DEFAULT,\n    \
          ALTER COLUMN state TYPE state USING state::state,\n    \
          ALTER COLUMN state SET DEFAULT 'draft';\n\n\
@@ -470,6 +471,53 @@ async fn a_text_becomes_a_type_that_refuses_what_does_not_fit() {
          ALTER TABLE sheet\n    ALTER COLUMN state DROP DEFAULT,\n    \
          ALTER COLUMN state TYPE text,\n    \
          ALTER COLUMN state SET DEFAULT 'draft';\n"
+    );
+}
+
+/// `state` is undone by a length that a label meets or refuses, and `code` is a text already.
+#[tokio::test]
+async fn a_text_of_a_length_is_undone_to_that_length() {
+    #[column_enum(type = "state")]
+    enum State {
+        Draft,
+        Published,
+    }
+    #[entity(table = "sheet")]
+    struct Sheet {
+        id: Uuid,
+        state: State,
+        code: Option<Uuid>,
+    }
+    let files = Change {
+        said: &[
+            r#"Sheet.state: the column is varchar, and the field reads "state"; made state, where every value fits"#,
+            "Sheet.code: the column is varchar, and the field reads uuid; made uuid, where every \
+             value fits",
+        ],
+        ..Change::of::<Sheet>(
+            "CREATE TABLE sheet (id uuid PRIMARY KEY, state varchar(20) NOT NULL, code varchar);",
+            "INSERT INTO sheet VALUES (gen_random_uuid(), 'published');",
+        )
+    }
+    .drafted()
+    .await;
+    let downs: Vec<_> = files
+        .iter()
+        .map(|sql| sql.split_once("-- down\n"))
+        .collect();
+    assert_eq!(
+        downs
+            .into_iter()
+            .flatten()
+            .map(|(_, down)| down)
+            .collect::<Vec<_>>(),
+        [
+            "-- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+             -- fails if a value does not fit; nothing is changed\n\
+             ALTER TABLE sheet ALTER COLUMN state TYPE character varying(20);\n",
+            "-- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+             ALTER TABLE sheet ALTER COLUMN code TYPE character varying;\n",
+        ]
     );
 }
 
@@ -518,9 +566,9 @@ async fn a_text_that_compares_otherwise_is_made_a_plain_one() {
     Change {
         said: &[
             "Sheet.folded: the column is public.citext, and the field reads text; made text: \
-             what it found equal may differ from now on",
+             `Ann` and `ann` were equal, and no longer are",
             "Sheet.ruled: the column is text under the nondeterministic collation folding, and \
-             the field reads text; made text: what it found equal may differ from now on",
+             the field reads text; made text: two its collation found equal no longer are",
         ],
         holds: "(SELECT folded <> 'a' AND ruled <> 'b' FROM sheet)",
         ..Change::of::<Sheet>(
@@ -612,24 +660,28 @@ async fn a_label_is_added_at_the_place_of_its_variant() {
         [
             "ALTER TYPE stage ADD VALUE 'paid' AFTER 'pending';\n\n\
              -- down\n\
-             -- fails, and changes nothing, while a row holds 'paid'\n\
+             -- fails if a row still has 'paid'; nothing is changed\n\
              ALTER TYPE stage RENAME TO stage_old;\n\
              CREATE TYPE stage AS ENUM ('pending', 'sent');\n\
+             -- rewrites every row of purchase, which no one reads nor writes meanwhile\n\
              ALTER TABLE purchase\n    ALTER COLUMN state DROP DEFAULT,\n    \
              ALTER COLUMN state TYPE stage USING state::text::stage,\n    \
              ALTER COLUMN state SET DEFAULT 'pending';\n\
+             -- rewrites every row of purchase, which no one reads nor writes meanwhile\n\
              ALTER TABLE purchase\n    ALTER COLUMN past DROP DEFAULT,\n    \
              ALTER COLUMN past TYPE stage[] USING past::text[]::stage[],\n    \
              ALTER COLUMN past SET DEFAULT '{}';\n\
              DROP TYPE stage_old;\n",
             "ALTER TYPE stage ADD VALUE 'late';\n\n\
              -- down\n\
-             -- fails, and changes nothing, while a row holds 'late'\n\
+             -- fails if a row still has 'late'; nothing is changed\n\
              ALTER TYPE stage RENAME TO stage_old;\n\
              CREATE TYPE stage AS ENUM ('pending', 'paid', 'sent');\n\
+             -- rewrites every row of purchase, which no one reads nor writes meanwhile\n\
              ALTER TABLE purchase\n    ALTER COLUMN state DROP DEFAULT,\n    \
              ALTER COLUMN state TYPE stage USING state::text::stage,\n    \
              ALTER COLUMN state SET DEFAULT 'pending';\n\
+             -- rewrites every row of purchase, which no one reads nor writes meanwhile\n\
              ALTER TABLE purchase\n    ALTER COLUMN past DROP DEFAULT,\n    \
              ALTER COLUMN past TYPE stage[] USING past::text[]::stage[],\n    \
              ALTER COLUMN past SET DEFAULT '{}';\n\
@@ -756,7 +808,7 @@ async fn a_foreign_key_holds_what_is_written_then_what_stands() {
              REFERENCES org (id) ON DELETE CASCADE NOT VALID;\n\n\
              -- down\nALTER TABLE note DROP CONSTRAINT note_org_id_fkey;\n",
             "-- reads every row of note, which is read and written meanwhile\n\
-             -- fails, and changes nothing, while a row points at nothing\n\
+             -- fails if a row points at nothing; nothing is changed\n\
              ALTER TABLE note VALIDATE CONSTRAINT note_org_id_fkey;\n\n\
              -- down\n-- nothing: the constraint leaves with the file that added it\n",
             "ALTER TABLE note DROP CONSTRAINT note_by_id_fkey, ADD CONSTRAINT note_by_id_fkey \
@@ -768,7 +820,7 @@ async fn a_foreign_key_holds_what_is_written_then_what_stands() {
              FOREIGN KEY (by_id) REFERENCES org(id) ON UPDATE CASCADE ON DELETE CASCADE \
              DEFERRABLE;\n",
             "-- reads every row of note, which is read and written meanwhile\n\
-             -- fails, and changes nothing, while a row points at nothing\n\
+             -- fails if a row points at nothing; nothing is changed\n\
              ALTER TABLE note VALIDATE CONSTRAINT note_by_id_fkey;\n\n\
              -- down\n-- nothing: the constraint leaves with the file that added it\n",
         ]
@@ -865,7 +917,7 @@ async fn what_postgres_refuses_is_said_and_never_written_as_if_it_ran() {
          -- down\n\
          -- to write: what undoes it\n\
          -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
-         -- fails, and changes nothing, where a value does not fit\n\
+         -- fails if a value does not fit; nothing is changed\n\
          -- ALTER TABLE sheet ALTER COLUMN views TYPE integer;\n"
     );
 }

@@ -88,7 +88,7 @@ fn stays(f: &mut fmt::Formatter<'_>, kept: &[Kept]) -> fmt::Result {
     let Some(first) = others.first().or(tables.first()) else {
         return Ok(());
     };
-    f.write_str("\n\nKept, which no entity says:")?;
+    f.write_str("\n\nLeft in place, no entity uses them:")?;
     let names: Vec<_> = tables.iter().map(|table| table.name.as_str()).collect();
     match names[..] {
         [] => {}

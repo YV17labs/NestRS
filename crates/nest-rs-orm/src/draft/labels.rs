@@ -6,7 +6,7 @@ use nest_rs_database::__private::{EntityInfo, text_in_sql};
 
 use super::columns::{altered, literal};
 use super::names::{Name, Names, free};
-use super::notes::{note, stops};
+use super::notes::{fails, rewrites, stops};
 use super::piece::{Piece, Undone};
 use super::rehearsal::Reading;
 use super::renames;
@@ -138,10 +138,7 @@ fn stood(stored: &Stored) -> Option<String> {
 }
 
 fn holds(label: &str) -> String {
-    let label = text_in_sql(label);
-    note(&format!(
-        "fails, and changes nothing, while a row holds {label}"
-    ))
+    fails(&format!("a row still has {}", text_in_sql(label)))
 }
 
 /// The type `name` made again of `labels`, for Postgres takes none off one: each column it is
@@ -177,7 +174,8 @@ fn remade(
         if let Some(default) = default(stored) {
             ways.push(format!("ALTER COLUMN {column} SET DEFAULT {default}"));
         }
-        remade.push(altered(&names.relation(&stored.table), &ways));
+        let of = names.relation(&stored.table);
+        remade.extend([rewrites(&of), altered(&of, &ways)]);
     }
     remade.push(format!("DROP TYPE {};", names.of_type(&name.beside(&old))));
     remade

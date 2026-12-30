@@ -55,12 +55,12 @@ impl Piece {
 
     /// The rows of the table `of` that stand held to `constraint`, which each written since is
     /// already.
-    pub(super) fn validate(name: String, of: &str, constraint: &str, fails: &str) -> Self {
+    pub(super) fn validate(name: String, of: &str, constraint: &str, fails: String) -> Self {
         let up = vec![
             note(&format!(
                 "reads every row of {of}, which is read and written meanwhile"
             )),
-            fails.into(),
+            fails,
             format!("ALTER TABLE {of} VALIDATE CONSTRAINT {constraint};"),
         ];
         let down = vec!["-- nothing: the constraint leaves with the file that added it".into()];
@@ -87,25 +87,35 @@ impl Piece {
         let refused = format!("to write: Postgres refuses this as it stands: {words}");
         self.up = left(&refused, &self.up);
         self.place = Place::Alone;
-        if let Undone::By(down) = &mut self.undone {
-            *down = left("to write: what undoes it", down);
-        }
+        self.undone_left("to write: what undoes it");
     }
 
     /// Leave what undoes it to the developer, for Postgres refused that in these `words`.
     pub(super) fn undone_refused(&mut self, words: &str) {
-        let refused = format!("to write: what undoes it. Postgres refuses this: {words}");
-        if let Undone::By(down) = &mut self.undone {
-            *down = left(&refused, down);
-        }
+        self.undone_left(&format!(
+            "to write: what undoes it. Postgres refuses this: {words}"
+        ));
         if self.place == Place::Shared {
             self.place = Place::Alone;
+        }
+    }
+
+    /// Leave what undoes it to the developer for this `why`, unless it was already.
+    fn undone_left(&mut self, why: &str) {
+        let undoes = self.undoes().is_some();
+        if let Undone::By(down) = &mut self.undone
+            && undoes
+        {
+            *down = left(why, down);
         }
     }
 }
 
 /// `lines` to be written again, `why` first.
 fn left(why: &str, lines: &[String]) -> Vec<String> {
-    let lines = lines.iter().map(|line| commented(line));
+    let lines = lines.iter().map(|line| match line.starts_with("--") {
+        true => line.clone(),
+        false => commented(line),
+    });
     [note(why)].into_iter().chain(lines).collect()
 }

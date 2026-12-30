@@ -62,7 +62,7 @@ async fn a_table_and_its_column_renamed_take_their_indexes_and_keys_along() {
     let (files, printed) = bench.printed(&entities, answers).await;
     let said = "post: renamed to article\npost.title: renamed to heading\n\
                 comment.post_id: renamed to article_id\n\n\
-                Kept, which no entity says:\n  index by_org\n\
+                Left in place, no entity uses them:\n  index by_org\n\
                 to drop one, once no release still running reads it: \
                 nestrs g migration <name> --drop by_org";
     assert_eq!(printed, said);
@@ -213,15 +213,17 @@ async fn what_is_dropped_leaves_in_the_order_of_its_keys_and_says_what_is_gone()
     assert_eq!(
         sql[6],
         "-- a release still running that reads 'paid' fails from the moment this is applied\n\
-         -- fails, and changes nothing, while a row holds 'paid'\n\
+         -- fails if a row still has 'paid'; nothing is changed\n\
          ALTER TYPE state RENAME TO state_old;\n\
          CREATE TYPE state AS ENUM ('draft', 'sent');\n\
+         -- rewrites every row of post, which no one reads nor writes meanwhile\n\
          ALTER TABLE post\n    ALTER COLUMN state DROP DEFAULT,\n    \
          ALTER COLUMN state TYPE state USING state::text::state;\n\
          DROP TYPE state_old;\n\n\
          -- down\n\
          ALTER TYPE state RENAME TO state_old;\n\
          CREATE TYPE state AS ENUM ('paid', 'draft', 'sent');\n\
+         -- rewrites every row of post, which no one reads nor writes meanwhile\n\
          ALTER TABLE post\n    ALTER COLUMN state DROP DEFAULT,\n    \
          ALTER COLUMN state TYPE state USING state::text::state,\n    \
          ALTER COLUMN state SET DEFAULT 'paid';\n\
@@ -252,7 +254,7 @@ async fn what_is_kept_changes_no_more_than_it_has_to() {
         r#"Post.heading: no column "heading"; added as text, may be null
 Post: no field is "title", which is never null and which nothing fills: an insert is refused; may be null from now on
 
-Kept, which no entity says:
+Left in place, no entity uses them:
   column post.title
 to drop one, once no release still running reads it: nestrs g migration <name> --drop post.title"#
     );

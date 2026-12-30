@@ -6,7 +6,7 @@ use super::columns::{Definition, definition, name, named};
 use super::foreign_keys::{inline, may_point};
 use super::indexes;
 use super::names::{Name, Names, Suffix, derived, free};
-use super::notes::{commented, note, reads, stops};
+use super::notes::{commented, fails, note, reads, stops};
 use super::object::Object;
 use super::piece::{Piece, Undone};
 use super::rehearsal::Reading;
@@ -139,8 +139,8 @@ pub(super) fn key(reading: &Reading, table: &Name, entity: &EntityInfo) -> (Piec
     let constraint = names.one(&constraint);
     let up = vec![
         reads(&of),
-        note(&format!(
-            "fails, and changes nothing, while two rows hold the same {}, or one holds none",
+        fails(&format!(
+            "two rows have the same {}, or one has none",
             key.join(", ")
         )),
         format!("ALTER TABLE {of} ADD CONSTRAINT {constraint} PRIMARY KEY ({list});"),

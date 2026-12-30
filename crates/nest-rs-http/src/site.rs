@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use http::{StatusCode, Version};
+use http::{StatusCode, Uri, Version};
 use nest_rs_core::__private::{
     RefusedAnswer, Shape, Tail, UnitChains, Withheld, caught_problem, dispatch, is_refusal,
     new_unit_context,
@@ -69,19 +69,19 @@ impl SiteTail for EndpointTail {
         // hold no head: the address its answer is stamped on is kept first.
         let caller = caller_uri(&taken).clone();
         let mut response = self.endpoint.call(taken).await?;
-        stamp_answer(|| caller.path(), &mut response);
+        stamp_answer(|| &caller, &mut response);
         Ok(response)
     }
 }
 
-/// Write the headers a typed answer carries until the path the caller
+/// Write the headers a typed answer carries until the URI the caller
 /// addressed is at hand — a `Created`'s `Location`, a
 /// `Paginated`'s `Link` — whoever answered it: every tail
-/// running a developer's code calls it on its answer. `caller_path` is read
-/// only for an answer carrying one.
-pub(crate) fn stamp_answer<'a>(caller_path: impl Fn() -> &'a str, response: &mut Response) {
-    crate::created::stamp_location(&caller_path, response);
-    crate::paginated::stamp_next_link(&caller_path, response);
+/// running a developer's code calls it on its answer. `caller` is read only
+/// for an answer carrying one.
+pub(crate) fn stamp_answer<'a>(caller: impl Fn() -> &'a Uri, response: &mut Response) {
+    crate::created::stamp_location(|| caller().path(), response);
+    crate::paginated::stamp_next_link(caller, response);
 }
 
 /// File the refusal a reply's wire row met as it serialized (`Json`), at the unit

@@ -1967,6 +1967,11 @@ A developer runs it on their own machine, like every other provider
   ASCII, in the caller's spelling, where `http` 1.6 dropped them in silence. One no
   header carries is said at `error` on `nest_rs::http`, naming the header, and leaves
   none standing, the body's own included.
+- The `Link` to the next page keeps the caller's query, `first` and `after` replaced: a
+  client following it from `/posts?tag=rust` read the next page of every post. A page's
+  head now repeats that query, which a proxy's buffer must hold (nginx's
+  `proxy_buffer_size`, 4 or 8 KB by default).
+  ([Following the next link](https://nestrs.dev/main/seaorm/#following-the-next-link))
 - A Server-Timing description outside ASCII leaves whole, where `http` 1.6 refused it
   and the whole header with it.
 - A record of the `log` crate is exported under its own target, as its line names it,

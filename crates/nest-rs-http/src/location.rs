@@ -29,16 +29,11 @@ pub(crate) fn caller_uri(req: &Request) -> &Uri {
     }
 }
 
-/// The path the caller addressed — the collection a create posted to.
-pub(crate) fn caller_path(req: &Request) -> &str {
-    caller_uri(req).path()
-}
-
 /// Stamp `Location: <collection_path>/<id>` onto a create response, the id
 /// percent-encoded as one path segment.
 ///
 /// An absolute-path reference (RFC 9110 §10.2.2): an absolute URI would name
-/// the client-controlled `Host`. The collection path is [`caller_path`].
+/// the client-controlled `Host`. The collection path is [`caller_uri`]'s.
 ///
 /// An id that is empty, `.` or `..` names no segment — a client resolves a dot
 /// segment away, encoded or not (RFC 3986 §5.2.4) — so no `Location` is
@@ -124,18 +119,18 @@ mod tests {
     }
 
     #[test]
-    fn caller_path_reads_the_edges_capture() {
+    fn caller_uri_reads_the_edges_capture() {
         let mut req = Request::builder().uri(Uri::from_static("/posts")).finish();
         req.extensions_mut()
-            .insert(CallerUri(Uri::from_static("/api/posts")));
+            .insert(CallerUri(Uri::from_static("/api/posts?tag=c")));
 
-        assert_eq!(caller_path(&req), "/api/posts");
+        assert_eq!(caller_uri(&req), "/api/posts?tag=c");
     }
 
     #[test]
-    fn caller_path_falls_back_to_the_request_uri() {
+    fn caller_uri_falls_back_to_the_request_uri() {
         let req = Request::builder().uri(Uri::from_static("/posts")).finish();
 
-        assert_eq!(caller_path(&req), "/posts");
+        assert_eq!(caller_uri(&req), "/posts");
     }
 }

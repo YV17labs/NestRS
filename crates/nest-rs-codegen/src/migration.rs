@@ -7,12 +7,15 @@ const OUTSIDE: &str = "-- outside a transaction";
 const DOWN: &str = "-- down";
 const NEVER: &str = "-- cannot be undone:";
 const TO_WRITE: &str = "-- to write:";
+const REPLACES: &str = "-- replaces";
 
 /// A migration file, cut in its two parts.
 #[derive(Clone, Debug)]
 pub struct MigrationFile {
     /// Its first line is `-- outside a transaction`, which holds for both parts.
     pub outside: bool,
+    /// Each migration it stands for, named by a line `-- replaces <name>` above its SQL.
+    pub replaces: Vec<String>,
     /// What applies it.
     pub up: MigrationPart,
     /// What undoes it.
@@ -53,7 +56,7 @@ impl MigrationFile {
         // One saved on Windows is the same file: its byte order mark, its line ends.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let file = &text.replace("\r\n", "\n");
-        let (_, comments) = read_sql(file);
+        let (statements, comments) = read_sql(file);
         let said = |c: &SqlComment| file[c.start..c.end].trim_end();
 
         if let Some((c, what)) = comments
@@ -65,6 +68,29 @@ impl MigrationFile {
                 line_of(file, c.start),
                 what.trim()
             ));
+        }
+        let first = statements.first().map_or(file.len(), |one| one.start);
+        let mut replaces: Vec<String> = Vec::new();
+        for (c, names) in comments
+            .iter()
+            .filter(|c| c.alone)
+            .filter_map(|c| Some((c, said(c).strip_prefix(REPLACES)?)))
+            .filter(|(_, names)| names.is_empty() || names.starts_with(char::is_whitespace))
+        {
+            let line = line_of(file, c.start);
+            if c.start > first {
+                return Err(format!(
+                    "line {line}: `{REPLACES}` goes above the first statement"
+                ));
+            }
+            let mut names = names.split_whitespace();
+            let (Some(name), None) = (names.next(), names.next()) else {
+                return Err(format!("line {line}: `{REPLACES}` names no migration"));
+            };
+            if replaces.iter().any(|one| one == name) {
+                return Err(format!("replaces `{name}` twice"));
+            }
+            replaces.push(name.to_owned());
         }
         let mut ways = comments
             .iter()
@@ -105,7 +131,19 @@ impl MigrationFile {
             }
             None => MigrationDown::Sql(MigrationPart::read(file, way.end, file.len(), outside)?),
         };
-        Ok(Self { outside, up, down })
+        // Undone, the names it replaces would stay recorded, and the next `up` take them as held.
+        if !replaces.is_empty() && matches!(down, MigrationDown::Sql(_)) {
+            return Err(format!(
+                "replaces others, and undoing it gives none of them back: end it with \
+                 `{NEVER} <why>`"
+            ));
+        }
+        Ok(Self {
+            outside,
+            replaces,
+            up,
+            down,
+        })
     }
 }
 
@@ -242,6 +280,7 @@ mod tests {
     fn what_is_no_migration_says_why() {
         const NO_WAY_BACK: &str = "does not say how it is undone: end it with a line `-- down` and the SQL that undoes it, or with `-- cannot be undone: <why>`";
         const COPIED: &str = "line 1: COPY FROM STDIN and COPY TO STDOUT pass rows through a client, and a migration has none: move them with an INSERT";
+        const NAMES_NONE: &str = "line 2: `-- replaces` names no migration";
         const TWO_WAYS: &str = "says twice how it is undone: one file is one change";
         for (file, why) in [
             ("SELECT 1;", NO_WAY_BACK),
@@ -262,6 +301,27 @@ mod tests {
             ),
             ("\n-- down\n", "holds no SQL to apply"),
             (
+                "-- a\nSELECT 1; -- replaces x\n-- replaces x\n-- cannot be undone: x",
+                "line 3: `-- replaces` goes above the first statement",
+            ),
+            (
+                "-- replaces x\n-- replaces y\n-- replaces  x\nSELECT 1;\n-- cannot be undone: x",
+                "replaces `x` twice",
+            ),
+            (
+                "-- replaces x\n-- replaces \nSELECT 1;\n-- cannot be undone: x",
+                NAMES_NONE,
+            ),
+            (
+                "\n-- replaces the old one\nSELECT 1;\n-- cannot be undone: x",
+                NAMES_NONE,
+            ),
+            (
+                "-- replaces x\nSELECT 1;\n-- down\nSELECT 2;",
+                "replaces others, and undoing it gives none of them back: end it with \
+                 `-- cannot be undone: <why>`",
+            ),
+            (
                 "-- outside a transaction\nSELECT 1;\nSELECT 2;\n-- down\n",
                 "runs outside a transaction and holds 2 statements: write one file per statement",
             ),
@@ -276,6 +336,17 @@ mod tests {
         }
         MigrationFile::read("CREATE EXTENSION IF NOT EXISTS citext;\n-- down\n")
             .expect("`fresh` runs it again");
+    }
+
+    #[test]
+    fn a_file_names_those_it_stands_for_above_its_first_statement() {
+        let text = "-- outside a transaction\n-- why it is one\n-- replaces m2_b\r\n--replaces no\n \
+                    -- replaces no\n/*\n-- replaces no\n*/\n-- replaces   a-1  \n\n\
+                    SELECT '\n-- replaces no\n'; -- replaces no\n\n-- cannot be undone: it stands\n";
+        let file = MigrationFile::read(text).expect("a migration");
+        assert_eq!(file.replaces, ["m2_b", "a-1"]);
+        let none = MigrationFile::read("-- replacesx y\nSELECT 1;\n-- down\n");
+        assert_eq!(none.expect("a comment").replaces, [""; 0]);
     }
 
     #[test]

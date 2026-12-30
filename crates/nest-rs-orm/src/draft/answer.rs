@@ -39,11 +39,16 @@ impl fmt::Display for Answer {
             Self::Drop(what) => ("drop", what.clone()),
             Self::Reorder(what) => ("reorder", what.clone()),
         };
-        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '=');
-        match word.chars().all(plain) {
-            true => write!(f, "--{flag} {word}"),
-            false => write!(f, "--{flag} '{}'", word.replace('\'', r"'\''")),
-        }
+        write!(f, "--{flag} {}", shell(&word))
+    }
+}
+
+/// `word` as a shell reads it back.
+pub(super) fn shell(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '=');
+    match word.chars().all(plain) {
+        true => word.to_owned(),
+        false => format!("'{}'", word.replace('\'', r"'\''")),
     }
 }
 

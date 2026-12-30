@@ -118,6 +118,29 @@ pub fn read_sql(sql: &str) -> (Vec<SqlStatement>, Vec<SqlComment>) {
     (statements, comments)
 }
 
+/// `sql`, of no comment, in pieces that make it whole again: each word, each text and each name in
+/// its quotes, and each other character.
+pub fn sql_pieces(sql: &str) -> Vec<&str> {
+    let b = sql.as_bytes();
+    let mut pieces = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        i = match b[i] {
+            b'"' => quoted(b, i, b'"', false),
+            b'\'' => quoted(b, i, b'\'', matches!(pieces.last(), Some(&("e" | "E")))),
+            b'$' => dollar_quoted(b, i).unwrap_or(i + 1),
+            c if is_word(c) => {
+                let word = b[i..].iter().take_while(|c| is_word(**c) || **c == b'$');
+                i + word.count()
+            }
+            _ => i + 1,
+        };
+        pieces.push(&sql[start..i]);
+    }
+    pieces
+}
+
 /// A lone carriage return does, for Postgres.
 fn ends_a_line(c: u8) -> bool {
     matches!(c, b'\n' | b'\r')
@@ -195,6 +218,25 @@ fn dollar_quoted(b: &[u8], start: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pieces_of_a_statement_make_it_whole_again() {
+        for (sql, pieces) in [
+            ("a$1 = 'it''s'", &["a$1", " ", "=", " ", "'it''s'"][..]),
+            (
+                r"E'\'(' '\'(1)",
+                &["E", r"'\'('", " ", r"'\'", "(", "1", ")"],
+            ),
+            (
+                "\"a\"\"(\".é,$x$ $$ $x$",
+                &["\"a\"\"(\"", ".", "é", ",", "$x$ $$ $x$"],
+            ),
+            ("$1;'open", &["$", "1", ";", "'open"]),
+        ] {
+            assert_eq!(sql_pieces(sql), pieces);
+            assert_eq!(pieces.concat(), sql);
+        }
+    }
 
     #[test]
     fn a_semicolon_ends_a_statement_only_where_postgres_says() {

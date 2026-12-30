@@ -830,6 +830,25 @@ beside the `code` of each rule its attributes write, `must be a valid email addr
 feature or without it.
 ([Wording the framework's sentences](https://nestrs.dev/main/i18n/#wording-the-frameworks-sentences))
 
+#### IP geolocation — the country a client is in, from a file of your own
+
+`cargo add nest-rs --features geoip` brings `GeoIpModule` and `GeoIp`, whose
+`country_of(client)` answers the country a request's `ClientIp`, an `IpAddr` or an `Option` of
+one is in: a `CountryCode`, `FR`, or none. The deployment names an MMDB country file in
+`<PREFIX>_GEOIP__DATABASE`, read once at boot and kept in memory. No address is sent to anyone,
+and no line of `nest_rs::geoip` holds one. (#198)
+([IP geolocation](https://nestrs.dev/main/geoip/))
+
+No file, or one that cannot be used, never stops the app: every address then has no country,
+and one line says why at boot, an `info` where none is named and a `warn` with its cause
+otherwise.
+([What fails](https://nestrs.dev/main/geoip/#what-fails-if-you-get-it-wrong))
+
+`TestAppBuilder::countries([("203.0.113.9", "FR")])` stands in for the file in a test, and
+`Option::<IpAddr>::from(client)` reads a `ClientIp` as the client's own address, none where a
+trusted proxy named nobody.
+([Naming the country of an address](https://nestrs.dev/main/geoip/#naming-the-country-of-an-address))
+
 #### The benchmark contract reads a database
 
 `bench/` gains two tiers over Postgres: T6 answers the 50 newest chirps with their

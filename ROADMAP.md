@@ -155,8 +155,8 @@ Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS a
 
 What it ships and NestRS does not is § 5's: notifications (item 16), a cache (17), a front end's first hour
 (18), sessions, email verification and password reset (8), encrypted columns (19), durable workflows (10), MariaDB
-(12). What NestRS ships and it does not: GraphQL, OpenAPI, MCP, metrics, the outbox, row-level filtering and
-internationalization.
+(12). What NestRS ships and it does not: GraphQL, OpenAPI, MCP, metrics, the outbox, row-level filtering,
+internationalization and IP geolocation.
 
 ## 4. Not planned, and why
 

@@ -2,9 +2,8 @@
 //! every other framework event does; a unit no edge dispatches is named in full.
 
 use std::any::Any;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -25,6 +24,7 @@ use crate::atomic::{AtomicExecutor, PoolCommit};
 use crate::executor::{FinalizeOutcome, Installed, LazyTransaction, SeaOrmExecutor};
 #[cfg(any(feature = "http", feature = "graphql"))]
 use crate::unique_key::UniqueKeys;
+use crate::unseen_commits::UnseenCommits;
 
 // What could not be done, never why the database refused: `finalize` already
 // logs that, with the error.
@@ -137,7 +137,8 @@ impl UnitOfWork for SeaOrmUnitOfWork {
             .map_or(spec.unit.name(), nest_rs_core::Edge::as_str);
         match spec.policy {
             TransactionPolicy::Pool => {
-                let unit = PoolUnit::new(Arc::clone(&self.pool), self.settles.clone());
+                let unit = PoolUnit::new(Arc::clone(&self.pool), self.settles.clone())
+                    .until(spec.deadline);
                 #[cfg(feature = "queue")]
                 let unit = unit.keeping(self.outbox.clone());
                 Ok(Box::new(OnPool {
@@ -216,15 +217,26 @@ impl Settles {
         (answered, self.tasks.spawn(task))
     }
 
-    /// Commit `lazy`, an atomic block's own transaction, then wait for the work
-    /// it held.
-    pub(crate) async fn commit(&self, lazy: Arc<LazyTransaction>) -> FinalizeOutcome {
+    /// Commit `lazy`, an atomic block's own transaction, then wait for the work it held until
+    /// `deadline`, its unit's: `unseen` counts that commit until the block answers.
+    pub(crate) async fn commit(
+        &self,
+        lazy: Arc<LazyTransaction>,
+        unseen: Arc<UnseenCommits>,
+        deadline: Option<Instant>,
+    ) -> FinalizeOutcome {
         let transport = lazy.transport();
+        unseen.sent();
         let (answered, finished) = self.settling(lazy, true, std::convert::identity);
-        let Some(outcome) = heard(true, transport, self.net, answered).await else {
-            return FinalizeOutcome::InDoubt;
+        let outcome = match heard(true, transport, self.net, answered).await {
+            None | Some(FinalizeOutcome::InDoubt) => {
+                unseen.said();
+                return FinalizeOutcome::InDoubt;
+            }
+            Some(outcome) => outcome,
         };
-        drop(finished.await);
+        held_work(finished, deadline, transport).await;
+        unseen.answered();
         outcome
     }
 
@@ -237,7 +249,7 @@ impl Settles {
 }
 
 /// A unit on the pool: each statement commits on its own, and nothing settles
-/// but a failure over an atomic block's own commit nothing confirmed.
+/// but a failure over an atomic block's own commit left in doubt.
 struct OnPool {
     unit: Arc<PoolUnit>,
     transport: &'static str,
@@ -249,18 +261,11 @@ impl OpenUnit for OnPool {
     }
 
     fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> {
-        if !ok && self.unit.commits_unseen() {
-            tracing::error!(
-                target: crate::target::ORM,
-                transport = self.transport,
-                outcome = "in_doubt",
-                "the unit failed over a commit it saw no answer to; its writes may have landed",
-            );
-            return Box::pin(std::future::ready(Settlement::Unhonoured(
-                Unhonoured::IN_DOUBT,
-            )));
+        let unseen = self.unit.unseen.get().filter(|_| !ok);
+        match unseen.and_then(|unseen| unseen.doubt(self.transport)) {
+            Some(why) => Box::pin(std::future::ready(Settlement::Unhonoured(why))),
+            None => Box::pin(Settled),
         }
-        Box::pin(Settled)
     }
 }
 
@@ -270,9 +275,10 @@ impl OpenUnit for OnPool {
 pub(crate) struct PoolUnit {
     pool: Arc<Installed>,
     settles: Settles,
-    /// The commits of the blocks the body opened that it has not seen answered,
-    /// or that nothing confirmed; allocated by the first block.
-    unseen: OnceLock<Arc<AtomicUsize>>,
+    /// When a block answers what it committed, though the work it held runs on: the unit's own.
+    deadline: Option<Instant>,
+    /// Allocated by the first block.
+    unseen: OnceLock<Arc<UnseenCommits>>,
     /// The outbox a block of its own writes a push's jobs into; a push on the
     /// pool itself is filed at once.
     #[cfg(feature = "queue")]
@@ -285,10 +291,17 @@ impl PoolUnit {
         Self {
             pool,
             settles,
+            deadline: None,
             unseen: OnceLock::new(),
             #[cfg(feature = "queue")]
             outbox: None,
         }
+    }
+
+    /// The same handle, its blocks answering by `deadline`, its unit's.
+    fn until(mut self, deadline: Option<Instant>) -> Self {
+        self.deadline = deadline;
+        self
     }
 
     /// The same handle, keeping `outbox` once a relay armed it.
@@ -296,13 +309,6 @@ impl PoolUnit {
     pub(crate) fn keeping(mut self, outbox: Option<Arc<crate::queue::SeaOrmOutbox>>) -> Self {
         self.outbox = outbox;
         self
-    }
-
-    /// Whether the body ended over a block's commit it never saw answered.
-    fn commits_unseen(&self) -> bool {
-        self.unseen
-            .get()
-            .is_some_and(|unseen| unseen.load(Ordering::Relaxed) > 0)
     }
 
     /// The outbox a cancel on the pool deletes a kept record from: the
@@ -325,7 +331,7 @@ impl nest_rs_database::Executor for PoolUnit {
         let unseen = Arc::clone(self.unseen.get_or_init(Arc::default));
         Some(Arc::new(AtomicExecutor::own_on_pool(
             Arc::new(own),
-            PoolCommit::new(self.settles.clone(), unseen),
+            PoolCommit::new(self.settles.clone(), unseen, self.deadline),
         )))
     }
 
@@ -401,7 +407,6 @@ impl OpenUnit for InTransaction {
         let (answered, finished) = settles.settling(lazy, ok, move |outcome| {
             classify(outcome, ok, transport, observe_conflicts)
         });
-        let finished = async move { drop(finished.await) };
         let net = settles.net;
         Box::pin(told(ok, transport, net, deadline, answered, finished))
     }
@@ -416,24 +421,36 @@ async fn told(
     net: Duration,
     deadline: Option<Instant>,
     answered: impl Future<Output = Result<Settlement, oneshot::error::RecvError>>,
-    finished: impl Future<Output = ()>,
+    finished: impl Future,
 ) -> Settlement {
     let Some(settlement) = heard(ok, transport, net, answered).await else {
         return unanswered(ok);
     };
-    match deadline {
-        Some(deadline) => {
-            if tokio::time::timeout_at(deadline, finished).await.is_err() {
-                tracing::debug!(
-                    target: crate::target::ORM,
-                    transport,
-                    "after-commit work outlived the unit's deadline",
-                );
-            }
-        }
-        None => finished.await,
-    }
+    held_work(finished, deadline, transport).await;
     settlement
+}
+
+/// Wait for `finished`, the end of the work a commit held, until `deadline`, the unit's own: past
+/// it that work runs on.
+async fn held_work(finished: impl Future, deadline: Option<Instant>, transport: &'static str) {
+    let Some(deadline) = deadline else {
+        drop(finished.await);
+        return;
+    };
+    let mut finished = pin!(tokio::time::timeout_at(deadline, finished));
+    let ran = poll_fn(|cx| match finished.as_mut().poll(cx) {
+        // Read on the clock too: the edge arms a timer of its own for that instant, which may
+        // wake this first.
+        Poll::Pending if Instant::now() >= deadline => Poll::Ready(false),
+        polled => polled.map(|ran| ran.is_ok()),
+    });
+    if !ran.await {
+        tracing::debug!(
+            target: crate::target::ORM,
+            transport,
+            "after-commit work outlived the unit's deadline",
+        );
+    }
 }
 
 /// What a settle running on its task `answered` within `net`; `None`, said,
@@ -607,8 +624,8 @@ mod tests {
                 let block = nest_rs_database::Executor::atomic(&*unit)
                     .expect("a pool unit offers a block of its own");
                 assert!(matches!(seaorm(&(block as _)), SeaOrmExecutor::Lazy(_)));
-                let count = unit.unseen.get().expect("the block counts its commit");
-                count.fetch_add(unseen, Ordering::Relaxed);
+                let commits = unit.unseen.get().expect("the block counts its commit");
+                (0..unseen).for_each(|_| commits.sent());
             }
             let open = Box::new(OnPool {
                 unit,
@@ -649,6 +666,30 @@ mod tests {
         Ok(settlement)
     }
 
+    /// The edge cuts its unit at that instant by a timer of its own, which may ring first.
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_is_over_by_the_clock_before_its_own_timer_rings() {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut waiting = pin!(held_work(
+            std::future::pending::<()>(),
+            Some(deadline),
+            "queue"
+        ));
+        poll_fn(|cx| {
+            assert!(waiting.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        // Its first poll moves the clock, and yields before any timer rings.
+        let mut moving = pin!(tokio::time::advance(Duration::from_secs(1)));
+        poll_fn(|cx| {
+            assert!(moving.as_mut().poll(cx).is_pending());
+            assert!(waiting.as_mut().poll(cx).is_ready());
+            Poll::Ready(())
+        })
+        .await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_commit_that_never_answers_is_in_doubt_at_the_net_and_said_once() {
         let logs = nest_rs_testing::LogCapture::install();
@@ -659,7 +700,7 @@ mod tests {
             NET,
             Some(started + Duration::from_secs(1)),
             std::future::pending(),
-            std::future::pending(),
+            std::future::pending::<()>(),
         )
         .await;
         assert_eq!(settled, Settlement::Unhonoured(Unhonoured::IN_DOUBT));
@@ -681,7 +722,7 @@ mod tests {
             NET,
             None,
             std::future::pending(),
-            std::future::pending(),
+            std::future::pending::<()>(),
         )
         .await;
         assert_eq!(settled, Settlement::Settled);

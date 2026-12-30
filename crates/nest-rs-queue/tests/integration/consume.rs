@@ -923,7 +923,7 @@ async fn an_attempt_whose_commit_never_answers_is_dead_lettered_in_doubt_past_th
     );
     let line = logs.expect_one(
         nest_rs_queue::TARGET,
-        "job dead-lettered: its commit did not answer in time, and what it wrote may have landed",
+        "job dead-lettered: its commit was not confirmed, and what it wrote may have landed",
     );
     assert_eq!(line.level, "error");
     assert_eq!(line.field("outcome").as_deref(), Some("in_doubt"));

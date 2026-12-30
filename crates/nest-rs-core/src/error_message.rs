@@ -262,6 +262,54 @@ pub(crate) mod __private {
         answerable_links(error).find_map(|link| link.downcast_ref::<T>())
     }
 
+    /// A link type whose [`source`](Error::source) hands out less than it keeps,
+    /// its cause being the operator's, and what it keeps: a crate submits one per
+    /// such type of its own through `inventory`, as it does a
+    /// [`SafeLink`](crate::SafeLink), and [`kept_links`] alone reads it.
+    pub struct KeptCause {
+        beneath: for<'e> fn(&'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)>,
+    }
+
+    impl KeptCause {
+        /// The links `beneath` answers what they keep for, and `None` for any other.
+        pub const fn new(
+            beneath: for<'e> fn(&'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)>,
+        ) -> Self {
+            Self { beneath }
+        }
+    }
+
+    inventory::collect!(KeptCause);
+
+    /// Every link `error` keeps, `error` itself first, past an opaque cause, a
+    /// [`SaidFailure`] and an I/O error: for a reader that decides on what happened
+    /// and answers nobody with what it reads, where [`find_in_chain`] is an edge's.
+    pub fn kept_links<'e>(
+        error: &'e (dyn Error + 'static),
+    ) -> impl Iterator<Item = &'e (dyn Error + 'static)> {
+        std::iter::successors(Some(error), |&link| {
+            let kept = inventory::iter::<KeptCause>().find_map(|kept| (kept.beneath)(link));
+            kept.or_else(|| said_of(link))
+                .or_else(|| {
+                    let held = link.downcast_ref::<std::io::Error>()?.get_ref()?;
+                    Some(held as &(dyn Error + 'static))
+                })
+                .or_else(|| link.source())
+        })
+    }
+
+    /// The failure a [`SaidFailure`] that `link` is says.
+    fn said_of<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+        type Boxed = SaidFailure<Box<dyn Error + Send + Sync>>;
+        type Shared = SaidFailure<std::sync::Arc<dyn Error + Send + Sync>>;
+
+        if let Some(said) = link.downcast_ref::<Boxed>() {
+            return Some(&*said.0);
+        }
+        link.downcast_ref::<Shared>()
+            .map(|said| &*said.0 as &(dyn Error + 'static))
+    }
+
     /// `error`'s chain, `error` itself first, ending at an
     /// [`OpaqueCause`](crate::__private::OpaqueCause): what is beneath one is
     /// the operator's to read, never the client's to be answered.
@@ -307,6 +355,38 @@ mod tests {
 
     fn io(message: &str) -> Box<dyn Error + Send + Sync> {
         Box::new(std::io::Error::other(message.to_owned()))
+    }
+
+    /// Whoever decides on what happened reads past every link that hides its
+    /// cause from an answer, and an edge's search stops there.
+    #[test]
+    fn what_a_link_keeps_from_an_answer_is_read_by_who_answers_nobody() {
+        use super::__private::{SaidFailure, find_in_chain, kept_links};
+        use crate::__private::OpaqueCause;
+
+        #[derive(Debug, thiserror::Error)]
+        #[error("lost")]
+        struct Lost;
+
+        let wrapped = |cause: Box<dyn Error + Send + Sync>| -> Box<dyn Error + Send + Sync> {
+            Box::new(Wrapped {
+                message: "above",
+                cause: Some(cause),
+            })
+        };
+        for hiding in [
+            Box::new(OpaqueCause::because("no reply", wrapped(Box::new(Lost))))
+                as Box<dyn Error + Send + Sync>,
+            Box::new(SaidFailure::new(wrapped(Box::new(Lost)))),
+            Box::new(std::io::Error::other(std::io::Error::other(Lost))),
+        ] {
+            let hiding = wrapped(hiding);
+            assert!(find_in_chain::<Lost>(&*hiding).is_none(), "{hiding:?}");
+            assert!(
+                kept_links(&*hiding).any(|link| link.is::<Lost>()),
+                "{hiding:?}"
+            );
+        }
     }
 
     #[test]

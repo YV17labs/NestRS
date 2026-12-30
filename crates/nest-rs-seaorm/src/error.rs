@@ -12,8 +12,9 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use nest_rs_core::__private::OpaqueCause;
+use nest_rs_core::__private::{KeptCause, OpaqueCause};
 use nest_rs_core::DecodeError;
+use nest_rs_database::__private::said_above_doubt;
 use nest_rs_database::{AtomicError, Unhonoured};
 use ref_cast::RefCast;
 use sea_orm::sqlx::error::{DatabaseError, ErrorKind};
@@ -182,6 +183,15 @@ where
 }
 
 impl<T: 'static> Error for SaidFailure<T> where Self: fmt::Display {}
+
+nest_rs_core::inventory::submit! { KeptCause::new(internal_cause) }
+
+/// What `link` keeps where it is an [`Internal`](ServiceError::Internal)'s cause,
+/// as its chain hands it out.
+fn internal_cause<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+    let said = link.downcast_ref::<SaidFailure<OpaqueCause>>()?;
+    Some(&said.0)
+}
 
 impl ServiceError {
     /// **422** — a well-formed request the service rejects on business grounds.
@@ -372,7 +382,7 @@ impl RepoError {
     /// A `COMMIT` nothing says was made, which no edge runs again.
     pub(crate) fn in_doubt() -> Self {
         Self::Other {
-            __said: "the transaction's commit was not confirmed".into(),
+            __said: "the atomic block could not be settled".into(),
             __in_doubt: true,
         }
     }
@@ -484,7 +494,13 @@ impl From<AtomicError> for RepoError {
             },
             other => other,
         };
-        Self::other(nest_rs_core::error_message(&err))
+        match said_above_doubt(&err) {
+            Some(said) => Self::Other {
+                __said: said.into(),
+                __in_doubt: true,
+            },
+            None => Self::other(nest_rs_core::error_message(&err)),
+        }
     }
 }
 
@@ -1734,6 +1750,39 @@ pub(crate) mod tests {
                 error_message(&internal),
                 format!("internal error: the atomic block failed: {said}")
             );
+        }
+    }
+
+    /// The port's box holding the doubt itself, or another driver's error over it: who
+    /// decides another run reads it whatever the block's error became.
+    #[test]
+    fn a_blocks_commit_in_doubt_stays_in_doubt_whatever_it_becomes() {
+        use nest_rs_database::__private::is_in_doubt;
+
+        for why in [Unhonoured::IN_DOUBT, Unhonoured::retryable("a conflict")] {
+            let hidden = || OpaqueCause::because("the driver met", why);
+            let met = || {
+                [
+                    AtomicError::Database(Box::new(why)),
+                    AtomicError::Database(Box::new(hidden())),
+                ]
+            };
+            let doubt = why == Unhonoured::IN_DOUBT;
+            for met in met() {
+                let service = ServiceError::from(met);
+                assert_eq!(is_in_doubt(&service), doubt, "{service:?}");
+                assert!(matches!(service, ServiceError::Internal { .. }));
+            }
+            for met in met() {
+                let repo = RepoError::from(met);
+                assert_eq!(is_in_doubt(&repo), doubt, "{repo:?}");
+                let said = error_message(&repo);
+                assert_eq!(said.matches(why.reason).count(), 1, "{said}");
+            }
+            for met in met() {
+                let opaque = ServiceError::internal_because("could not post", met);
+                assert_eq!(is_in_doubt(&opaque), doubt, "{opaque:?}");
+            }
         }
     }
 

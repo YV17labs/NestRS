@@ -5,12 +5,15 @@
 //! over a Postgres double, what a unit and an atomic block on the pool
 //! (`src/atomic.rs`) tell their caller of a `COMMIT`, and what runs after it.
 
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::module;
+use nest_rs_database::__private::run_unit_bounded;
 use nest_rs_database::{
     AtomicError, ExecutorScope, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec, after_commit,
     atomic, current_executor, run_unit,
@@ -19,7 +22,7 @@ use nest_rs_http::StatusCode;
 use nest_rs_http::{HttpConfig, HttpModule, controller, routes};
 use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmUnitOfWork, ServiceError};
-use nest_rs_testing::{LogCapture, TestApp, wait_until};
+use nest_rs_testing::{CapturedEvent, LogCapture, TestApp, wait_until};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -32,18 +35,30 @@ static LISTENED: AtomicBool = AtomicBool::new(false);
 #[controller(path = "/probe")]
 struct ProbeController;
 
+async fn listen() {
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    LISTENED.store(true, Ordering::SeqCst);
+}
+
 #[routes]
 impl ProbeController {
     #[post("/")]
     #[public]
     async fn write(&self) -> StatusCode {
-        nest_rs_database::after_commit(async {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            LISTENED.store(true, Ordering::SeqCst);
-        })
-        .await;
+        after_commit(listen()).await;
         tokio::time::sleep(Duration::from_millis(900)).await;
         StatusCode::CREATED
+    }
+
+    /// On the pool, in an atomic block of its own.
+    #[get("/")]
+    #[public]
+    async fn read(&self) -> StatusCode {
+        let block = atomic(async {
+            after_commit(listen()).await;
+            Ok::<_, AtomicError>(StatusCode::OK)
+        });
+        block.await.expect("a block that sends nothing settles")
     }
 }
 
@@ -60,7 +75,7 @@ impl ProbeController {
 struct ProbeModule;
 
 #[tokio::test(start_paused = true)]
-async fn a_post_whose_listener_outlives_the_request_timeout_is_answered_at_the_deadline() {
+async fn a_request_whose_listener_outlives_its_timeout_is_answered_at_the_deadline() {
     let app = TestApp::builder()
         .provide(DatabaseConnection::default())
         .provide(SeaOrmConfig::default())
@@ -69,19 +84,24 @@ async fn a_post_whose_listener_outlives_the_request_timeout_is_answered_at_the_d
         .await
         .expect("the binding boots over a seeded pool");
 
-    let started = Instant::now();
-    let resp = app.http().post("/probe").send().await;
-    resp.assert_status(StatusCode::CREATED);
-    assert_eq!(
-        started.elapsed(),
-        Duration::from_secs(1),
-        "the listener was waited for until the deadline, and no longer"
-    );
-    assert!(
-        !LISTENED.load(Ordering::SeqCst),
-        "it runs on past the answer"
-    );
-    nest_rs_testing::wait_until(Duration::from_secs(5), || LISTENED.load(Ordering::SeqCst)).await;
+    for (asked, answered) in [
+        (app.http().post("/probe"), StatusCode::CREATED),
+        (app.http().get("/probe"), StatusCode::OK),
+    ] {
+        LISTENED.store(false, Ordering::SeqCst);
+        let started = Instant::now();
+        asked.send().await.assert_status(answered);
+        assert_eq!(
+            started.elapsed(),
+            Duration::from_secs(1),
+            "the listener was waited for until the deadline, and no longer"
+        );
+        assert!(
+            !LISTENED.load(Ordering::SeqCst),
+            "it runs on past the answer"
+        );
+        wait_until(Duration::from_secs(5), || LISTENED.load(Ordering::SeqCst)).await;
+    }
 }
 
 /// Whether the running unit's handle downcasts, through the port's reader, to
@@ -176,7 +196,20 @@ async fn job_on(
     meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
     body: impl Future<Output = Result<(), ServiceError>> + Send,
 ) -> Result<(), Option<Unhonoured>> {
-    let (url, _root) = crate::postgres_double(meets).await;
+    let (binding, _root) = binding_on(meets).await;
+    let spec = UnitSpec::new(nest_rs_core::unit::HOOK, ExecutorScope::Job, policy);
+    let body = async { body.await.map_err(|_failed| None) };
+    run_unit(Some(&binding), spec, body, Result::is_ok, |why| {
+        Err(Some(why))
+    })
+    .await
+}
+
+/// A unit of work over a Postgres double meeting its statements with what `meets` answers.
+async fn binding_on(
+    meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
+) -> (Arc<dyn UnitOfWork>, tempfile::NamedTempFile) {
+    let (url, root) = crate::postgres_double(meets).await;
     let mut options = sea_orm::ConnectOptions::new(url);
     options.connect_lazy(true).sqlx_logging(false);
     let db = sea_orm::Database::connect(options)
@@ -186,13 +219,7 @@ async fn job_on(
         statement_timeout: Duration::from_secs(1),
         ..SeaOrmConfig::default()
     };
-    let binding: Arc<dyn UnitOfWork> = Arc::new(SeaOrmUnitOfWork::new(Arc::new(db), &config));
-    let spec = UnitSpec::new(nest_rs_core::unit::HOOK, ExecutorScope::Job, policy);
-    let body = async { body.await.map_err(|_failed| None) };
-    run_unit(Some(&binding), spec, body, Result::is_ok, |why| {
-        Err(Some(why))
-    })
-    .await
+    (Arc::new(SeaOrmUnitOfWork::new(Arc::new(db), &config)), root)
 }
 
 async fn write() -> Result<(), ServiceError> {
@@ -270,13 +297,20 @@ async fn a_commit_nothing_vouches_for_is_in_doubt_for_a_unit_and_for_a_block_on_
 const NOT_CONFIRMED: &str =
     "the transaction's commit was not confirmed; its writes may have landed";
 
-/// Whose commit the one in-doubt line names.
+/// The lines of the driver's that tell a doubt.
+fn in_doubt_lines(logs: &LogCapture) -> Vec<CapturedEvent> {
+    let orm = nest_rs_seaorm::target::ORM;
+    let mut said = logs.events_at(tracing::Level::ERROR);
+    said.retain(|line| line.target == orm && line.field("outcome").as_deref() == Some("in_doubt"));
+    said
+}
+
+/// Whose commit the one in-doubt line names: a unit failed over a block's says it no second time.
 fn said_in_doubt(logs: &LogCapture) -> Option<String> {
-    let said = logs.find(nest_rs_seaorm::target::ORM, NOT_CONFIRMED);
+    let said = in_doubt_lines(logs);
     assert!(said.len() < 2, "{said:?}");
     let line = said.first()?;
-    assert_eq!(line.level, "error");
-    assert_eq!(line.field("outcome").as_deref(), Some("in_doubt"));
+    assert_eq!(line.message, NOT_CONFIRMED);
     line.field("transport")
 }
 
@@ -308,13 +342,20 @@ async fn what_waited_for_a_commit_in_doubt_is_counted_where_the_doubt_is_told() 
 }
 
 /// A `COMMIT` still unanswered at the settle net, a statement's bound and a second,
-/// is in doubt to the block as to a unit.
+/// is in doubt to the block as to a unit, and said once.
 #[tokio::test]
 async fn a_blocks_commit_silent_past_the_net_is_in_doubt() {
+    let logs = LogCapture::install();
     let (met, never) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let silent = committing(move || Reply::Held(Arc::clone(&met), Arc::clone(&never)));
     let told = job_on(TransactionPolicy::Pool, silent, atomic(write())).await;
     assert_eq!(told, Err(Some(Unhonoured::IN_DOUBT)));
+    let net = "the unit's commit did not answer within its net; its writes may have landed";
+    let said = in_doubt_lines(&logs);
+    assert!(
+        matches!(&said[..], [line] if line.message == net),
+        "{said:?}"
+    );
 }
 
 /// The caller of the block given up on while its `COMMIT` runs, what the block held
@@ -354,6 +395,117 @@ async fn what_a_block_on_the_pool_held_runs_though_its_caller_is_cut_as_it_commi
         go.notify_one();
         wait_until(Duration::from_secs(5), || ran.load(Ordering::SeqCst)).await;
     }
+}
+
+/// A block on the pool answers what it committed as its unit's time ends, in place of being cut
+/// there: a unit whose own timeout is its deadline, a job's, succeeds, and is not run again.
+#[tokio::test]
+async fn a_block_answers_as_its_units_time_ends_while_what_it_held_runs() {
+    let (binding, _root) = binding_on(|_| Reply::Done).await;
+    let spec = UnitSpec::new(
+        nest_rs_core::unit::HOOK,
+        ExecutorScope::Job,
+        TransactionPolicy::Pool,
+    );
+    let ran = Arc::new(AtomicBool::new(false));
+    let listened = Arc::clone(&ran);
+    let told = run_unit_bounded(
+        Some(&binding),
+        spec,
+        Instant::now() + Duration::from_millis(300),
+        async {
+            let block = atomic(async {
+                write().await?;
+                after_commit(async move {
+                    tokio::time::sleep(Duration::from_millis(900)).await;
+                    listened.store(true, Ordering::SeqCst);
+                })
+                .await;
+                Ok::<_, ServiceError>("posted")
+            });
+            block.await.map_err(|met| met.to_string())
+        },
+        Result::is_ok,
+        |why| Err(why.to_string()),
+        || Err("the job timed out".to_owned()),
+    )
+    .await;
+    assert_eq!(told, Ok("posted"));
+    assert!(!ran.load(Ordering::SeqCst), "it runs on");
+    wait_until(Duration::from_secs(5), || ran.load(Ordering::SeqCst)).await;
+}
+
+/// A body that gives up on its block itself is not told what the block did, which stands: its unit
+/// failing then is in doubt, whether the block wrote or held work alone.
+#[tokio::test]
+async fn a_unit_that_gave_up_on_its_block_is_in_doubt_until_the_block_answers() {
+    #[derive(Clone, Copy, Debug)]
+    enum GivenUp {
+        /// Before the task that commits it was scheduled.
+        AtOnce,
+        /// Before it heard its answer, as at a deadline.
+        Unanswered,
+        /// Once it did, while what it held runs.
+        Waiting,
+    }
+
+    for (writes, given_up) in [
+        (true, GivenUp::Unanswered),
+        (true, GivenUp::Waiting),
+        (false, GivenUp::Unanswered),
+        (false, GivenUp::AtOnce),
+    ] {
+        let told = job_on(TransactionPolicy::Pool, |_| Reply::Done, async move {
+            let started = Arc::new(Notify::new());
+            let running = Arc::clone(&started);
+            let block = atomic(async {
+                if writes {
+                    write().await?;
+                }
+                after_commit(async move {
+                    running.notify_one();
+                    std::future::pending::<()>().await;
+                })
+                .await;
+                Ok::<_, ServiceError>(())
+            });
+            let mut block = pin!(block);
+            match given_up {
+                GivenUp::AtOnce => {
+                    let first = std::future::poll_fn(|cx| Poll::Ready(block.as_mut().poll(cx)));
+                    assert!(first.await.is_pending());
+                }
+                GivenUp::Unanswered => tokio::select! {
+                    biased;
+                    () = started.notified() => {}
+                    settled = block => panic!("what it held never ends: {settled:?}"),
+                },
+                GivenUp::Waiting => tokio::select! {
+                    biased;
+                    settled = block => panic!("what it held never ends: {settled:?}"),
+                    () = started.notified() => {}
+                },
+            }
+            Err(ServiceError::internal("the body ran out of time"))
+        })
+        .await;
+        let doubt = Err(Some(Unhonoured::IN_DOUBT));
+        assert_eq!(told, doubt, "writes: {writes}, given up: {given_up:?}");
+    }
+    let told = job_on(TransactionPolicy::Pool, |_| Reply::Done, async {
+        let block = atomic(async {
+            write().await?;
+            after_commit(async {}).await;
+            Ok::<_, ServiceError>(())
+        });
+        block.await?;
+        Err(ServiceError::internal("what follows the block failed"))
+    });
+    assert_eq!(
+        told.await,
+        Err(None),
+        "told of its commit, it fails as it says"
+    );
 }
 
 /// The server undid all of it with the connection, so a body that swallowed a

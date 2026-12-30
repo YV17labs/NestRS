@@ -1,7 +1,8 @@
 use std::error::Error;
 use std::fmt;
 
-use nest_rs_core::__private::{SaidFailure, find_in_chain};
+use nest_rs_core::__private::{SaidFailure, find_in_chain, kept_links};
+use nest_rs_core::error_message;
 
 /// A successful unit its driver could not honour: what went wrong, and whether
 /// running the same unit again could end differently.
@@ -35,9 +36,8 @@ impl Unhonoured {
     /// without saying whether it was made: its writes may have landed, so
     /// running it again could write them twice — never retried, as a two-phase
     /// commit leaves an *in-doubt* transaction to an operator.
-    pub const IN_DOUBT: Self = Self::deterministic(
-        "the unit's commit did not answer within its bound; its writes may have landed",
-    );
+    pub const IN_DOUBT: Self =
+        Self::deterministic("the unit's commit was not confirmed; its writes may have landed");
 
     /// A failure whose retryability was read off what the backend said.
     pub const fn new(reason: &'static str, retryable: bool) -> Self {
@@ -53,6 +53,24 @@ impl Unhonoured {
     pub const fn deterministic(reason: &'static str) -> Self {
         Self::new(reason, false)
     }
+}
+
+/// Whether `error` keeps [`Unhonoured::IN_DOUBT`]: what is never run again,
+/// whatever disposition stands above it, and whatever hides it from an answer.
+pub fn is_in_doubt(error: &(dyn Error + 'static)) -> bool {
+    kept_links(error)
+        .filter_map(|link| link.downcast_ref::<Unhonoured>())
+        .any(|why| *why == Unhonoured::IN_DOUBT)
+}
+
+/// What `error` says above the doubt it keeps, for the error that hands that doubt
+/// on as its own source; `None` where it keeps none.
+pub fn said_above_doubt(error: &(dyn Error + 'static)) -> Option<String> {
+    is_in_doubt(error).then(|| {
+        let said = error_message(error);
+        let above = said.trim_suffix(Unhonoured::IN_DOUBT.reason);
+        above.trim_suffix(": ").to_owned()
+    })
 }
 
 impl std::fmt::Display for Unhonoured {
@@ -237,6 +255,26 @@ mod tests {
             "the outbox store's database failed: duplicate key value: Key (email)=(zzqx@example.com) \
              already exists.",
         );
+    }
+
+    /// Whatever hides its cause from an answer hides no doubt from who decides
+    /// another run.
+    #[test]
+    fn a_doubt_is_read_beneath_every_wrapper_that_hides_its_cause() {
+        use nest_rs_core::__private::OpaqueCause;
+
+        for why in [Unhonoured::IN_DOUBT, Unhonoured::retryable("a conflict")] {
+            let opaque = || OpaqueCause::because("could not post", why);
+            for hiding in [
+                Box::new(opaque()) as Box<dyn Error + Send + Sync>,
+                Box::new(AtomicError::Database(Box::new(opaque()))),
+                Box::new(OutboxError::Database(Box::new(why))),
+                Box::new(std::io::Error::other(why)),
+            ] {
+                let doubt = why == Unhonoured::IN_DOUBT;
+                assert_eq!(is_in_doubt(&*hiding), doubt, "{hiding:?}");
+            }
+        }
     }
 
     /// A queue reads the doubt off the chain, and a line says it once.

@@ -53,8 +53,6 @@
 //! **A deliberate error is not this.** A validation rejection, a `Denial`, a
 //! message a client can act on — those exist to be *read*. Return them directly.
 
-use nest_rs_core::__private::Withheld;
-
 use crate::envelope::WsError;
 
 /// Turn a failure the client must not read into one it may.
@@ -75,10 +73,7 @@ where
     E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
 {
     fn opaque(self) -> Result<T, WsError> {
-        self.map_err(|err| {
-            let said = nest_rs_core::error_message(&*nest_rs_core::boxed_error(err));
-            WsError::internal().withholding(Withheld::Failed(said))
-        })
+        self.map_err(|err| WsError::internal().withholding(nest_rs_core::boxed_error(err)))
     }
 }
 
@@ -86,6 +81,7 @@ where
 mod tests {
     use std::fmt::Display;
 
+    use nest_rs_core::__private::Withheld;
     use nest_rs_core::OPAQUE_CLIENT_MESSAGE;
 
     use super::*;
@@ -119,6 +115,19 @@ mod tests {
     fn the_structured_member_names_the_internal_class_alone() {
         let out: Result<(), WsError> = Err(Leaky).opaque();
         crate::testing::assert_opaque(&out.expect_err("a failure"));
+    }
+
+    /// Who decides whether to run the call again answers nobody, and reads the
+    /// failure itself: a commit in doubt beneath it is never sent again.
+    #[test]
+    fn who_answers_nobody_reads_the_failure_kept() {
+        use nest_rs_core::__private::{find_in_chain, kept_links};
+
+        let err = Err::<(), _>(Leaky).opaque().expect_err("a failure");
+        let err = err.clone();
+        assert!(kept_links(&err).any(|link| link.is::<Leaky>()));
+        assert!(find_in_chain::<Leaky>(&err).is_none(), "never an answer's");
+        assert!(!err.to_string().contains("password_hash"), "{err}");
     }
 
     #[test]

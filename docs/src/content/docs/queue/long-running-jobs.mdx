@@ -41,7 +41,7 @@ may have landed, so that attempt is
 **dead-lettered, never replayed** — running it again could write twice:
 
 ```text frame="terminal"
-ERROR nest_rs::queue: job dead-lettered: its commit did not answer in time, and what it wrote may have landed outcome="in_doubt" error=the unit's commit did not answer within its bound; its writes may have landed trace_id=… span_id=…
+ERROR nest_rs::queue: job dead-lettered: its commit was not confirmed, and what it wrote may have landed outcome="in_doubt" error=the unit's commit was not confirmed; its writes may have landed trace_id=… span_id=…
 ```
 
 The default is the dispatch deadline of Google Cloud Tasks, and the same key,

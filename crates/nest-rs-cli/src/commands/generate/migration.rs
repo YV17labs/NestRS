@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use super::cargo::{Dep, OUTBOX, SCHEDULE_CLAIMS, ensure_workspace_deps, migrations_deps};
 use super::draft::{self, Answers};
+use super::squash::squash;
 use super::support::{finish, list_dir};
 use crate::column::{ModelColumns, Table, read_model, table_name};
 use crate::commands::resolve_start;
@@ -33,6 +34,8 @@ pub(crate) struct MigrationOptions {
     pub answers: Answers,
     /// Write a file to fill by hand.
     pub empty: bool,
+    /// Write one file in place of them all.
+    pub squash: bool,
 }
 
 /// The prefix of the framework's tables and of the names `g migration`
@@ -218,7 +221,7 @@ pub(crate) fn run(opts: MigrationOptions) -> CliResult<()> {
     if let Some(list) = MigrationList::read(&source, shown)? {
         return in_sql(&ws, &list, &names.snake, &opts);
     }
-    if opts.empty || !opts.answers.are_none() {
+    if opts.empty || opts.squash || !opts.answers.are_none() {
         return Err(CliError::NoMigrationList {
             path: shown.to_path_buf(),
         });
@@ -239,6 +242,10 @@ fn in_sql(
 ) -> CliResult<()> {
     if name.starts_with(RESERVED_PREFIX) {
         return Err(CliError::ReservedMigration(name.to_owned()));
+    }
+    if opts.squash {
+        // Each name listed leaves with its file.
+        return squash(ws, list, name, opts.dry_run);
     }
     if let Some(listed) = list.listed(name) {
         let path = ws.migrations_sql().join(format!("{listed}.sql"));

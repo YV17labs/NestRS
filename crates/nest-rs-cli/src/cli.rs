@@ -311,6 +311,10 @@ pub struct MigrationTarget {
     /// Write one file to fill by hand, drafting nothing.
     #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder"])]
     pub empty: bool,
+
+    /// Write one file in place of every migration listed, or of those SeaORM applied.
+    #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder", "empty"])]
+    pub squash: bool,
 }
 
 /// `g mail` takes the feature a mail joins and the mail's own name, or `--layout` in their place.
@@ -481,6 +485,7 @@ fn run_generate(cmd: GenerateCommand) -> CliResult<()> {
                 reorder: t.reorder,
             },
             empty: t.empty,
+            squash: t.squash,
         }),
         Http(t) => adapter(Transport::Http, t),
         Graphql(t) => adapter(Transport::Graphql, t),

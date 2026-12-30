@@ -1,6 +1,8 @@
 //! [`DirectDialer`] — a session of a command's own, opened straight on the
 //! server and outside the pool.
 
+use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -78,6 +80,35 @@ impl DirectDialer {
     /// Who it signs in as.
     pub fn user(&self) -> String {
         self.dialer.address().user.clone()
+    }
+
+    /// Have `tool`, one of Postgres's own, open the database this does, as whom it does and as
+    /// verified. All of it goes by the variables libpq reads, its password among them: anyone on the
+    /// machine reads the words of a process. None this process holds reaches it.
+    pub fn lends(&self, tool: &mut Command) {
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("PG") {
+                tool.env_remove(name);
+            }
+        }
+        let address = self.dialer.address();
+        tool.env("PGHOST", address.host.trim_matches(['[', ']']))
+            .env("PGPORT", address.port.to_string())
+            .env("PGUSER", &address.user)
+            .env("PGPASSWORD", address.password.expose_secret())
+            .env("PGDATABASE", &address.database)
+            // Tried before TLS, where a ticket of Kerberos is at hand.
+            .env("PGGSSENCMODE", "disable");
+        let Some(tls) = &address.tls else {
+            tool.env("PGSSLMODE", "disable");
+            return;
+        };
+        let system = Path::new("system");
+        tool.env("PGSSLMODE", "verify-full")
+            .env("PGSSLROOTCERT", tls.authority.as_deref().unwrap_or(system));
+        if let Some((certificate, key)) = &tls.client {
+            tool.env("PGSSLCERT", certificate).env("PGSSLKEY", key);
+        }
     }
 
     /// A session and what the server knows it by, tried within the connect timeout, or one

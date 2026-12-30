@@ -112,7 +112,6 @@ of them, and no time is.
 **Known limits:**
 
 - The app has to compile first, and a line still to write has to be written before the next draft.
-- The migrations listed are not squashed, and a list of SeaORM's is not taken over.
 - A change of type rewrites the table under a lock: on a large one, add a column, fill it by a job
   and drop the old one, over two releases.
 - A changed primary key is a line to write.

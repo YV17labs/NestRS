@@ -17,7 +17,7 @@ const NESTRS_WORKSPACE_MARKERS: &[&str] = &["crates/*", "apps/*"];
 pub(super) const DEFAULT_PORT_BASE: u16 = 3000;
 
 /// The framework's own env-var prefix, and what a project gets unless the
-/// environment names another — a literal, since the CLI links no framework crate.
+/// environment names another — a literal, since the CLI links no crate an app runs.
 pub(crate) const DEFAULT_ENV_PREFIX: &str = "NESTRS";
 
 /// The variable the prefix is read from — the one name no prefix can rename.
@@ -499,13 +499,13 @@ pub(crate) fn env_prefix() -> String {
 }
 
 /// A framework variable's full name, `<PREFIX>_<NAMESPACE>__<KEY>` — the CLI's
-/// mirror of `nest_rs_config::var_name`, since it links no framework crate.
+/// mirror of `nest_rs_config::var_name`, since it links no crate an app runs.
 pub(crate) fn var_name(env_prefix: &str, namespace: &str, key: &str) -> String {
     format!("{env_prefix}_{namespace}__{key}")
 }
 
 /// The shape the runtime accepts, restated for the CLI (which links no
-/// framework crate). Uppercase ASCII, digits and underscores, starting with a
+/// crate an app runs). Uppercase ASCII, digits and underscores, starting with a
 /// letter and not ending in `_` — the framework supplies the separator.
 pub(crate) fn validate_env_prefix(prefix: &str) -> Result<(), String> {
     let valid = !prefix.is_empty()

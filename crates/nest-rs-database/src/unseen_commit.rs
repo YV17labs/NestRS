@@ -5,19 +5,22 @@ use std::cell::Cell;
 use std::mem;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::thread::LocalKey;
 
 thread_local! {
     /// How many commits this thread left unseen that a line says, and how many that none does. One
     /// is left so within the poll, or the drop, of what waited for it: whoever makes that poll tells
     /// its own by comparing the two sides of it.
     static LEFT: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    /// Whether nobody hears what the poll this thread makes answers.
+    static UNHEARD: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A commit, from its `COMMIT` sent until its caller is told: a driver holds one for as long as a unit
 /// of work, or an atomic block, waits for it.
 ///
-/// Dropped before that, as where its caller is cut, it leaves in doubt the unit of work it runs in,
-/// which nothing runs again.
+/// Dropped before that, as where its caller is cut, it leaves in doubt what it runs in: the unit of
+/// work, and each attempt of a resilience policy, which nothing runs again.
 ///
 /// ```
 /// use nest_rs_database::UnseenCommit;
@@ -46,7 +49,9 @@ impl UnseenCommit {
 
     /// Its caller is told that it was made, or refused.
     pub fn answered(self) {
-        mem::forget(self);
+        if !UNHEARD.get() {
+            mem::forget(self);
+        }
     }
 
     /// Nothing will say whether it was made, which the driver says in a line of its own.
@@ -66,7 +71,8 @@ impl Drop for UnseenCommit {
 
 /// The commits some work left unseen, the worst last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Unseen {
+#[non_exhaustive]
+pub enum Unseen {
     /// None: it was told of every one it made.
     #[default]
     Nothing,
@@ -77,7 +83,7 @@ pub(crate) enum Unseen {
 }
 
 /// What `step` answers, one poll of some work or its drop, and the commits it left unseen.
-pub(crate) fn watched<T>(step: impl FnOnce() -> T) -> (T, Unseen) {
+pub fn watched<T>(step: impl FnOnce() -> T) -> (T, Unseen) {
     let before = LEFT.get();
     let answer = step();
     let after = LEFT.get();
@@ -89,6 +95,26 @@ pub(crate) fn watched<T>(step: impl FnOnce() -> T) -> (T, Unseen) {
         Unseen::Nothing
     };
     (answer, unseen)
+}
+
+/// What `step` answers, one poll of some work whose answer nobody hears: a commit answered in it is
+/// left unseen.
+pub fn unheard<T>(step: impl FnOnce() -> T) -> T {
+    raised(&UNHEARD, step)
+}
+
+/// What `step` answers with `flag` raised, left as it was once `step` ends or unwinds.
+pub(crate) fn raised<T>(flag: &'static LocalKey<Cell<bool>>, step: impl FnOnce() -> T) -> T {
+    struct Restored(&'static LocalKey<Cell<bool>>, bool);
+
+    impl Drop for Restored {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+
+    let _restored = Restored(flag, flag.replace(true));
+    step()
 }
 
 pin_project_lite::pin_project! {

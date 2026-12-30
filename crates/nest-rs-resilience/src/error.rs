@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use nest_rs_core::__private::MarkedProblem;
 use nest_rs_core::{Problem, SafeLink, ToProblem, code};
-use nest_rs_database::AtomicError;
+use nest_rs_database::{AtomicError, UnhonouredError};
 
 use crate::config::{LONGEST_OPEN, ResilienceConfig};
 
@@ -137,6 +137,14 @@ pub enum ResilienceError<E> {
         #[doc(hidden)]
         __cause: Arc<AtomicError>,
     },
+    /// An attempt failed over a commit of its own, an atomic block's or a write's on its unit's
+    /// pool, that nothing confirmed to it: its timeout cut it as it committed, or the database's
+    /// answer was lost. What it wrote may stand, so the run ends there, whatever the attempt
+    /// failed on, and is not attempted again. No refusal of the policy's, so every edge answers
+    /// it as the server's own failure, opaquely, and no fallback answers in its place; its source
+    /// is [`UnhonouredError::IN_DOUBT`], by which neither a queue nor a policy around runs it
+    /// again.
+    InDoubt,
 }
 
 /// What a policy answers in place of sending its call, or of waiting for it
@@ -247,13 +255,13 @@ fn said(refusal: ResilienceRefusal, instance: &str, f: &mut fmt::Formatter<'_>) 
 }
 
 impl<E> ResilienceError<E> {
-    /// The policy's refusal the error is, or `None` for the call's own error
-    /// and an unsettled savepoint.
+    /// The policy's refusal the error is, or `None` for the call's own error,
+    /// an unsettled savepoint and a commit in doubt.
     #[must_use]
     pub const fn refusal(&self) -> Option<ResilienceRefusal> {
         match self {
             Self::Refused { refusal, .. } => Some(*refusal),
-            Self::Failed(_) | Self::Unsettled { .. } => None,
+            Self::Failed(_) | Self::Unsettled { .. } | Self::InDoubt => None,
         }
     }
 
@@ -325,6 +333,7 @@ impl<E> fmt::Display for ResilienceError<E> {
                 refusal, instance, ..
             } => said(*refusal, instance, f),
             Self::Unsettled { .. } => f.write_str("an attempt's savepoint could not be settled"),
+            Self::InDoubt => f.write_str("an attempt's commit is in doubt"),
         }
     }
 }
@@ -337,6 +346,7 @@ impl<E: Error + 'static> Error for ResilienceError<E> {
             Self::Failed(error) => Some(error),
             Self::Refused { __problem, .. } => Some(&**__problem),
             Self::Unsettled { __cause } => Some(&**__cause),
+            Self::InDoubt => Some(&UnhonouredError::IN_DOUBT),
         }
     }
 }
@@ -366,6 +376,7 @@ fn say(refused: &ResilienceError<Infallible>) -> Option<String> {
         ResilienceError::Refused { __problem, .. } => Some(format!("{refused}: {__problem}")),
         ResilienceError::Failed(never) => match *never {},
         ResilienceError::Unsettled { .. } => None,
+        ResilienceError::InDoubt => Some(format!("{refused}: {}", UnhonouredError::IN_DOUBT)),
     }
 }
 
@@ -622,7 +633,9 @@ mod tests {
     fn instance<E>(error: &ResilienceError<E>) -> Option<&'static str> {
         match error {
             ResilienceError::Refused { instance, .. } => Some(instance),
-            ResilienceError::Failed(_) | ResilienceError::Unsettled { .. } => None,
+            ResilienceError::Failed(_)
+            | ResilienceError::Unsettled { .. }
+            | ResilienceError::InDoubt => None,
         }
     }
 
@@ -691,7 +704,7 @@ mod tests {
     /// unsettled savepoint its one cause.
     #[test]
     fn an_error_clones_where_the_calls_error_does_sharing_its_problem_or_its_cause() {
-        let errors: [ResilienceError<Upstream>; 6] = [
+        let errors: [ResilienceError<Upstream>; 7] = [
             ResilienceError::Failed(Upstream),
             ResilienceError::refused(
                 ResilienceRefusal::TimedOut {
@@ -712,6 +725,7 @@ mod tests {
                 },
                 "payments",
             ),
+            ResilienceError::InDoubt,
             ResilienceError::unsettled(AtomicError::Poisoned { retryable: true }),
         ];
         for error in &errors {

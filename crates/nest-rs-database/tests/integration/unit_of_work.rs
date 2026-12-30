@@ -70,7 +70,7 @@ pub(crate) async fn write_alone() -> Result<(), EngineError> {
 }
 
 /// Whether `peer` was sent `statement`.
-fn sent(peer: &PostgresPeer, statement: &str) -> bool {
+pub(crate) fn sent(peer: &PostgresPeer, statement: &str) -> bool {
     let heard = peer.heard();
     heard
         .iter()

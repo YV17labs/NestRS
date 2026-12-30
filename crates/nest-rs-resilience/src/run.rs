@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use nest_rs_core::__private::WithinHeld;
 use nest_rs_core::{Backoff, Unanswered, process_seed};
+use nest_rs_database::__private::{Unseen, giving_up, is_in_doubt, unheard, watched};
 use nest_rs_database::AtomicError;
 use tokio::time::{Instant, Sleep};
 use tokio_util::sync::DropGuard;
@@ -321,6 +322,8 @@ pub(crate) enum Over {
     /// The savepoint of its last attempt, which the database could not
     /// settle.
     Unsettled(AtomicError),
+    /// Its last attempt, failed over a commit in doubt.
+    InDoubt,
 }
 
 /// A run's last attempt, as its breaker holds it.
@@ -427,6 +430,8 @@ pin_project_lite::pin_project! {
         // Whether that attempt may still be sent again, by its run or one around
         // it: the run is then sent once.
         again_around: bool,
+        // Whether its attempt left a commit in doubt, which makes it the last.
+        in_doubt: bool,
         // What the last attempt shares with the calls of its policy it makes.
         lent: Lent,
     }
@@ -473,6 +478,7 @@ impl<'p> Run<'p> {
             sent_at: None,
             nested: false,
             again_around: false,
+            in_doubt: false,
             lent: Lent::default(),
         }
     }
@@ -672,7 +678,7 @@ impl<'p> Run<'p> {
             }
         }
         let this = self.as_mut().project();
-        let WaitProj::Within { within } = this.wait.project() else {
+        let WaitProj::Within { mut within } = this.wait.project() else {
             unreachable!("an attempt is sent and answers while its run waits on nothing else");
         };
         let mut erased = Erased {
@@ -680,13 +686,22 @@ impl<'p> Run<'p> {
             given_up: this.given_up,
         };
         let again = *this.again_around || (*this.idempotent && *this.resent < *this.retries);
-        let polled = {
+        let mut poll = || {
             let _lending = Lending::enter(this.terms.policy, again, this.lent);
             match this.savepoint {
-                Some(savepoint) => within.poll(pin!(savepoint.around(Pin::new(&mut erased))), cx),
-                None => within.poll(Pin::new(&mut erased), cx),
+                Some(savepoint) => within
+                    .as_mut()
+                    .poll(pin!(savepoint.around(Pin::new(&mut erased))), cx),
+                None => within.as_mut().poll(Pin::new(&mut erased), cx),
             }
         };
+        let (polled, unseen) = watched(|| match poll() {
+            // Past its bound, a call that waits for nothing but the work a commit of its own
+            // released has its answer: it is polled once more, for that alone.
+            Poll::Ready(Err(Unanswered::Elapsed(_))) => giving_up(&mut poll),
+            polled => polled,
+        });
+        *this.in_doubt |= unseen != Unseen::Nothing;
         let answered = ready!(polled);
         Poll::Ready(self.settle(call, answered))
     }
@@ -749,12 +764,13 @@ impl<'p> Run<'p> {
     ) -> Ended {
         let this = self.project();
         *this.stage = Stage::Arriving;
-        match &answered {
+        let ((), unseen) = watched(|| match &answered {
             Ok(()) | Err(Unanswered::Panicked(_)) => call.as_mut().spend(),
             // An attempt of another policy in flight in the call is dropped by
             // this timeout, never by its caller.
             Err(_elapsed) => Cut::dropping(|| call.as_mut().spend()),
-        }
+        });
+        *this.in_doubt |= unseen != Unseen::Nothing;
         let idempotent = *this.idempotent;
         let owes = this.owed.is_some();
         // An answer that sent nothing (`Reading::unsent`) is no
@@ -762,6 +778,9 @@ impl<'p> Run<'p> {
         // one is, inside the containment the answer is judged in, since it walks the chain.
         let judged = answered.and_then(|()| {
             catch_unwind(AssertUnwindSafe(|| {
+                // Read off its error too: another task may have met it.
+                let told = |failure| matches!(failure, Failure::Error(error) if is_in_doubt(error));
+                *this.in_doubt |= call.failure().is_some_and(told);
                 let verdict = call.judge(idempotent);
                 let unsent = owes
                     && matches!(verdict, Verdict::Ignored | Verdict::IgnoredAgain { .. })
@@ -774,6 +793,10 @@ impl<'p> Run<'p> {
             Ok((verdict, unsent)) => (Ok(verdict), unsent),
             Err(unanswered) => (Err(unanswered), false),
         };
+        // What it may have committed is never made again: it is the run's last.
+        if *this.in_doubt {
+            *this.retries = *this.resent;
+        }
         // A call that shared the attempt's turn failed: the attempt has failed,
         // whatever it answered.
         let shared = this.lent.failed();
@@ -989,7 +1012,42 @@ impl<'p> Run<'p> {
         self.terms.refused(refusal)
     }
 
-    /// The whole run of `call`: opened, then each attempt and each wait
+    /// The whole run of `call`, and what it is over at.
+    fn poll_run(
+        mut self: Pin<&mut Self>,
+        mut call: Pin<&mut (dyn Calling + '_)>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Over> {
+        let over = ready!(self.as_mut().poll_attempts(call.as_mut(), cx));
+        Poll::Ready(self.unless_in_doubt(over, &*call))
+    }
+
+    /// `over`, or the doubt its last attempt left, whatever that attempt failed on, which the
+    /// doubt's line then says. An `Ok` stands over one, as a unit of work's does.
+    pub(crate) fn unless_in_doubt(&self, over: Over, call: &(dyn Calling + '_)) -> Over {
+        if !self.in_doubt {
+            return over;
+        }
+        let failed = match &over {
+            Over::Answered => call.failure(),
+            Over::Refused(_) => Some(Failure::Said(TIMED_OUT)),
+            Over::Unsettled(cause) => Some(Failure::Error(cause)),
+            Over::InDoubt => None,
+        };
+        let Some(failed) = failed else {
+            return over;
+        };
+        let terms = &self.terms;
+        if terms.policy.teller.hears() {
+            let said = failed
+                .said()
+                .unwrap_or_else(|payload| resume_unwind(payload));
+            terms.policy.teller.in_doubt(terms.method, &said);
+        }
+        Over::InDoubt
+    }
+
+    /// Its attempts: opened, then each attempt and each wait
     /// between, every savepoint settled before the next attempt and before
     /// the run is over. A savepoint the database could not settle ends the
     /// run there, whatever the attempt answered — a timeout it was given up at
@@ -997,7 +1055,7 @@ impl<'p> Run<'p> {
     /// stands. Its line tells why, the cause's chain as its `error`: a driver
     /// owes no line of its own for it, and the run's caller alone is told,
     /// never past a panic unwinding on.
-    fn poll_run(
+    fn poll_attempts(
         mut self: Pin<&mut Self>,
         mut call: Pin<&mut (dyn Calling + '_)>,
         cx: &mut Context<'_>,
@@ -1092,8 +1150,9 @@ impl<'p> Run<'p> {
         if !self.overdue() {
             return;
         }
-        // A panic of the call's is counted as its failure, its payload the unit's to file.
-        let _read = self.poll_attempt(call, &mut Context::from_waker(Waker::noop()));
+        // A panic of the call's is counted as its failure, its payload the unit's to file. Nobody
+        // hears what it answers, so a commit answered in this read alone leaves its unit in doubt.
+        let _read = unheard(|| self.poll_attempt(call, &mut Context::from_waker(Waker::noop())));
     }
 
     /// One attempt of the run's call, as [`poll_attempt`](Self::poll_attempt)
@@ -1305,6 +1364,7 @@ where
                 _ => ResilienceError::refused_once_sent(refusal, this.run.instance()),
             }),
             (Over::Unsettled(cause), _) => Err(ResilienceError::unsettled(cause)),
+            (Over::InDoubt, _) => Err(ResilienceError::InDoubt),
         };
         this.run.over();
         this.call.release();
@@ -1322,6 +1382,7 @@ mod tests {
 
     use nest_rs_config::{Config, ConfigService};
     use nest_rs_core::{Instance, Problem, error_message, instance};
+    use nest_rs_database::{UnhonouredError, UnseenCommit};
     use tokio_util::sync::CancellationToken;
 
     use super::*;
@@ -1330,9 +1391,9 @@ mod tests {
     use crate::events::{ResilienceEvent, ResilienceEvents};
     use crate::resilient::{every, judging, judging_by_default, none};
     use crate::teller::{
-        FALLBACK_ANSWERS, NOT_ATTEMPTED_AGAIN_PAST_CEILING, NOT_ATTEMPTED_AGAIN_PAST_DEADLINE,
-        NOT_ATTEMPTED_AGAIN_UNSETTLED, REFUSED_FULL, REFUSED_LIMITED, RETRYING_ANSWERED,
-        RETRYING_FAILED, WAITING_FOR_TOKEN,
+        FALLBACK_ANSWERS, NOT_ATTEMPTED_AGAIN_IN_DOUBT, NOT_ATTEMPTED_AGAIN_PAST_CEILING,
+        NOT_ATTEMPTED_AGAIN_PAST_DEADLINE, NOT_ATTEMPTED_AGAIN_UNSETTLED, REFUSED_FULL,
+        REFUSED_LIMITED, RETRYING_ANSWERED, RETRYING_FAILED, WAITING_FOR_TOKEN,
     };
     use crate::{BreakerState, ResiliencePolicy, TARGET};
 
@@ -6842,6 +6903,267 @@ mod tests {
                 "idempotent: {idempotent}, retries: {retries:?}: {heard:?}"
             );
         }
+    }
+
+    /// The write of a ledger, which may have met a doubt on another task.
+    #[derive(Debug, thiserror::Error)]
+    #[error("the ledger failed")]
+    struct Unposted(#[source] Option<UnhonouredError>);
+
+    /// How a write of a transaction of its own leaves its caller.
+    #[derive(Clone, Copy, Debug)]
+    enum Posts {
+        /// Its `COMMIT` sent, and nothing answered.
+        Committing,
+        /// Its `COMMIT` lost, and the attempt failed on something else since.
+        LostThenFailed,
+        /// Its `COMMIT` lost, and the attempt still at work since.
+        LostThenSilent,
+        /// Its doubt met on another task, which its error alone carries.
+        Told,
+        /// Its `COMMIT` answered, and the attempt still at work since.
+        Answered,
+    }
+
+    async fn posting(posts: Posts) -> Result<(), Unposted> {
+        match posts {
+            Posts::Committing => {
+                let _unanswered = UnseenCommit::sent();
+                std::future::pending().await
+            }
+            Posts::LostThenFailed => {
+                UnseenCommit::sent().lost();
+                Err(Unposted(None))
+            }
+            Posts::LostThenSilent => {
+                UnseenCommit::sent().lost();
+                std::future::pending().await
+            }
+            Posts::Told => Err(Unposted(Some(UnhonouredError::IN_DOUBT))),
+            Posts::Answered => {
+                UnseenCommit::sent().answered();
+                std::future::pending().await
+            }
+        }
+    }
+
+    /// What an attempt may have committed is never made again, whatever it failed on, and its
+    /// caller is told so; its timeout and the breaker say what they say of any other.
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_that_left_a_commit_in_doubt_is_the_last_whatever_it_failed_on() {
+        const UNSEEN: &str = "the unit's commit was not confirmed; its writes may have landed";
+        let told = format!("the ledger failed: {UNSEEN}");
+        for (posts, failed_on, timed_out) in [
+            (Posts::Committing, TIMED_OUT, true),
+            (Posts::LostThenFailed, "the ledger failed", false),
+            (Posts::LostThenSilent, TIMED_OUT, true),
+            (Posts::Told, told.as_str(), false),
+        ] {
+            for idempotent in [true, false] {
+                let policy = policy(ResilienceConfig {
+                    retries: Some(2),
+                    ..guarding()
+                });
+                let lines = nest_rs_testing::LogCapture::install();
+                let mut events = policy.events();
+                let calls = AtomicU32::new(0);
+                let call = || {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    posting(posts)
+                };
+                let ran = match idempotent {
+                    true => policy.run_idempotent(call).await,
+                    false => policy.run(call).await,
+                };
+                let at = format!("{posts:?}, idempotent: {idempotent}");
+                let doubt = ran.expect_err("nothing vouches for it");
+                assert!(matches!(doubt, ResilienceError::InDoubt), "{at}: {doubt:?}");
+                assert_eq!(
+                    error_message(&doubt),
+                    format!("an attempt's commit is in doubt: {UNSEEN}")
+                );
+                assert_eq!(calls.load(Ordering::Relaxed), 1, "{at}");
+                assert_eq!(counted(&policy), (1, 1), "{at}");
+                let heard = heard(&mut events);
+                assert_eq!(heard.len(), usize::from(timed_out), "{at}: {heard:?}");
+                let line = lines.expect_one(TARGET, NOT_ATTEMPTED_AGAIN_IN_DOUBT);
+                assert_eq!(line.field("error").as_deref(), Some(failed_on), "{at}");
+                lines.expect_none(TARGET, RETRYING_FAILED);
+            }
+        }
+    }
+
+    /// No key sends a call in doubt again, and each still decides whether the breaker counts it.
+    #[tokio::test(start_paused = true)]
+    async fn no_key_sends_a_commit_in_doubt_again() {
+        type Posted = Answer<(), Unposted>;
+        let policy = policy(ResilienceConfig {
+            retries: Some(2),
+            ..guarding()
+        });
+        let calls = AtomicU32::new(0);
+        let ran = policy
+            .run_again::<Posted, _, Cancellable, _>(
+                None,
+                judging(PhantomData::<Posted>).retry_if_record_if(every, none),
+                |_| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    posting(Posts::Told)
+                },
+            )
+            .await;
+        assert!(matches!(ran, Err(ResilienceError::InDoubt)), "{ran:?}");
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(counted(&policy), (0, 0));
+    }
+
+    /// A commit its caller saw answered is the developer's word, as the call was declared: what the
+    /// attempt goes on to fail on is sent again.
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_that_saw_its_commit_answered_is_sent_again() {
+        let calls = AtomicU32::new(0);
+        let ran = retrying(2)
+            .run_idempotent(|| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                posting(Posts::Answered)
+            })
+            .await;
+        assert!(
+            matches!(&ran, Err(ResilienceError::Refused { .. })),
+            "{ran:?}"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
+
+    /// What an attempt answers stands over a commit it chose not to wait for, as a unit's does,
+    /// even where its policy would ask for another.
+    #[tokio::test(start_paused = true)]
+    async fn an_ok_stands_over_a_commit_in_doubt_and_is_the_last() {
+        let policy = retrying(2);
+        let calls = AtomicU32::new(0);
+        let ran = policy
+            .run_again::<Answer<u32, Refused>, _, Cancellable, _>(
+                None,
+                judging(PhantomData::<Answer<u32, Refused>>).retry_if_retry_ok_if_record_if(
+                    every,
+                    |_| true,
+                    every,
+                ),
+                |_| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    drop(UnseenCommit::sent());
+                    std::future::ready(Ok(7))
+                },
+            )
+            .await;
+        assert!(matches!(ran, Ok(7)), "{ran:?}");
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    /// The doubt of a call is its own: one beside it, polled by the same task, is sent again.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_in_doubt_beside_an_attempt_is_none_of_its_own() {
+        let policy = retrying(2);
+        let calls = AtomicU32::new(0);
+        let beside = policy.run_idempotent(|| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            silent()
+        });
+        let (doubt, beside) =
+            tokio::join!(policy.run_idempotent(|| posting(Posts::Committing)), beside);
+        assert!(matches!(doubt, Err(ResilienceError::InDoubt)), "{doubt:?}");
+        assert!(
+            matches!(beside, Err(ResilienceError::Refused { .. })),
+            "{beside:?}"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
+
+    /// The attempts around one in doubt are in doubt too, whichever policy's timeout cut it and
+    /// whatever the call made of what it was told.
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_around_one_in_doubt_is_in_doubt_too() {
+        for (within, around) in [(5, 10), (10, 5)] {
+            let bounded = |secs| {
+                policy(ResilienceConfig {
+                    timeout: Duration::from_secs(secs),
+                    retries: Some(2),
+                    breaker_window: None,
+                    ..ResilienceConfig::default()
+                })
+            };
+            let (within, around) = (bounded(within), bounded(around));
+            let calls = AtomicU32::new(0);
+            let ran = around
+                .run_idempotent(|| async {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    let ran = within.run_idempotent(|| posting(Posts::Committing)).await;
+                    ran.map_err(|_told| Refused)
+                })
+                .await;
+            assert!(matches!(ran, Err(ResilienceError::InDoubt)), "{ran:?}");
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    /// A doubt outside its unit's transaction outweighs a savepoint of it that cannot settle: both
+    /// end the run, and one of them may stand.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_in_doubt_is_told_over_a_savepoint_that_cannot_settle() {
+        let policy = retrying(2);
+        let ran = nest_rs_database::__private::with_request_executor(
+            Arc::new(Settling(Err(()))),
+            policy.run_idempotent(|| posting(Posts::Committing)),
+        );
+        let ran = ran.await;
+        assert!(matches!(ran, Err(ResilienceError::InDoubt)), "{ran:?}");
+    }
+
+    /// An attempt whose commit was answered has its answer while what it held runs: its bound met,
+    /// or its unit's, it answers it in place of timing out, and is not sent again.
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_waiting_for_what_its_commit_held_answers_as_its_time_ends() {
+        let bound = Duration::from_millis(400);
+        let policy = policy(ResilienceConfig {
+            timeout: bound,
+            ..guarding()
+        });
+        for (unit, answers_at) in [(None, bound), (Some(bound / 2), bound / 2)] {
+            let (calls, started) = (AtomicU32::new(0), Instant::now());
+            let posting = policy.run_idempotent(|| async {
+                calls.fetch_add(1, Ordering::Relaxed);
+                UnseenCommit::sent().answered();
+                nest_rs_database::wait_for_held_work(silent(), None, "atomic").await;
+                Ok::<_, Refused>("posted")
+            });
+            let deadline = unit.map(|unit| started + unit);
+            let ran = nest_rs_core::__private::with_deadline(deadline, posting).await;
+            assert!(matches!(ran, Ok("posted")), "{ran:?}");
+            assert_eq!(started.elapsed(), answers_at);
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+            assert_eq!(counted(&policy).1, 0, "no failure of the dependency's");
+        }
+    }
+
+    /// Its run dropped past its unit's deadline, an attempt is read once more for the breaker alone:
+    /// what it answers then nobody hears, so its commit leaves in doubt what that run ran in.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_answered_in_a_read_nobody_hears_is_left_unseen() {
+        let policy = policy(guarding());
+        let deadline = Instant::now() + Duration::from_millis(400);
+        let posting = policy.run_idempotent(|| async {
+            nest_rs_database::wait_for_held_work(silent(), None, "atomic").await;
+            Ok::<_, Refused>("posted")
+        });
+        let mut run = Box::pin(nest_rs_core::__private::with_deadline(
+            Some(deadline),
+            posting,
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        tokio::time::advance(Duration::from_millis(500)).await;
+        assert_eq!(watched(|| drop(run)).1, Unseen::Unsaid);
+        assert_eq!(counted(&policy), (1, 0), "it answered within its bound");
     }
 
     #[instance]

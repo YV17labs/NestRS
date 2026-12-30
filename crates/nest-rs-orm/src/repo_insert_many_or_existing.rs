@@ -28,6 +28,7 @@ impl<E: Entity, W> RepoInsertManyOrExisting<E, W> {
         let meets = Meets {
             key: key.columns(),
             action: Action::Read,
+            said: None,
         };
         Self { insert, meets }
     }

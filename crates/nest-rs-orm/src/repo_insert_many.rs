@@ -10,7 +10,7 @@ use std::slice;
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
     Changeset, ColumnName, EngineError, Entity, EntityInfo, Granted, IntoNewRow, Key, Lease,
-    RowFilter, RowReader, Settable, Statement, UniqueKey, Value, pointing_within,
+    RowFilter, RowReader, Settable, Statement, Timestamp, UniqueKey, Value, pointing_within,
 };
 
 use crate::error::RepoError;
@@ -18,8 +18,11 @@ use crate::fresh_rows::{Alike, FreshRows};
 use crate::insertion::Insertion;
 use crate::repo_insert::RepoInsert;
 use crate::repo_insert_many_or_existing::RepoInsertManyOrExisting;
+use crate::repo_insert_many_or_update::RepoInsertManyOrUpdate;
+use crate::repo_insert_or_update::{RepoInsertOrUpdate, brought, updating};
 use crate::repo_scope::RepoScope;
 use crate::repo_write::RepoWrite;
+use crate::upsertion::Upsertion;
 
 /// Rows of `E` to insert, as [`Repo::insert_many`](crate::repo::Repo::insert_many) says. Awaited, it
 /// answers each as the database keeps it, in the order they were given.
@@ -40,8 +43,10 @@ const MOST: usize = 1_000;
 /// What the rows of a call do where a live one holds their key.
 pub(crate) struct Meets {
     pub(crate) key: Vec<ColumnName>,
-    /// What its caller does to that one.
+    /// What its caller does to that one, `Read` or `Update`.
     pub(crate) action: Action,
+    /// What `.set` says it becomes, once it said something.
+    pub(crate) said: Option<Changeset>,
 }
 
 /// One row of the call, filled.
@@ -66,12 +71,17 @@ impl Fresh {
 /// What the rows one statement may hold share.
 struct Group {
     columns: Vec<ColumnName>,
+    /// Those their caller chose.
+    chosen: Vec<ColumnName>,
     allowed: RowFilter,
+    /// The rows met that may be updated, and what each becomes: none where they stand as they are.
+    updates: Option<(RowFilter, Changeset)>,
 }
 
 /// The rows of a call, filled, and how they are sent.
 struct Filled<E, W> {
     scope: RepoScope,
+    now: Timestamp,
     meets: Option<Meets>,
     groups: Vec<Group>,
     /// Those each statement holds, in the order they are sent.
@@ -84,6 +94,8 @@ struct Wrote<E> {
     row: E,
     /// Its place among those the statement holds, where one of them gives what it holds.
     at: Option<usize>,
+    /// Whether it was inserted.
+    new: bool,
     kept: bool,
 }
 
@@ -116,12 +128,22 @@ impl<E: Entity, W> RepoInsertMany<E, W> {
         RepoInsertManyOrExisting::new(self, key)
     }
 
+    /// Each of them, or the live row already holding what it gives `key`, updated.
+    pub fn or_update(self, key: impl UniqueKey<E>) -> RepoInsertManyOrUpdate<E, W> {
+        RepoInsertManyOrUpdate::new(self, key)
+    }
+
     /// Its rows filled, each refused here for what an insert of it alone is, unsent.
     fn filled(self, meets: Option<Meets>) -> Result<Filled<E, W>, RepoError> {
         let (scope, entity) = (self.scope, E::info());
         let mut fresh = FreshRows::of(scope, entity);
         // The group of the rows that say the same columns, by their place in `fresh`.
         let (mut of_alike, mut groups) = (Vec::new(), Vec::new());
+        // A row met is answered by the key it was given, which it then holds no more.
+        let rekeyed = meets.as_ref().is_some_and(|Meets { key, said, .. }| {
+            let said = said.as_ref();
+            said.is_some_and(|said| key.iter().any(|column| said.gives(*column)))
+        });
         let mut rows = Vec::with_capacity(self.rows.len());
         for (place, mut given) in self.rows.into_iter().enumerate() {
             given.over(&self.said);
@@ -129,7 +151,14 @@ impl<E: Entity, W> RepoInsertMany<E, W> {
                 let (alike, row) = fresh.row::<E>(given)?;
                 if alike == of_alike.len() {
                     let alike = &fresh.alike[alike];
-                    of_alike.push(grouped(&mut groups, &row, alike));
+                    of_alike.push(grouped(
+                        scope,
+                        entity,
+                        &mut groups,
+                        &row,
+                        alike,
+                        meets.as_ref(),
+                    )?);
                 }
                 Ok((of_alike[alike], row))
             };
@@ -138,7 +167,7 @@ impl<E: Entity, W> RepoInsertMany<E, W> {
             // No list holds an array for each row, and a document is kept in words of its own.
             let unlisted = |value: &Value| matches!(value, Value::List(..) | Value::Json(_));
             let listed = match &key {
-                Some(Some(key)) => !key.iter().any(unlisted),
+                Some(Some(key)) => !rekeyed && !key.iter().any(unlisted),
                 Some(None) => false,
                 None => true,
             };
@@ -151,13 +180,20 @@ impl<E: Entity, W> RepoInsertMany<E, W> {
             });
         }
         let mut again = Vec::new();
-        if meets.is_some() {
+        if let Some(Meets { key, action, .. }) = &meets {
             (rows, again) = by_key(rows);
+            let twice = again.iter().min_by_key(|fresh| fresh.place);
+            if let Some(other) = twice.filter(|_| *action == Action::Update) {
+                let one = rows.iter().find(|one| one.key() == other.key());
+                let one = one.map_or(other.place, |one| one.place);
+                return Err(entity.given_twice(key, (one, other.place)).into());
+            }
         }
         let mut pieces = pieces(entity, rows);
         pieces.extend(self::pieces(entity, again));
         Ok(Filled {
             scope,
+            now: fresh.now,
             meets,
             groups,
             pieces,
@@ -204,31 +240,43 @@ impl<E: Entity, W> RepoInsertMany<E, W> {
 }
 
 impl<E: Entity, W> Filled<E, W> {
-    /// The one inserting `piece`, unless a live row meets one of it.
+    /// The one inserting `piece`, or what each of its rows does to the one it meets.
     fn statement(&self, piece: &[Fresh]) -> Statement {
         let (entity, group) = (E::info(), &self.groups[piece[0].group]);
         let allowed = group.allowed.clone();
+        let updates = group.updates.clone().map(|(met, mut changes)| {
+            changes.stamp(entity, entity.updated_at, self.now);
+            (met, changes)
+        });
+        let met = self.meets.as_ref().map(|meets| (&meets.key[..], updates));
         if let [Fresh { row, .. }] = piece {
             let row = row.clone();
-            return match &self.meets {
+            return match met {
                 None => Statement::insert(entity, allowed, row),
-                Some(met) => Statement::insert_unless_met(entity, allowed, row, &met.key),
+                Some((key, None)) => Statement::insert_unless_met(entity, allowed, row, key),
+                Some((key, Some((met, changes)))) => {
+                    Statement::insert_or_update(entity, allowed, row, key, met, changes)
+                }
             };
         }
         let rows: Vec<&Changeset> = piece.iter().map(|fresh| &fresh.row).collect();
-        match &self.meets {
+        match met {
             None => Statement::insert_many(entity, allowed, &rows),
-            Some(met) => Statement::insert_many_unless_met(entity, allowed, &rows, &met.key),
+            Some((key, None)) => Statement::insert_many_unless_met(entity, allowed, &rows, key),
+            Some((key, Some((met, changes)))) => {
+                Statement::insert_many_or_update(entity, allowed, &rows, key, met, changes)
+            }
         }
     }
 
-    /// The one reading the rows that `piece` meets.
+    /// The one reading the rows that `piece` meets, where they stand as they are.
     fn read<'f>(
         &self,
         piece: impl Iterator<Item = &'f Fresh>,
     ) -> Result<Option<Statement>, RepoError> {
         let (entity, mut piece) = (E::info(), piece.peekable());
-        let Some(meets) = self.meets.as_ref().filter(|_| piece.peek().is_some()) else {
+        let first = piece.peek().map(|first| &self.groups[first.group]);
+        let (Some(meets), Some(Group { updates: None, .. })) = (&self.meets, first) else {
             return Ok(None);
         };
         let reached = self.scope.by(meets.action).filter(entity)?;
@@ -274,9 +322,16 @@ impl<E: Entity, W> Filled<E, W> {
         let (group, row) = (&self.groups[fresh.group], fresh.row.clone());
         let insert = RepoInsert::<E, W>::filled(self.scope, row.clone());
         let statement = || self.statement(slice::from_ref(fresh));
-        let Some(Meets { key, action }) = &self.meets else {
+        let Some(Meets { key, action, said }) = &self.meets else {
             return Ok((insert.sent(lease, statement()).await?, true));
         };
+        if group.updates.is_some() {
+            let upsert = RepoInsertOrUpdate::saying(insert, key.clone(), said.clone());
+            return Ok(match upsert.sent(lease, statement()).await? {
+                Upsertion::New(row) => (row, true),
+                Upsertion::Updated(row) => (row, false),
+            });
+        }
         let row = (group.allowed.clone(), row);
         Ok(match insert.sent_or_read(lease, row, key, *action).await? {
             Insertion::New(row) => (row, true),
@@ -291,7 +346,10 @@ impl<E: Entity, W> Filled<E, W> {
         piece: &[Fresh],
     ) -> Result<Vec<Option<(E, bool)>>, RepoError> {
         let entity = E::info();
-        let key = self.meets.as_ref().map_or(&[][..], |meets| &meets.key);
+        let (key, updates) = match &self.meets {
+            Some(meets) => (&meets.key[..], self.groups[piece[0].group].updates.as_ref()),
+            None => (&[][..], None),
+        };
         let places: Vec<usize> = key.iter().map(|name| entity.place(*name)).collect();
         let read = |row: &mut RowReader<'_>| {
             let held = places.iter().map(|place| row.held(*place).cloned());
@@ -308,23 +366,30 @@ impl<E: Entity, W> Filled<E, W> {
             Ok::<_, EngineError>(Wrote {
                 row: read,
                 at,
+                new: updates.is_none() || row.read()?,
                 kept: row.is_kept()?,
             })
         };
         let wrote = lease.answered(self.statement(piece), read).await;
         let mut answers: Vec<_> = piece.iter().map(|_| None).collect();
         // The first of those their caller may not leave so.
-        let mut refused: Option<usize> = None;
-        for wrote in wrote? {
+        let mut refused: Option<(usize, bool)> = None;
+        for wrote in wrote.map_err(|met| entity.stored_twice(key, met))? {
             let at = wrote.at.ok_or_else(|| entity.kept_otherwise(key))?;
-            if !wrote.kept && refused.is_none_or(|first| at < first) {
-                refused = Some(at);
+            if !wrote.kept && refused.is_none_or(|(first, _)| at < first) {
+                refused = Some((at, wrote.new));
             }
-            answers[at] = Some((wrote.row, true));
+            answers[at] = Some((wrote.row, wrote.new));
         }
-        if let Some(at) = refused {
+        if let Some((at, new)) = refused {
             let Fresh { place, row, .. } = &piece[at];
-            let refused = self.scope.outside(entity, &row.chosen(entity));
+            let refused = match updates.filter(|_| !new) {
+                Some((_, changes)) => {
+                    let scope = self.scope.by(Action::Update);
+                    scope.outside(entity, &changes.columns())
+                }
+                None => self.scope.outside(entity, &row.chosen(entity)),
+            };
             return Err(refused.of_row(*place));
         }
         let left: Vec<usize> = (0..piece.len())
@@ -343,21 +408,43 @@ impl<E: Entity, W> Filled<E, W> {
 
 /// The place among `groups` of the one that `row` goes with, `alike` being what those saying the same
 /// columns share.
-fn grouped(groups: &mut Vec<Group>, row: &Changeset, alike: &Alike) -> usize {
+fn grouped(
+    scope: RepoScope,
+    entity: &'static EntityInfo,
+    groups: &mut Vec<Group>,
+    row: &Changeset,
+    alike: &Alike,
+    meets: Option<&Meets>,
+) -> Result<usize, RepoError> {
     let columns = row.columns();
+    let updates = meets.filter(|meets| meets.action == Action::Update);
     let same = |group: &Group| {
         let same = group.columns.len() == columns.len()
             && columns.iter().all(|column| group.columns.contains(column));
+        // What a row met becomes is read off what its caller chose.
+        let same = same && (updates.is_none() || group.chosen == alike.chosen);
         same && group.allowed.leaves_as(&alike.allowed)
     };
     if let Some(place) = groups.iter().position(same) {
-        return place;
+        return Ok(place);
     }
+    let updates = updates.map(|Meets { key, said, .. }| {
+        let brought = || brought(entity, key, &alike.chosen);
+        said.clone().unwrap_or_else(brought)
+    });
+    let updates = updates
+        .filter(|changes| !changes.is_empty())
+        .map(|changes| {
+            let met = updating(scope, entity, &changes)?;
+            Ok::<_, RepoError>((met, changes))
+        });
     groups.push(Group {
         columns,
+        chosen: alike.chosen.clone(),
         allowed: alike.allowed.clone(),
+        updates: updates.transpose()?,
     });
-    groups.len() - 1
+    Ok(groups.len() - 1)
 }
 
 /// `rows` in the order of their keys, which two calls wait for each other by, and apart those whose key

@@ -250,4 +250,17 @@ async fn the_rows_already_there_are_met_by_the_values_of_their_keys() {
     assert_eq!((insert.text(), read.text()), (again.text(), last.text()));
     assert_eq!(numbers(insert), [[2, 1, 4]]);
     assert_eq!(numbers(again), [[3, 5]]);
+
+    let met = tags(&["b", "a"]).or_update(Tag::name);
+    let met = met.statements().expect("a statement");
+    let [upsert] = &met[..] else {
+        panic!("one statement");
+    };
+    assert_eq!(
+        unqualified(upsert.text()),
+        format!(
+            "{inserts}DO UPDATE SET \"uses\" = excluded.\"uses\" \
+             WHERE t1.\"deleted_at\" IS NULL RETURNING {answers}, old.\"id\" IS NULL"
+        )
+    );
 }

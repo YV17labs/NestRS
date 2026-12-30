@@ -563,15 +563,40 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         let sent = told.into_iter().chain(given);
         sent.chain([deleted]).collect()
     });
+    let upsert_many = cases(&lab, || {
+        let met = |slugs, by| Repo::insert_many(several(slugs, 1, by)).or_update(Post::slug);
+        let own = || met(["p110", "new"], 1).set(Post::title, "New");
+        let sent = [
+            met(["new", "newer"], 1),
+            met(["new", "newer"], 2),
+            met(["new", "newer"], 3),
+            met(["p110", "new"], 1),
+            met(["p210", "new"], 1),
+            met(["p120", "new"], 1),
+            own().set(Post::org_id, expression!("{2_i64}" as i64)),
+            own(),
+            met(["p111", "new"], 1),
+        ];
+        let sent = sent.map(|upsert| upsert.statements());
+        let sent: Result<Vec<_>, _> = sent.into_iter().collect();
+        Ok(sent?.concat())
+    });
     let (mut upsert, mut upsert_key) = (upsert.await, upsert_key.await);
-    for upsert in [&mut upsert, &mut upsert_key] {
+    let mut upsert_many = upsert_many.await;
+    for upsert in [&mut upsert, &mut upsert_key, &mut upsert_many] {
         // 111 is met where an index of every row stands beside the one of the live ones.
         let deleted = upsert.pop().expect("the last of them");
         let own = upsert.pop().expect("the one before it");
         upsert.push(format!("CREATE UNIQUE INDEX ON post (slug); {deleted}"));
         upsert.push(format!("{MOVED_TO_BOB}{own}"));
     }
-    for new in [&mut insert, &mut insert_many, &mut upsert, &mut upsert_key] {
+    for new in [
+        &mut insert,
+        &mut insert_many,
+        &mut upsert,
+        &mut upsert_key,
+        &mut upsert_many,
+    ] {
         // One of org 1's, by `ada`, as it is sent, and another's as it is kept.
         for trigger in [GIVEN_AWAY, LEFT_TO_BOB] {
             new.push(format!("{trigger}{}", new[0]));
@@ -603,6 +628,7 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         // The author it points to, its key's index, what it finds, what it inserts, what it leaves.
         path("upsert", upsert, 10),
         path("upsert, a key set", upsert_key, 12),
+        path("upsert many", upsert_many, 10),
     ];
     let mut report = String::new();
     for path in paths {

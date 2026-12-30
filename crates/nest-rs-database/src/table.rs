@@ -791,40 +791,15 @@ impl Statement {
         met: RowFilter,
         changes: Changeset,
     ) -> Self {
-        let texts = texts(entity);
-        let (said, mut unsaid) = (row.said(entity), Vec::from_iter(entity.columns));
-        unsaid.retain(|column| column.nullable && !said.contains(&column.field));
+        let said = row.said(entity);
         let mut references = Reference::all(entity, &filter, &row, None);
         for reference in Reference::all(entity, &met, &changes, Some((&row, key))) {
             if !references.contains(&reference) {
                 references.push(reference);
             }
         }
-        let mut sql = inserting(entity, row, key, references);
-        sql.gives(unsaid);
-        sql.push(" DO UPDATE SET ");
-        sets(entity, changes, &mut sql);
-        // Of the live ones, though its index holds no other: one of every row may stand beside it.
-        let (met, updated) = met.split();
-        held(entity, &met, Vec::new(), " WHERE ", &mut sql);
-        sql.push(" RETURNING ");
-        sql.reads(entity);
-        sql.push(&texts.columns);
-        sql.push(", ");
-        sql.answers(SqlType::Bool);
-        sql.push(&texts.inserted);
-        let inserted = filter.split().1;
-        if !(inserted.is_always() && updated.is_always()) {
-            sql.answers(SqlType::Bool);
-            sql.push(", CASE WHEN ");
-            sql.push(&texts.inserted);
-            sql.push(" THEN ");
-            judged(inserted, &mut sql);
-            sql.push(" ELSE ");
-            judged(updated, &mut sql);
-            sql.push(" END");
-        }
-        sql.ended(Kind::Write, "INSERT")
+        let sql = inserting(entity, row, key, references);
+        updating(entity, said, filter, met, changes, sql)
     }
 
     /// The one inserting those of `rows` no live row meets by what they give `key`, each plain, setting
@@ -840,6 +815,24 @@ impl Statement {
         let mut sql = inserting_many(entity, rows, key, references);
         sql.push(" DO NOTHING");
         answering(entity, "", filter.split().1, "INSERT", sql)
+    }
+
+    /// The same, their caller saying the same columns of each, a live row holding what one gives `key`
+    /// becoming what `changes` says, as [`insert_or_update`](Self::insert_or_update) does and answers.
+    pub fn insert_many_or_update(
+        entity: &'static EntityInfo,
+        filter: RowFilter,
+        rows: &[&Changeset],
+        key: &[ColumnName],
+        met: RowFilter,
+        changes: Changeset,
+    ) -> Self {
+        let of_met = |row| Reference::all(entity, &met, &changes, Some((row, key)));
+        let of_met = rows.iter().copied().flat_map(of_met);
+        let references = Reference::alike(references(entity, &filter, rows).chain(of_met));
+        let said = rows.first().map(|row| row.said(entity));
+        let sql = inserting_many(entity, rows, key, references);
+        updating(entity, said.unwrap_or_default(), filter, met, changes, sql)
     }
 
     /// The one reading the rows that `filter` reaches and that `rows` meet, each by what it gives
@@ -1306,6 +1299,46 @@ fn inserting_many(
     asking_each(references, " WHERE ", &mut sql);
     meeting(entity, key, &mut sql);
     sql
+}
+
+/// The upsert `sql` is, up to what it does where a live row holds its key: that one becomes what
+/// `changes` says, where `met` reaches it, `said` being the fields its caller gives the insert. It
+/// answers each row as [`Statement::insert_or_update`] says.
+fn updating(
+    entity: &'static EntityInfo,
+    said: Vec<&'static str>,
+    filter: RowFilter,
+    met: RowFilter,
+    changes: Changeset,
+    mut sql: Sql,
+) -> Statement {
+    let texts = texts(entity);
+    let mut unsaid = Vec::from_iter(entity.columns);
+    unsaid.retain(|column| column.nullable && !said.contains(&column.field));
+    sql.gives(unsaid);
+    sql.push(" DO UPDATE SET ");
+    sets(entity, changes, &mut sql);
+    // Of the live ones, though its index holds no other: one of every row may stand beside it.
+    let (met, updated) = met.split();
+    held(entity, &met, Vec::new(), " WHERE ", &mut sql);
+    sql.push(" RETURNING ");
+    sql.reads(entity);
+    sql.push(&texts.columns);
+    sql.push(", ");
+    sql.answers(SqlType::Bool);
+    sql.push(&texts.inserted);
+    let inserted = filter.split().1;
+    if !(inserted.is_always() && updated.is_always()) {
+        sql.answers(SqlType::Bool);
+        sql.push(", CASE WHEN ");
+        sql.push(&texts.inserted);
+        sql.push(" THEN ");
+        judged(inserted, &mut sql);
+        sql.push(" ELSE ");
+        judged(updated, &mut sql);
+        sql.push(" END");
+    }
+    sql.ended(Kind::Write, "INSERT")
 }
 
 /// Write the names of the columns `given` stands beside, by their places.

@@ -345,6 +345,10 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
         (_, "40001" | "40P01") => ErrorClass::Conflict,
         (_, "57014") => ErrorClass::Cancelled,
         (_, UNIQUE_VIOLATION) => ErrorClass::UniqueViolation,
+        // An upsert giving one key twice. A subquery answering several rows has the same code.
+        (_, "21000") if server.routine() == Some("ExecOnConflictUpdate") => {
+            ErrorClass::UniqueViolation
+        }
         // The second is what `ON DELETE RESTRICT` raises.
         (_, "23503" | "23001") => ErrorClass::ForeignKeyViolation,
         // A null, a check, and the class of what no column holds.

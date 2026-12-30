@@ -1,0 +1,7 @@
+error: cannot construct `ExposedPost` with struct literal syntax due to private fields
+  --> tests/integration/diagnostics/database/exposed_row_by_hand.rs:15:5
+   |
+15 |     post::ExposedPost { id: 7 }
+   |     ^^^^^^^^^^^^^^^^^
+   |
+   = note: ...and other private field `__judged` that was not provided

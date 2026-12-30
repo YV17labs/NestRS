@@ -11,6 +11,7 @@ mod column_group;
 mod column_size;
 mod column_type;
 mod entity;
+mod exposure;
 mod index;
 mod inverse;
 mod literal;

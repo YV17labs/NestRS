@@ -58,12 +58,15 @@ pub(crate) fn take(item: &mut ItemStruct) -> Vec<Field> {
         return Vec::new();
     };
     let written = std::mem::take(&mut fields.named);
-    let (relations, columns): (Vec<_>, Vec<_>) = written.into_iter().partition(|field| {
-        let ty = in_an_option(&field.ty).unwrap_or(&field.ty);
-        Kind::of(ty).is_some()
-    });
+    let (relations, columns): (Vec<_>, Vec<_>) =
+        written.into_iter().partition(|field| is_one(&field.ty));
     fields.named = columns.into_iter().collect();
     relations
+}
+
+/// Whether `ty` is that of a relation's field.
+pub(crate) fn is_one(ty: &Type) -> bool {
+    Kind::of(in_an_option(ty).unwrap_or(ty)).is_some()
 }
 
 /// What `ty` holds, where it is written as an `Option`.

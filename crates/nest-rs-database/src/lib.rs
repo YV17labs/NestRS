@@ -229,6 +229,10 @@ mod unit_turn;
 mod url;
 #[cfg(feature = "postgres")]
 mod value;
+#[cfg(feature = "postgres")]
+mod wire_id;
+#[cfg(feature = "postgres")]
+mod wire_type;
 
 pub use atomic::{AtomicBlock, atomic};
 pub use error::{AtomicError, OutboxError, UnhonouredError};
@@ -337,6 +341,8 @@ pub mod __private {
             Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,
             Value, Whole, is_no, text_in_sql,
         },
+        wire_id::{WireId, WireIp},
+        wire_type::WireType,
     };
 
     /// The span targets this crate owns.

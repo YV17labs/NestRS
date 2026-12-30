@@ -8,6 +8,7 @@
 mod draft;
 mod ended;
 mod error;
+mod exposure;
 mod fresh_rows;
 mod insertion;
 mod migrations;
@@ -33,6 +34,7 @@ mod repo_update_many;
 mod repo_write;
 mod scratch_database;
 mod slug;
+mod stored_row;
 #[cfg(feature = "test-support")]
 mod testing;
 mod upsertion;
@@ -45,6 +47,7 @@ pub mod __private {
     pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft};
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
+    pub use crate::exposure::{Exposable, Expose, Exposes, nullable_schema};
     pub use crate::insertion::Insertion;
     pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run_migrate};
     pub use crate::repo::Repo;
@@ -64,9 +67,16 @@ pub mod __private {
     pub use crate::repo_update_many::RepoUpdateMany;
     pub use crate::scratch_database::ScratchDatabase;
     pub use crate::slug::resolve_unique_slug;
+    pub use crate::stored_row::{AStoredRowCrossesNoWire, NothingExposed, StoredRow};
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
-    pub use nest_rs_database::__private::RowCount;
+    pub use nest_rs_authz::__private::{
+        ExposedColumns, Judged, JudgedRow, RefusedAnswer, RowJudge, WireRow, inventory,
+    };
+    pub use nest_rs_authz::Grantable;
+    pub use nest_rs_database::__private::{RowCount, WireType};
     pub use nest_rs_orm_macros::migrations;
+    pub use schemars;
+    pub use serde;
 }

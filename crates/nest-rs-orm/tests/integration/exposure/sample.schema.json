@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sample",
+  "description": "One column of each type.\n\nNone is left out but the hidden ones.",
+  "type": "object",
+  "properties": {
+    "away": {
+      "description": "Field-level authorization applies: reads `null` where the caller's ability withholds it.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Address"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "badge": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "badges": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "big": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "day": {
+      "type": "string",
+      "format": "date"
+    },
+    "decimal": {
+      "type": "string",
+      "pattern": "^-?\\d+(\\.\\d+)?$"
+    },
+    "double": {
+      "type": "number",
+      "format": "double"
+    },
+    "double_int": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "email": {
+      "type": "string"
+    },
+    "flag": {
+      "type": "boolean"
+    },
+    "home": {
+      "$ref": "#/$defs/Address"
+    },
+    "hour": {
+      "type": "string",
+      "format": "partial-time"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "instant": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "int": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "ip": {
+      "type": "string",
+      "format": "ip"
+    },
+    "local": {
+      "type": "string",
+      "format": "partial-date-time"
+    },
+    "mood": {
+      "$ref": "#/$defs/Mood"
+    },
+    "parent_id": {
+      "description": "Its other key.\n\nField-level authorization applies: reads `null` where the caller's ability withholds it.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "preferences": {
+      "$ref": "#/$defs/Preferences"
+    },
+    "real": {
+      "type": "number",
+      "format": "float"
+    },
+    "said": {
+      "description": "What one says.\n\nField-level authorization applies: reads `null` where the caller's ability withholds it.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "small": {
+      "type": "integer",
+      "format": "int16",
+      "maximum": 32767,
+      "minimum": -32768
+    },
+    "tags": {
+      "description": "Field-level authorization applies: reads `null` where the caller's ability withholds it.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "text": {
+      "description": "Field-level authorization applies: reads `null` where the caller's ability withholds it.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tiny": {
+      "type": "integer",
+      "format": "int8",
+      "maximum": 127,
+      "minimum": -128
+    },
+    "type": {
+      "type": "string"
+    },
+    "work": {
+      "description": "Field-level authorization applies: reads `null` where the caller's ability withholds it.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Address"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "type",
+    "text",
+    "said",
+    "tiny",
+    "small",
+    "int",
+    "big",
+    "flag",
+    "real",
+    "double",
+    "decimal",
+    "instant",
+    "day",
+    "hour",
+    "local",
+    "ip",
+    "mood",
+    "email",
+    "badge",
+    "badges",
+    "ids",
+    "home",
+    "work",
+    "preferences",
+    "double_int"
+  ],
+  "$defs": {
+    "Address": {
+      "description": "Where one lives.",
+      "type": "object",
+      "properties": {
+        "city": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "street": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "street"
+      ]
+    },
+    "Mood": {
+      "type": "string",
+      "enum": [
+        "Glad",
+        "VerySad"
+      ]
+    },
+    "Preferences": {
+      "description": "What one asked for.",
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "theme"
+      ]
+    }
+  }
+}

@@ -115,6 +115,14 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
 
+        impl ::nest_rs_database::__private::WireType for #group {
+            type Wire = Self;
+
+            fn wire(self) -> Self {
+                self
+            }
+        }
+
         #[doc = #doc]
         #vis struct #columns<
             __E,

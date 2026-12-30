@@ -445,7 +445,7 @@ pub(crate) fn unanswerable(
 pub struct ExposedColumns {
     /// The entity.
     pub entity: TypeId,
-    /// Each of them by its field's, a group's opening the name of each of its members'.
+    /// The column of each one's field, a group's opening the name of each of its members'.
     pub answered: &'static [&'static str],
 }
 

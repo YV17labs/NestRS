@@ -1,0 +1,85 @@
+error: #[entity] takes no condition on a field: what is stored is the same in every build — take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:24:5
+   |
+24 |     #[cfg_attr(windows, expose)]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[expose] on `Post` says nothing: write it on each field that goes out
+ --> tests/integration/diagnostics/database/exposed_refused.rs:9:1
+  |
+9 | #[expose]
+  | ^^^^^^^^^
+
+error: unknown #[expose] argument `input`; expected `nullable`
+  --> tests/integration/diagnostics/database/exposed_refused.rs:15:14
+   |
+15 |     #[expose(input(create))]
+   |              ^^^^^
+
+error: `#[expose]` is written twice here — it declares once, and a second copy would be read by nothing. Keep one, with everything it says
+  --> tests/integration/diagnostics/database/exposed_refused.rs:18:5
+   |
+18 |     #[expose(nullable)]
+   |     ^^^^^^^^^^^^^^^^^^^
+
+error: #[expose]: a document goes out by its type: declare it `Json<Preferences>`, an `#[output]` of yours
+  --> tests/integration/diagnostics/database/exposed_refused.rs:20:5
+   |
+20 |     #[expose]
+   |     ^^^^^^^^^
+
+error: #[expose]: a document goes out by its type: declare it `Json<Preferences>`, an `#[output]` of yours
+  --> tests/integration/diagnostics/database/exposed_refused.rs:22:5
+   |
+22 |     #[expose]
+   |     ^^^^^^^^^
+
+error: #[expose] `nullable`: the key names its row, which no grant withholds — take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:11:14
+   |
+11 |     #[expose(nullable)]
+   |              ^^^^^^^^
+
+error: #[expose] `nullable`: an `Option` already answers `null` where a grant withholds it — take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:13:14
+   |
+13 |     #[expose(nullable)]
+   |              ^^^^^^^^
+
+error: #[entity]: `Audit` derives `Serialize`, which writes every column, hidden ones included, onto a wire — a reply answers `ExposedAudit`, by `.expose()`: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:29:10
+   |
+29 | #[derive(Serialize, Deserialize, schemars::JsonSchema)]
+   |          ^^^^^^^^^
+
+error: #[entity]: `Audit` derives `Deserialize`, which reads every column, hidden ones included, off a body no input validates — a body is read into a DTO of yours: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:29:21
+   |
+29 | #[derive(Serialize, Deserialize, schemars::JsonSchema)]
+   |                     ^^^^^^^^^^^
+
+error: #[entity]: `Audit` derives `JsonSchema`, which publishes every column, hidden ones included, in the document — a reply's schema is `ExposedAudit`'s: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:29:44
+   |
+29 | #[derive(Serialize, Deserialize, schemars::JsonSchema)]
+   |                                            ^^^^^^^^^^
+
+error: #[entity]: `Note` derives `SimpleObject`, which writes every column, hidden ones included, onto a wire — a reply answers `ExposedNote`, by `.expose()`: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:35:25
+   |
+35 | #[derive(async_graphql::SimpleObject, async_graphql::InputObject)]
+   |                         ^^^^^^^^^^^^
+
+error: #[entity]: `Note` derives `InputObject`, which reads every column, hidden ones included, off a body no input validates — a body is read into a DTO of yours: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:35:54
+   |
+35 | #[derive(async_graphql::SimpleObject, async_graphql::InputObject)]
+   |                                                      ^^^^^^^^^^^
+
+warning: unused import: `nest_rs::database::__private::Json`
+ --> tests/integration/diagnostics/database/exposed_refused.rs:4:5
+  |
+4 | use nest_rs::database::__private::Json;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

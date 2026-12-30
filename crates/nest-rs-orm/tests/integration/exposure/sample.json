@@ -1,0 +1,46 @@
+{
+  "id": "01920000-0000-7000-8000-0000000001a1",
+  "parent_id": null,
+  "type": "a",
+  "text": "text",
+  "said": "said",
+  "tiny": 1,
+  "small": 2,
+  "int": 3,
+  "big": 9223372036854775807,
+  "flag": true,
+  "real": 1.5,
+  "double": 0.1,
+  "decimal": "12.50",
+  "instant": "2026-12-29T08:30:00.250Z",
+  "day": "2026-12-29",
+  "hour": "10:30:00",
+  "local": "2026-12-29T10:30:00",
+  "ip": "2001:db8::7",
+  "mood": "VerySad",
+  "email": "ada@example.com",
+  "badge": "01920000-0000-7000-8000-0000000001a1",
+  "badges": [
+    "01920000-0000-7000-8000-0000000001a1"
+  ],
+  "ids": [
+    "01920000-0000-7000-8000-0000000001a1"
+  ],
+  "tags": null,
+  "home": {
+    "street": "1, High St",
+    "city": null
+  },
+  "away": {
+    "street": "1, High St",
+    "city": "Lyon"
+  },
+  "work": {
+    "street": "1, High St",
+    "city": null
+  },
+  "preferences": {
+    "theme": "dark"
+  },
+  "double_int": 6
+}

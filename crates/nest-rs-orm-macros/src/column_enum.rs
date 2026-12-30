@@ -86,6 +86,14 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         impl ::nest_rs_database::__private::Equal for #ident {}
         impl ::nest_rs_database::__private::Listed for #ident {}
         impl ::nest_rs_database::__private::Ordered for #ident {}
+
+        impl ::nest_rs_database::__private::WireType for #ident {
+            type Wire = Self;
+
+            fn wire(self) -> Self {
+                self
+            }
+        }
     })
 }
 

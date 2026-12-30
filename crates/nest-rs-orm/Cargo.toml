@@ -37,6 +37,8 @@ icu_normalizer.workspace = true
 # What the scratch database of a draft holds, answered as one document.
 serde.workspace = true
 serde_json.workspace = true
+# The schema of a row as it goes out.
+schemars.workspace = true
 # The checksum of what a migration applied.
 aws-lc-rs.workspace = true
 # Behind `test-support`: the boot a test's database is made in.

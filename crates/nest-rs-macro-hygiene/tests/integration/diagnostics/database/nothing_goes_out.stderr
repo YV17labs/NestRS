@@ -1,0 +1,113 @@
+error[E0277]: no `&Post` goes out
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:19:27
+   |
+19 |     let _ = posts.first().expose();
+   |                           ^^^^^^ it exposes nothing
+   |
+   = help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `&Post`
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = note: a row lent goes out by a copy: `post.clone().expose()`
+help: the trait `nest_rs_orm::__private::Exposes` is implemented for `Post`
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:7:1
+   |
+ 7 | #[entity]
+   | ^^^^^^^^^
+   = note: required for `std::option::Option<&Post>` to implement `nest_rs_orm::__private::Exposes`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `&Post` goes out
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:20:25
+   |
+20 |     let _ = (&posts[0]).expose();
+   |                         ^^^^^^ it exposes nothing
+   |
+   = help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `&Post`
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = note: a row lent goes out by a copy: `post.clone().expose()`
+help: the trait `nest_rs_orm::__private::Exposes` is implemented for `Post`
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:7:1
+   |
+ 7 | #[entity]
+   | ^^^^^^^^^
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:21:19
+   |
+21 |     let _ = audit.expose();
+   |                   ^^^^^^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:14:1
+   |
+14 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = note: a row lent goes out by a copy: `post.clone().expose()`
+help: the following other types implement trait `nest_rs_orm::__private::Exposes`
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:7:1
+   |
+ 7 | #[entity]
+   | ^^^^^^^^^ `Post`
+   |
+  ::: $WORKSPACE/crates/nest-rs-orm/src/exposure.rs
+   |
+   | impl<T: Exposes> Exposes for Vec<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<T>`
+...
+   | impl<T: Exposes> Exposes for Option<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `std::option::Option<T>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:22:20
+   |
+22 |     let _ = audits.expose();
+   |                    ^^^^^^ it exposes nothing
+   |
+help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:14:1
+   |
+14 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = note: a row lent goes out by a copy: `post.clone().expose()`
+help: the following other types implement trait `nest_rs_orm::__private::Exposes`
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:7:1
+   |
+ 7 | #[entity]
+   | ^^^^^^^^^ `Post`
+   |
+  ::: $WORKSPACE/crates/nest-rs-orm/src/exposure.rs
+   |
+   | impl<T: Exposes> Exposes for Vec<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<T>`
+...
+   | impl<T: Exposes> Exposes for Option<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `std::option::Option<T>`
+   = note: required for `Vec<Audit>` to implement `nest_rs_orm::__private::Exposes`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `{integer}` goes out
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:23:15
+   |
+23 |     let _ = 7.expose();
+   |               ^^^^^^ it exposes nothing
+   |
+   = help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `{integer}`
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = note: a row lent goes out by a copy: `post.clone().expose()`
+help: the following other types implement trait `nest_rs_orm::__private::Exposes`
+  --> tests/integration/diagnostics/database/nothing_goes_out.rs:7:1
+   |
+ 7 | #[entity]
+   | ^^^^^^^^^ `Post`
+   |
+  ::: $WORKSPACE/crates/nest-rs-orm/src/exposure.rs
+   |
+   | impl<T: Exposes> Exposes for Vec<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<T>`
+...
+   | impl<T: Exposes> Exposes for Option<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `std::option::Option<T>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

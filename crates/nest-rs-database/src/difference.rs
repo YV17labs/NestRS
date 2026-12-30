@@ -37,7 +37,7 @@ pub enum Differing {
     NoColumn,
     /// The column is of this type.
     Type(String),
-    /// Whether the column may be null, which its field says otherwise.
+    /// The column may be null and its field is no `Option`, or takes no null and its field is one.
     Nullable(bool),
     /// The database computes the column, and the app gives it a value.
     Generated,
@@ -49,7 +49,7 @@ pub enum Differing {
     NoLabel(String),
     /// The column's type has this label, which no variant reads.
     UnknownLabel(String),
-    /// The table has this column, never null, which nothing fills and no field reads.
+    /// The table has this column, which takes no null and nothing fills, and no field reads.
     UnknownRequired(String),
     /// The table has this column, which says since when a row is deleted, and no field reads
     /// it: `true` where another entity of the table does.
@@ -203,12 +203,12 @@ fn compared(
         if !held.readable && !unreadable {
             differs(Differing::Unreadable);
         }
-        if held.nullable != said.nullable {
-            differs(Differing::Nullable(held.nullable));
+        if held.nullable && !said.nullable || held.required && said.nullable {
+            differs(Differing::Nullable(!said.nullable));
         }
         if held.generated && !said.filled {
             differs(Differing::Generated);
-        } else if held.defaulted && said.nullable && !said.defaulted {
+        } else if held.defaulted && !held.required && said.nullable && !said.defaulted {
             differs(Differing::Defaulted);
         }
         if said.filled && !held.filled {
@@ -233,7 +233,7 @@ fn compared(
         let read = deleted_at.contains(&(&held.name, name.clone()));
         if read || name == "deleted_at" {
             met.push((None, Differing::UnknownDeletedAt(name, read)));
-        } else if !column.nullable && !column.filled {
+        } else if column.required && !column.filled {
             met.push((None, Differing::UnknownRequired(name)));
         }
     }
@@ -369,26 +369,29 @@ impl fmt::Display for Difference {
             Differing::Nullable(true) => {
                 f.write_str("the column may be null, and the field is no Option")
             }
-            Differing::Nullable(false) => {
-                f.write_str("the column is never null, and the field is an Option")
-            }
+            Differing::Nullable(false) => f.write_str(
+                "the column takes no null, and the field is an Option: a `None` is refused",
+            ),
             Differing::Generated => {
                 f.write_str("the column is generated, and the field does not say so")
             }
             Differing::Unfilled => {
                 f.write_str("the column has no default, and an insert leaves it to the database")
             }
-            Differing::Defaulted => f.write_str(
-                "the column has a default, and a `None` writes a null over it: mark the field \
-                 `#[column(default)]` to leave it to the table",
-            ),
+            Differing::Defaulted => {
+                f.write_str("the column has a default, and a `None` writes a null over it: ")?;
+                f.write_str(match column.and_then(|column| column.name.member) {
+                    Some(_) => "drop it, or say it on the group, `#[column(default = ...)]`",
+                    None => "mark the field `#[column(default)]` to leave it to the table",
+                })
+            }
             Differing::NoLabel(label) => write!(f, "{sql} has no label {label:?}"),
             Differing::UnknownLabel(label) => {
                 write!(f, "{sql} has a label no variant reads, {label:?}")
             }
             Differing::UnknownRequired(name) => write!(
                 f,
-                "no field is {name:?}, which is never null and which nothing fills: an insert is \
+                "no field is {name:?}, which takes no null and which nothing fills: an insert is \
                  refused"
             ),
             Differing::UnknownDeletedAt(name, _) => {

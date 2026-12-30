@@ -4,14 +4,17 @@
 use std::collections::HashMap;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::Create;
+use nest_rs_authz::{Create, Read, Update};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{Condition, Statement, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoInsert, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
-use crate::blog::{Author, Comment, Failed, For, NewComment, NewPost, Post, PostStatus, ability};
+use crate::blog::{
+    Author, Comment, Failed, For, GROUPS, Lot, NewComment, NewLot, NewPost, Post, PostStatus,
+    ability, coded, forbidden,
+};
 use crate::unserved;
 
 fn new() -> NewPost {
@@ -172,6 +175,43 @@ async fn a_column_no_one_value_is_granted_of_is_refused_by_name_unless_it_is_sai
         let decided = Repo::insert(new()).set(Post::author_id, 4);
         let decided = sent(of_seven(rules), decided).await.expect("a statement");
         assert_eq!(filled(&decided)[1], "4");
+    }
+}
+
+/// What its caller leaves out of a group marked `granted` is a grant's to say, never a null: by each
+/// verb that inserts, none of which asks the server.
+#[tokio::test]
+async fn a_member_of_a_granted_group_nobody_decides_is_refused_by_name() {
+    for (place, [left_out, _]) in GROUPS.into_iter().enumerate() {
+        let lot = || Repo::<Lot>::insert(NewLot { slug: "a".into() });
+        let anyone = of_seven(|rules| drop(rules.can((Create, Read, Update), Lot)));
+        let refused = unserved(anyone, async {
+            assert_eq!(forbidden(coded(lot(), place).await), [left_out]);
+            let read = coded(lot(), place).or_existing(Lot::slug).await;
+            assert_eq!(forbidden(read), [left_out]);
+            let updated = coded(lot(), place).or_update(Lot::slug).await;
+            assert_eq!(forbidden(updated), [left_out]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+
+        let refused = unserved(For::Job, async {
+            let lot = || Repo::<Lot>::unscoped().insert(NewLot { slug: "a".into() });
+            let insert = coded(lot(), place).statement()?;
+            let read = coded(lot(), place).or_existing(Lot::slug).statement()?;
+            let updated = coded(lot(), place).or_update(Lot::slug).statement()?;
+            for sent in [insert, read, updated] {
+                let mut refused = sent.values().iter().filter_map(|value| match value {
+                    Value::Refused(_, why) => Some(*why),
+                    _ => None,
+                });
+                let why = refused.next().expect("one nobody decides");
+                assert!(why.contains("say it with `.set`"), "{why}");
+                assert_eq!(refused.next(), None);
+            }
+            Ok(())
+        });
+        refused.await.expect("statements none of which is sent");
     }
 }
 

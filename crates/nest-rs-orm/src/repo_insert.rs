@@ -112,7 +112,7 @@ impl<E: Entity, W> RepoInsert<E, W> {
         for (column, value) in self.scope.pinned(entity) {
             row.fill(column, value);
         }
-        row.put_given(self.given.clone());
+        row.put_given(entity, self.given.clone());
         let said = row.columns();
         let unsaid = entity.columns.iter().filter(|column| column.granted);
         let unsaid: Vec<_> = unsaid

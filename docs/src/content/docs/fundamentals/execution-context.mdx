@@ -63,8 +63,9 @@ feature.
 | `cx.peer()` | the client's address and the connection, where the edge knows them |
 | `cx.deadline()` | when the unit must end by, on an edge that bounds it |
 
-The address a peer carries is personal data: no line or span the framework
-writes holds it, and yours should not either.
+The address a peer carries is personal data. The
+[access line](/opentelemetry/operation-log/#who-sent-the-request) already says it, and a
+line of yours joins it by `trace_id`: don't repeat the address there.
 
 ## Switch to the edge's view
 

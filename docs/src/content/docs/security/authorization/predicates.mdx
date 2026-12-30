@@ -83,6 +83,11 @@ relation's custom `on_condition` is folded into the subquery, in parentheses
 of its own, so the scope is never widened past the join, nor past what the
 `on_condition` says.
 
+A write asks the rule of its one row, by the row's own key. A write that waited for
+another transaction asks it of the row as that transaction left it: a page moved to a
+folder the rule bars is not written. The related table is read as it was when the write
+began, so a folder barred while the write waits does not hold it.
+
 Three checks close the gaps a rule's text could open. A rule failing one, wherever it
 holds the relation, inside a `not` or another `related` included, files
 one `error` on `nest_rs::authz` and fails `AbilityBuilder::build`, so the guard

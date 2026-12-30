@@ -141,6 +141,14 @@ impl Rule {
         self.condition.clone()
     }
 
+    /// What a write asks of the one row it finds, or created.
+    fn found<E: EntityTrait>(&self) -> Condition {
+        self.when
+            .as_ref()
+            .and_then(When::found::<E>)
+            .unwrap_or_else(|| self.condition.clone())
+    }
+
     /// What an update's `RETURNING` asks: a grant its `when` of the row written and its `from`
     /// of the one before, and a denial saying `from` nothing, having been decided where the
     /// update started.
@@ -234,11 +242,24 @@ impl When {
         }
     }
 
+    /// What a write asks of it for the one row it finds, or `None` when a predicate is not the
+    /// keyed entity's.
+    fn found<E: EntityTrait>(&self) -> Option<Condition> {
+        Some(match self {
+            When::Predicate(predicate) | When::From(predicate) => {
+                predicate_of::<E>(&**predicate)?.condition_of_one_row()
+            }
+            When::Both(mine, theirs) => Condition::all()
+                .add(mine.found::<E>()?)
+                .add(theirs.found::<E>()?),
+        })
+    }
+
     /// What an update's `RETURNING` asks of it, or `None` when a predicate is not the keyed
     /// entity's.
     fn written<E: EntityTrait>(&self) -> Option<Condition> {
         Some(match self {
-            When::Predicate(predicate) => predicate_of::<E>(&**predicate)?.condition_of_new(),
+            When::Predicate(predicate) => predicate_of::<E>(&**predicate)?.condition_of_one_row(),
             When::From(predicate) => predicate_of::<E>(&**predicate)?.condition_of_old(),
             When::Both(mine, theirs) => Condition::all()
                 .add(mine.written::<E>()?)
@@ -1193,6 +1214,20 @@ pub fn is_outside<E: EntityTrait>(
             admitting.iter().any(|fields| fields.permits(column))
         };
         admitting.is_empty() || !chosen.iter().all(permitted)
+    })
+}
+
+/// The condition the one row of `E` a write finds, or created, must meet: the rules of `action`,
+/// a concrete one, permitting each column of `chosen`, its caller's
+/// ([`Ability::condition_for_columns`]), asked of the row by its own keys.
+pub fn found_row<E: EntityTrait>(
+    ability: &Ability,
+    action: Action,
+    chosen: &[E::Column],
+) -> Result<Condition, ColumnsRefusedError> {
+    let chosen: Vec<&'static str> = chosen.iter().map(IdenStatic::as_str).collect();
+    ability.condition_setting(&chosen, |rules| {
+        rules.condition_of_columns(action, TypeId::of::<E>(), &chosen, Rule::found::<E>)
     })
 }
 
@@ -3674,6 +3709,9 @@ mod tests {
             standing.contains(ORG_SEVEN) && standing.contains(r#""posts"."title" = 'draft'"#),
             "{standing}",
         );
+        let found = found_row::<post::Entity>(&ability, Action::Update, &[post::Column::Title]);
+        let found = where_of(found.expect("no column is withheld"));
+        assert!(standing.ends_with(&format!(" WHERE {found}")), "{found}");
         assert!(ability.can::<post::Entity>(Action::Update, &draft));
         assert!(!ability.can::<post::Entity>(Action::Update, &a_post()));
         assert_eq!(

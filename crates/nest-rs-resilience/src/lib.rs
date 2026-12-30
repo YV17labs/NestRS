@@ -159,11 +159,13 @@ pub use policy::ResiliencePolicy;
 /// | another policy's refusal unsent — an open breaker, a full bulkhead, a reached rate limit; its timeout, and a retry it refuses, are a `503`, the first row | neither | no | answers |
 /// | a refused header, the request never built | neither | no | does not answer |
 /// | no class | a failure | yes | answers |
-/// | a database commit in doubt, whatever class stands above it | as that class says | no, nor by a `retry_if` written | as that class says |
+/// | a database commit in doubt, whatever class stands above it | as that class says | no, nor by a `retry_if` written | does not answer, nor by a `fallback_if` written |
 ///
 /// A commit in doubt is one that may have been made
 /// ([`UnhonouredError::IN_DOUBT`](nest_rs_database::UnhonouredError::IN_DOUBT)):
-/// sent again, its call could write twice.
+/// sent again, its call could write twice. An attempt cut before it was told how
+/// its commit ended left one too, though it answers no `Err`: either ends the run
+/// on [`ResilienceError::InDoubt`].
 ///
 /// `retry_if`, `retry_ok_if` and `record_if` written decide their axis alone —
 /// which `Err` and which `Ok` is sent again, which `Err` is a failure in the

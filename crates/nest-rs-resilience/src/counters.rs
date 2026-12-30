@@ -19,8 +19,8 @@ pub(crate) const RETRIES: &str = "nestrs.resilience.retries";
 
 /// Each run over at its policy's own refusal, by the refusal: the one the run
 /// answers, but for the timeout of a last attempt whose savepoint cannot be
-/// rolled back, counted as that attempt ends, its run then answering
-/// `Unsettled`.
+/// rolled back, or that left a commit in doubt, counted as that attempt ends,
+/// its run then answering `Unsettled` or `InDoubt`.
 #[cfg(feature = "opentelemetry")]
 pub(crate) const REFUSALS: &str = "nestrs.resilience.refusals";
 

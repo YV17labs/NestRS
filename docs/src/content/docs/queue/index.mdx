@@ -754,7 +754,9 @@ back:
 
 The timeout bounds the body, never its `COMMIT`. A commit that was not confirmed
 may have landed, so its job is dead-lettered as
-`outcome="in_doubt"`, never replayed. `#[every]`, `#[cron]` and `#[after]`
+`outcome="in_doubt"`, never replayed. A `transactional = false` job that ends on an
+atomic block succeeds as its timeout is met, once the block's `COMMIT` was
+answered: what listens to it runs on. `#[every]`, `#[cron]` and `#[after]`
 take the same key ([a tick's run](/schedule/#setting-a-timeout)).
 
 ### Resuming from a checkpoint

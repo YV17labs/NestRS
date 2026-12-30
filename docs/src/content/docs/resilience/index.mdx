@@ -186,6 +186,7 @@ says which mechanism refused:
 | `Refused`, `Limited` | the rate limit's next token came past what the attempt may wait, or past its unit's deadline; not sent, nor attempted again | the time until that token is free |
 | `Failed` | the call answered its own error on its last attempt | what that error's `ToProblem` says, else a `Problem` its chain carries; an opaque `500` otherwise |
 | `Unsettled` | an attempt's savepoint could not be settled | none: an opaque `500` |
+| `InDoubt` | an attempt failed over a [commit](/database/#a-deadline-cuts-the-body-never-the-commit) nothing confirmed to it | none: an opaque `500` |
 
 `error.refusal()` hands the refusal over, and `refusal.retry_after()` the wait it
 knows. The `instance` a refusal carries names its policy in your lines (``the
@@ -232,10 +233,13 @@ of its chain, the first that says a class deciding:
 
 A [commit in doubt](/database/#a-deadline-cuts-the-body-never-the-commit) anywhere in
 the chain is never sent again, whatever stands above it and whatever `retry_if` says:
-the rows may be there, and a second attempt would write them twice. An attempt its own
-timeout cuts answers no `Err` to read and is sent again, its writes kept if an atomic
-block of it had committed: the timeout runs until the listeners of the block's events
-have, not only while it commits. Give such a write an idempotency key.
+the rows may be there, and a second attempt would write them twice. An attempt that fails
+over a commit of its own nobody confirmed ends its run on `ResilienceError::InDoubt`,
+whatever it failed on, its own timeout included: look for the row before you ask again.
+
+An attempt whose block committed answers it as its timeout is met, the listeners of the
+block's events running on. One that writes on the pool, then fails on the call that
+follows, is sent again: give such a write an idempotency key.
 
 A timeout is always a failure. An `Err` counted in neither direction is no success
 either: a probe answering it leaves the breaker half-open. An answer that is no
@@ -318,7 +322,8 @@ writes it once. A method declaring a `fallback` gets the savepoint too, and
 outside a transaction, where an `Err` leaves what the body wrote.
 
 A savepoint the database cannot settle ends the method on
-`ResilienceError::Unsettled`, with no retry and no fallback.
+`ResilienceError::Unsettled`, with no retry and no fallback, as a commit [in
+doubt](#what-counts-as-a-failure) ends it on `InDoubt`.
 
 ### A call inside an attempt of its own policy
 

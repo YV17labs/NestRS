@@ -34,8 +34,9 @@ pub(crate) const PANICKED: &str = "the call panicked";
 /// Why a policy's call did not succeed.
 ///
 /// [`Failed`](Self::Failed) carries the call's own error, from its last
-/// attempt, and [`Unsettled`](Self::Unsettled) the failure of the unit's own
-/// database. [`Refused`](Self::Refused) is the policy's refusal, one of the set
+/// attempt, [`Unsettled`](Self::Unsettled) the failure of the unit's own
+/// database, and [`InDoubt`](Self::InDoubt) says that what an attempt wrote may
+/// stand. [`Refused`](Self::Refused) is the policy's refusal, one of the set
 /// [`ResilienceRefusal`] names, answered on every edge as a `503`,
 /// `UNAVAILABLE`, an open breaker's and a reached rate limit's with the
 /// `Retry-After` each knows. The problem also rides the error's chain: a

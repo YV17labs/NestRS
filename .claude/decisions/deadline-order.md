@@ -107,10 +107,9 @@ driver's close within the hooks' budget.
 An atomic block of its own on a pool unit — a non-transactional job or tick, a
 safe route — commits inside the body, so the cut could land on its `COMMIT`.
 It too commits on the driver's task, which then runs what it held, and a failed
-unit whose body never saw that commit answered is in doubt: the one driver
-answer that replaces a failure. Once it is answered, or where the block sent
-nothing, a body cut while what it held runs leaves nothing in doubt. The driver says
-one doubt in one line: the commit's own, or the unit's where the body was cut first,
+unit whose body never saw that commit answered is in doubt; who tells it, and what an
+answered one does, is the entry of 2026-12-30. One doubt is said in one line: the
+commit's own, or the unit's where the body was cut first,
 which a commit lost after that still follows with its own, holding the cause.
 
 Over SeaORM, a `COMMIT` that ended badly is in doubt too, unless Postgres answered
@@ -130,7 +129,7 @@ doubt counts it.
   tell a commit still waiting from after-commit work still running, so a net
   there would call a slow listener in doubt. The driver, which sees both, owns
   the net; the port bounds only a failed unit's settle, by its deadline, since
-  a failure stands unless the driver answers it in doubt.
+  a failure stands, but over a commit its body was not told of.
 - **A boot `Net` for the settle.** It would be a budget plus a second by
   construction, and a `Net` is declared before the config that sizes it is
   read.
@@ -143,3 +142,55 @@ doubt counts it.
 ## 2026-11-05 — a gateway's hooks have their deadlines
 
 The 2026-10-15 entry's second gap closed as it proposed: `WsConfig::connect_timeout` and `disconnect_timeout`, on `message_timeout`'s range and default, read from `<PREFIX>_WS__CONNECT_TIMEOUT_SECS` and `<PREFIX>_WS__DISCONNECT_TIMEOUT_SECS`. A connect hook past it closes its socket unserved with `1011`; a disconnect hook past it is rolled back and the close goes on. A GraphQL operation over the graphql-ws socket is still bounded in count, not in time.
+
+## 2026-12-30 — what was committed and not told is never made again
+
+A policy's timeout, a job's and a request's cut a caller while its atomic block
+committed on the pool, or once it had: the first wrote twice under a retry and
+answered `Ok`, the second wrote once per attempt when a listener was slow.
+Correctness decided, for whatever runs a call again:
+
+| The time runs out | What stands | An attempt under a policy | A `transactional = false` job |
+|---|---|---|---|
+| before the `COMMIT` is sent | nothing | sent again, within its retries | retried |
+| while it is unanswered | nobody knows | `ResilienceError::InDoubt` | dead-lettered, `outcome="in_doubt"` |
+| once answered, what the block held still running | the writes | its own `Ok` | succeeds, where it ends there |
+
+- **Who waits for a commit holds a value that says, dropped, that it was not told**
+  (`UnseenCommit`). It counts on the thread, and whoever polls some work compares the
+  count around that poll or that drop: the cut and its telling are in one poll, so the
+  count is exact for that work and for nothing beside it. An attempt that commits
+  nothing pays two reads of a thread's cell a poll.
+- **The port reads it, in `run_unit`**, never a driver: one reading for every driver,
+  which sees a unit opened inside another.
+- **The block answers as its caller's time ends, never at its commit**: a caller still
+  reads the effects of what it emitted while it has time to. The policy polls an
+  attempt past its bound once more, for that alone.
+- **A body that gives up on its block by itself is in doubt**, though the `COMMIT` was
+  answered: nothing told it. So is one whose block its last poll does not reach.
+- **A commit its caller saw answered never forbids a retry**: `idempotent` is the
+  developer's word, written for a method that writes on the pool, then calls a partner.
+- **A run dropped past its unit's deadline is read once more for its breaker**, and what
+  is answered in that read alone is left unseen: nobody hears it.
+
+**Refused:**
+
+- **A count of the unit's commits, read around each attempt.** The settle lowers it the
+  instant the commit is answered, after the cut and before the retry reads it; a
+  sibling's commit hides one's own; a unit opened inside has a count of its own.
+- **A timeout waiting for the commit's own bound**: up to 16 seconds past it over
+  SeaORM, 31 over our own pool, and still nothing told where the answer is lost.
+- **Never retrying an attempt that committed anything**: `idempotent` would say nothing.
+- **The attempt's bound as the ambient deadline**: every attempt would pay for it, where
+  one more poll costs nothing until a timeout.
+- **An `error` line filed as the value is dropped**: one for each client gone during a
+  commit, which nobody will replay.
+
+**Limit, named:** a SeaORM write alone on the pool, cut in flight, is sent again: sea-orm
+takes the connection and sends in one call, so a value held there would call in doubt a
+write that waited for a connection. A commit made by a task the body spawned is told by
+that task's unit alone, or by the error it hands back.
+
+Held by `an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was` and
+`a_block_answers_as_its_units_time_ends_while_what_it_held_runs` over both drivers, and
+`a_failure_stands_unless_its_body_left_a_commit_in_doubt` for the port.

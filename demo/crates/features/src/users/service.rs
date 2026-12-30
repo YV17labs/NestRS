@@ -350,6 +350,7 @@ mod tests {
     use std::sync::Arc;
 
     use nest_rs::core::with_ambient;
+    use nest_rs::i18n::SavedLocale;
     use nest_rs::testing::locale;
     use sea_orm::ActiveModelTrait;
 
@@ -506,7 +507,7 @@ mod tests {
     async fn a_user_who_signs_up_is_written_to_in_the_language_they_did_it_in() {
         let signing_up =
             async { prepare_new_user(input("ada", "ada@example.com"), Uuid::now_v7(), None) };
-        let active = with_ambient(Arc::new(locale("fr")), signing_up)
+        let active = with_ambient(Arc::new(SavedLocale(Some(locale("fr")))), signing_up)
             .await
             .expect("valid input");
         assert_eq!(

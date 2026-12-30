@@ -19,6 +19,7 @@ use nest_rs::database::{
     ExecutorScope, Settlement, TransactionPolicy, UnitOfWork, UnitSpec, run_unit,
 };
 use nest_rs::encryption::{Encrypter, EncryptionConfig, EncryptionKey};
+use nest_rs::i18n::SavedLocale;
 use nest_rs::mail::{MailQueue, MailQueueModule};
 use nest_rs::queue::{
     Capabilities, Envelope, JobProducer, Jobs, OutboxRelay, PushOptions, Queue, QueueBackend,
@@ -374,7 +375,8 @@ async fn an_author_reads_their_saved_language_whoever_publishes_their_post() {
             publisher(org_id, admin),
             true,
         );
-        let settled = with_ambient(Arc::new(locale(speaking)), publish).await;
+        let sender = SavedLocale(Some(locale(speaking)));
+        let settled = with_ambient(Arc::new(sender), publish).await;
         assert_eq!(settled, Settlement::Settled);
 
         let mail = app.mail().assert_pushed::<PostPublishedMail>(&email);

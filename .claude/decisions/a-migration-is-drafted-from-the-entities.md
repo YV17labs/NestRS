@@ -88,7 +88,8 @@ names any of it until apps are handed the ORM.
 **How it is held.** `tests/e2e/draft/` names each case. Beside it, two schemas are drawn at random, the
 second by one to eight edits of the first; each is drafted, answered at random, applied, undone and
 applied again, and `pg_dump` compares the result with a new database made whole. It found what no case
-named, each of them what stood in the way of a drop. Three hundred tables are drafted under a bound.
+named, each of them what stood in the way of a drop. How many times a table is read is counted on forty
+of them, and no time is.
 
 **Refused:**
 
@@ -128,8 +129,10 @@ named, each of them what stood in the way of a drop. Three hundred tables are dr
 - The role needs `CREATEDB`, and a URL of production in a shell whose environment says development
   makes the scratch database there: it makes and drops only `nestrs_scratch_…`. One a signal stops
   while it applies the list leaves that database to the next draft or test on the server.
-- A draft reads the catalog after each statement: 300 tables take 22 s, and twice as many four times
-  that. It is refused past ten minutes.
+- A draft reads again, after each statement, the tables it held a lock on: Postgres changes none
+  without, be it one that inherits or that a trigger reaches. What says no lock, a statement outside a
+  transaction or a label, is met by the whole reading that ends it. 300 tables take 11 s and 600 take
+  28, where a whole reading after each took the first 64. It is refused past ten minutes.
 - Not run: PgBouncer, a managed server, a `draft` binary linked on macOS.
 
 ## 2026-12-30 — a size is drafted once a field says it

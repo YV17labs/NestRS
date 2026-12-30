@@ -484,6 +484,11 @@ condition. `Ability::can` grants nothing on a relation, and `Repo::can` decides 
 in SQL; a pushed value went through no SQL read, so a relational grant admits none
 of it ([What a grant may withhold](#what-a-grant-may-withhold--exposenullable)).
 
+A write asks the rule of each row by the row's own key. A write that waited for
+another transaction asks it of the row as that transaction left it: a page moved to a
+folder the rule bars is not written. The related table is read as it was when the write
+began, so a folder barred while the write waits does not hold it.
+
 ### Narrowing a grant to columns
 
 `.fields([cols])` restricts what a wire row holds to a set of columns:

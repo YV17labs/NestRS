@@ -50,9 +50,8 @@ impl Drafting {
             self.say(&format!(
                 "{by}.{column}: {stands}, and the field says {constant}; {words}"
             ));
-            self.read().await?;
         }
-        Ok(())
+        self.read().await
     }
 
     /// Each column that stands and an entity fills by a constant, once.

@@ -69,10 +69,12 @@ of its builders and of `RowRules` says how each is written.
   grant for. Its `.given()` is a null, whatever fills a new row there, but in a column that holds
   none.
 - A group is one value: an insert saying one member says them all, those it leaves out being null,
-  whatever would have filled the group. No default of its table's speaks for one, so its entity
-  writes it whole, `#[column(default = Address { … })]`, and a bare `default` there does not compile.
-  A grant on it names it whole, `Shop::home`: one leaving a member of a required group out refuses
-  every insert. The restrictive reading, security decides.
+  whatever the entity would have filled it with. In a group marked `granted` they stay a grant's to
+  decide, and one that none decides is refused by its name, as any marked column is. No default of
+  its table's speaks for a group, so its entity writes it whole,
+  `#[column(default = Address { … })]`, and a bare `default` there does not compile. A grant on it
+  names it whole, `Shop::home`: one leaving a member of a required group out refuses every insert.
+  The restrictive reading, security decides.
 - A value that alone puts the row out of its caller's scope is refused unsent
   (`RowFilter::excludes`): the database looks its unique keys up before it judges the row, and the
   violation would tell of a key held there. One policy putting it out is enough. It reads what the

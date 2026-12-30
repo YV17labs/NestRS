@@ -54,7 +54,7 @@ pub async fn drafted(
     let whole = async {
         let mut drafting = Drafting::on(database, entities, Answers::new(answers, keeping)).await?;
         drafting.answer().await?;
-        fit(entities)?;
+        fit(&drafting.reading)?;
         alike(&drafting.staged())?;
         let questions = drafting.asks();
         if !questions.is_empty() {
@@ -785,13 +785,17 @@ fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
     Err(Ended::unwritten(CORRECT).with("error", unlike.join("; ")))
 }
 
-/// Refuse a default its own column does not hold, which no insert would pass.
-fn fit(entities: &[&'static EntityInfo]) -> Result<(), Ended> {
-    for entity in entities {
+/// Refuse a default its column does not hold, whichever entity of the table says its size: no insert
+/// would pass it.
+fn fit(reading: &Reading) -> Result<(), Ended> {
+    for entity in &reading.entities {
         let mut row = Changeset::default();
         (entity.constants)(&mut row);
-        row.fits(entity).map_err(|met| {
-            Ended::unwritten(CORRECT).with("error", format!("its default: {met}"))
+        let of = reading.entities_of(&reading.table_of(entity));
+        let fits = of.iter().try_for_each(|one| row.fits(one));
+        fits.map_err(|met| {
+            let error = format!("the default of {}: {met}", entity.name);
+            Ended::unwritten(CORRECT).with("error", error)
         })?;
     }
     Ok(())

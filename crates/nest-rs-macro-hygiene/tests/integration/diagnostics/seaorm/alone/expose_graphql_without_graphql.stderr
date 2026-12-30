@@ -1,6 +1,6 @@
 error: `#[expose(..., graphql)]` expands into `nest_rs::graphql`, which this build does not enable. Add the feature to Cargo.toml:
 
-           nest-rs = { version = "7.1", features = ["graphql"] }
+           nest-rs = { version = "7.2", features = ["graphql"] }
  --> tests/integration/diagnostics/seaorm/alone/expose_graphql_without_graphql.rs:7:1
   |
 7 | #[expose(name = "Thing", service = ThingsService, graphql)]

@@ -278,7 +278,8 @@ pub struct EntityTarget {
 #[derive(Args, Debug)]
 pub struct MigrationTarget {
     /// Name (e.g. `create_posts`).
-    pub name: String,
+    #[arg(required_unless_present = "check")]
+    pub name: Option<String>,
 
     /// Workspace root or working directory (default: auto-discover from cwd).
     #[arg(long, short = 'p')]
@@ -315,6 +316,10 @@ pub struct MigrationTarget {
     /// Write one file in place of every migration listed, or of those SeaORM applied.
     #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder", "empty"])]
     pub squash: bool,
+
+    /// Print what a draft would be, and exit with 1 where a migration is missing.
+    #[arg(long, hide = true, conflicts_with_all = ["name", "dry_run", "rename", "new", "keep", "drop", "reorder", "empty", "squash"])]
+    pub check: bool,
 }
 
 /// `g mail` takes the feature a mail joins and the mail's own name, or `--layout` in their place.

@@ -34,4 +34,4 @@ pub use drafting::drafted;
 pub use file::DraftFile;
 pub use outcome::{Kept, Outcome};
 pub use question::Question;
-pub use run::{draft, run_draft};
+pub use run::{Draft, draft, run_draft};

@@ -33,14 +33,14 @@ use crate::migrations::Waits;
 use crate::scratch_database::ScratchDatabase;
 
 /// The files that make what `entities` say and `database` does not hold, `database` being the
-/// scratch one they are played on, and `name` the first one's; or the questions `answers` leaves. It
-/// writes and prints nothing.
+/// scratch one they are played on, and `name` the first one's; or the questions `answers` leaves, and
+/// what the app is `keeping` for good. It writes and prints nothing.
 ///
 /// ```
 /// # use nest_rs_database::__private::linked_entities;
 /// # use nest_rs_orm::__private::{Ended, ScratchDatabase, drafted};
 /// # async fn drawn(on: &ScratchDatabase) -> Result<(), Ended> {
-/// let outcome = drafted(on, &linked_entities(), "add_slug", &[]).await?;
+/// let outcome = drafted(on, &linked_entities(), "add_slug", &[], &[]).await?;
 /// # Ok(()) }
 /// ```
 pub async fn drafted(
@@ -48,10 +48,11 @@ pub async fn drafted(
     entities: &[&'static EntityInfo],
     name: &str,
     answers: &[Answer],
+    keeping: &[String],
 ) -> Result<Outcome, Ended> {
     let wait = Waits::default().lock;
     let whole = async {
-        let mut drafting = Drafting::on(database, entities, answers).await?;
+        let mut drafting = Drafting::on(database, entities, Answers::new(answers, keeping)).await?;
         drafting.answer().await?;
         fit(entities)?;
         alike(&drafting.staged())?;
@@ -119,13 +120,13 @@ impl Drafting {
     async fn on(
         database: &ScratchDatabase,
         entities: &[&'static EntityInfo],
-        answers: &[Answer],
+        answers: Answers,
     ) -> Result<Self, Ended> {
         let (rehearsal, reading) = Rehearsal::on(database, entities).await?;
         Ok(Self {
             rehearsal,
             reading,
-            answers: Answers::new(answers),
+            answers,
             pieces: Vec::new(),
             said: Vec::new(),
             settled: BTreeMap::new(),

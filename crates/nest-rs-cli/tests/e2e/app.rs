@@ -1,5 +1,6 @@
 //! [`App`] — a workspace whose migrations are files of SQL, run as a developer runs it.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,7 +9,7 @@ use nest_rs_config::var_name;
 use nest_rs_testing::EphemeralDatabase;
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 
-use crate::generated::{cargo_in, nestrs, repo, target_of};
+use crate::generated::{cargo_in, repo, target_of};
 
 /// Lists nothing: the workspace under test migrates the database.
 struct NoMigrations;
@@ -129,12 +130,35 @@ impl App {
 
     /// What `nestrs g migration <words>` says, the environment naming the database at `url`.
     pub(crate) fn g_migration(&self, words: &[&str], url: &str) -> String {
-        let target = self.target.to_str().expect("a path");
-        let env = [
-            (&*var_name("database", "URL"), url),
-            ("CARGO_TARGET_DIR", target),
-        ];
-        nestrs(self.root(), &[&["g", "migration"], words].concat(), &env)
+        self.g_migration_ends(words, url, 0)
+    }
+
+    /// The same, where it exits with `code`.
+    pub(crate) fn g_migration_ends(&self, words: &[&str], url: &str, code: i32) -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
+            .args(["g", "migration"])
+            .args(words)
+            .current_dir(self.root())
+            .env(var_name("database", "URL"), url)
+            .env("CARGO_TARGET_DIR", &self.target)
+            .output()
+            .expect("the command starts");
+        let said = String::from_utf8_lossy_owned(output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{words:?}: {said}");
+        String::from_utf8_lossy_owned(output.stdout)
+    }
+
+    /// Each source and each file of SQL of the crate `migrations`, by its path.
+    pub(crate) fn migrations(&self) -> BTreeMap<PathBuf, String> {
+        let folders = ["src", "sql"].map(|name| self.root().join("crates/migrations").join(name));
+        let files = folders.into_iter().filter(|folder| folder.is_dir());
+        let files = files.flat_map(|folder| fs::read_dir(folder).expect("the folder"));
+        let files = files.map(|file| {
+            let path = file.expect("a file").path();
+            let text = fs::read_to_string(&path).expect("its text");
+            (path, text)
+        });
+        files.collect()
     }
 
     /// What `migrate up` says on the database at `url`.

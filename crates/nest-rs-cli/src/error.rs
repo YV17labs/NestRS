@@ -178,8 +178,8 @@ pub enum CliError {
 
     /// What only a list of SQL files takes, asked of a workspace whose migrations are not.
     #[error(
-        "`--rename`, `--keep`, `--drop`, `--empty` and `--squash` belong to a list of SQL files, \
-         `migrations![…]`, and `{}` holds none",
+        "`--rename`, `--keep`, `--drop`, `--empty`, `--squash` and `--check` belong to a list of SQL \
+         files, `migrations![…]`, and `{}` holds none",
         path.display()
     )]
     NoMigrationList { path: PathBuf },

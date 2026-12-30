@@ -141,7 +141,7 @@ impl Drop for Running {
     clippy::disallowed_methods,
     reason = "the parent test hands the child what to run through the environment"
 )]
-fn given(name: &str) -> Option<String> {
+pub(crate) fn given(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 

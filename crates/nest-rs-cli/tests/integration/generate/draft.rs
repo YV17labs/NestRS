@@ -182,6 +182,35 @@ fn a_draft_is_dated_listed_and_written_as_the_app_drafted_it() {
 }
 
 #[test]
+fn a_check_ends_with_the_code_of_the_app_and_writes_nothing() {
+    for code in [0, 1] {
+        let workspace = Workspace::new("", &DRAFTS, code);
+        let before = files_under(&workspace.root());
+        let output = workspace.run(&["--check"], &[]);
+        assert_eq!(output.status.code(), Some(code));
+        assert_eq!(output.stderr, b"");
+        assert_eq!(
+            workspace.given()[2..].join(" "),
+            "run -p seed --bin draft -- --check"
+        );
+        assert_eq!(files_under(&workspace.root()), before);
+    }
+    let workspace = Workspace::new("", &DRAFTS, 0);
+    for other in [
+        &["add_slug"][..],
+        &["--dry-run"],
+        &["--keep", "post.title"],
+        &["--empty"],
+        &["--squash"],
+    ] {
+        let refused = workspace.refused(&[&["--check"], other].concat());
+        assert!(refused.contains("cannot be used with"), "{refused}");
+    }
+    let refused = workspace.refused(&[]);
+    assert!(refused.contains("<NAME>"), "{refused}");
+}
+
+#[test]
 fn a_draft_stands_after_the_last_listed_whatever_the_day() {
     let tomorrow = day(1);
     let cases = [
@@ -398,8 +427,13 @@ fn a_seaorm_list_takes_none_of_what_a_draft_is_answered_with() {
     write_fake_workspace(dir.path());
     write_fake_migrations_crate(dir.path());
     let before = files_under(dir.path());
-    for flag in [&["--empty"][..], &["--squash"], &["--drop", "post.title"]] {
-        let refused = run_err(dir.path(), &[&["g", "migration", "add_x"], flag].concat());
+    for words in [
+        &["add_x", "--empty"][..],
+        &["add_x", "--squash"],
+        &["add_x", "--drop", "post.title"],
+        &["--check"],
+    ] {
+        let refused = run_err(dir.path(), &[&["g", "migration"], words].concat());
         let why = "belong to a list of SQL files, `migrations![…]`, and \
                    `crates/migrations/src/lib.rs` holds none";
         assert!(refused.contains(why), "{refused}");

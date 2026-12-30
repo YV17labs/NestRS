@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::io;
+use std::path::Path;
+use std::pin::Pin;
 use std::process::ExitCode;
 
 use nest_rs_config::{Config as _, Environment};
@@ -11,7 +13,7 @@ use nest_rs_database::__private::{DatabaseConfig, EntityInfo, linked_entities};
 
 use super::answer::Answer;
 use super::ask;
-use super::command::{Asks, Command};
+use super::command::Command;
 use super::drafting::drafted;
 use super::file::DraftFile;
 use super::outcome::Outcome;
@@ -42,6 +44,8 @@ use crate::scratch_database::ScratchDatabase;
 /// The folder takes a file for each migration, `000000_add_slug.sql` first, not dated yet, and
 /// stdout what each settles. A line says how far it is every two seconds.
 ///
+/// `--check`, alone, prints what a draft with no answer would, asks nothing and writes nothing.
+///
 /// Where its stdin and its stdout are both a terminal, it asks each question there, one after the
 /// other, and a number answers it; anywhere else it prints them all, each with its answers. Both
 /// write the same files.
@@ -58,21 +62,67 @@ use crate::scratch_database::ScratchDatabase;
 ///
 /// | Code | When |
 /// |---|---|
-/// | 0 | Each file is written, none where nothing differs. |
-/// | 1 | It was refused or failed, or a question has no answer: no file is written. |
+/// | 0 | Each file is written, none where nothing differs; for `--check`, none would be. |
+/// | 1 | It was refused or failed, or a question has no answer: no file is written. For `--check`, one would be, or a question stands. |
 /// | 130, 143 | `SIGINT` or `SIGTERM` stopped it: no file is written. |
-pub async fn draft(list: &'static [Migration]) -> ExitCode {
-    ExitCode::from(run_draft(list, &process::words()).await)
+pub fn draft(list: &'static [Migration]) -> Draft {
+    let keeping = Vec::new();
+    Draft { list, keeping }
 }
 
-/// [`draft`] on these `words`.
-pub async fn run_draft(list: &'static [Migration], words: &[String]) -> u8 {
+/// What [`draft`] is to do, done once it is awaited.
+#[derive(Clone, Debug)]
+#[must_use = "it drafts once it is awaited"]
+pub struct Draft {
+    list: &'static [Migration],
+    keeping: Vec<String>,
+}
+
+impl Draft {
+    /// Keep each of `what` for good, though no entity says it: a table, a column, an index, a foreign
+    /// key, a type or a label, by the word `--keep` takes. No draft asks of one, says it is left in
+    /// place, or takes it for the former name of another.
+    ///
+    /// ```no_run
+    /// # use nest_rs_orm::__private::{Migration, draft};
+    /// # const MIGRATIONS: &[Migration] = &[];
+    /// # #[nest_rs_core::main]
+    /// # async fn main() -> std::process::ExitCode {
+    /// draft(MIGRATIONS).keeping(["legacy_invoice", "post.old_title"]).await
+    /// # }
+    /// ```
+    ///
+    /// One that stands no more, or that an entity says again, is refused by its word: take it off.
+    pub fn keeping(mut self, what: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.keeping.extend(what.into_iter().map(Into::into));
+        self
+    }
+}
+
+impl IntoFuture for Draft {
+    type Output = ExitCode;
+    type IntoFuture = Pin<Box<dyn Future<Output = ExitCode>>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async { ExitCode::from(run_draft(self, &process::words()).await) })
+    }
+}
+
+/// `draft` on these `words`.
+pub async fn run_draft(draft: Draft, words: &[String]) -> u8 {
     let process = Environment::from_env();
     // A signal that comes while they are dropped has nothing left to stop, but a second one.
     let signal = stop_signal("draft");
     let mut rounds = Vec::new();
     let code = process::run("draft", Ended::unwritten, |signal| {
-        asked(list, words, process, linked_entities(), &mut rounds, signal)
+        asked(
+            &draft,
+            words,
+            process,
+            linked_entities(),
+            &mut rounds,
+            signal,
+        )
     })
     .await;
     drop(rounds);
@@ -86,7 +136,7 @@ type Rounds = Vec<ScratchDatabase>;
 
 /// What `words` ask of `entities`, unless a signal comes before.
 async fn asked(
-    list: &'static [Migration],
+    draft: &Draft,
     words: &[String],
     process: Environment,
     entities: Vec<&'static EntityInfo>,
@@ -96,12 +146,12 @@ async fn asked(
     tokio::select! {
         biased;
         signal = signal.wait() => Err(nothing(Ended::stopped("draft stopped", signal))),
-        done = whole(list, words, process, entities, rounds) => done,
+        done = whole(draft, words, process, entities, rounds) => done,
     }
 }
 
 async fn whole(
-    list: &'static [Migration],
+    draft: &Draft,
     words: &[String],
     process: Environment,
     entities: Vec<&'static EntityInfo>,
@@ -115,8 +165,8 @@ async fn whole(
         );
         return Err(Ended::unwritten(why));
     }
-    let drafts = matches!(command.asks, Asks::Draft(_));
-    if drafts && entities.is_empty() {
+    let reads_entities = !matches!(command, Command::Squash { .. });
+    if reads_entities && entities.is_empty() {
         return Err(Ended::unwritten(
             "this binary holds no entity: write `use features as _;` in it, for each crate that \
              declares some",
@@ -124,36 +174,48 @@ async fn whole(
     }
     let config = DatabaseConfig::load();
     let config = config.map_err(|met| Ended::unwritten(error_message(&met)))?;
-    let (said, code) = match &command.asks {
-        Asks::Squash => (squashed(config, list, &command.into).await?, 0),
-        Asks::Draft(answers) => {
+    let print = |said: &str| process::print(said).map_err(unwritten);
+    match command {
+        Command::Squash { into } => print(&squashed(config, draft.list, &into).await?)?,
+        Command::Check => {
+            let name = "<name>";
+            let outcome = drawn(&config, draft, &entities, name, &[], rounds).await?;
+            print(&format!("{outcome}\n"))?;
+            if !matches!(outcome, Outcome::Drafted { files, .. } if files.is_empty()) {
+                let missing = Ended::failed("a migration is missing");
+                return Err(missing.with("to_write", format!("nestrs g migration {name}")));
+            }
+        }
+        Command::Draft {
+            name,
+            into,
+            answers,
+        } => {
             let mut whole = answers.clone();
-            let name = &command.name;
-            let outcome = settled(&config, list, &entities, name, &mut whole, rounds).await?;
-            let mut code = 1;
+            let outcome = settled(&config, draft, &entities, &name, &mut whole, rounds).await?;
+            let is_asked = matches!(outcome, Outcome::Asked { .. });
             if let Outcome::Drafted { files, .. } = &outcome {
-                write(files, &command).map_err(unwritten)?;
-                code = 0;
+                write(files, &into).map_err(unwritten)?;
             }
             let mut said = format!("{outcome}\n");
             if whole.len() > answers.len() {
                 said += "The same with no question: ";
                 said += &format!("nestrs g migration {name} {}\n", typed(&whole));
             }
-            (said, code)
+            print(&said)?;
+            return Ok(is_asked.into());
         }
-    };
-    process::print(&said).map_err(unwritten)?;
-    Ok(code)
+    }
+    Ok(0)
 }
 
 /// What a draft of `entities` comes to once the developer answered each question on their terminal,
 /// what they typed added to `answers`; elsewhere, with its questions.
 ///
-/// One is asked a round, on a new database: an answer may take the next away, or change its ways.
+/// One is asked a round: an answer may take the next away, or change its ways.
 async fn settled(
     config: &DatabaseConfig,
-    list: &'static [Migration],
+    draft: &Draft,
     entities: &[&'static EntityInfo],
     name: &str,
     answers: &mut Vec<Answer>,
@@ -161,9 +223,7 @@ async fn settled(
 ) -> Result<Outcome, Ended> {
     let is_asked = ask::one_is_there();
     loop {
-        let database = ScratchDatabase::alone(config.clone(), list).await;
-        let database = rounds.push_mut(database.map_err(nothing)?);
-        let outcome = drafted(database, entities, name, answers).await?;
+        let outcome = drawn(config, draft, entities, name, answers, rounds).await?;
         let first = match &outcome {
             Outcome::Asked { questions, .. } if is_asked => questions.first(),
             _ => None,
@@ -178,6 +238,20 @@ async fn settled(
     }
 }
 
+/// One round: what a draft of `entities` comes to with these `answers`, on a new database.
+async fn drawn(
+    config: &DatabaseConfig,
+    draft: &Draft,
+    entities: &[&'static EntityInfo],
+    name: &str,
+    answers: &[Answer],
+    rounds: &mut Rounds,
+) -> Result<Outcome, Ended> {
+    let database = ScratchDatabase::alone(config.clone(), draft.list).await;
+    let database = rounds.push_mut(database.map_err(nothing)?);
+    drafted(database, entities, name, answers, &draft.keeping).await
+}
+
 fn unwritten(met: io::Error) -> Ended {
     Ended::unwritten(error_message(&met))
 }
@@ -187,12 +261,12 @@ pub(super) fn nothing(ended: Ended) -> Ended {
     ended.with("outcome", "nothing was written")
 }
 
-/// Write each of `files`, its place first in its name.
-fn write(files: &[DraftFile], command: &Command) -> io::Result<()> {
+/// Write each of `files` in the folder `into`, its place first in its name.
+fn write(files: &[DraftFile], into: &Path) -> io::Result<()> {
     let mut placed = files.iter().enumerate();
     placed.try_for_each(|(place, file)| {
         let name = format!("{place:06}_{}.sql", file.name);
-        fs::write(command.into.join(name), &file.sql)
+        fs::write(into.join(name), &file.sql)
     })
 }
 
@@ -204,7 +278,7 @@ mod tests {
     async fn a_binary_that_links_no_entity_says_how_to_link_one() {
         let words = ["add_slug", "--into", "/nowhere"].map(str::to_owned);
         let ended = asked(
-            &[],
+            &draft(&[]),
             &words,
             Environment::Test,
             Vec::new(),

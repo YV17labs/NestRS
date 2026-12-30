@@ -44,6 +44,12 @@ async fn a_schema_is_drafted_applied_and_drafted_again_as_its_entities_change() 
 
     let entity = POST.replace("String,\n", "String,\n    slug: Option<String>,\n");
     app.write("crates/features/src/lib.rs", &entity);
+    let missing = "Post.slug: no column \"slug\"; added as text, may be null\n\
+                   ERROR a migration is missing\n      to write   nestrs g migration <name>\n";
+    let before = app.migrations();
+    let said = app.g_migration_ends(&["--check"], database.url(), 1);
+    assert_eq!(said, missing);
+    assert_eq!(app.migrations(), before);
     let said = draft("add_slug");
     assert!(
         said.starts_with("Post.slug: no column \"slug\"; added as text, may be null\n"),
@@ -54,4 +60,5 @@ async fn a_schema_is_drafted_applied_and_drafted_again_as_its_entities_change() 
 
     let said = draft("nothing");
     assert!(said.starts_with("Nothing to draft."), "{said}");
+    assert_eq!(app.g_migration(&["--check"], database.url()), said);
 }

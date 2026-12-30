@@ -87,9 +87,31 @@ pub(super) fn draft(
     }
 }
 
-/// Run the app's own `draft` binary with these `flags`: the folder it wrote in. Where it wrote
-/// nothing, it said why, and this command ends as it did.
+/// Have the app say what a draft would be, and end as it does where a migration is missing.
+pub(super) fn check(ws: &NestrsWorkspace) -> CliResult<()> {
+    ran(binary(ws)?.arg("--check"))
+}
+
+/// Run the app's own `draft` binary with these `flags`: the folder it wrote in.
 pub(super) fn asked(ws: &NestrsWorkspace, name: &str, flags: &[&str]) -> CliResult<TempDir> {
+    let folder = tempfile::tempdir().map_err(|err| CliError::Anyhow(err.into()))?;
+    let mut draft = binary(ws)?;
+    draft.args([name, "--into"]).arg(folder.path()).args(flags);
+    ran(&mut draft)?;
+    Ok(folder)
+}
+
+/// Run `draft`. Where it fails it said why, and this command ends as it did.
+fn ran(draft: &mut Command) -> CliResult<()> {
+    let status = process::run(draft, "cargo")?;
+    match status.success() {
+        true => Ok(()),
+        false => Err(process::ended_as(status)),
+    }
+}
+
+/// The app's own `draft` binary, to be given its words.
+fn binary(ws: &NestrsWorkspace) -> CliResult<Command> {
     let binary = ws.root.join("crates/seed/src/bin/draft.rs");
     if !binary.is_file() {
         return Err(CliError::NoDraft {
@@ -98,22 +120,15 @@ pub(super) fn asked(ws: &NestrsWorkspace, name: &str, flags: &[&str]) -> CliResu
     }
     let variable = format!("{}_ENV", crate::context::env_prefix());
     let environment = environment(&variable)?;
-    let folder = tempfile::tempdir().map_err(|err| CliError::Anyhow(err.into()))?;
     let mut draft = Command::new("cargo");
     draft
-        .args(["run", "-p", "seed", "--bin", "draft", "--", name, "--into"])
-        .arg(folder.path())
-        .args(flags)
+        .args(["run", "-p", "seed", "--bin", "draft", "--"])
         .current_dir(&ws.root)
         .env(variable, environment)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    let status = process::run(&mut draft, "cargo")?;
-    match status.success() {
-        true => Ok(folder),
-        false => Err(process::ended_as(status)),
-    }
+    Ok(draft)
 }
 
 /// The profile the draft runs in: the one the shell's `variable` says, else, as `db.just` does,

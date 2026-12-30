@@ -28,7 +28,8 @@ use crate::scaffold::{Renderer, Scaffold, Transform, ensure_decl, rel};
 use crate::templates::{migration, workspace};
 
 pub(crate) struct MigrationOptions {
-    pub name: String,
+    /// None where the list is only checked.
+    pub name: Option<String>,
     pub path: Option<PathBuf>,
     pub dry_run: bool,
     pub answers: Answers,
@@ -213,20 +214,26 @@ pub(crate) fn run(opts: MigrationOptions) -> CliResult<()> {
     let ctx = Context::detect(&resolve_start(opts.path.clone()))?;
     let ws = ctx.workspace.ok_or(CliError::NotNestrsWorkspace)?;
 
-    crate::naming::validate_feature_name(&opts.name).map_err(CliError::InvalidFeatureName)?;
-    let names = Names::parse(&opts.name);
+    let name = opts.name.as_deref();
+    let valid = name.map_or(Ok(()), crate::naming::validate_feature_name);
+    valid.map_err(CliError::InvalidFeatureName)?;
     let lib = ws.migrations_lib();
     let source = read_if_exists(&lib)?.unwrap_or_default();
     let shown = lib.trim_prefix(&ws.root);
-    if let Some(list) = MigrationList::read(&source, shown)? {
-        return in_sql(&ws, &list, &names.snake, &opts);
-    }
-    if opts.empty || opts.squash || !opts.answers.are_none() {
-        return Err(CliError::NoMigrationList {
-            path: shown.to_path_buf(),
-        });
-    }
-    let subject = crate::naming::migration_subject(&opts.name);
+    let list = MigrationList::read(&source, shown)?;
+    let name = match (name, list) {
+        (None, Some(_)) => return draft::check(&ws),
+        (Some(name), Some(list)) => {
+            return in_sql(&ws, &list, &Names::parse(name).snake, &opts);
+        }
+        (Some(name), None) if !opts.empty && !opts.squash && opts.answers.are_none() => name,
+        (_, None) => {
+            return Err(CliError::NoMigrationList {
+                path: shown.to_path_buf(),
+            });
+        }
+    };
+    let (names, subject) = (Names::parse(name), crate::naming::migration_subject(name));
     match framework_named(&names.snake, &subject.snake)? {
         Some(framework) => register(&ws, framework, opts.dry_run),
         None => generate(&ws, &names, &subject, opts.dry_run),

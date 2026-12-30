@@ -135,19 +135,38 @@ impl Drafting {
         })
     }
 
-    /// Settle each difference, one after the other: what stands is read again after each.
+    /// Settle each difference, one after the other. What a statement holds is read again after it, and
+    /// the whole once none is left, for one outside a transaction does not say what it held.
     async fn settle(&mut self) -> Result<(), Ended> {
         let mut last = Instant::now();
-        while let Some(step) = self.next()? {
-            self.take(step).await?;
-            self.told(&mut last);
+        loop {
+            while let Some(step) = self.next()? {
+                self.take(step).await?;
+                self.told(&mut last);
+            }
+            self.read().await?;
+            if self.next()?.is_none() {
+                return Ok(());
+            }
         }
-        Ok(())
     }
 
     /// Read what stands, but the indexes that are to leave: what does their work is built before.
     pub(super) async fn read(&mut self) -> Result<(), Ended> {
         self.reading = self.rehearsal.read().await?;
+        self.leave();
+        Ok(())
+    }
+
+    /// Read `table` again, which a statement was for, and each one it held besides.
+    pub(super) async fn read_again(&mut self, table: Name) -> Result<(), Ended> {
+        self.rehearsal.read_again(&mut self.reading, table).await?;
+        self.leave();
+        Ok(())
+    }
+
+    /// Take the indexes that are to leave off what the boot sees.
+    fn leave(&mut self) {
         let answers = &self.answers;
         for table in &self.reading.standing.tables {
             let of = || table.name.clone();
@@ -158,13 +177,15 @@ impl Drafting {
             };
             let left = table.indexes.iter().filter(|index| leaves(index));
             let left: Vec<_> = left.map(|index| Some(index.name.clone())).collect();
+            if left.is_empty() {
+                continue;
+            }
             let whole = table.name.to_string();
             let shapes = self.reading.catalog.tables.iter_mut().flatten();
             for shape in shapes.filter(|shape| shape.name == whole) {
                 shape.indexes.retain(|index| !left.contains(&index.name));
             }
         }
-        Ok(())
     }
 
     async fn take(&mut self, step: Step) -> Result<(), Ended> {
@@ -185,8 +206,8 @@ impl Drafting {
                 break;
             }
         }
-        self.read().await?;
         let table = self.reading.table_of(settles.entity);
+        self.read_again(table.clone()).await?;
         for met in also.iter().chain([&settles]) {
             self.touched.insert(self.reading.table_of(met.entity));
         }
@@ -264,7 +285,7 @@ impl Drafting {
             words.push_str(&format!(", in place of {}", old.name));
             let played = self.play(piece).await?;
             played.told(words);
-            self.read().await?;
+            self.read_again(table.clone()).await?;
             if let Played::Refused(_) = played {
                 break;
             }

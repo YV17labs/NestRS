@@ -1024,7 +1024,19 @@ $ curl -si '/posts?first=20&after=0193f1b2-...'
 ```
 
 Following it is the whole protocol: it keeps the page size, carries the cursor,
-and the last page has none. `first` defaults to 20 and is clamped to `1..=100`.
+and the last page has none. Every other parameter of the caller's query stays in
+it, so a list you filter yourself is filtered on each page:
+
+```console
+$ curl -si '/posts/drafts?tag=rust&first=20'
+HTTP/1.1 200 OK
+link: </posts/drafts?tag=rust&first=20&after=0193f1b2-...>; rel="next"
+```
+
+A page's head is then about as long as its request's, and a proxy in front must
+hold it whole: nginx's `proxy_buffer_size` is 4 or 8 KB by default.
+
+`first` defaults to 20 and is clamped to `1..=100`.
 A cursor no page issued is refused, never read as the first page, so a sync loop
 never restarts in silence:
 

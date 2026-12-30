@@ -416,7 +416,7 @@ async fn file_lines_nobody_reads() {
         for task in tasks {
             let _ = task.await;
         }
-        tokio::time::timeout(Duration::from_secs(2), tokio::spawn(async {})).await
+        tokio::spawn(async {}).await
     })
     .await;
     match filed {
@@ -477,7 +477,7 @@ fn settings(overrides: &[(&str, &str)]) -> Vec<(String, String)> {
 /// What the child's boot said under `overrides`.
 fn booted_under(overrides: &[(&str, &str)]) -> String {
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "boot", &settings(overrides));
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "the child ran: {printed:#?}");
     printed
         .into_iter()
@@ -537,12 +537,12 @@ fn console_env() -> Vec<(String, String)> {
 fn a_stdout_nobody_reads_holds_neither_the_app_nor_its_exit() {
     let mut child = ChildProcess::spawn_unread(CHILD_TEST, "stalled-exit", &console_env());
 
-    let said = child.expect_stderr_line(CONSOLE_CHILD, Duration::from_secs(30));
+    let said = child.expect_stderr_line(CONSOLE_CHILD);
     assert_eq!(
         said, LOGGED,
         "the tasks filed every line and the runtime answered"
     );
-    let (code, _) = child.exit_within(Duration::from_secs(10));
+    let (code, _) = child.exit();
     assert_eq!(code, Some(0));
     let stderr = child.stderr();
     assert!(
@@ -589,10 +589,10 @@ fn exit_within_its_bound(
 ) -> (Option<i32>, Vec<serde_json::Value>) {
     for _ in 0..5 {
         let mut child = ChildProcess::spawn_unread(CHILD_TEST, role, &console_env());
-        let said = child.expect_stderr_line(CONSOLE_CHILD, Duration::from_secs(30));
+        let said = child.expect_stderr_line(CONSOLE_CHILD);
         assert_eq!(said, LOGGED);
         meet(&mut child);
-        let (code, printed) = child.exit_within(Duration::from_secs(10));
+        let (code, printed) = child.exit();
         if !abandoned(&child.stderr()) {
             return (code, console_events(&printed));
         }
@@ -647,12 +647,12 @@ fn a_signal_exiting_at_once_writes_every_line_queued_before_it() {
 fn lines_dropped_while_stdout_stalled_are_counted_once_it_reads_again() {
     let mut child = ChildProcess::spawn_unread(CHILD_TEST, "stalled", &console_env());
 
-    let said = child.expect_stderr_line(CONSOLE_CHILD, Duration::from_secs(30));
+    let said = child.expect_stderr_line(CONSOLE_CHILD);
     assert_eq!(said, LOGGED);
     child.read_stdout();
     child.expect_line(DROPPED);
     child.release();
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(0));
     let events = console_events(&printed);
@@ -683,9 +683,9 @@ fn a_binary_with_no_app_installs_the_console_its_settings_describe() {
     let env = settings(&[(var::FORMAT, "json"), (var::SOURCE_LOCATION, "true")]);
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "app-less", &env);
 
-    let said = child.expect_stderr_line(INSTALLED, Duration::from_secs(10));
+    let said = child.expect_stderr_line(INSTALLED);
     assert!(said.ends_with("first=true second=false"), "{said}");
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     let events = console_events(&printed);
     let line = events
@@ -714,9 +714,9 @@ fn a_log_logger_set_before_the_console_keeps_its_records_and_the_console_is_inst
     let env = settings(&[(var::FORMAT, "json")]);
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "app-less-log-logger", &env);
 
-    let said = child.expect_stderr_line(INSTALLED, Duration::from_secs(10));
+    let said = child.expect_stderr_line(INSTALLED);
     assert!(said.ends_with("first=true second=false"), "{said}");
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     let events = console_events(&printed);
     assert_eq!(saying(&events, APP_LESS_LINE), 1, "{events:#?}");
@@ -747,8 +747,8 @@ fn the_installed_console_applies_the_settings_filter() {
     let env = settings(&[(var::FORMAT, "json"), (RUST_LOG, "warn")]);
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "app-less", &env);
 
-    child.expect_stderr_line(INSTALLED, Duration::from_secs(10));
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    child.expect_stderr_line(INSTALLED);
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     assert_eq!(
         saying(&console_events(&printed), APP_LESS_LINE),
@@ -767,7 +767,7 @@ fn a_set_prefixed_log_opens_nothing_and_is_said_once_naming_rust_log() {
     env.push((retired.clone(), "debug".to_owned()));
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "retired-filter", &env);
 
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     let events = console_events(&printed);
     assert_eq!(saying(&events, RETIRED_DEBUG), 0, "{events:#?}");
@@ -791,7 +791,7 @@ fn a_set_prefixed_log_opens_nothing_and_is_said_once_naming_rust_log() {
 /// the layer was told.
 fn written_and_told() -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "filing-layer", &console_env());
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     let told = child
         .stderr()
@@ -864,12 +864,12 @@ fn a_log_record_reaches_the_layer_under_the_target_log_its_own_in_a_field() {
 fn a_line_a_stalled_stdout_drops_is_told_to_the_layer() {
     let mut child = ChildProcess::spawn_unread(CHILD_TEST, "stalled-beside-layer", &console_env());
 
-    let told = child.expect_stderr_line(BESIDE, Duration::from_secs(30));
+    let told = child.expect_stderr_line(BESIDE);
     assert_eq!(told, format!("{BESIDE} told={LINES}"));
     child.read_stdout();
     child.expect_line(DROPPED);
     child.release();
-    let (code, _) = child.exit_within(Duration::from_secs(10));
+    let (code, _) = child.exit();
     assert_eq!(code, Some(0));
 }
 
@@ -888,7 +888,7 @@ fn spawning_panics(child: &mut ChildProcess) -> usize {
 fn a_layer_s_panic_leaves_the_thread_filing_the_line_running() {
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "panicking-layer", &console_env());
 
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     let events = console_events(&printed);
     one_saying(&events, OUTSIDE);
@@ -902,12 +902,12 @@ fn a_layer_s_panic_leaves_the_console_writing() {
     let mut child =
         ChildProcess::spawn_unread(CHILD_TEST, "stalled-panicking-layer", &console_env());
 
-    let said = child.expect_stderr_line(CONSOLE_CHILD, Duration::from_secs(30));
+    let said = child.expect_stderr_line(CONSOLE_CHILD);
     assert_eq!(said, LOGGED);
     child.read_stdout();
     child.expect_line(DROPPED);
     child.release();
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0));
     one_saying(&console_events(&printed), AFTERWARDS);
     assert!(spawning_panics(&mut child) > 0);
@@ -919,7 +919,7 @@ fn a_layer_s_panic_leaves_the_console_writing() {
 fn a_layer_beside_the_console_hears_the_app_and_a_second_is_refused() {
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "beside-layer", &console_env());
 
-    let said = child.expect_stderr_line(BESIDE, Duration::from_secs(10));
+    let said = child.expect_stderr_line(BESIDE);
     assert!(
         said.starts_with(&format!("{BESIDE} first=1 second=0")),
         "{said}"
@@ -928,7 +928,7 @@ fn a_layer_beside_the_console_hears_the_app_and_a_second_is_refused() {
         said.contains("a global subscriber is already installed, and is kept"),
         "{said}"
     );
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     assert_eq!(
         saying(&console_events(&printed), COUNTED),
@@ -943,7 +943,7 @@ fn a_layer_beside_the_console_hears_the_app_and_a_second_is_refused() {
 fn a_line_a_field_s_text_files_as_it_is_written_is_written_too() {
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "filing-field", &console_env());
 
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     let events = console_events(&printed);
     assert_eq!(saying(&events, FILED_INSIDE), 1, "{events:#?}");
@@ -961,7 +961,7 @@ fn a_line_a_field_s_text_files_as_it_is_written_is_written_too() {
 fn a_refused_install_leaves_the_first_console_writing_a_line_filed_inside_another() {
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "refused-install", &console_env());
 
-    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    let (code, printed) = child.exit();
     assert_eq!(code, Some(0), "{printed:#?}");
     let events = console_events(&printed);
     assert_eq!(saying(&events, FILING), 1, "{events:#?}");

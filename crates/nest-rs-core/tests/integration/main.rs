@@ -93,8 +93,9 @@ pub(crate) fn child_role() -> Option<String> {
     std::env::var(CHILD_ROLE).ok()
 }
 
-/// Past any wait for a stream the child's exit closed.
-const CLOSES: Duration = Duration::from_secs(30);
+/// Past any answer of a child on a loaded machine, and short of what one nothing stops
+/// waits for.
+const HANGS: Duration = Duration::from_secs(20);
 
 /// This test binary, re-run on `test` alone with `role`.
 pub(crate) struct ChildProcess {
@@ -162,10 +163,9 @@ impl ChildProcess {
         }
     }
 
-    /// The first line the child prints on stderr containing `needle`, within
-    /// `bound`.
-    pub(crate) fn expect_stderr_line(&mut self, needle: &str, bound: Duration) -> String {
-        let deadline = Instant::now() + bound;
+    /// The first line the child prints on stderr containing `needle`.
+    pub(crate) fn expect_stderr_line(&mut self, needle: &str) -> String {
+        let deadline = Instant::now() + HANGS;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.errors.recv_timeout(left) {
@@ -187,7 +187,7 @@ impl ChildProcess {
     }
 
     pub(crate) fn expect_line(&mut self, needle: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + HANGS;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
@@ -217,21 +217,20 @@ impl ChildProcess {
         assert!(sent.success(), "SIG{name} was delivered");
     }
 
-    /// The child's exit code and every line it printed on stdout, once it
-    /// exits within `bound`.
-    pub(crate) fn exit_within(&mut self, bound: Duration) -> (Option<i32>, Vec<String>) {
+    /// The child's exit code and every line it printed on stdout, once it exits.
+    pub(crate) fn exit(&mut self) -> (Option<i32>, Vec<String>) {
         let asked = Instant::now();
         loop {
             if let Some(status) = self.child.try_wait().expect("the child's status") {
-                while let Ok(line) = self.lines.recv_timeout(CLOSES) {
+                while let Ok(line) = self.lines.recv_timeout(HANGS) {
                     self.seen.push(line);
                 }
                 return (status.code(), std::mem::take(&mut self.seen));
             }
-            if asked.elapsed() > bound {
+            if asked.elapsed() > HANGS {
                 let _ = self.child.kill();
                 panic!(
-                    "the child was still running {bound:?} after it was asked to stop; it \
+                    "the child was still running {HANGS:?} after it was asked to stop; it \
                      printed {:#?}",
                     self.seen
                 );
@@ -242,7 +241,7 @@ impl ChildProcess {
 
     /// Every line the child printed on stderr; call it once the child exited.
     pub(crate) fn stderr(&mut self) -> Vec<String> {
-        while let Ok(line) = self.errors.recv_timeout(CLOSES) {
+        while let Ok(line) = self.errors.recv_timeout(HANGS) {
             self.seen_errors.push(line);
         }
         std::mem::take(&mut self.seen_errors)

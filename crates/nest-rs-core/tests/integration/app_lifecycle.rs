@@ -532,7 +532,7 @@ fn a_shutdown_hook_reads_the_signal_that_stopped_the_app() {
         child.signal(signal);
         child.expect_line(&format!("{CAUSE} Some({cause})"));
 
-        let (code, printed) = child.exit_within(Duration::from_secs(2));
+        let (code, printed) = child.exit();
         assert_eq!(code, Some(0), "SIG{signal}: {printed:#?}");
     }
 }

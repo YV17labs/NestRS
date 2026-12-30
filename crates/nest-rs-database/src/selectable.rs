@@ -1,6 +1,5 @@
 //! [`Selectable`] — the values a select answers in the place of its rows.
 
-use crate::aggregate::Rows;
 use crate::column::Column;
 use crate::criteria::Criteria;
 use crate::entity::Entity;
@@ -9,6 +8,7 @@ use crate::order::Nulls;
 use crate::read_as::ReadAs;
 use crate::row_reader::RowReader;
 use crate::row_with::RowWith;
+use crate::rows::Rows;
 use crate::value::{ColumnType, Ordered};
 
 /// What a column of type `T`, or a value computed as one, answers: an `Option` where it may hold a
@@ -17,7 +17,7 @@ pub type Answered<T> = <<T as ColumnType>::OfNoRow as Nulls>::Of<<T as ColumnTyp
 
 /// What `select` takes of the rows of `E`, and `aggregate` of them all, which are [`Rows`] of `E`.
 ///
-/// [`Rows`]: crate::aggregate::Rows
+/// [`Rows`]: crate::rows::Rows
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is no value of `{E}`",
     label = "no value of `{E}`",

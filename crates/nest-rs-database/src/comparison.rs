@@ -2,13 +2,13 @@
 
 use std::ops::{Bound, Range, RangeBounds, RangeFrom, RangeInclusive, RangeTo, RangeToInclusive};
 
-use crate::aggregate::Rows;
 use crate::column::Column;
 use crate::condition::{Condition, Node, Op};
 use crate::date::Date;
 use crate::day;
 use crate::expression::{Expr, Expression};
 use crate::order::{Nullable, Nulls, Said};
+use crate::rows::Rows;
 use crate::sql::operator;
 use crate::text::TextError;
 use crate::timestamp::Timestamp;

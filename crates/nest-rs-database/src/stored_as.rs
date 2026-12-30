@@ -4,10 +4,10 @@ use nest_rs_core::__private::short_type_name;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::aggregate::Extreme;
 use crate::comparison::Containing;
 use crate::condition::Condition;
 use crate::expression::Expr;
+use crate::rows::Extreme;
 use crate::value::{
     Array, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual, Value, Whole, is_no,
 };

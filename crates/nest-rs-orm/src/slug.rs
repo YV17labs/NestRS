@@ -1,8 +1,9 @@
 //! [`resolve_unique_slug`] — a slug no live row holds.
 
-use std::borrow::Cow;
+use std::iter;
 
-use nest_rs_database::__private::{Column, Condition, Entity};
+use icu_normalizer::DecomposingNormalizerBorrowed;
+use nest_rs_database::__private::{Column, ColumnSize, Condition, Entity};
 use uuid::Uuid;
 
 use crate::error::RepoError;
@@ -10,16 +11,23 @@ use crate::repo::Repo;
 
 /// How many of `base`, `base-2`, `base-3`, … are asked for, in the one statement.
 const CANDIDATES: u32 = 100;
+/// How many characters a slug has at most, where its column holds no fewer.
+const MOST: usize = 255;
+/// How many it takes at least: one of its text, a dash and the digits of chance.
+const LEAST: usize = 10;
 
 /// `source` as a slug no live row of `E` holds in `column`, among those `among` keeps where it is
 /// a condition: `base`, or the first free of `base-2`, `base-3`, … up to a hundred, or past them
 /// `base-` and eight hexadecimal digits of chance.
 ///
-/// `base` is `source` in lower-case ASCII letters and digits joined by dashes, its accents dropped,
-/// or `fallback` where nothing is left of it. Rows its caller may not read hold theirs too, and a
-/// deleted one frees its own. Two calls at once may answer one slug: the unique index refuses the
-/// second insert. One past the length its column says is answered all the same: the insert refuses it,
-/// by its field and its size.
+/// `base` is `source` in lower-case ASCII letters and digits joined by dashes, or `fallback` so
+/// written where nothing is left of it: an accent is dropped, `æ`, `œ`, `ß`, `ø`, `ł` and `đ` are
+/// spelled in ASCII, and any other letter is a dash. A slug is cut to what its column holds, and to
+/// 255 characters. A column of fewer than ten is refused, as is a `fallback` nothing is left of
+/// where one is needed.
+///
+/// Rows its caller may not read hold theirs too, and a deleted one frees its own. Two calls at once
+/// may answer one slug: the unique index refuses the second insert.
 ///
 /// ```
 /// use nest_rs_orm::__private::{RepoError, resolve_unique_slug};
@@ -45,79 +53,79 @@ pub async fn resolve_unique_slug<E: Entity>(
     fallback: &str,
     among: impl Into<Option<Condition<E>>>,
 ) -> Result<String, RepoError> {
-    let slug = slugify(source);
-    let base = if slug.is_empty() { fallback } else { &slug };
-    let candidates: Vec<String> = (1..=CANDIDATES).map(|nth| numbered(base, nth)).collect();
+    let (entity, place) = (E::info(), column.place());
+    let Some(most) = room(entity.columns[place].size) else {
+        return Err(RepoError::other(format!(
+            "`{}` is too short: a slug takes {LEAST} characters at least",
+            entity.field(place)
+        )));
+    };
+    let mut bases = [source, fallback]
+        .into_iter()
+        .map(|text| slugify(text, most));
+    let Some(base) = bases.find(|slug| !slug.is_empty()) else {
+        return Err(RepoError::other(format!(
+            "`{}` gets no slug: neither its text nor its fallback holds an ASCII letter or digit",
+            entity.field(place)
+        )));
+    };
+    let numbered = (2..=CANDIDATES).map(|nth| ending(&base, &nth.to_string(), most));
+    let candidates: Vec<String> = iter::once(base.clone()).chain(numbered).collect();
     let mut held = Repo::<E>::unscoped().filter(column.is_in(candidates.clone()));
     if let Some(among) = among.into() {
         held = held.filter(among);
     }
     let held = held.select(column).all().await?;
     let free = candidates.into_iter().find(|slug| !held.contains(slug));
-    Ok(free.unwrap_or_else(|| by_chance(base)))
+    Ok(free.unwrap_or_else(|| by_chance(&base, most)))
 }
 
-/// `base` for the first, `base-2` for the second.
-fn numbered(base: &str, nth: u32) -> String {
-    match nth {
-        1 => base.to_owned(),
-        _ => format!("{base}-{nth}"),
-    }
+/// How many characters a slug has at most in a column of `size`, or none where none fits.
+fn room(size: Option<ColumnSize>) -> Option<usize> {
+    let most = match size {
+        Some(ColumnSize::Length(most)) => usize::try_from(most).map_or(MOST, |most| most.min(MOST)),
+        _ => MOST,
+    };
+    (most >= LEAST).then_some(most)
 }
 
-fn by_chance(base: &str) -> String {
+fn by_chance(base: &str, most: usize) -> String {
     let (chance, ..) = Uuid::new_v4().as_fields();
-    format!("{base}-{chance:08x}")
+    ending(base, &format!("{chance:08x}"), most)
 }
 
-fn slugify(input: &str) -> String {
-    let normalized = transliterate(input);
-    let mut slug = String::new();
-    let mut last_dash = false;
+/// `base-end`, `base` cut to leave its room.
+fn ending(base: &str, end: &str, most: usize) -> String {
+    format!("{}-{end}", cut(base, most - end.len() - 1))
+}
 
-    for ch in normalized.chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-            last_dash = false;
-        } else if !last_dash && !slug.is_empty() {
-            slug.push('-');
-            last_dash = true;
+/// The first `most` characters of `slug`, all ASCII, and no dash at its end.
+fn cut(slug: &str, most: usize) -> &str {
+    slug.get(..most).unwrap_or(slug).trim_end_matches('-')
+}
+
+fn slugify(text: &str, most: usize) -> String {
+    let mut slug = String::new();
+    let apart = DecomposingNormalizerBorrowed::new_nfkd().normalize_iter(text.chars());
+    for letter in apart.flat_map(char::to_lowercase) {
+        if slug.len() >= most {
+            break;
+        }
+        match letter {
+            'a'..='z' | '0'..='9' => slug.push(letter),
+            // An accent, which stands apart from its letter here.
+            '\u{300}'..='\u{36f}' => {}
+            'æ' => slug.push_str("ae"),
+            'œ' => slug.push_str("oe"),
+            'ß' => slug.push_str("ss"),
+            'ø' => slug.push('o'),
+            'ł' => slug.push('l'),
+            'đ' => slug.push('d'),
+            _ if slug.is_empty() || slug.ends_with('-') => {}
+            _ => slug.push('-'),
         }
     }
-
-    slug.trim_end_matches('-').to_owned()
-}
-
-/// Map the Latin-1 accented letters to their ASCII base. Non-Latin scripts pass
-/// through unchanged, then [`slugify`] drops them.
-fn transliterate(input: &str) -> Cow<'_, str> {
-    if input.is_ascii() {
-        return Cow::Borrowed(input);
-    }
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        out.push(match ch {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'æ' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' => 'a',
-            'Ç' => 'c',
-            'È' | 'É' | 'Ê' | 'Ë' => 'e',
-            'Ì' | 'Í' | 'Î' | 'Ï' => 'i',
-            'Ñ' => 'n',
-            'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' => 'o',
-            'Ù' | 'Ú' | 'Û' | 'Ü' => 'u',
-            'Ý' => 'y',
-            other => other,
-        });
-    }
-    Cow::Owned(out)
+    cut(&slug, most).to_owned()
 }
 
 #[cfg(test)]
@@ -128,26 +136,42 @@ mod tests {
     fn a_slug_is_lower_case_letters_and_digits_joined_by_dashes() {
         for (source, slug) in [
             ("Galerie Métropole", "galerie-metropole"),
-            ("Café Müller", "cafe-muller"),
+            ("Cafe\u{301} Müller", "cafe-muller"),
+            ("Œuvre, Æsir & Straße", "oeuvre-aesir-strasse"),
+            ("Łódź Øre Đà Nẵng", "lodz-ore-da-nang"),
             ("  Rust, 2026 -- edition! ", "rust-2026-edition"),
             ("日本 9", "9"),
             ("?!", ""),
         ] {
-            assert_eq!(slugify(source), slug, "{source}");
+            assert_eq!(slugify(source, MOST), slug, "{source}");
         }
     }
 
     #[test]
-    fn the_first_is_the_slug_and_each_other_says_its_number() {
-        assert_eq!(
-            [1, 2, 100].map(|nth| numbered("a", nth)),
-            ["a", "a-2", "a-100"]
-        );
+    fn a_slug_takes_ten_characters_at_least_and_255_at_most() {
+        let of = |length| room(Some(ColumnSize::Length(length)));
+        assert_eq!([9, 10, 500].map(of), [None, Some(10), Some(255)]);
+        assert_eq!(room(None), Some(255));
+    }
+
+    #[test]
+    fn a_slug_and_its_ending_hold_in_its_column() {
+        assert_eq!(slugify(&"a".repeat(300_000), MOST), "a".repeat(MOST));
+        assert_eq!(slugify("abcdefghi jkl", 10), "abcdefghi", "no dash last");
+        assert_eq!(slugify("abcdefghiß", 10), "abcdefghis");
+        for (base, end, slug) in [
+            ("abcdefghij", "2", "abcdefgh-2"),
+            ("abcdefg-ij", "2", "abcdefg-2"),
+            ("abcdefghij", "100", "abcdef-100"),
+            ("a", "100", "a-100"),
+        ] {
+            assert_eq!(ending(base, end, 10), slug);
+        }
     }
 
     #[test]
     fn chance_is_eight_digits_and_never_the_same() {
-        let (one, other) = (by_chance("a"), by_chance("a"));
+        let (one, other) = (by_chance("abc", LEAST), by_chance("abc", LEAST));
         assert_ne!(one, other);
         let digits = one.strip_prefix("a-").expect("the slug first");
         assert!(digits.len() == 8 && digits.bytes().all(|digit| digit.is_ascii_hexdigit()));

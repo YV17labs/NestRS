@@ -196,7 +196,7 @@ impl EntityInfo {
 
     /// The field the column at `place` is read into, alone or with the rest of its group:
     /// `Customer.shipping.city`.
-    pub(crate) fn field(&self, place: usize) -> String {
+    pub fn field(&self, place: usize) -> String {
         let ColumnInfo { field, name, .. } = &self.columns[place];
         let member = name.member.map(|member| format!(".{member}"));
         format!("{}.{field}{}", self.name, member.unwrap_or_default())

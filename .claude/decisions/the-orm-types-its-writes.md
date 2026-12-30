@@ -216,8 +216,8 @@ each. Performance decided that, and correctness the rest: it reads past the rule
 caller may not read holds its slug all the same, and past the hundred it ends by chance, where
 SeaORM's answers an error no caller can do anything about.
 
-**Known limits:**
+Correctness cuts it to what its column holds, less its ending's room, and performance to 255
+characters: a hundred candidates of an unbounded text cost seconds. A column of fewer than ten is
+refused, since one of its text, a dash and the eight digits of chance fit in no less.
 
-- Two calls at once may answer one slug: the unique index refuses the second insert.
-- It does not read the size of its column. A slug past it is answered, and the insert refuses it as
-  the section above says, by its field and its size.
+**Known limit:** two calls at once may answer one slug: the unique index refuses the second insert.

@@ -289,6 +289,16 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         .await,
         read(
             &lab,
+            "chosen values, beside a joined row",
+            posts()
+                .select((Post::id, Post::title))
+                .with(Post::author)
+                .with(expression!("count(*) OVER ()" as i64)),
+            (4, POSTS),
+        )
+        .await,
+        read(
+            &lab,
             "with the deleted, joined",
             Repo::<Post>::with_tombstones(Read).with(Post::author),
             (3, &[]),
@@ -1254,6 +1264,21 @@ const WAYS: &[Way] = &[
         |every| {
             all_of(rows::<Post>(every).order_by(expression!("\"slug\" || 'a'" as String).asc()))
         },
+        SLUG,
+    ),
+    (
+        "chosen values",
+        |every| all_of(rows::<Post>(every).select((Post::id, Post::slug))),
+        SLUG,
+    ),
+    (
+        "a value beside a row",
+        |every| all_of(rows::<Post>(every).with(upper())),
+        SLUG,
+    ),
+    (
+        "a value beside a row of a relation",
+        |every| all_of(rows::<Author>(every).with(Author::posts.with(upper()))),
         SLUG,
     ),
     (

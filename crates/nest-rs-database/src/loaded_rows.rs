@@ -88,13 +88,13 @@ impl Follow {
         held: impl Iterator<Item = &'v Value>,
     ) -> Self {
         let (keys, entity) = (Keys::of(held), (related.target)());
-        let (far, chosen) = (entity.place(related.far), related.asked.counts_off());
+        let far = entity.place(related.far);
         let sent = !keys.each.is_empty() && !filter.is_never();
-        let statement = Statement::rows_by_keys(related, filter, keys.each.clone());
+        let (statement, from) = Statement::rows_by_keys(related, filter, keys.each.clone());
         Self {
             entity,
             far,
-            from: if chosen { statement.width() - 1 } else { far },
+            from,
             sent,
             statement: Arc::new(statement),
             keys,

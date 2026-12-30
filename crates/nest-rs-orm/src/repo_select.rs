@@ -4,8 +4,8 @@ use std::marker::PhantomData;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, Is, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs, Relation,
-    RelationKind, RowCount, RowFilter, SoftDeletable, Statement, UnitTurn, keyed,
+    Condition, Criteria, Entity, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs, Relation,
+    RelationKind, RowCount, RowFilter, Selectable, SoftDeletable, Statement, UnitTurn, keyed,
 };
 
 use crate::error::RepoError;
@@ -64,12 +64,37 @@ impl<E: Entity> RepoSelect<E> {
             ..self
         }
     }
+
+    /// `values` of each row, in the place of the row: a column, an expression, or a tuple of two to
+    /// eight of them. All else stands, the order, the bounds and what `with` adds, after the values.
+    ///
+    /// ```
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     title: String,
+    ///     body: String,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let list = Repo::<Post>::unscoped().select((Post::id, Post::title));
+    /// let list: Vec<(i64, String)> = list.order_by(Post::id.desc()).limit(20).all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn select<V: Selectable<E>>(self, values: V) -> RepoSelect<E, V::Value> {
+        self.reading(|asked, _| asked.select::<E, V>(values))
+    }
 }
 
 impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// Each row, and beside it what `member` adds to it: the one row a relation reaches, as an
     /// `Option`, or a `Vec` of those one reaches, each a row or a row and what was added to it in
-    /// its turn.
+    /// its turn; or the value an `expression!` computes of it, which a window computes over the rows
+    /// the others ask for, their bounds left out.
     ///
     /// The rows, their number and their order are the same with it and without: a related row that is
     /// deleted, that its caller may not read or that is not there is `None`, or is not in the list,
@@ -109,11 +134,16 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn with<M: Lengthens<R>>(mut self, member: M) -> RepoSelect<E, M::Row>
-    where
-        M::Of: Is<E>,
-    {
-        let read = member.lengthen(self.read, &mut self.asked);
+    pub fn with<M: Lengthens<E, R>>(self, member: M) -> RepoSelect<E, M::Row> {
+        self.reading(|asked, read| member.lengthen(read, asked))
+    }
+
+    /// The same rows, each read as `read` says, what it asks for being asked.
+    fn reading<V>(
+        mut self,
+        read: impl FnOnce(&mut Criteria, ReadAs<R>) -> ReadAs<V>,
+    ) -> RepoSelect<E, V> {
+        let read = read(&mut self.asked, self.read);
         RepoSelect {
             scope: self.scope,
             deleted: self.deleted,

@@ -177,6 +177,7 @@ mod row_reader;
 #[cfg(feature = "postgres")]
 mod row_with;
 #[cfg(feature = "postgres")]
+mod selectable;
 mod settable;
 #[cfg(feature = "postgres")]
 mod soft_deletable;
@@ -295,7 +296,8 @@ pub mod __private {
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_reader::RowReader,
-        row_with::{Added, Adds, Is, Lengthens, RowWith},
+        row_with::{Adds, Lengthens, RowWith},
+        selectable::{Answered, Selectable},
         settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},
         soft_deletable::{Erased, SoftDeletable},
         statement::Statement,

@@ -100,10 +100,11 @@ impl<'r> RowReader<'r> {
     /// The same, refused where they are several and there is `one` alone.
     fn apart<R: 'static>(&mut self, read: &ReadAs<R>, one: bool) -> Result<Vec<R>, EngineError> {
         let related = self.bound.related.get(self.related);
-        let (Some(RelatedAt::Apart(place)), row) = (related, self.row) else {
+        let (Some(RelatedAt::Apart { place, keyed }), row) = (related, self.row) else {
             return Err(self.bound.unreadable(self.place, "nothing"));
         };
         self.related += 1;
+        self.place += usize::from(*keyed);
         let apart = &mut self.apart[*place];
         let rows = apart.of(row, self.again, |row| read.read(row))?;
         if one && rows.len() > 1 {

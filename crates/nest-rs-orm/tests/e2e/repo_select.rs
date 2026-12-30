@@ -1,17 +1,21 @@
 //! Covers `src/repo_select.rs`: what a caller of each org is answered, and what they are not.
 
+use std::pin::Pin;
+
 use nest_rs_authz::{Create, Delete, Read, with_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{BelongsTo, Condition, Entity};
-use nest_rs_database::after_commit;
+use nest_rs_database::{TransactionPolicy, after_commit};
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
-use nest_rs_orm_macros::{condition, entity};
+use nest_rs_orm_macros::{column_enum, condition, entity, expression};
 use nest_rs_testing::{LogCapture, printed};
 use tokio::sync::oneshot;
 
 use crate::BLOG;
 use crate::accounts::{ACCOUNTS, Account, Badge, ExternalAccount, Session};
-use crate::blog::{Author, Comment, Failed, For, Post, Vote, ability, unit, unknown};
+use crate::blog::{
+    Author, Comment, Failed, For, Post, PostStatus, Vote, ability, unit, unit_under, unknown,
+};
 use crate::countries::{COUNTRIES, Country, Customer, NewCustomer};
 use crate::lab::Lab;
 
@@ -908,4 +912,323 @@ async fn what_a_commit_held_reads_the_rows_of_who_held_it() {
     let read = answered.await.expect("it ran").expect("rows");
     assert_eq!(read.len(), 6);
     assert!(read.iter().all(|post| post.org_id == 2));
+}
+
+/// Comments on two posts of org 1, one of them answered twice, and one on a post of org 1 by org 2.
+const COMMENTS: &str = "\
+    DELETE FROM comment; \
+    INSERT INTO comment (id, org_id, post_id, reply_to, body) VALUES \
+        (1, 1, 110, NULL, 'first'), (2, 1, 110, 1, 'yes'), (3, 1, 110, 1, 'no'), \
+        (4, 1, 150, NULL, 'last'), (5, 2, 110, NULL, 'elsewhere')";
+
+fn bodies(comments: &[Comment]) -> Vec<&str> {
+    comments.iter().map(|comment| &*comment.body).collect()
+}
+
+/// The same rows as whole, in the same order and the same pages, each as what is chosen of it.
+#[tokio::test]
+async fn a_select_answers_the_values_it_chooses() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(COMMENTS).await;
+    let kept = unit(lab.pool(), of_all(1), async {
+        let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.desc());
+        let eight = (
+            Post::title,
+            Post::id,
+            Post::org_id,
+            Post::author_id,
+            Post::status,
+            Post::created_at,
+            Post::deleted_at,
+            expression!("upper({Post::slug})" as String),
+        );
+        let chosen = posts().select(eight).all().await?;
+        let whole = posts().all().await?.into_iter().map(|post| {
+            (
+                post.title,
+                post.id,
+                post.org_id,
+                post.author_id,
+                post.status,
+                post.created_at,
+                post.deleted_at,
+                post.slug.to_uppercase(),
+            )
+        });
+        assert_eq!(chosen, whole.collect::<Vec<_>>());
+
+        // Neither the order nor the filter goes by what is chosen.
+        let page: Vec<String> = posts()
+            .select(Post::title)
+            .filter(Post::author_id.is_not_null())
+            .limit(2)
+            .offset(1)
+            .all()
+            .await?;
+        assert_eq!(page, ["Post 140", "Post 130"]);
+        let status = expression!("coalesce({Post::status}, 'published')" as PostStatus);
+        let found: Option<(PostStatus, String)> =
+            posts().select((status, Post::slug)).find_by_id(110).await?;
+        assert_eq!(found, Some((PostStatus::Draft, "p110".to_owned())));
+        assert_eq!(posts().select(Post::id).find_by_id(210).await?, None);
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// What a relation goes by is read though it is not chosen, and answered to nobody.
+#[tokio::test]
+async fn a_relation_is_read_beside_chosen_values_as_beside_a_row() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(COMMENTS).await;
+    let kept = unit(lab.pool(), of_all(1), async {
+        let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.asc());
+        let named = |author: &Option<Author>| author.as_ref().map(|author| author.name.clone());
+        let listed = posts().select((Post::id, Post::title)).with(Post::author);
+        let listed: Vec<(i64, String, Option<Author>)> = listed.all().await?;
+        let listed: Vec<_> = listed
+            .iter()
+            .map(|(id, title, author)| (*id, &**title, named(author)))
+            .collect();
+        let (ada, mal) = (Some("ada".to_owned()), Some("mal".to_owned()));
+        assert_eq!(
+            listed,
+            [
+                (100, "Post 100", None),
+                (110, "Post 110", ada.clone()),
+                (120, "Post 120", None),
+                (130, "Post 130", None),
+                (140, "Post 140", None),
+                (150, "Post 150", mal.clone()),
+            ]
+        );
+
+        // Two lists, one of lists, around a joined row that has a list of its own, and a value last.
+        let comments = Post::comments.order_by(Comment::id.asc());
+        let answered = comments.with(Comment::replies.order_by(Comment::id.desc()));
+        let long = expression!("length({Post::title})" as i32);
+        let among = posts()
+            .filter(Post::author_id.eq(1) | Post::author_id.eq(2) | Post::author_id.eq(5))
+            .select(Post::slug)
+            .with(answered)
+            .with(Post::author.with(Author::posts))
+            .with(Post::comments.filter(Comment::reply_to.is_null()))
+            .with(long);
+        let mut said = Vec::new();
+        for (slug, comments, author, first, long) in among.all().await? {
+            let comments: Vec<_> = comments
+                .into_iter()
+                .map(|(comment, replies)| format!("{} {:?}", comment.body, bodies(&replies)))
+                .collect();
+            let author = author.map(|(author, posts)| (author.name, posts_of(&posts)));
+            said.push((
+                slug,
+                comments.join(", "),
+                author,
+                bodies(&first).join(", "),
+                long,
+            ));
+        }
+        assert_eq!(
+            said,
+            [
+                (
+                    "p110".to_owned(),
+                    r#"first ["no", "yes"], yes [], no []"#.to_owned(),
+                    Some(("ada".to_owned(), vec![110])),
+                    "first".to_owned(),
+                    8,
+                ),
+                ("p120".to_owned(), String::new(), None, String::new(), 8),
+                (
+                    "p150".to_owned(),
+                    "last []".to_owned(),
+                    Some(("mal".to_owned(), vec![150])),
+                    "last".to_owned(),
+                    8,
+                ),
+            ]
+        );
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// Six posts of org 1 are live, as many of org 2, and the rows of a list are those of one parent,
+/// whichever others are read with it.
+#[tokio::test]
+async fn a_value_beside_a_row_is_of_the_rows_within_reach() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(MORE_AUTHORS).await;
+    let kept = unit(lab.pool(), of_all(1), async {
+        let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.desc());
+        let place = || expression!("row_number() OVER (ORDER BY {Post::id})" as i64);
+        let of = || expression!("count(*) OVER ()" as i64);
+        let ranked: Vec<(Post, i64, i64)> = posts().with(place()).with(of()).all().await?;
+        let ranked = ranked
+            .iter()
+            .map(|(post, place, of)| (post.id, *place, *of));
+        let ranked: Vec<_> = ranked.collect();
+        let live = posts().all().await?.len();
+        let count = i64::try_from(live).expect("a few");
+        assert_eq!(ranked.len(), live);
+        assert_eq!(ranked[0].1, count);
+        assert!(ranked.iter().all(|(_, _, of)| *of == count), "{ranked:?}");
+        // Before the bound, as an order is.
+        let first = posts().with(place()).limit(1).all().await?;
+        assert_eq!(first[0].1, count);
+
+        let authors = || Repo::<Author>::scoped(Read).order_by(Author::id.asc());
+        let own = || {
+            Author::posts
+                .order_by(Post::id.asc())
+                .with(place())
+                .with(of())
+        };
+        type Placed = Vec<(Post, i64, i64)>;
+        let read = |authors: Vec<(Author, Placed)>| -> Vec<(i64, Vec<_>)> {
+            let of = |(author, posts): (Author, Placed)| {
+                let posts = posts.iter().map(|(post, place, of)| (post.id, *place, *of));
+                (author.id, posts.collect())
+            };
+            authors.into_iter().map(of).collect()
+        };
+        let every = read(authors().with(own()).all().await?);
+        assert_eq!(every[0], (1, vec![(110, 1, 2), (112, 2, 2)]));
+        let mal = || Author::id.eq(5);
+        let alone = read(authors().filter(mal()).with(own()).all().await?);
+        let among = every.iter().find(|(id, _)| *id == 5);
+        assert_eq!(alone.first(), among);
+        // Of the one row a relation reaches, which several rows of the select may share.
+        let shared = posts().filter(Post::author_id.eq(1));
+        let one = expression!("count(*) OVER ()" as i64);
+        let shared = shared.with(Post::author.with(one)).all().await?;
+        let counted = shared
+            .iter()
+            .map(|(_, author)| author.as_ref().map(|it| it.1));
+        assert_eq!(counted.collect::<Vec<_>>(), [Some(1), Some(1)]);
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// What a value's SQL calls may write: a connection of no transaction would keep it whatever comes
+/// after it.
+#[tokio::test]
+async fn a_value_beside_a_row_that_may_write_is_read_in_a_transaction() {
+    let lab = Lab::holding(BLOG).await;
+    let logs = LogCapture::install();
+    let half = || expression!("{Post::id} / 2" as i64);
+    let read = async |select: Pin<Box<dyn Future<Output = Result<usize, RepoError>> + Send>>| {
+        let past = logs.find(ORM, "statement").len();
+        let read = unit_under(TransactionPolicy::Pool, lab.pool(), of(1), select);
+        read.await.expect("rows");
+        logs.find(ORM, "statement")[past].field("text")
+    };
+    let begun = Some("BEGIN".to_owned());
+    let posts = || Repo::<Post>::scoped(Read);
+    let own = async move { Ok(posts().with(half()).all().await?.len()) };
+    assert_eq!(read(Box::pin(own)).await, begun);
+    let listed = Repo::<Author>::scoped(Read).with(Author::posts.with(half()));
+    let listed = async move { Ok(listed.all().await?.len()) };
+    assert_eq!(read(Box::pin(listed)).await, begun);
+    let plain = async move { Ok(posts().with(Post::id + 1).all().await?.len()) };
+    assert_ne!(read(Box::pin(plain)).await, begun);
+}
+
+/// A `coalesce` is of any row, and the author of 100, of 120 and of 130 is none.
+#[tokio::test]
+async fn an_absent_row_is_told_by_its_own_columns() {
+    let lab = Lab::holding(BLOG).await;
+    let kept = unit(lab.pool(), of_all(1), async {
+        let named = || expression!("coalesce({Author::name}, 'nobody')" as String);
+        let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.asc()).limit(4);
+        let whole = posts().with(Post::author.with(named())).all().await?;
+        let read = |author: Option<(Author, String)>| author.map(|(it, said)| (it.name, said));
+        let whole = whole
+            .into_iter()
+            .map(|(post, author)| (post.id, read(author)));
+        let ada = Some(("ada".to_owned(), "ada".to_owned()));
+        let expected = [(100, None), (110, ada), (120, None), (130, None)];
+        assert_eq!(whole.collect::<Vec<_>>(), expected);
+        // In lower case it is null where the row is absent, and joined with it.
+        let lower = Author::name.ignore_case();
+        let chosen = posts().select(Post::id).with(Post::author.with(lower));
+        let chosen = chosen.all().await?.into_iter();
+        let chosen = chosen.map(|(id, author)| (id, read(author)));
+        assert_eq!(chosen.collect::<Vec<_>>(), expected);
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+#[column_enum(type = "mood")]
+enum Mood {
+    Calm,
+}
+
+/// What `said` answers of the post 110, or why it is refused, its whole chain.
+async fn computed<V: Send + 'static>(
+    lab: &Lab,
+    said: impl nest_rs_database::__private::Selectable<Post, Value = V> + Send,
+) -> String {
+    let read = Repo::<Post>::unscoped()
+        .filter(Post::id.eq(110))
+        .select(said);
+    match unit(lab.pool(), For::Job, read.all()).await {
+        Err(Failed::Repo(met)) => printed(&met),
+        other => panic!("it is refused: {:?}", other.map(|rows| rows.len())),
+    }
+}
+
+#[tokio::test]
+async fn a_computed_value_of_another_type_is_refused_and_never_said() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("CREATE TYPE mood AS ENUM ('calm')").await;
+    let refused = [
+        computed(&lab, expression!("{Post::id} * 71077" as i32)).await,
+        computed(&lab, expression!("nullif({Post::id}, 110)" as i64)).await,
+        computed(
+            &lab,
+            (Post::id, expression!("71077 + {Post::id}" as String)),
+        )
+        .await,
+        computed(
+            &lab,
+            (Post::id, expression!("'x71077' || {Post::slug}" as Mood)),
+        )
+        .await,
+    ];
+    let said = [
+        "what the statement computes holds int8",
+        "what the statement computes holds null",
+        "what the statement computes holds int8",
+        "what the statement computes holds another type",
+    ];
+    for (refused, said) in refused.iter().zip(said) {
+        assert!(refused.contains(said), "{refused}");
+        assert!(!refused.contains("71077"), "{refused}");
+    }
+}
+
+/// 230 is of org 2, and 130 by an author its reader does not read.
+#[tokio::test]
+async fn a_row_out_of_reach_fails_no_value_beside_one() {
+    let lab = Lab::holding(BLOG).await;
+    let by_ada = || {
+        For::Caller(ability(|rules| {
+            rules.can(Read, Author);
+            let own = Post::author.has(Author::org_id.eq(1));
+            rules.can(Read, Post).when(own);
+        }))
+    };
+    let read = async |of: For, row: i64| {
+        let share = expression!("100 / ({Post::id} - {row})" as i64);
+        let posts = Repo::<Post>::scoped(Read).select((Post::id, share));
+        unit(lab.pool(), of, posts.all()).await
+    };
+    assert_eq!(read(of(1), 230).await.expect("rows").len(), 6);
+    assert_eq!(read(by_ada(), 130).await.expect("rows").len(), 4);
+    let own = read(of(1), 130).await.expect_err("their own row fails");
+    assert!(matches!(own, Failed::Repo(RepoError::Rejected(_))));
 }

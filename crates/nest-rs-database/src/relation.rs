@@ -15,7 +15,7 @@ use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
 use crate::relation_kind::{RelationKind, ToMany};
 use crate::row_count::RowCount;
-use crate::row_with::{Is, Lengthens};
+use crate::row_with::Lengthens;
 use crate::value::{ColumnType, Listed, Value};
 
 /// A key a column holding a `T` finds.
@@ -203,11 +203,9 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
         self
     }
 
-    /// Each of its rows, and beside it what `member` adds to it: a relation of theirs.
-    pub fn with<M: Lengthens<R>>(mut self, member: M) -> Relation<E, K, M::Row>
-    where
-        M::Of: Is<K::To>,
-    {
+    /// Each of its rows, and beside it what `member` adds to it: a relation of theirs, or a value
+    /// computed over those reached from one row of `E`.
+    pub fn with<M: Lengthens<K::To, R>>(mut self, member: M) -> Relation<E, K, M::Row> {
         let read = member.lengthen(self.read, &mut self.asked);
         Relation {
             near: self.near,

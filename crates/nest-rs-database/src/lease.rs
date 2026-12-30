@@ -144,7 +144,7 @@ impl Lease {
 
     /// How many rows `statement` writes, and how many of them are not kept, where it asks.
     pub async fn wrote(&mut self, statement: Statement) -> Result<(u64, u64), EngineError> {
-        if !statement.tallies() {
+        if statement.width() == 0 {
             return Ok((self.run(&statement).await?, 0));
         }
         let read = |row: &mut RowReader<'_>| {

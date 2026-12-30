@@ -90,7 +90,7 @@ fn filter<E: Entity>(condition: Condition<E>) -> Vec<String> {
     of::<E>(|asked| asked.filter(condition))
 }
 
-fn with<E: Entity>(member: impl Lengthens<E>) -> Vec<String> {
+fn with<E: Entity>(member: impl Lengthens<E, E>) -> Vec<String> {
     of::<E>(|asked| drop(member.lengthen(ReadAs::new(E::read), asked)))
 }
 
@@ -165,6 +165,20 @@ fn an_order_asks_for_what_it_goes_by() {
         "post.slug",
     ];
     assert_eq!(asked, order);
+}
+
+#[test]
+fn a_select_asks_for_the_values_it_chooses_and_adds_and_for_no_row() {
+    let half = || expression!("votes / 2" as i64);
+    let chosen = of::<Post>(|asked| drop(asked.select::<Post, _>((Post::slug, half()))));
+    assert_eq!(chosen, ["post.slug", "post.votes"]);
+    assert_eq!(with::<Post>(half()), ["post.votes"]);
+    let within = Author::posts.with(half());
+    assert_eq!(
+        with::<Author>(within),
+        ["author.id", "post.author_id", "post.votes"]
+    );
+    assert_eq!(of::<Post>(|_| {}), [""; 0]);
 }
 
 #[test]

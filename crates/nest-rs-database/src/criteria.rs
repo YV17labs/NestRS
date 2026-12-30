@@ -7,11 +7,13 @@ use crate::condition::{Condition, Node, Op};
 use crate::entity::{ColumnInfo, Entity, EntityInfo, keyed};
 use crate::expression::Expr;
 use crate::order::{NullsSaid, Order, OrderBy};
+use crate::read_as::ReadAs;
 use crate::relation::{Origin, Related, Relation};
 use crate::relation_info::RelationInfo;
 use crate::relation_kind::RelationKind;
+use crate::selectable::{Answered, Selectable};
 use crate::sql::Sql;
-use crate::value::Value;
+use crate::value::{ColumnType, Scalar, SqlType, Value};
 
 /// What a caller asks of the rows a statement finds, beside what filters them for it: what each
 /// meets, their order and how many.
@@ -23,8 +25,19 @@ pub struct Criteria {
     closing: Vec<Order>,
     limit: Option<u64>,
     offset: Option<u64>,
-    /// What is read beside each of them.
-    pub(crate) with: Vec<Related>,
+    /// What is answered beside each of them, or in its place, in the order it was asked for.
+    pub(crate) members: Vec<Member>,
+    /// Whether `members` stand in the place of the row.
+    pub(crate) chosen: bool,
+}
+
+/// What a select answers of a row, beside its own columns or in their place.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Member {
+    /// What a relation reaches from it.
+    Related(Box<Related>),
+    /// One value of it.
+    Value(Expr, SqlType),
 }
 
 impl Criteria {
@@ -36,7 +49,8 @@ impl Criteria {
             closing: Vec::new(),
             limit: None,
             offset: None,
-            with: Vec::new(),
+            members: Vec::new(),
+            chosen: false,
         }
     }
 
@@ -92,6 +106,18 @@ impl Criteria {
         })));
     }
 
+    /// What `values` answers of each row, in the place of the row.
+    pub fn select<E, V: Selectable<E>>(&mut self, values: V) -> ReadAs<V::Value> {
+        self.chosen = true;
+        values.chosen(self)
+    }
+
+    /// The value `by` too, what a column of type `T` holds or may.
+    pub(crate) fn answer<T: ColumnType>(&mut self, by: Expr) -> ReadAs<Answered<T>> {
+        self.members.push(Member::Value(by, T::Scalar::SQL));
+        ReadAs::new(|row| row.read())
+    }
+
     /// At most `limit` rows; `None` for all of them.
     pub fn limit(&mut self, limit: Option<u64>) {
         self.limit = limit;
@@ -115,13 +141,15 @@ impl Criteria {
             closing,
             limit,
             offset,
-            with,
+            members,
+            chosen,
         } = said;
         self.conditions.extend(conditions);
         self.orders.splice(0..0, orders);
         self.closing.extend(closing);
         (self.limit, self.offset) = (limit, offset);
-        self.with.extend(with);
+        self.members.extend(members);
+        self.chosen |= chosen;
     }
 
     /// Whether there is one alone, whichever it is.
@@ -138,12 +166,19 @@ impl Criteria {
         self.limit.is_some() || self.offset.is_some()
     }
 
+    /// Whether it is of the rows one key finds, told from those of another: they are counted off, or
+    /// a value beside each is computed, which may be one of them all.
+    pub(crate) fn is_of_each_key(&self) -> bool {
+        let computed = |member: &Member| matches!(member, Member::Value(by, _) if by.can_fail());
+        self.counts_off() || self.members.iter().any(computed)
+    }
+
     /// Whether asking it of a row may fail.
     pub(crate) fn can_fail(&self) -> bool {
         let fails = self.conditions.iter().any(Node::can_fail);
         let mut orders = self.orders.iter().chain(&self.closing);
         let fails = fails || orders.any(|order| order.by.can_fail());
-        fails || self.with.iter().any(Related::can_fail)
+        fails || self.members.iter().any(Member::can_fail)
     }
 
     /// Say in `columns` those it asks of the rows of `entity`, and of the ones they are related to.
@@ -154,15 +189,20 @@ impl Criteria {
             closing,
             limit: _,
             offset: _,
-            with,
+            members,
+            chosen: _,
         } = self;
         conditions
             .iter()
             .for_each(|node| node.asks(entity, columns));
         let orders = orders.iter().chain(closing);
         orders.for_each(|order| order.by.asks(entity, columns));
-        with.iter()
-            .for_each(|related| related.asks(entity, columns));
+        for member in members {
+            match member {
+                Member::Related(related) => related.asks(entity, columns),
+                Member::Value(by, _) => by.asks(entity, columns),
+            }
+        }
     }
 
     /// Whether the rows it asks for are put in an order, or counted off.
@@ -206,6 +246,16 @@ impl Criteria {
                 sql.push(word);
                 sql.bind(Value::BigInt(i64::try_from(rows).unwrap_or(i64::MAX)));
             }
+        }
+    }
+}
+
+impl Member {
+    /// Whether answering it of a row may fail.
+    fn can_fail(&self) -> bool {
+        match self {
+            Self::Related(related) => related.can_fail(),
+            Self::Value(by, _) => by.can_fail(),
         }
     }
 }

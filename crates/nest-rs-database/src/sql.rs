@@ -3,9 +3,11 @@
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::mem;
+use std::ops::Range;
 
 use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
+use crate::expression::Expr;
 use crate::reference::Reference;
 use crate::relation::Related;
 use crate::row_filter::{Reaches, live_alone};
@@ -51,8 +53,17 @@ impl fmt::Display for Row {
     }
 }
 
-/// What a statement reads a column of a row by. A native enum's is matched with its type as the
-/// statement is parsed, which its cast alone would hide: Postgres drops the null.
+/// What closes the `COALESCE(` around a value read under a cast. A native enum is so matched with
+/// its type as the statement is parsed, which its cast alone would hide: Postgres drops the null.
+struct Uncovered(SqlType);
+
+impl fmt::Display for Uncovered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, ", NULL::{}){}", Named(self.0), self.0.cast())
+    }
+}
+
+/// What a statement reads a column of a row by.
 pub(crate) struct Selected<'c>(pub(crate) Row, pub(crate) &'c ColumnInfo);
 
 impl fmt::Display for Selected<'_> {
@@ -60,7 +71,7 @@ impl fmt::Display for Selected<'_> {
         let Self(row, ColumnInfo { name, sql, .. }) = self;
         match sql.cast() {
             "" => write!(f, "{row}.\"{name}\""),
-            cast => write!(f, "COALESCE({row}.\"{name}\", NULL::{}){cast}", Named(*sql)),
+            _ => write!(f, "COALESCE({row}.\"{name}\"{}", Uncovered(*sql)),
         }
     }
 }
@@ -134,8 +145,56 @@ impl Sql {
 
     /// Say that each row it answers holds the columns of `entity`, written next off the row read here.
     pub(crate) fn reads(&mut self, entity: &'static EntityInfo) {
-        let (row, at) = (self.row, self.text.len());
-        self.bound.readings.push(Reading { entity, row, at });
+        self.reads_at(entity, 0..entity.columns.len());
+    }
+
+    fn reads_at(&mut self, entity: &'static EntityInfo, places: Range<usize>) {
+        self.bound.readings.push(Reading::Columns {
+            entity,
+            places,
+            row: self.row,
+            at: self.text.len(),
+        });
+    }
+
+    /// How many values each row it answers holds so far.
+    pub(crate) fn width(&self) -> usize {
+        self.bound.answers().count()
+    }
+
+    /// Write what stands before one value more.
+    fn joint(&mut self) {
+        if !self.bound.readings.is_empty() {
+            self.push(", ");
+        }
+    }
+
+    /// Write the column at `place` of the row of `entity` read here, one value more of what it
+    /// answers.
+    pub(crate) fn reads_column(&mut self, entity: &'static EntityInfo, place: usize) {
+        self.joint();
+        self.reads_at(entity, place..place + 1);
+        self.selected(&entity.columns[place]);
+    }
+
+    /// Write what `by` is of the row of `entity` read here, a `sql`, one value more of what it
+    /// answers.
+    pub(crate) fn chosen(&mut self, entity: &'static EntityInfo, by: Expr, sql: SqlType) {
+        if let Expr::Column(name) | Expr::Generated(name) = by {
+            return self.reads_column(entity, entity.place(name));
+        }
+        self.joint();
+        let from = self.text.len();
+        let cast = !sql.cast().is_empty();
+        if cast {
+            self.push("COALESCE(");
+        }
+        by.write(self);
+        if cast {
+            self.write(format_args!("{}", Uncovered(sql)));
+        }
+        let at = from..self.text.len();
+        self.bound.readings.push(Reading::Computed { sql, at });
     }
 
     /// Write `column` as a statement reads it.
@@ -145,21 +204,25 @@ impl Sql {
     }
 
     /// Say that each row it answers holds one more that a relation reaches, and what `beside` says is
-    /// read beside that one: it answers how many values they take.
-    pub(crate) fn joined(&mut self, beside: impl FnOnce(&mut Self) -> usize) {
-        let place = self.bound.related.len();
-        self.bound.related.push(RelatedAt::Apart(0));
-        let values = beside(self);
+    /// read beside that one.
+    pub(crate) fn joined(&mut self, beside: impl FnOnce(&mut Self)) {
+        let (place, from) = (self.bound.related.len(), self.width());
+        self.bound.related.push(RelatedAt::Joined {
+            values: 0,
+            within: 0,
+        });
+        beside(self);
+        let values = self.width() - from;
         let within = self.bound.related.len() - place - 1;
         self.bound.related[place] = RelatedAt::Joined { values, within };
     }
 
     /// Say that a statement of its own reads what `related` reaches from the key each row it answers
-    /// holds at `near`.
-    pub(crate) fn reads_apart(&mut self, near: usize, related: Related) {
+    /// holds at `near`, `keyed` where it was written for this alone.
+    pub(crate) fn reads_apart(&mut self, near: usize, keyed: bool, related: Related) {
         self.bound.calls |= related.can_fail();
-        let at = RelatedAt::Apart(self.bound.apart.len());
-        self.bound.related.push(at);
+        let place = self.bound.apart.len();
+        self.bound.related.push(RelatedAt::Apart { place, keyed });
         self.bound.apart.push(ReadApart {
             near,
             related,
@@ -167,9 +230,10 @@ impl Sql {
         });
     }
 
-    /// Say that each row it answers holds a `sql` after its columns, which is written next.
+    /// Say that each row it answers holds a `sql` it computes, which is written next.
     pub(crate) fn answers(&mut self, sql: SqlType) {
-        self.bound.beside.push(sql);
+        let at = self.text.len()..self.text.len();
+        self.bound.readings.push(Reading::Computed { sql, at });
     }
 
     /// Say that it holds SQL written out, which may call what writes.

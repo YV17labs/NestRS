@@ -3,8 +3,8 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, Is, Lengthens, Loadable, NullsSaid, OfSelect, OrderBy, Relation,
-    RelationKind, RowCount, SoftDeletable,
+    Condition, Entity, Insertable, Lengthens, Loadable, NullsSaid, OfSelect, OrderBy, Relation,
+    RelationKind, RowCount, Selectable, SoftDeletable,
 };
 
 use crate::error::RepoError;
@@ -62,11 +62,13 @@ impl<E: Entity> RepoUnscoped<E> {
     }
 
     /// Each live row, and beside it what `member` adds to it.
-    pub fn with<M: Lengthens<E>>(self, member: M) -> RepoSelect<E, M::Row>
-    where
-        M::Of: Is<E>,
-    {
+    pub fn with<M: Lengthens<E, E>>(self, member: M) -> RepoSelect<E, M::Row> {
         self.live().with(member)
+    }
+
+    /// `values` of each live row, in the place of the row.
+    pub fn select<V: Selectable<E>>(self, values: V) -> RepoSelect<E, V::Value> {
+        self.live().select(values)
     }
 
     /// The live rows that `relation` reaches from the one whose key is `parent`, a live one too.

@@ -139,9 +139,9 @@ impl Drafting {
         if read.any(|column| column.size.is_some() || (rounds && !column.generated)) {
             return None;
         }
-        // One of its domain's is none of its type.
-        let bound = held.length().map(ToOwned::to_owned);
-        let bound = bound.or_else(|| size.map(|size| size.to_string()))?;
+        // One the boot has no word for is in its text.
+        let bound = size.map(|size| size.to_string());
+        let bound = bound.or_else(|| held.length().map(ToOwned::to_owned))?;
         let word = size.and_then(ColumnSize::word);
         let word = word.map_or(String::new(), |word| format!(": `#[column({word})]`"));
         Some(format!("{bound}, a limit its field does not say{word}"))

@@ -61,7 +61,7 @@ error[E0080]: evaluation panicked: a length goes from 1 to 10485760 characters
 27 | #[entity]
    | --------- in this attribute macro expansion
 ...
-30 |     #[column(length = 20_000_000)]
+30 |     #[column(length = 10_485_761)]
    |              ^^^^^^ evaluation of `<Boundless as nest_rs::database::__private::Entity>::info::FIELDS` failed here
    |
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -357,3 +357,42 @@ DROP TABLE article;
     assert!(files[0].sql.starts_with(added), "{}", files[0].sql);
     bench.holds(1, &entities).await;
 }
+
+/// Two entities read one column, and the first of them says no size.
+#[tokio::test]
+async fn a_column_is_made_of_the_size_any_entity_of_its_table_says() {
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        name: String,
+        code: Option<String>,
+    }
+    #[entity(table = "article")]
+    struct Named {
+        id: Uuid,
+        #[column(length = 16)]
+        name: String,
+        #[column(length = 8)]
+        code: Option<String>,
+    }
+    let entities = [Article::info(), Named::info()];
+    let mut bench = Bench::new("").await;
+    let (files, _) = bench.drawn(&entities).await;
+    assert_eq!(files.len(), 1, "{files:#?}");
+    assert!(
+        files[0].sql.contains("name varchar(16) NOT NULL"),
+        "{files:#?}"
+    );
+    let stands = "CREATE TABLE article (id uuid PRIMARY KEY, name uuid NOT NULL);";
+    let mut bench = Bench::new(stands).await;
+    let (files, said) = bench.drawn(&entities).await;
+    assert_eq!(
+        said,
+        [
+            r#"Article.code: no column "code"; added as varchar(8), may be null"#,
+            "Article.name: the column is uuid, and the field reads text; made varchar(16), where \
+             every value fits",
+        ]
+    );
+    assert_eq!(files.len(), 2, "{files:#?}");
+}

@@ -1,6 +1,6 @@
 //! A column: what a statement says of it, and each change of one that stands.
 
-use nest_rs_database::__private::{ColumnInfo, EntityInfo, SqlType, text_in_sql};
+use nest_rs_database::__private::{ColumnInfo, ColumnSize, EntityInfo, SqlType, text_in_sql};
 
 use super::foreign_keys::{inline, may_point};
 use super::names::{Name, Names, Suffix, derived, free};
@@ -55,8 +55,18 @@ pub(super) fn named(entity: &EntityInfo, places: &[usize]) -> Vec<String> {
     places.iter().map(|place| name(entity, *place)).collect()
 }
 
-/// The type of `column` as a statement writes it.
-pub(super) fn written_type(reading: &Reading, column: &ColumnInfo) -> String {
+/// The size of the column of `entity` at `place`: its field's, or what another entity of its table says
+/// of it.
+pub(super) fn size(reading: &Reading, entity: &EntityInfo, place: usize) -> Option<ColumnSize> {
+    let column = &entity.columns[place];
+    let entities = reading.entities_of(&reading.table_of(entity)).iter();
+    let same = |other: &&ColumnInfo| (other.name, other.sql) == (column.name, column.sql);
+    let others = entities.flat_map(|entity| entity.columns).filter(same);
+    [column].into_iter().chain(others).find_map(|one| one.size)
+}
+
+/// The type of the column of `entity` at `place`, as a statement writes it.
+pub(super) fn written_type(reading: &Reading, entity: &EntityInfo, place: usize) -> String {
     fn of(reading: &Reading, sql: SqlType) -> String {
         match sql {
             SqlType::Enum(name, _) => {
@@ -67,8 +77,8 @@ pub(super) fn written_type(reading: &Reading, column: &ColumnInfo) -> String {
             sql => sql.to_string(),
         }
     }
-    let sized = column.size.map(|size| size.to_string());
-    sized.unwrap_or_else(|| of(reading, column.sql))
+    let sized = size(reading, entity, place).map(|size| size.to_string());
+    sized.unwrap_or_else(|| of(reading, entity.columns[place].sql))
 }
 
 /// What a column is said to be, in a `CREATE TABLE` or an `ADD COLUMN`.
@@ -85,8 +95,7 @@ pub(super) fn definition(
     place: usize,
     required: bool,
 ) -> Definition {
-    let column = &entity.columns[place];
-    let sql = written_type(reading, column);
+    let sql = written_type(reading, entity, place);
     let column_name = name(entity, place);
     let head = format!("{} {sql}", Names(&reading.standing).one(&column_name));
     let null = if required { " NOT NULL" } else { "" };
@@ -128,7 +137,7 @@ pub(super) fn add(
 ) -> (Piece, String) {
     let column = &entity.columns[place];
     let (of, column_name) = (reading.names().relation(table), name(entity, place));
-    let (filling, sql) = (filling(entity, place), written_type(reading, column));
+    let (filling, sql) = (filling(entity, place), written_type(reading, entity, place));
     let bare = matches!(filling, Filling::Nothing);
     let later = bare && !column.nullable;
     let mut defined = definition(reading, entity, place, !column.nullable && !later);
@@ -396,7 +405,7 @@ pub(super) fn give(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
             )
         };
     }
-    let sql = written_type(reading, &entity.columns[place]);
+    let sql = written_type(reading, entity, place);
     let alter = format!("ALTER TABLE {of} ALTER COLUMN {written}");
     Piece {
         rehearsed: Some(vec![format!("{alter} SET DEFAULT coalesce(NULL::{sql});")]),

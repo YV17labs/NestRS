@@ -151,13 +151,14 @@ holds one on both sides. It was refused at first, for want of a word to correct 
 - A column that rounds what its field takes refuses the boot: it has a scale, and the field says none,
   or a larger one. No deployment means a price changed in silence, and one line corrects it. A write
   holds its value to what the field says, so a column that holds less is what is left to refuse.
-- Any other difference of size is said at `warn`, with the word to write: the server refuses such a
-  write by its code, and a length changes over two releases, the column first where it grows, the field
-  first where it shrinks.
+- Any other difference of size is said at `warn`, one line an entity: an app with three hundred
+  undeclared `varchar(255)` would read nothing else. The server refuses such a write by its code, but for
+  the spaces a text ends with past its length, which it cuts; and a length changes over two releases,
+  the column first where it grows, the field first where it shrinks.
 - A column the database computes takes nothing, so its size is said and refuses nothing.
-- A size a domain says is the column's own. The catalog says a length and a precision as numbers, and
-  no text of the type.
+- A size a domain says is the column's own, and so is that of the domain it is over. The catalog says a
+  length and a precision as numbers, and no text of the type.
 
-**Known limits:** not read are the size of a list's items, the precision of a time, and a size a domain
-takes from another domain, so a number rounded there is rounded unsaid. A `numeric` whose scale is
+**Known limits:** not read are the size of a list's items and the precision of a time, so a number
+rounded in a list is rounded unsaid. A `numeric` whose scale is
 under zero, or past its precision, refuses the boot and has no word: its column is altered.

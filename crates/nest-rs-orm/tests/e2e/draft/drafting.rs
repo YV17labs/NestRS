@@ -475,6 +475,9 @@ async fn a_default_leaves_or_is_said_again_before_its_column_takes_another_type(
     assert!(
         files[2].starts_with(
             "-- to write: how each integer becomes boolean. By itself, a value may change\n\
+             -- rewrites every row of note, which no one reads nor writes meanwhile\n\
+             -- a release still running that reads note.read as integer fails from the moment this \
+             is applied\n\
              -- ALTER TABLE note\n\
              --     ALTER COLUMN read DROP DEFAULT,\n\
              --     ALTER COLUMN read TYPE boolean USING read::boolean,\n\
@@ -575,6 +578,28 @@ async fn a_serial_key_made_larger_takes_its_sequence_along() {
          ALTER SEQUENCE part_id_seq AS integer;\n\
          ALTER TABLE part ALTER COLUMN id TYPE integer;\n"
     );
+}
+
+/// A size its field says is no reason to leave the domain, and another type is one.
+#[tokio::test]
+async fn a_column_that_leaves_its_domain_for_another_type_says_what_leaves_it() {
+    #[entity(table = "part")]
+    struct Part {
+        id: Uuid,
+        rank: i64,
+    }
+    let files = Change {
+        said: &["Part.rank: the column is integer, and the field reads bigint; made bigint"],
+        ..Change::of::<Part>(
+            "CREATE DOMAIN positive AS integer DEFAULT 1 CHECK (value > 0);
+             CREATE TABLE part (id uuid PRIMARY KEY, rank positive NOT NULL);",
+            "INSERT INTO part VALUES (gen_random_uuid());",
+        )
+    }
+    .drafted()
+    .await;
+    let leaves = "\n-- the checks and the default of its domain leave it\nALTER TABLE part ";
+    assert!(files[0].contains(leaves), "{}", files[0]);
 }
 
 /// Postgres reads a table whole, and lets no one read it, for a key whose column changes type.
@@ -711,9 +736,9 @@ async fn a_text_becomes_a_type_that_refuses_what_does_not_fit() {
     assert_eq!(
         files[2],
         "-- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+         -- fails if a value does not fit; nothing is changed\n\
          -- a release still running that reads sheet.state as text fails from the moment this is \
          applied\n\
-         -- fails if a value does not fit; nothing is changed\n\
          ALTER TABLE sheet\n    ALTER COLUMN state DROP DEFAULT,\n    \
          ALTER COLUMN state TYPE state USING state::state,\n    \
          ALTER COLUMN state SET DEFAULT 'draft';\n\n\
@@ -781,6 +806,8 @@ async fn a_column_is_made_the_size_its_field_says() {
         price: Decimal,
         #[column(precision = 10, scale = 1)]
         rate: Decimal,
+        #[column(length = 4)]
+        padded: String,
     }
     let files = Change {
         said: &[
@@ -794,6 +821,8 @@ async fn a_column_is_made_the_size_its_field_says() {
              numeric(12,2)",
             "Article.rate: the column is numeric(10,2), and the field says numeric(10,1); to \
              write: by itself, its last places are rounded",
+            "Article.padded: the column is character, and the field reads text; made varchar(4): \
+             a space at its end was ignored, and no longer is",
         ],
         written: &[("-- ALTER TABLE", "ALTER TABLE")],
         first: Some(("22001", "UPDATE article SET code = 'abc  '")),
@@ -802,9 +831,9 @@ async fn a_column_is_made_the_size_its_field_says() {
         ..Change::of::<Article>(
             "CREATE TABLE article (id uuid PRIMARY KEY, name varchar(8) NOT NULL, \
              code varchar(8) NOT NULL, note text NOT NULL, price numeric(10,2) NOT NULL, \
-             rate numeric(10,2) NOT NULL);",
+             rate numeric(10,2) NOT NULL, padded char(8) NOT NULL);",
             "INSERT INTO article VALUES \
-             (gen_random_uuid(), 'a name', 'longer', 'a note', 1.25, 1.25);",
+             (gen_random_uuid(), 'a name', 'longer', 'a note', 1.25, 1.25, 'pad');",
         )
     }
     .drafted()
@@ -839,9 +868,17 @@ async fn a_column_is_made_the_size_its_field_says() {
             ),
             format!(
                 "-- to write: how each numeric(10,2) becomes numeric(10,1). By itself, its last \
-                 places are rounded\n-- ALTER TABLE article ALTER COLUMN rate TYPE numeric(10,1) \
+                 places are rounded\n{rewrites}-- a release still running has what it writes to \
+                 article.rate past those places rounded, in silence\n\
+                 -- ALTER TABLE article ALTER COLUMN rate TYPE numeric(10,1) \
                  USING rate::numeric(10,1);\n\n-- down\n{rewrites}{fits}{}",
                 made("rate", "numeric(10,2)")
+            ),
+            format!(
+                "{rewrites}{fits}{cut}-- a release still running that reads article.padded as \
+                 character(8) fails from the moment this is applied\n{}\n-- down\n{rewrites}{fits}{}",
+                made("padded", "varchar(4)"),
+                made("padded", "character(8)")
             ),
         ]
     );
@@ -873,7 +910,7 @@ async fn a_column_that_grows_leaves_its_rows_its_indexes_and_its_keys_where_they
              varchar(16)",
         ],
         holds: "(SELECT bool_and(c.relfilenode = k.relfilenode) FROM kept k JOIN pg_class c \
-                USING (oid)) AND (SELECT count(*) = 1 AND bool_and(convalidated) \
+                USING (relname)) AND (SELECT count(*) = 1 AND bool_and(convalidated) \
                 FROM pg_constraint WHERE contype = 'f')",
         undone: false,
         ..Change::of::<Publisher>(
@@ -885,7 +922,7 @@ async fn a_column_that_grows_leaves_its_rows_its_indexes_and_its_keys_where_they
              CREATE INDEX coupon_publisher_code_idx ON coupon (publisher_code);",
             "INSERT INTO publisher (code) VALUES ('a'); \
              INSERT INTO coupon (publisher_code) VALUES ('a'); \
-             CREATE TABLE kept AS SELECT oid, relfilenode FROM pg_class \
+             CREATE TABLE kept AS SELECT relname, relfilenode FROM pg_class \
              WHERE relname ~ '^(publisher|coupon)' AND relkind IN ('r', 'i');",
         )
     }
@@ -896,45 +933,154 @@ async fn a_column_that_grows_leaves_its_rows_its_indexes_and_its_keys_where_they
     assert!(!whole.contains("CONSTRAINT"), "{whole}");
 }
 
+/// An index with a condition or an expression, or a check, is made again from every row.
 #[tokio::test]
-async fn a_column_of_a_domain_is_written_again_whatever_its_size() {
+async fn a_column_that_grows_says_what_reads_the_whole_table_for_it() {
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        #[column(unique, length = 16)]
+        code: String,
+        #[column(length = 16)]
+        name: String,
+        #[column(length = 16)]
+        city: String,
+        // The longest the server takes.
+        #[column(index, length = 10_485_760)]
+        note: String,
+        deleted_at: Option<Timestamp>,
+    }
+    let mut bench = Bench::new(
+        "CREATE TABLE article (id uuid PRIMARY KEY, code varchar(8) NOT NULL, \
+             name varchar(8) NOT NULL, city varchar(8) NOT NULL CHECK (city <> ''), \
+             note varchar(8) NOT NULL, deleted_at timestamptz);
+         CREATE UNIQUE INDEX article_code_live_key ON article (code) WHERE deleted_at IS NULL;
+         CREATE INDEX article_lower_idx ON article (lower(name));
+         CREATE INDEX article_note_idx ON article (note);",
+    )
+    .await;
+    let (files, _) = bench.drawn(&[Article::info()]).await;
+    let ups = files.iter().map(|file| file.sql.lines().next());
+    let reads = "-- reads every row of article, which no one reads nor writes meanwhile";
+    assert_eq!(
+        ups.collect::<Vec<_>>(),
+        [
+            Some(reads),
+            Some(reads),
+            Some(reads),
+            Some("ALTER TABLE article ALTER COLUMN note TYPE varchar(10485760);"),
+        ]
+    );
+}
+
+/// Its checks and its default are its domain's too, and would leave with it.
+#[tokio::test]
+async fn a_column_of_a_domain_is_left_its_size() {
     #[entity(table = "article")]
     struct Article {
         id: Uuid,
         #[column(length = 16)]
         code: String,
-        #[column(length = 4)]
+        #[column(precision = 12, scale = 4)]
+        price: Decimal,
+        #[column(length = 16)]
         tag: String,
+    }
+    let left = "nothing drafted: the size is that of its domain";
+    let bench = Bench::new(
+        "CREATE DOMAIN code AS varchar(8) DEFAULT 'none' CHECK (value ~ '^[a-z]+$');
+         CREATE DOMAIN price AS numeric(10,2);
+         CREATE DOMAIN tag AS text CHECK (value <> '');
+         CREATE TABLE article (id uuid PRIMARY KEY, code code NOT NULL, price price NOT NULL, \
+             tag tag NOT NULL);",
+    );
+    let (files, said) = bench.await.drawn(&[Article::info()]).await;
+    assert_eq!(files, []);
+    assert_eq!(
+        said,
+        [
+            format!(
+                "Article.code: the column is varchar(8), and the field says varchar(16); {left}"
+            ),
+            format!(
+                "Article.price: the column is numeric(10,2), and the field says numeric(12,4): \
+                 what it is given past that would be rounded in silence; {left}"
+            ),
+            format!("Article.tag: the column has no bound, and the field says varchar(16); {left}"),
+        ]
+    );
+}
+
+/// Postgres casts the value that stands, where a new row has its own computed.
+#[tokio::test]
+async fn a_column_the_database_computes_is_computed_again_at_its_new_size() {
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        price: Decimal,
+        #[column(generated, precision = 12, scale = 4)]
+        exact: Option<Decimal>,
+        #[column(generated, precision = 10, scale = 1)]
+        round: Option<Decimal>,
+        #[column(generated, precision = 12, scale = 2)]
+        large: Option<Decimal>,
+        #[column(generated, precision = 12, scale = 4)]
+        unstored: Option<Decimal>,
     }
     let files = Change {
         said: &[
-            "Article.code: the column is varchar(8), and the field says varchar(16); made \
-             varchar(16)",
-            "Article.tag: the column is varchar(8), and the field says varchar(4); made \
-             varchar(4), where every value fits",
+            "Article.exact: the column is numeric(10,2), and the field says numeric(12,4); made \
+             numeric(12,4)",
+            "Article.round: the column is numeric(10,2), and the field says numeric(10,1); made \
+             numeric(10,1), where every value fits",
+            "Article.large: the column is numeric(10,2), and the field says numeric(12,2); made \
+             numeric(12,2)",
+            "Article.unstored: the column is numeric(10,2), and the field says numeric(12,4); \
+             made numeric(12,4)",
         ],
+        holds: "(SELECT exact = 1.3717 AND round = 1.4 AND large = 1.37 AND unstored = 1.3717 \
+                FROM article)",
         ..Change::of::<Article>(
-            "CREATE DOMAIN code AS varchar(8);
-             CREATE DOMAIN tag AS varchar(8) CHECK (value <> '');
-             CREATE TABLE article (id uuid PRIMARY KEY, code code NOT NULL, tag tag NOT NULL);",
-            "INSERT INTO article VALUES (gen_random_uuid(), 'a', 'b');",
+            "CREATE TABLE article (id uuid PRIMARY KEY, price numeric NOT NULL, \
+             exact numeric(10,2) GENERATED ALWAYS AS (price) STORED, \
+             round numeric(10,2) GENERATED ALWAYS AS (price) STORED, \
+             large numeric(10,2) GENERATED ALWAYS AS (price) STORED CHECK (large < 9), \
+             unstored numeric(10,2) GENERATED ALWAYS AS (price) VIRTUAL);",
+            "INSERT INTO article VALUES (gen_random_uuid(), 1.3717);",
         )
     }
     .drafted()
     .await;
     let rewrites = "-- rewrites every row of article, which no one reads nor writes meanwhile\n";
-    let fits = "-- fails if a value does not fit; nothing is changed\n\
-                -- the spaces a text ends with, past its length, are cut\n";
+    let fits = "-- fails if a value does not fit; nothing is changed\n";
+    let made = |column: &str, to: &str| {
+        format!(
+            "ALTER TABLE article ALTER COLUMN {column} TYPE {to};\n\
+             ALTER TABLE article ALTER COLUMN {column} SET EXPRESSION AS (price);\n"
+        )
+    };
     assert_eq!(
         files,
         [
             format!(
-                "{rewrites}ALTER TABLE article ALTER COLUMN code TYPE varchar(16);\n\n-- down\n\
-                 {rewrites}{fits}ALTER TABLE article ALTER COLUMN code TYPE code;\n"
+                "{rewrites}{}\n-- down\n{rewrites}{fits}{}",
+                made("exact", "numeric(12,4)"),
+                made("exact", "numeric(10,2)")
             ),
             format!(
-                "{rewrites}{fits}ALTER TABLE article ALTER COLUMN tag TYPE varchar(4);\n\n\
-                 -- down\n{rewrites}ALTER TABLE article ALTER COLUMN tag TYPE tag;\n"
+                "{rewrites}{fits}{}\n-- down\n{rewrites}{fits}{}",
+                made("round", "numeric(10,1)"),
+                made("round", "numeric(10,2)")
+            ),
+            format!(
+                "-- reads every row of article, which no one reads nor writes meanwhile\n\
+                 ALTER TABLE article ALTER COLUMN large TYPE numeric(12,2);\n\n\
+                 -- down\n{rewrites}{fits}{}",
+                made("large", "numeric(10,2)")
+            ),
+            format!(
+                "ALTER TABLE article ALTER COLUMN unstored TYPE numeric(12,4);\n\n\
+                 -- down\n{fits}ALTER TABLE article ALTER COLUMN unstored TYPE numeric(10,2);\n"
             ),
         ]
     );
@@ -1074,6 +1220,9 @@ async fn a_change_that_would_alter_a_value_is_the_developers_to_write() {
     assert_eq!(
         files[0],
         "-- to write: how each text becomes integer. By itself, 007 becomes 7\n\
+         -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+         -- a release still running that reads sheet.code as text fails from the moment this is \
+         applied\n\
          -- ALTER TABLE sheet ALTER COLUMN code TYPE integer USING code::integer;\n\n\
          -- down\n\
          -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
@@ -1327,6 +1476,9 @@ async fn an_identity_made_no_integer_is_none_any_more() {
         files,
         [
             "-- to write: how each bigint becomes uuid. By itself, a value may change\n\
+             -- rewrites every row of part, which no one reads nor writes meanwhile\n\
+             -- a release still running that reads part.id as bigint fails from the moment this is \
+             applied\n\
              -- an identity takes integers alone: id is one no more, and each insert says it\n\
              -- ALTER TABLE part ALTER COLUMN id DROP IDENTITY;\n\
              -- ALTER TABLE part ALTER COLUMN id TYPE uuid USING id::uuid;\n\n\
@@ -1440,6 +1592,20 @@ async fn an_entity_of_a_view_is_left_and_two_that_disagree_draft_nothing() {
         ended.expect_err("two entities of one table").to_string(),
         "nothing was written\n      why        two entities of \"sheet\" say two things: \
          Sheet.views: the column is integer, and the field reads bigint"
+    );
+
+    #[entity(table = "sheet")]
+    struct Filed {
+        id: Uuid,
+        #[column(length = 4, default = "draft")]
+        state: String,
+    }
+    let ended = bench.asked(&[Filed::info()], "").await;
+    assert_eq!(
+        ended.expect_err("a default no row holds").to_string(),
+        "nothing was written\n      why        no migration changes what an entity says: correct \
+         the entity\n      error      its default: `Filed.state` is varchar(4), and what it is given \
+         does not fit"
     );
 
     #[entity(table = "sheet")]

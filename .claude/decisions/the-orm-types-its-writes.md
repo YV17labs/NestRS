@@ -191,6 +191,5 @@ length, both without a word. The limit above on what a column rounds is left to 
 in it; a `scale` past its `precision`, a pair written in the wrong order; `max`, which is what a body is
 validated by.
 
-**Known limits:** `.set(Product::price, …)` to what the database computes is rounded without a word. A
-default the entity says longer than its length is met by the first insert. In a database that is not in
-UTF-8, a length may count bytes, and the server then refuses what passed here.
+**Known limits:** `.set(Product::price, …)` to what the database computes is rounded without a word. In a
+database that is not in UTF-8, a length may count bytes, and the server then refuses what passed here.

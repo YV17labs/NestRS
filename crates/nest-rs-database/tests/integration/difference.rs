@@ -443,6 +443,12 @@ fn a_column_that_rounds_what_its_field_takes_refuses_the_boot_and_any_other_size
         ),
         (
             "price",
+            DIGITS(16, 6),
+            "Product.price: the column is numeric(16,6), and the field says numeric(12,4)".into(),
+            false,
+        ),
+        (
+            "price",
             None,
             "Product.price: the column has no bound, and the field says numeric(12,4)".into(),
             false,
@@ -461,6 +467,15 @@ fn a_column_that_rounds_what_its_field_takes_refuses_the_boot_and_any_other_size
             DIGITS(3, -2),
             format!(
                 "Product.rate: the column is numeric(3,-2), and the field does not say so: \
+                 {silent}. Widen the column"
+            ),
+            true,
+        ),
+        (
+            "rate",
+            DIGITS(3, 5),
+            format!(
+                "Product.rate: the column is numeric(3,5), and the field does not say so: \
                  {silent}. Widen the column"
             ),
             true,

@@ -42,3 +42,31 @@ The dev container's database server; not a dependency of any crate.
   > Rows 6 and 8 answer `t4` null and `t5 = 2`; `t5` should be null wherever `t4` is. The plan
   > scans `t5` with `Filter: (id = 2)`, derived from `t4.r = 2`, and joins it above the join that
   > nulls `t4`, with no join clause left. 19.0 answers it right: could the fix be back-patched?
+
+## A computed column changes type and expression in two statements
+
+- **Seen** — 18.7 and 19.0: `ALTER COLUMN … TYPE` and `ALTER COLUMN … SET EXPRESSION` of one stored computed
+  column, in one `ALTER TABLE`, fail where an index or a check reads the column: `cache lookup failed for
+  index`, or `for constraint`. With neither, the statement passes. Each alone passes.
+- **Effect** — a drafted migration that changes the size of a computed column writes its table twice.
+- **Our side** — `retype` in `crates/nest-rs-orm/src/draft/retype.rs` writes the second in a statement
+  of its own.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — the two become clauses of one statement. An hour.
+- **Ticket** —
+
+  > **ALTER COLUMN TYPE with SET EXPRESSION: cache lookup failed for index**
+  >
+  > On 18.7 and 19.0:
+  >
+  > ```sql
+  > CREATE TABLE g (a numeric, s numeric(10,2) GENERATED ALWAYS AS (a) STORED);
+  > CREATE INDEX ON g (s);
+  > ALTER TABLE g ALTER s TYPE numeric(12,4), ALTER s SET EXPRESSION AS (a);
+  > -- ERROR:  cache lookup failed for index 74855776
+  > ```
+  >
+  > With `CHECK (s > 0)` in place of the index, the error is `cache lookup failed for constraint`.
+  > Without either, the statement passes and computes the rows again. Both subcommands appear to
+  > remember, then drop, the same dependent object.

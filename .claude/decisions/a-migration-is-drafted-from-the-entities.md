@@ -135,16 +135,23 @@ named, each of them what stood in the way of a drop. Three hundred tables are dr
 
 ## 2026-12-30 — a size is drafted once a field says it
 
-A table or a column the draft makes has the size its field says, and one that differs is made the
-field's (`the-boot-holds-entities-to-the-schema.md`).
+A table or a column the draft makes has the size its field says, or that of any entity of its table,
+and one that differs is made the field's (`the-boot-holds-entities-to-the-schema.md`).
 
-- A longer length, and a larger precision of the same scale, write no row again, and keep the file of
-  the table and of its indexes. A column of a domain is written again for any other size: the cast knows
-  none of a domain's.
+- A longer length, and a larger precision of the same scale, write no row again, and keep each index of
+  plain columns. Postgres still builds again one with a condition or an expression, a live unique index
+  among them, and holds each check to every row, all under the statement's lock: the file says it. Two
+  million rows: 1061 ms against 2.
+- The size of a column of a domain is its domain's: none is drafted, for the type of the field would
+  leave the domain's checks and its default behind. Another type does leave them, and the file says it.
+- A column the database computes is cast by itself, `USING` being refused there, then its rows are
+  computed again: a cast alone keeps 1.3700 where a new row holds 1.3717. Nothing of it is lost, so
+  nothing is left to write. It takes two statements (`upstream/postgresql.md`).
 - A shorter length, or fewer digits before the point, fails on a value that does not fit, and changes
   nothing. Postgres still cuts the spaces a text ends with past its length, so the file says it.
 - Fewer places are a line to write, for they round, and so is a precision given to a `numeric` that had
-  none.
+  none. A release still running has its own writes rounded from then on, which the file says too.
+- A default its own column does not hold drafts nothing: no insert would pass, and the entity says both.
 - No length is written by a `USING`, which casts, and a cast cuts any text without a word.
 - Each way down has the size that stood.
 - What a foreign key joins changes size one column after the other, the key in place: Postgres compares

@@ -27,7 +27,7 @@ pub struct Empty {
 #[entity]
 pub struct Boundless {
     pub id: i64,
-    #[column(length = 20_000_000)]
+    #[column(length = 10_485_761)]
     pub body: String,
 }
 

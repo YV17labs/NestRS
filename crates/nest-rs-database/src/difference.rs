@@ -385,6 +385,24 @@ pub(crate) fn looked_in(schemas: &str) -> String {
     }
 }
 
+/// The sizes `met`, all of one entity: what each column is, and what its field says.
+pub(crate) fn resized(met: &[Difference]) -> String {
+    let size = |size: Option<ColumnSize>| size.map_or("none".to_owned(), |size| size.to_string());
+    let columns = met.iter().filter_map(|met| {
+        let column = &met.entity.columns[met.column?];
+        let Differing::Size(held) = met.what else {
+            return None;
+        };
+        let (held, said) = (size(held), size(column.size));
+        Some(format!("{} {held}, said {said}", column.name))
+    });
+    format!(
+        "{}: columns not of the size their fields say: {}",
+        met.first().map_or("", |met| met.entity.name),
+        columns.collect::<Vec<_>>().join("; ")
+    )
+}
+
 /// That a column is of the size `held` and its field says `said`, and what to write where it says none.
 fn sizes(held: Option<ColumnSize>, said: Option<ColumnSize>, rounds: bool) -> String {
     let is = held.map_or("has no bound".to_owned(), |held| format!("is {held}"));

@@ -300,6 +300,7 @@ mod tests {
         let folded = "`Ann` and `ann` were equal, and no longer are";
         for (from, to, does) in [
             (("varchar", length(8)), ("text", length(16)), Cast::Keeps),
+            (("varchar", length(8)), ("text", length(8)), Cast::Keeps),
             (("varchar", length(8)), ("text", None), Cast::Keeps),
             (("varchar", length(8)), ("text", length(4)), Cast::Fails),
             (("text", None), ("text", length(4)), Cast::Fails),
@@ -329,6 +330,10 @@ mod tests {
                 rounded,
             ),
             (("numeric", None), ("numeric", digits(10, 2)), rounded),
+            (("smallint", None), ("numeric", digits(7, 2)), Cast::Keeps),
+            (("smallint", None), ("numeric", digits(6, 2)), Cast::Fails),
+            (("integer", None), ("numeric", digits(12, 2)), Cast::Keeps),
+            (("integer", None), ("numeric", digits(11, 2)), Cast::Fails),
             (("bigint", None), ("numeric", digits(21, 2)), Cast::Keeps),
             (("bigint", None), ("numeric", digits(20, 2)), Cast::Fails),
             (("integer", None), ("numeric", digits(20, -2)), rounded),

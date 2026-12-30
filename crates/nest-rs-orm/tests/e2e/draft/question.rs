@@ -338,6 +338,8 @@ async fn what_an_entity_has_no_word_for_is_listed_and_never_said_to_agree() {
         zip: String,
         #[column(length = 9)]
         city: String,
+        #[column(generated)]
+        total: Option<Decimal>,
     }
     #[entity(table = "product")]
     struct Graded {
@@ -353,7 +355,8 @@ async fn what_an_entity_has_no_word_for_is_listed_and_never_said_to_agree() {
              created_at timestamptz NOT NULL DEFAULT 'epoch'::timestamptz, \
              updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP, \
              grade text NOT NULL DEFAULT 'a', label text GENERATED ALWAYS AS (upper(slug)) STORED, \
-             zip zip NOT NULL, city varchar(9) NOT NULL);
+             zip zip NOT NULL, city varchar(9) NOT NULL, \
+             total numeric(12,2) GENERATED ALWAYS AS (price * 2) STORED);
          CREATE INDEX product_code_idx ON product USING hash (code);
          CREATE INDEX product_tag_idx ON product (tag COLLATE \"C\");",
     )
@@ -368,13 +371,15 @@ async fn what_an_entity_has_no_word_for_is_listed_and_never_said_to_agree() {
          widen the column; nothing drafted
 
 Not compared, so check by hand:
-  product.code is character varying(8), a limit its field does not say: `#[column(length = 8)]`
+  product.code is varchar(8), a limit its field does not say: `#[column(length = 8)]`
   product.price has the default 0, which its field does not say
   product.lot has the default gen_random_uuid(), and an insert of the entity writes its own value over it
   product.created_at has the default '1970-01-01 00:00:00+00', and its field says now()
   product.grade has the default 'a', which Product says, and Graded says 'b'
   product.label is computed as upper(slug)
   product.zip is varchar(5), a limit its field does not say: `#[column(length = 5)]`
+  product.total is numeric(12,2), a limit its field does not say: `#[column(precision = 12, scale = 2)]`
+  product.total is computed as (price * (2)::numeric)
   product_code_idx is a hash index, no btree
   product_slug_key refuses two rows that hold a null
   product_tag_idx is built as (tag COLLATE \"C\"), which a search or a sort on it may not use"
@@ -406,7 +411,7 @@ async fn what_is_not_compared_is_listed_where_the_draft_works_and_counted_elsewh
     let entities = [Customer::info(), Product::info()];
     let (_, printed) = bench.printed(&entities, "").await;
     let unchecked = "\n\nNot compared, so check by hand:\n  \
-                     product.code is character varying(8), a limit its field does not say: \
+                     product.code is varchar(8), a limit its field does not say: \
                      `#[column(length = 8)]`\n  \
                      and 2 more on tables this draft leaves alone, listed once nothing is left to \
                      draft";

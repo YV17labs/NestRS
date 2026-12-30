@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use nest_rs_core::__private::LineSafe;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    ColumnInfo, Difference, Differing, EntityInfo, IndexShape, Leftover, SqlType, TableShape,
-    differences, leftovers,
+    Changeset, ColumnInfo, Difference, Differing, EntityInfo, IndexShape, Leftover, SqlType,
+    TableShape, differences, leftovers,
 };
 use tokio::time::timeout;
 
@@ -53,6 +53,7 @@ pub async fn drafted(
     let whole = async {
         let mut drafting = Drafting::on(database, entities, answers).await?;
         drafting.answer().await?;
+        fit(entities)?;
         alike(&drafting.staged())?;
         let questions = drafting.asks();
         if !questions.is_empty() {
@@ -386,6 +387,10 @@ impl Drafting {
                 (pieces, words)
             }
             Differing::Rounds(_) if is_unsized(&met) => (Vec::new(), "nothing drafted".into()),
+            Differing::Rounds(_) | Differing::Size(_) if self.is_of_a_domain(&table, &met) => {
+                let words = "nothing drafted: the size is that of its domain";
+                (Vec::new(), words.into())
+            }
             Differing::Type(_) | Differing::Rounds(_) | Differing::Size(_) => {
                 return Ok(self.retyped(met, types));
             }
@@ -639,6 +644,13 @@ impl Drafting {
         index.is_key(&key) && tables::keyed(of).id == entity.id
     }
 
+    /// Whether the column of `met` is of a domain, whose checks and default would leave with it.
+    fn is_of_a_domain(&self, table: &Name, met: &Difference) -> bool {
+        let column = columns::name(met.entity, met.column.unwrap_or_default());
+        let held = self.reading.standing.column(table, &column);
+        held.is_some_and(|held| held.domain)
+    }
+
     fn is_unfilled(&self, table: &Name, column: &str) -> bool {
         let mut unfilled = self.unfilled.iter();
         unfilled.any(|(of, name)| of == table && name == column)
@@ -734,6 +746,8 @@ enum Stage {
     Waiting,
 }
 
+const CORRECT: &str = "no migration changes what an entity says: correct the entity";
+
 /// Refuse what the boot refuses of the entities themselves, whatever the database holds.
 fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
     let unlike = met.iter().filter(|(stage, _)| *stage == Stage::Never);
@@ -741,8 +755,19 @@ fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
     if unlike.is_empty() {
         return Ok(());
     }
-    let said = Ended::unwritten("no migration changes what an entity says: correct the entity");
-    Err(said.with("error", unlike.join("; ")))
+    Err(Ended::unwritten(CORRECT).with("error", unlike.join("; ")))
+}
+
+/// Refuse a default its own column does not hold, which no insert would pass.
+fn fit(entities: &[&'static EntityInfo]) -> Result<(), Ended> {
+    for entity in entities {
+        let mut row = Changeset::default();
+        (entity.constants)(&mut row);
+        row.fits(entity).map_err(|met| {
+            Ended::unwritten(CORRECT).with("error", format!("its default: {met}"))
+        })?;
+    }
+    Ok(())
 }
 
 fn key(met: &Difference) -> Key {

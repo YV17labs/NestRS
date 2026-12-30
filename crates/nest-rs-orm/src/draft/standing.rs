@@ -47,6 +47,11 @@ pub(super) struct StandingColumn {
     /// Its type whole: its length, its collation.
     pub(super) sql: String,
     pub(super) domain: bool,
+    /// Whether an index with a condition or an expression, or a check, reads it: each is held to every
+    /// row again where the type changes, even one that changes no value.
+    pub(super) checked: bool,
+    /// Whether its values are in the table, and none is computed where it is read.
+    pub(super) stored: bool,
     pub(super) default: Option<String>,
     /// Whether it is filled where a row is written without it, whatever a trigger does.
     pub(super) filled: bool,
@@ -236,6 +241,17 @@ THEN json_build_object(
                         || CASE WHEN a.attcollation <> t.typcollation
                             THEN ' COLLATE ' || a.attcollation::regcollation::text ELSE '' END,
                     'domain', t.typtype = 'd',
+                    'checked', EXISTS (
+                        SELECT FROM pg_depend x JOIN pg_index i ON i.indexrelid = x.objid
+                        WHERE x.classid = 'pg_class'::regclass
+                            AND x.refclassid = 'pg_class'::regclass AND x.refobjid = c.oid
+                            AND x.refobjsubid = a.attnum
+                            AND (i.indpred IS NOT NULL OR i.indexprs IS NOT NULL))
+                        OR EXISTS (
+                            SELECT FROM pg_constraint
+                            WHERE conrelid = c.oid AND contype = 'c' AND conenforced
+                                AND a.attnum = ANY (conkey)),
+                    'stored', a.attgenerated <> 'v',
                     'default', CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, c.oid) END,
                     'filled', a.attidentity <> '' OR a.attgenerated <> ''
                         OR coalesce(pg_get_expr(d.adbin, c.oid), t.typdefault, 'NULL::')

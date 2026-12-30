@@ -131,6 +131,10 @@ pub fn module(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `validator` or `schemars` line), plus `#[serde(deny_unknown_fields)]`, so an
 /// unknown field on the wire (e.g. `is_admin: true`) is rejected at parse time.
 ///
+/// Each `#[validate(…)]` rule says what it refuses, quoting a bound the source writes and
+/// never one it reads; `message = "…"` says it otherwise, and `message = t!("…")` in each
+/// language of the app.
+///
 /// Takes no argument, and only a struct with named fields; an enum of unit
 /// variants takes `#[wire_enum]`. Other derives (`Debug`, `Clone`) may be added
 /// beside it; deriving one of the four again is a conflicting impl (`E0119`).
@@ -198,4 +202,13 @@ pub fn instance(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn main(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entry::main(args, input).into()).into()
+}
+
+/// The sentences the decorators write into a validation rule, as `nest-rs-core` lists
+/// them.
+#[doc(hidden)]
+#[proc_macro]
+pub fn rule_sentences(_: TokenStream) -> TokenStream {
+    let sentences = ::nest_rs_codegen::__private::RULE_SENTENCES;
+    ::quote::quote!(&[#(#sentences),*]).into()
 }

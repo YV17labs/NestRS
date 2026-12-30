@@ -582,7 +582,9 @@ if let Some(author) = actor.sub.user_id() {
 
 The fill never guesses. Two grants pinning a column apart, or one constraining
 it with `is_in`, a comparison or `any`, leave it unset, and the re-check refuses
-the row. A value the input carries is never overwritten: the re-check judges it.
+the row. A value the input carries is never overwritten: one that is not what the
+grants pin, another tenant's `org_id`, is refused before the insert is sent, and the
+re-check judges the rest.
 
 ## Writing the service
 
@@ -1347,6 +1349,18 @@ not named, nor is one the index only `INCLUDE`s. A key over an expression
 A field reads as its edge spells it, `org_id` on HTTP and `orgId` under
 GraphQL's `extensions.errors`; an input you write by hand names its own through
 `CreateModel::field_for` and `UpdateModel::field_for`.
+
+A create or an update naming another tenant, `org_id` set to one the caller's grants do not
+hold, answers its `403` before the key is looked up, so its answer does not tell which slugs that
+tenant holds. Three things must hold, or the key answers first and the `409` still tells:
+
+- The key holds the tenant, `UNIQUE (org_id, slug)`.
+- The grant pins it by `eq` or `is_in`, not by another rule, one through
+  [`related`](/authz/#relational-scoping) among them.
+- The tenant is an integer, a UUID, a database enum, a boolean, bytes, or an ASCII text
+  differing from the caller's by more than case, punctuation, leading zeros, `y` for `i` or `w`
+  for `v`: a collation may hold `acme` and `ac-me` equal, so only the database can say. So it is
+  for a date, a decimal and a column written through `save_as`.
 
 A refused statement in a GraphQL mutation rolls back its root field alone,
 unless that field is Non-Null, whose `null` takes the whole operation with it

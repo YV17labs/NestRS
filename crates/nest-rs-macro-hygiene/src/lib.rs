@@ -71,6 +71,8 @@ pub mod resilient;
 pub mod resolver;
 #[cfg(feature = "seaorm-schedule")]
 pub mod seaorm_schedule;
+#[cfg(feature = "i18n")]
+pub mod sentence;
 #[cfg(feature = "authn")]
 pub mod strategy;
 #[cfg(feature = "schedule")]

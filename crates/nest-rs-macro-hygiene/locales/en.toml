@@ -1,0 +1,9 @@
+[hygiene]
+greeting = "Hello."
+welcomed = "Hello, %{name}"
+renamed = "%{from} is now %{to}."
+
+[hygiene.renames]
+0 = "Nothing was renamed."
+one = "%{count} name moved to %{to}."
+other = "%{count} names moved to %{to}."

@@ -125,3 +125,13 @@ crates.io on 2026-12-25:
 
 Held by the unit tests of `crates/nest-rs-mail-macros/src/template/`, by
 `crates/nest-rs-mail`'s suites and by the diagnostics of `crates/nest-rs-macro-hygiene`.
+
+## 2026-12-29 — a mail's languages are the app's
+
+- **`subject = t!("mails.welcome", name)`, one page per language and the field `locale`** replace
+  `subject("en" = …, "fr" = …)` and the field `language`, never released: one way says a sentence
+  in several languages, wherever it is said (`a-sentence-is-checked-as-it-compiles.md`).
+- **No page goes without its tag beside a `t!`**: a bare `welcome.html` is read as the mail of
+  one language, and which one is no longer guessed.
+- **Refused: `t!` inside a page.** A page per language already says every word of it, and a
+  translator reads a whole mail.

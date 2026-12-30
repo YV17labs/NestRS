@@ -204,15 +204,15 @@ impl Storage {
         self.presigned(Method::GET, key, &[], expires).await
     }
 
-    /// An object's size, content type, ETag, last write and user metadata,
-    /// `None` if it does not exist yet.
+    /// An object's size, content type, cache policy, ETag, last write and user
+    /// metadata, `None` if it does not exist yet.
     ///
     /// A value is returned as the store answers it: an RFC 2047 encoded-word,
     /// as a store may keep a value outside ASCII (a presigned `PUT`'s uploader
     /// padding a signed one, [`Put`]), comes back as is, never decoded. Fails
-    /// as [`StorageError::Head`] on an object whose user metadata or
-    /// `Content-Type` holds bytes outside visible ASCII, which this client
-    /// cannot read; a download of it still reads.
+    /// as [`StorageError::Head`] on an object whose user metadata,
+    /// `Content-Type` or `Cache-Control` holds bytes outside visible ASCII, which
+    /// this client cannot read; a download of it still reads.
     pub async fn head(&self, key: &str) -> Result<Option<ObjectMetadata>> {
         let head = GetOptions::new().with_head(true);
         match self
@@ -224,6 +224,10 @@ impl Storage {
                 content_type: found
                     .attributes
                     .get(&Attribute::ContentType)
+                    .map(|value| value.as_ref().to_owned()),
+                cache_control: found
+                    .attributes
+                    .get(&Attribute::CacheControl)
                     .map(|value| value.as_ref().to_owned()),
                 etag: found.meta.e_tag,
                 last_modified: found.meta.last_modified.into(),
@@ -670,6 +674,8 @@ pub struct ObjectMetadata {
     pub byte_size: u64,
     /// The `Content-Type` the object was stored with, if it was given one.
     pub content_type: Option<String>,
+    /// The `Cache-Control` the object was stored with, if it was given one.
+    pub cache_control: Option<String>,
     /// The object's ETag, if the store reports one.
     pub etag: Option<String>,
     /// When the object was last written.
@@ -1217,6 +1223,37 @@ mod tests {
                 "content-type;host;x-amz-meta-environment".into()
             )),
             "the metadata is folded into the signature: {:?}",
+            signed_query(&put.url)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_presigned_put_binds_its_cache_policy_spaces_and_commas_included() {
+        let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
+        let policy = "public, max-age=31536000, immutable";
+        let put = storage
+            .presign_put(
+                "covers/a.png",
+                &Put::new("image/png").with_cache_control(policy),
+                Duration::from_secs(900),
+            )
+            .await
+            .expect("signing is local");
+
+        assert_eq!(
+            put.headers,
+            [
+                ("content-type".to_owned(), "image/png".to_owned()),
+                ("cache-control".to_owned(), policy.to_owned()),
+            ],
+            "the uploader sends each signed header verbatim"
+        );
+        assert!(
+            signed_query(&put.url).contains(&(
+                "X-Amz-SignedHeaders".into(),
+                "cache-control;content-type;host".into()
+            )),
+            "the policy is folded into the signature: {:?}",
             signed_query(&put.url)
         );
     }
@@ -2080,13 +2117,14 @@ mod tests {
 
     /// object_store reads each of these headers as visible ASCII or fails the
     /// call: the canary of `.claude/upstream/object_store.md`. `head` returns
-    /// them; a download returns neither, and reads the object.
+    /// them; a download returns none, and reads the object.
     #[tokio::test]
     async fn an_object_answered_with_a_header_outside_visible_ascii_is_downloaded_and_head_fails_saying_what_it_holds()
      {
         for (name, what) in [
             ("x-amz-meta-zzqx", "user metadata"),
             ("content-type", "Content-Type"),
+            ("cache-control", "Cache-Control"),
         ] {
             for raw in [CAFE, PADDED] {
                 let storage = Storage::dialing(
@@ -2128,7 +2166,7 @@ mod tests {
     /// `head` cannot read.
     #[tokio::test]
     async fn an_object_whose_headers_are_not_read_is_still_listed_and_deleted() {
-        for name in ["x-amz-meta-zzqx", "content-type"] {
+        for name in ["x-amz-meta-zzqx", "content-type", "cache-control"] {
             let storage = Storage::dialing(
                 s3_at("https://s3.test", Surface::Closed),
                 AnsweringRaw(name, CAFE),
@@ -2153,12 +2191,15 @@ mod tests {
     #[tokio::test]
     async fn an_object_answered_with_a_tab_in_a_header_it_reads_returns_it_as_sent() {
         type Read = fn(&ObjectMetadata) -> Option<&str>;
-        let cases: [(&str, &[u8], Read); 2] = [
+        let cases: [(&str, &[u8], Read); 3] = [
             ("x-amz-meta-k", b"a\tb", |meta| {
                 meta.user_metadata.get("k").map(String::as_str)
             }),
             ("content-type", b"text/csv;\tq=1", |meta| {
                 meta.content_type.as_deref()
+            }),
+            ("cache-control", b"private,\tno-cache", |meta| {
+                meta.cache_control.as_deref()
             }),
         ];
         for (name, sent, read) in cases {
@@ -2180,7 +2221,6 @@ mod tests {
     async fn an_object_answered_with_a_header_this_client_returns_none_of_is_read_whatever_it_holds()
      {
         for name in [
-            "cache-control",
             "content-disposition",
             "content-encoding",
             "content-language",

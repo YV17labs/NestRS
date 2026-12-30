@@ -73,6 +73,9 @@ pub use module::{AuthnModule, AuthnSetup};
 ///   none. An `Option` is refused: it would read a token sent without its
 ///   `scope` claim as a credential scope is no dimension of, to which every
 ///   scoped rule applies in full. Unmarked, `scopes` answers `None`.
+/// - `#[principal(locale)]`: the language the principal is spoken to in, a BCP 47
+///   tag read as the tenant is. A `String` keeps a credential naming a language the
+///   app does not speak, where an `i18n` `Locale` would refuse it whole.
 ///
 /// A role is read by the field's type, never its spelling, so an alias of
 /// `Option` is an `Option`. Each role is played by one field, and one field may
@@ -114,8 +117,8 @@ pub use module::{AuthnModule, AuthnSetup};
 ///
 /// # Expands to
 ///
-/// `impl PrincipalIdentity` with `actor_id`, and `tenant_id` and `scopes` for
-/// the roles a field plays, each reading its field; and an empty
+/// `impl PrincipalIdentity` with `actor_id`, and `tenant_id`, `scopes` and the constant
+/// `LOCALE` for the roles a field plays, each reading its field; and an empty
 /// `impl AmbientValue`.
 pub use nest_rs_authn_macros::PrincipalIdentity;
 pub use password::{burn_verify, hash_password, verify_password};
@@ -133,8 +136,8 @@ pub mod __private {
     pub use crate::ephemeral_signing_key::EphemeralSigningKey;
     pub use crate::guards::{Verdict, authenticate, check_unit};
     pub use crate::principal::{
-        Actor, ActorField, ActorRefusal, IdentifierAnswer, IdentifierProbe, ScopeList, Tenant,
-        TenantField, TenantRefusal, scope_list,
+        Actor, ActorField, ActorRefusal, IdentifierAnswer, IdentifierProbe, Locale, LocaleField,
+        LocaleRefusal, ScopeList, Tenant, TenantField, TenantRefusal, scope_list,
     };
     pub use crate::services::{forger, sign_unchecked};
 }

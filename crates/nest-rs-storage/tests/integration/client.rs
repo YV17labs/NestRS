@@ -120,6 +120,40 @@ async fn head_reads_back_the_user_metadata_an_upload_stored() {
 }
 
 #[tokio::test]
+async fn head_reads_back_the_cache_policy_an_upload_stored_and_none_where_it_said_none() {
+    let (_app, storage) = booted().await;
+    let policy = "public, max-age=31536000, immutable";
+    let put = Put::new("image/webp").with_cache_control(policy);
+    storage
+        .put_bytes("covers/bytes.webp", vec![1_u8], &put)
+        .await
+        .expect("put_bytes");
+    storage
+        .put_stream(
+            "covers/stream.webp",
+            &put,
+            futures_util::stream::iter([Ok(Bytes::from_static(b"webp"))]),
+        )
+        .await
+        .expect("put_stream");
+    storage
+        .put_bytes("covers/plain.webp", vec![1_u8], &Put::new("image/webp"))
+        .await
+        .expect("put_bytes");
+
+    for (key, stored) in [
+        ("covers/bytes.webp", Some(policy)),
+        ("covers/stream.webp", Some(policy)),
+        ("covers/plain.webp", None),
+    ] {
+        let meta = storage.head(key).await.expect("head");
+        let meta = meta.expect("the object exists");
+        assert_eq!(meta.cache_control.as_deref(), stored, "{key}");
+        assert_eq!(meta.content_type.as_deref(), Some("image/webp"), "{key}");
+    }
+}
+
+#[tokio::test]
 async fn a_streamed_upload_reads_back_as_a_stream() {
     let (_app, storage) = booted().await;
     let chunks: Vec<std::io::Result<Bytes>> = vec![

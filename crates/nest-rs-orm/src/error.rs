@@ -51,6 +51,11 @@ pub enum RepoError {
     ForeignKeyViolation(Diagnostics),
     /// The transaction lost to a concurrent one, by a serialization failure or a deadlock: run
     /// again, it may succeed.
+    ///
+    /// So does a write that gives a key, and wrote no row though the key is one it may give: the
+    /// row pointed to came back since. Nothing tells that from a `BEFORE` trigger that answers
+    /// `NULL`, from row security that lets a row be read and not updated, or from an `expression!`
+    /// that answers no row, and each of these three answers the same every time: bound the attempts.
     #[error("{0}")]
     SerializationFailure(Diagnostics),
     /// The server gave up on the statement, past its bound most often.

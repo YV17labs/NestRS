@@ -9,8 +9,10 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use nest_rs_core::MissingAmbientError;
+use nest_rs_core::__private::AttachedLocale;
+use nest_rs_core::{MissingAmbientError, UnitContext};
 
+use crate::stage::attached_locale;
 use crate::{BearerErrorCode, Scope};
 
 /// What a [`Guard`](crate::Guard) returns on rejection: a class, the sentence
@@ -33,6 +35,9 @@ pub struct Denial {
     message: Cow<'static, str>,
     reason: Option<&'static str>,
     source: Option<Arc<dyn Error + Send + Sync>>,
+    /// The language a guard ahead of the refusing one attached, which ends with the stage.
+    /// Boxed, since a guard returns its denial by value.
+    locale: Option<Box<AttachedLocale>>,
 }
 
 /// A denial's class, and what that class carries.
@@ -62,6 +67,7 @@ impl Denial {
             message: message.into(),
             reason: None,
             source: None,
+            locale: None,
         }
     }
 
@@ -221,6 +227,16 @@ impl Denial {
         &self.message
     }
 
+    /// This denial, answered in the language `cx`'s guards attached before it.
+    pub(crate) fn spoken_by(mut self, cx: &UnitContext<'_>) -> Self {
+        self.locale = attached_locale(cx).map(Box::new);
+        self
+    }
+
+    pub(crate) fn locale(&self) -> Option<AttachedLocale> {
+        self.locale.as_deref().copied()
+    }
+
     /// The denial's class, for this crate's renderings.
     pub(crate) fn class(&self) -> &Class {
         &self.class
@@ -228,11 +244,16 @@ impl Denial {
 }
 
 /// What failed behind `denial`, as the `error` field of the line an edge files
-/// for it: the whole chain, its message first, when the denial keeps a cause,
-/// and nothing otherwise — a guard's own text may name what no line carries.
-/// The client never reads it.
+/// for it: the cause's whole chain when the denial keeps one, a `5xx`'s message
+/// first, and nothing otherwise — a guard's own text may name what no line
+/// carries, and a `4xx`'s is the client's, in its language. The client never
+/// reads it.
 pub(crate) fn failure_chain(denial: &Denial) -> Option<String> {
-    Error::source(denial).map(|_| nest_rs_core::error_message(denial))
+    let cause = Error::source(denial)?;
+    Some(match denial.http_status() {
+        500..=599 => nest_rs_core::error_message(denial),
+        _ => nest_rs_core::error_message(cause),
+    })
 }
 
 /// The denial a class gate's `refused` carries, for the edge to render as it
@@ -253,7 +274,7 @@ pub fn denial_of(refused: &nest_rs_core::Failure) -> Denial {
 pub(crate) const MISSING_AMBIENT: &str = "missing_ambient";
 
 /// What a refused caller is told when no principal backs the unit.
-pub const UNAUTHENTICATED: &str = "unauthenticated";
+pub use nest_rs_core::__private::sentence::UNAUTHENTICATED;
 
 /// The reason a denial of a caller no principal backs names.
 pub const ANONYMOUS_CALLER: &str = "anonymous_caller";
@@ -397,7 +418,8 @@ mod tests {
         let refused = Denial::forbidden("no").with_source(StoreDown);
         assert_eq!(
             failure_chain(&refused).as_deref(),
-            Some("no: the identity store refused the connection"),
+            Some("the identity store refused the connection"),
+            "a 4xx's message is its client's, in its language",
         );
         assert_eq!(
             failure_chain(&Denial::forbidden("not yours")),

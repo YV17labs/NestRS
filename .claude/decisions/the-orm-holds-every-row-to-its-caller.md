@@ -83,7 +83,8 @@ of its builders and of `RowRules` says how each is written.
 - A column of the key marked `granted` or `tenant` is set by a caller's insert as any other one
   marked so, and judged; the rest of the key is an unscoped insert's to say.
 - `.or_existing` answers the live row met where its caller reads it, `.or_update` changes it
-  where they may update it. Met out of reach, both answer the unique violation of a plain insert.
+  where they may update it. Met out of reach, or deleted, which the index of a
+  key may hold too, both answer the unique violation of a plain insert.
 - `NotFound` says the same words of a row that is gone and of one out of reach. The operator alone
   is told of the second, by its id where that is a `Uuid` or a number.
 - A refusal names to its caller the columns they set, and to the operator every column the rules
@@ -119,14 +120,18 @@ its caller may read, or nothing is written.
   no value. The operator alone is told, at `warn`, of a live row out of reach, by the entity it is
   of, and that no rule reads that entity where none does.
 - A write is sent once. Where it wrote nothing, one read says why: a key at fault, else an update
-  that no row met. Where the row is there and every key stands, its parent came back meanwhile or a
-  trigger kept the row out, and nothing tells which: the write is lost to a conflict, to run again.
-  Sent a second time, it did what its triggers do twice, for a race.
+  that no row met. Where the row is there and every key stands, its parent came back meanwhile, and
+  the write is lost to a conflict, to run again. Sent a second time, it did what its triggers do
+  twice, for a race. Three other causes answer as that race does, no row in each, and every time:
+  a `BEFORE` trigger that answers `NULL`, row security that lets the row be read and not updated,
+  and an `expression!` of an insert that answers none. Nothing tells them apart, so the attempts are
+  bounded by whoever runs them.
 - An update by its key gives a row back the key it holds, wherever that one points by now: nothing
   new is pointed at, and PostgreSQL asks nothing of a foreign key that did not change. A form that
   sends every field would else be refused because an author left. It takes one condition of the row,
-  read again where the row changed meanwhile. An `update_many` asks for the key all the same: of the
-  rows it finds some may hold it and others not, and those would be passed over in silence.
+  read again where the row changed meanwhile, and its parent is neither read nor locked where an
+  index finds the row. An `update_many` asks for the key all the same: of the rows it finds some may
+  hold it and others not, and those would be passed over in silence.
 - A default of the app's, a key every policy holds, and any value given under `unscoped()`, are asked
   for a live row alone, and only where the entity pointed to keeps its deleted rows: the foreign key
   says the rest. Unscoped, one at fault is a `ForeignKeyViolation`, and one the statement computes is
@@ -257,6 +262,9 @@ Of what is judged:
 
 - A key is asked as the write gives it: one a trigger, a default of the table or a generated column
   sets is not asked. Closing it takes a statement that reads what it wrote.
+- A row is excused for pointing to itself by the key its insert gives. Where a `BEFORE INSERT`
+  trigger names it otherwise, it points to whichever row bears that key, one out of its caller's
+  reach among them.
 - What becomes of the row pointed to once it was asked for, but its soft delete, is not held: it may
   go to another tenant. Closing it takes a lock that every update of a parent waits for.
 - An erase racing the write answers the server's `ForeignKeyViolation`. A parent that comes after its

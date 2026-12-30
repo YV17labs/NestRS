@@ -6,7 +6,7 @@ use super::{
     m20260610_000000_add_post_org_author, m20260714_000000_create_user_identity,
     m20260718_000000_add_post_status, m20260718_000001_create_notification,
     m20260721_000000_create_post_publication, m20261015_000000_unique_among_live_rows,
-    m20261030_000000_internal_keys_default_to_uuidv7,
+    m20261030_000000_internal_keys_default_to_uuidv7, m20261229_000000_add_user_locale,
 };
 
 pub struct Migrator;
@@ -26,6 +26,7 @@ impl MigratorTrait for Migrator {
             Box::new(nest_rs::seaorm::queue::OutboxMigration),
             Box::new(m20261015_000000_unique_among_live_rows::Migration),
             Box::new(m20261030_000000_internal_keys_default_to_uuidv7::Migration),
+            Box::new(m20261229_000000_add_user_locale::Migration),
         ]
     }
 }

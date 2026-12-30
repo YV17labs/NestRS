@@ -174,7 +174,7 @@ impl<E: Entity, W> RepoInsert<E, W> {
         )))
     }
 
-    /// Whether the live row holding what it gives `key` is out of the reach of `reached`.
+    /// Whether rows hold what it gives `key`, live or deleted, and `reached` reaches none of them.
     pub(crate) async fn meets_out_of(
         &self,
         reached: RowFilter,

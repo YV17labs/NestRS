@@ -130,7 +130,7 @@ pub struct Claims {
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
 | `#[derive(PrincipalIdentity)]` | struct | Makes your claims type a principal, the caller a guard identified | [Claims](/authn/#claims--your-shape-your-business-rules) |
-| `#[principal]` | field | Names the field's role: `actor` (required), `tenant` or `scopes` | [Claims](/authn/#claims--your-shape-your-business-rules) |
+| `#[principal]` | field | Names the field's role: `actor` (required), `tenant`, `scopes` or [`locale`](/i18n/#keeping-a-persons-choice) | [Claims](/authn/#claims--your-shape-your-business-rules) |
 
 ## Layer attributes, pair by pair
 
@@ -278,8 +278,9 @@ impl AudioProcessor {
 ## Mail
 
 ```rust title="crates/features/src/posts/mail.rs (from the demo)"
-#[mail(subject = "Your post is published", html)]
+#[mail(subject = t!("posts.published"), html)]
 pub struct PostPublishedMail<'a> {
+    pub locale: Option<&'a str>,
     pub author: &'a str,
     pub title: &'a str,
     pub copy: MailAttachment,
@@ -292,9 +293,9 @@ pub struct PostPublishedMail<'a> {
 
 | Key | What it writes |
 |---|---|
-| `subject` | its subject, required; `subject("en" = "…", "fr" = "…")` in [each language it is written in](/mail/templates/#writing-in-several-languages) |
+| `subject` | its subject, required; `t!("posts.published")` in [each language of the app](/mail/templates/#writing-in-several-languages) |
 | `html` | [its page](/mail/templates/), written in the HTML file named after it |
-| `text` | its plain text, read off the HTML where the key is left out; one of the two is required. It takes the languages of `subject` |
+| `text` | its plain text, read off the HTML where the key is left out; one of the two is required. It is a `t!` where `subject` is one |
 | `unsubscribe` | [the link its reader leaves by](/mail/#offering-to-unsubscribe) in one click |
 | `in_reply_to` | [the thread it answers in](/mail/#answering-in-a-thread) |
 | `headers("Name" = "…")` | [any other header](/mail/#adding-a-header-of-your-own) |

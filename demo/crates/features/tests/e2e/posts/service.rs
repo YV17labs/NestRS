@@ -14,11 +14,12 @@ use features::testing::{RedisDatabase, connection, seed_org, seed_user};
 use features::users::{ActiveModel as UserActive, UserRole};
 use features::{Claims, Role, Subject};
 use nest_rs::authz::{Ability, AbilityBuilder, AbilityFactory, with_ability};
-use nest_rs::core::{async_trait, module};
+use nest_rs::core::{async_trait, module, with_ambient};
 use nest_rs::database::{
     ExecutorScope, Settlement, TransactionPolicy, UnitOfWork, UnitSpec, run_unit,
 };
 use nest_rs::encryption::{Encrypter, EncryptionConfig, EncryptionKey};
+use nest_rs::i18n::SavedLocale;
 use nest_rs::mail::{MailQueue, MailQueueModule};
 use nest_rs::queue::{
     Capabilities, Envelope, JobProducer, Jobs, OutboxRelay, PushOptions, Queue, QueueBackend,
@@ -26,7 +27,7 @@ use nest_rs::queue::{
 };
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
-use nest_rs::testing::{HeadlessApp, LogCapture, TestAppBuilder, wait_until};
+use nest_rs::testing::{HeadlessApp, LogCapture, TestAppBuilder, locale, wait_until};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, Set,
     Statement,
@@ -342,6 +343,45 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
         "the mail names the committed post: {}",
         mail.text(),
     );
+}
+
+#[tokio::test]
+async fn an_author_reads_their_saved_language_whoever_publishes_their_post() {
+    let (app, conn, svc, unit_of_work) = publishing(HeadlessApp::builder()).await;
+    let org_id = seed_org(&conn, "Acme").await;
+    let admin = seed_user(&conn, org_id, "Eve", "eve@acme.test", UserRole::Admin).await;
+
+    for (saved, speaking, subject) in [
+        (Some("fr-FR"), "en", "Votre article est publié"),
+        (None, "fr", "Your post is published"),
+        (Some("de"), "fr", "Your post is published"),
+    ] {
+        let email = format!("ada.{}@acme.test", Uuid::now_v7().simple());
+        let author_id = seed_user(&conn, org_id, "Ada", &email, UserRole::User).await;
+        UserActive {
+            id: Set(author_id),
+            locale: Set(saved.map(str::to_owned)),
+            ..Default::default()
+        }
+        .update(&*conn)
+        .await
+        .expect("the author's language is saved");
+        let post = draft(&conn, org_id, author_id, "Engines").await;
+        let publish = publish_in_an_attempt(
+            &unit_of_work,
+            &svc,
+            &conn,
+            post,
+            publisher(org_id, admin),
+            true,
+        );
+        let sender = SavedLocale(Some(locale(speaking)));
+        let settled = with_ambient(Arc::new(sender), publish).await;
+        assert_eq!(settled, Settlement::Settled);
+
+        let mail = app.mail().assert_pushed::<PostPublishedMail>(&email);
+        assert_eq!(mail.subject(), subject, "{saved:?}");
+    }
 }
 
 #[tokio::test]

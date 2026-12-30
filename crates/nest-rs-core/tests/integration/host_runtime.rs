@@ -1,5 +1,5 @@
-//! Covers `src/host_runtime.rs` — what a listed host's decorator brings is
-//! imported in both phases of the module listing it, and walked by the access
+//! Covers `src/host_runtime.rs` — what a listed host's decorator brings, or a
+//! module's own, is imported in both phases of the module listing it, and walked by the access
 //! graph like an import; what no module the app reaches lists brings nothing.
 
 use std::any::TypeId;
@@ -98,6 +98,37 @@ async fn what_a_host_brings_is_reached_by_every_reader_of_the_composition() {
     assert!(reachable.reaches(TypeId::of::<Registry>()));
     let composition = container.get::<Composition>().expect("the boot records it");
     assert!(composition.reaches(TypeId::of::<RegistryModule>()));
+    assert!(composition.reaches(TypeId::of::<PhasesModule>()));
+}
+
+/// A module its own decorator brings a runtime to, as one of a crate holding sentences
+/// does, listing no provider.
+#[module]
+struct OwnRuntimeModule;
+
+inventory::submit! {
+    HostRuntime {
+        host: || TypeId::of::<OwnRuntimeModule>(),
+        name: std::any::type_name::<OwnRuntimeModule>,
+        mount: HostMount::Linked,
+        modules: RUNTIME,
+    }
+}
+
+#[tokio::test]
+async fn what_a_module_itself_runs_on_is_imported_and_reached() {
+    let app = App::builder()
+        .module::<OwnRuntimeModule>()
+        .build()
+        .await
+        .expect("the module boots");
+    let container = app.container();
+
+    assert!(container.get::<Collected>().is_some(), "its collect ran");
+    assert!(container.get::<Registered>().is_some(), "its register ran");
+    let reachable = ReachableProviders::of(container, "a test").expect("the boot seals the set");
+    assert!(reachable.reaches(TypeId::of::<Registry>()));
+    let composition = container.get::<Composition>().expect("the boot records it");
     assert!(composition.reaches(TypeId::of::<PhasesModule>()));
 }
 

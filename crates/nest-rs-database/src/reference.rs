@@ -24,8 +24,8 @@ pub struct Reference {
     /// The relation it is the key of, and the entity that one is of.
     pub(crate) by: Pointer,
     readable: ErasedCondition,
-    /// Whether the row it is given to keeps it, holding it already.
-    pub(crate) kept: bool,
+    /// Whether a row that holds it already may be given it, wherever it points.
+    pub(crate) unchanged: bool,
 }
 
 /// What an upsert gives a new row, and the key by which it meets one instead.
@@ -88,7 +88,7 @@ impl Reference {
                 value,
                 by,
                 readable,
-                kept: false,
+                unchanged: false,
             })
         };
         table::keys(entity).iter().filter_map(of).collect()

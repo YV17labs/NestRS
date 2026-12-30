@@ -1,3 +1,4 @@
+use nest_rs_core::__private::{Sentence, sentence};
 use uuid::{Uuid, Variant};
 
 use super::parse_uuid::ParseUuid;
@@ -13,10 +14,13 @@ impl<const VERSION: u8> Pipe for ParseUuidVersion<VERSION> {
     fn transform(input: String) -> Result<Uuid, PipeError> {
         let uuid = ParseUuid::transform(input)?;
         if uuid.get_variant() != Variant::RFC4122 {
-            return Err(PipeError::new("must be an RFC 9562 UUID"));
+            return Err(PipeError::new(sentence::NOT_AN_RFC_UUID));
         }
         if uuid.get_version_num() != VERSION as usize {
-            return Err(PipeError::new(format!("must be a UUID v{VERSION}")));
+            return Err(PipeError::__saying(Sentence::new(
+                sentence::NOT_THE_UUID_VERSION,
+                [("version", VERSION.to_string().into())],
+            )));
         }
         Ok(uuid)
     }

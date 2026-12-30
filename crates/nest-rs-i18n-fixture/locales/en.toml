@@ -1,0 +1,19 @@
+[orders]
+confirmed = "Your order %{id} is confirmed."
+greeting = "Hello."
+closed = "The shop is closed."
+note = "Your note is longer than %{max} characters."
+total = "%{total} € due by %{day}."
+
+[orders.items]
+0 = "Your cart is empty."
+one = "%{count} item in your cart."
+other = "%{count} items in your cart."
+
+[mails]
+code = "Your code"
+typed = "Type %{code}."
+
+[mails.welcome]
+1 = "Welcome %{name}, your order"
+other = "Welcome %{name}, your %{count} orders"

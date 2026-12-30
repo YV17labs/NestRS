@@ -239,3 +239,37 @@ before the store whichever call took it.
   above).
 - **Only RustFS is run.** AWS S3 checks every signed header as SigV4 defines;
   another server is proved with the same table before the binding is relied on.
+
+## 2026-12-30 — a `Put` names a cache policy, signed spaces and commas included
+
+`Put::cache_control` is a field of the one value every upload takes, held to the
+content type's rule, and `head` reads it back. The limit above narrows: a
+presigned `PUT` naming a policy admits no other, and one naming none still
+cannot forbid it.
+
+- **`presign_put` takes a policy holding spaces**, which it refuses elsewhere:
+  `Cache-Control` is a list of directives (RFC 9111 §5.2, RFC 9110 §5.6.1), and
+  one respaced says the same. RustFS 1.0.5 keeps it as sent.
+- **A space follows each of its commas, or `presign_put` refuses it.** SigV4
+  joins a header's lines with bare commas, so `private,no-store` is also signed
+  as two lines, and a server keeping the first alone would serve the object
+  without `no-store` (RustFS answers `400 InvalidRequest`). `private, no-store`
+  is signed as no split of it, whatever a server does with several lines.
+  `put_bytes` and `put_stream` send the one line they sign, and take both.
+- **RustFS refuses** another policy, a split or added line and none (`403
+  SignatureDoesNotMatch`), as
+  `a_presigned_put_lands_under_the_cache_policy_it_signs_and_no_other` records.
+  A no-break space in place of a space is `400 InvalidArgument` there; a
+  verifier folding Unicode whitespace that kept it would let the uploader put
+  one inside the policy, where a cache may no longer read the directive.
+- **`head` fails on a policy outside visible ASCII**, as on a type: an unsigned
+  one is the uploader's to write where the store keeps it, and answering `None`
+  would say the object has none. RustFS refuses that upload (`400
+  InvalidArgument`), and a download reads the object whatever it holds. This
+  reverses, for this header, what the entry of 2026-12-10 refused: an uploader
+  has a way to make an object `head` refuses, where a store keeps such bytes and
+  the `Put` names no policy. An app reads that failure as a refused upload and
+  deletes the key.
+
+`Content-Disposition`, `Content-Language` and `Content-Encoding` are the
+family's others, each a field when an app needs it.

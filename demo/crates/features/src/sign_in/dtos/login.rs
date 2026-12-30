@@ -4,11 +4,7 @@ use nest_rs::core::{Secret, input};
 pub struct LoginDto {
     #[validate(email)]
     pub email: String,
-    #[validate(length(
-        min = 8,
-        max = 1024,
-        message = "password must be between 8 and 1024 characters"
-    ))]
+    #[validate(length(min = 8, max = 1024))]
     #[schemars(with = "String")]
     pub password: Secret<String>,
     pub resource: Option<String>,

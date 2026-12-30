@@ -1,3 +1,4 @@
+use nest_rs_core::__private::Sentence;
 use nest_rs_core::{Problem, ToProblem, code};
 
 /// Why a pipe rejected its input: a human `message` plus optional structured
@@ -42,19 +43,30 @@ impl PipeError {
         }
     }
 
+    /// [`new`](Self::new), for a sentence of the framework's holding values: its
+    /// [`message`](Self::message) is in English, and its client reads it in its own
+    /// language.
+    #[doc(hidden)]
+    pub fn __saying(sentence: Sentence) -> Self {
+        Self {
+            problem: Problem::new(400, code::INVALID_ARGUMENT).__saying(sentence),
+        }
+    }
+
     /// The human-readable rejection message.
     pub fn message(&self) -> &str {
         self.problem.detail().unwrap_or_default()
     }
 
-    /// The structured details, if any were attached.
-    pub fn details(&self) -> Option<&serde_json::Value> {
+    /// The structured details, if any were attached, each rule's message in the reader's
+    /// language.
+    pub fn details(&self) -> Option<serde_json::Value> {
         self.problem.errors()
     }
 
-    /// The structured details as an owned value, if any were attached.
+    /// [`details`](Self::details), the refusal read no more.
     pub fn into_details(self) -> Option<serde_json::Value> {
-        self.problem.errors().cloned()
+        self.details()
     }
 
     /// The problem every edge answers the rejection as.
@@ -93,7 +105,7 @@ mod tests {
         let payload = serde_json::json!({ "field": ["bad"] });
         let err = PipeError::with_details("validation failed", payload.clone());
         assert_eq!(err.message(), "validation failed");
-        assert_eq!(err.details(), Some(&payload));
+        assert_eq!(err.details(), Some(payload));
     }
 
     #[test]
@@ -123,7 +135,7 @@ mod tests {
             (400, code::INVALID_ARGUMENT)
         );
         assert_eq!(problem.detail(), Some("validation failed"));
-        assert_eq!(problem.errors(), Some(&serde_json::json!({"k": 1})));
+        assert_eq!(problem.errors(), Some(serde_json::json!({"k": 1})));
         assert_eq!(refused.to_problem().as_ref(), Some(problem));
     }
 }

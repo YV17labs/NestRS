@@ -35,7 +35,7 @@ fn a_maybe_undefined_is_held_to_the_rules_of_the_value_it_holds() {
     let Err(err) = (&ValidateProbe(&MaybeUndefined::Value(guarded("")))).maybe_validate() else {
         panic!("the value it holds must fail the length rule");
     };
-    assert_eq!(err.details(), Some(&length()));
+    assert_eq!(err.details(), Some(length()));
 
     let kept = MaybeUndefined::Value(guarded("x"));
     assert!((&ValidateProbe(&kept)).maybe_validate().is_ok());
@@ -50,7 +50,7 @@ fn a_maybe_undefined_is_held_to_the_rules_of_the_value_it_holds() {
     let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
         panic!("the list's first item must fail the length rule");
     };
-    assert_eq!(err.details(), Some(&json!({ "0": length() })));
+    assert_eq!(err.details(), Some(json!({ "0": length() })));
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn a_json_argument_is_held_to_the_rules_of_the_value_it_holds() {
     let Err(err) = (&ValidateProbe(&keyed)).maybe_validate() else {
         panic!("the value under `draft` must fail the length rule");
     };
-    assert_eq!(err.details(), Some(&json!({ "0": length() })));
+    assert_eq!(err.details(), Some(json!({ "0": length() })));
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn a_carrier_inside_a_list_is_held_at_its_position() {
     let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
         panic!("the second item must fail the length rule");
     };
-    assert_eq!(err.details(), Some(&json!({ "1": length() })));
+    assert_eq!(err.details(), Some(json!({ "1": length() })));
 
     let undefined = vec![
         MaybeUndefined::Undefined,
@@ -93,19 +93,19 @@ fn a_carrier_inside_a_list_is_held_at_its_position() {
     let Err(err) = (&ValidateProbe(&undefined)).maybe_validate() else {
         panic!("the third item must fail the length rule");
     };
-    assert_eq!(err.details(), Some(&json!({ "2": length() })));
+    assert_eq!(err.details(), Some(json!({ "2": length() })));
 
     let nested = vec![vec![Json(guarded(""))]];
     let Err(err) = (&ValidateProbe(&nested)).maybe_validate() else {
         panic!("the inner list's first item must fail the length rule");
     };
-    assert_eq!(err.details(), Some(&json!({ "0": { "0": length() } })));
+    assert_eq!(err.details(), Some(json!({ "0": { "0": length() } })));
 
     let boxed = vec![Json(guarded(""))].into_boxed_slice();
     let Err(err) = (&ValidateProbe(&boxed)).maybe_validate() else {
         panic!("the boxed slice's first item must fail the length rule");
     };
-    assert_eq!(err.details(), Some(&json!({ "0": length() })));
+    assert_eq!(err.details(), Some(json!({ "0": length() })));
 
     let kept = vec![Json(guarded("x"))];
     assert!((&ValidateProbe(&kept)).maybe_validate().is_ok());
@@ -131,6 +131,6 @@ fn every_list_async_graphql_decodes_answers_for_a_carrier_it_holds() {
         let Err(err) = refused else {
             panic!("the {list}'s item must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&expected), "{list}");
+        assert_eq!(err.details().as_ref(), Some(&expected), "{list}");
     }
 }

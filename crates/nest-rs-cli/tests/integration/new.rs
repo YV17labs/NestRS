@@ -186,6 +186,8 @@ fn new_workspace_greenfield() {
     assert!(justfile.contains(r#"if app == "--all""#));
     assert!(justfile.contains("mod test"));
     assert!(justfile.contains("mod db"));
+    let bacon = fs::read_to_string(root.join("bacon.toml")).unwrap();
+    assert!(bacon.contains("\nwatch = [\"locales\"]"), "{bacon}");
     assert_toolchain_pins_what_the_recipes_shell_out_to(&root);
 
     let test_just = fs::read_to_string(root.join("test.just")).unwrap();

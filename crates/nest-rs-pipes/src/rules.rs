@@ -331,7 +331,7 @@ mod tests {
         let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
             panic!("the third item must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "2": length() })));
+        assert_eq!(err.details(), Some(json!({ "2": length() })));
     }
 
     #[test]
@@ -344,7 +344,7 @@ mod tests {
             panic!("the value under `draft` must fail the length rule");
         };
         let details = err.details().expect("the failing value's fields");
-        assert_eq!(details, &json!({ "1": { "0": length() } }));
+        assert_eq!(details, json!({ "1": { "0": length() } }));
         assert!(!details.to_string().contains("draft"), "{details}");
     }
 
@@ -357,13 +357,13 @@ mod tests {
         let Err(err) = (&ValidateProbe(&nested)).maybe_validate() else {
             panic!("the inner value must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "0": { "0": length() } })));
+        assert_eq!(err.details(), Some(json!({ "0": { "0": length() } })));
 
         let optional = HashMap::from([("draft".to_owned(), Some(guarded("")))]);
         let Err(err) = (&ValidateProbe(&optional)).maybe_validate() else {
             panic!("the value under `draft` must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "0": length() })));
+        assert_eq!(err.details(), Some(json!({ "0": length() })));
 
         let absent = HashMap::from([("draft".to_owned(), None::<Guarded>)]);
         assert!((&ValidateProbe(&absent)).maybe_validate().is_ok());
@@ -381,7 +381,7 @@ mod tests {
         let Err(err) = (&ValidateProbe(&both)).maybe_validate() else {
             panic!("the value must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "0": length() })));
+        assert_eq!(err.details(), Some(json!({ "0": length() })));
 
         let key_alone = HashMap::from([(guarded(""), guarded("x"))]);
         assert!((&ValidateProbe(&key_alone)).maybe_validate().is_ok());
@@ -405,19 +405,19 @@ mod tests {
         let Err(err) = (&ValidateProbe(&keyed)).maybe_validate() else {
             panic!("the second item must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "0": { "1": length() } })));
+        assert_eq!(err.details(), Some(json!({ "0": { "1": length() } })));
 
         let optional = Some(vec![Some(guarded(""))]);
         let Err(err) = (&ValidateProbe(&optional)).maybe_validate() else {
             panic!("the first item must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "0": length() })));
+        assert_eq!(err.details(), Some(json!({ "0": length() })));
 
         let twice = Some(Some(guarded("")));
         let Err(err) = (&ValidateProbe(&twice)).maybe_validate() else {
             panic!("the value must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&length()));
+        assert_eq!(err.details(), Some(length()));
     }
 
     #[test]
@@ -426,7 +426,7 @@ mod tests {
         let Err(err) = (&ValidateProbe(&held)).maybe_validate() else {
             panic!("the value its `Ok` holds must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&length()));
+        assert_eq!(err.details(), Some(length()));
 
         let unheld = Err::<Guarded, Guarded>(guarded(""));
         assert!((&ValidateProbe(&unheld)).maybe_validate().is_ok());
@@ -442,7 +442,7 @@ mod tests {
         let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
             panic!("the second item must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+        assert_eq!(err.details(), Some(json!({ "1": length() })));
     }
 
     #[test]
@@ -465,7 +465,7 @@ mod tests {
             let Err(err) = refused else {
                 panic!("the {list}'s item must fail the length rule");
             };
-            assert_eq!(err.details(), Some(&expected), "{list}");
+            assert_eq!(err.details().as_ref(), Some(&expected), "{list}");
         }
     }
 
@@ -504,7 +504,7 @@ mod tests {
         let Err(err) = (&ValidateProbe(&declared)).maybe_validate() else {
             panic!("the payload must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&length()));
+        assert_eq!(err.details(), Some(length()));
 
         let undeclared = Unruled::One(guarded(""));
         assert!((&ValidateProbe(&undeclared)).maybe_validate().is_ok());
@@ -521,7 +521,7 @@ mod tests {
         let Err(err) = (&ValidateProbe(&shared)).maybe_validate() else {
             panic!("the value the `Arc` points to must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&length()));
+        assert_eq!(err.details(), Some(length()));
 
         let counted = Rc::new(guarded(""));
         assert!((&ValidateProbe(&counted)).maybe_validate().is_err(), "Rc");
@@ -537,13 +537,13 @@ mod tests {
         let Err(err) = (&ValidateProbe(&optional)).maybe_validate() else {
             panic!("the value the `Option` holds must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&length()));
+        assert_eq!(err.details(), Some(length()));
 
         let listed = vec![Arc::new(guarded("x")), Arc::new(guarded(""))];
         let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
             panic!("the second item must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+        assert_eq!(err.details(), Some(json!({ "1": length() })));
     }
 
     #[test]
@@ -563,14 +563,14 @@ mod tests {
             let Err(err) = refused else {
                 panic!("the {pointer}'s second item must fail the length rule");
             };
-            assert_eq!(err.details(), Some(&expected), "{pointer}");
+            assert_eq!(err.details().as_ref(), Some(&expected), "{pointer}");
         }
 
         let optional: Box<[Option<Guarded>]> = vec![None, Some(guarded(""))].into_boxed_slice();
         let Err(err) = (&ValidateProbe(&optional)).maybe_validate() else {
             panic!("the second item must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&expected));
+        assert_eq!(err.details(), Some(expected));
 
         let unruled: Box<[String]> = vec![String::new()].into_boxed_slice();
         assert!((&ValidateProbe(&unruled)).maybe_validate().is_ok());
@@ -601,22 +601,19 @@ mod tests {
         let Err(err) = (&ValidateProbe(&both)).maybe_validate() else {
             panic!("both elements must fail the length rule");
         };
-        assert_eq!(
-            err.details(),
-            Some(&json!({ "0": length(), "1": length() }))
-        );
+        assert_eq!(err.details(), Some(json!({ "0": length(), "1": length() })));
 
         let second = (guarded("x"), guarded(""));
         let Err(err) = (&ValidateProbe(&second)).maybe_validate() else {
             panic!("the second element must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+        assert_eq!(err.details(), Some(json!({ "1": length() })));
 
         let single = (guarded(""),);
         let Err(err) = (&ValidateProbe(&single)).maybe_validate() else {
             panic!("the element must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "0": length() })));
+        assert_eq!(err.details(), Some(json!({ "0": length() })));
 
         let kept = (guarded("x"), guarded("x"));
         assert!((&ValidateProbe(&kept)).maybe_validate().is_ok());
@@ -629,20 +626,20 @@ mod tests {
             panic!("the second element must fail the length rule");
         };
         let details = err.details().expect("the failing element's fields");
-        assert_eq!(details, &json!({ "1": length() }));
+        assert_eq!(details, json!({ "1": length() }));
         assert!(!details.to_string().contains("draft"), "{details}");
 
         let scalars = (guarded(""), 7_u64, true, 'x', 1.5_f64, Uuid::nil());
         let Err(err) = (&ValidateProbe(&scalars)).maybe_validate() else {
             panic!("the first element must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "0": length() })));
+        assert_eq!(err.details(), Some(json!({ "0": length() })));
 
         let between = (0_u8, guarded(""), String::new());
         let Err(err) = (&ValidateProbe(&between)).maybe_validate() else {
             panic!("the second element must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+        assert_eq!(err.details(), Some(json!({ "1": length() })));
 
         let kept = ("draft".to_owned(), guarded("x"));
         assert!((&ValidateProbe(&kept)).maybe_validate().is_ok());
@@ -657,7 +654,7 @@ mod tests {
         let Err(err) = (&ValidateProbe(&pairs)).maybe_validate() else {
             panic!("the second pair's value must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "1": { "1": length() } })));
+        assert_eq!(err.details(), Some(json!({ "1": { "1": length() } })));
 
         let shapes = (vec![guarded("x"), guarded("")], Some(guarded("")));
         let Err(err) = (&ValidateProbe(&shapes)).maybe_validate() else {
@@ -665,20 +662,20 @@ mod tests {
         };
         assert_eq!(
             err.details(),
-            Some(&json!({ "0": { "1": length() }, "1": length() }))
+            Some(json!({ "0": { "1": length() }, "1": length() }))
         );
 
         let nested = (("k".to_owned(), guarded("")), 0_u8);
         let Err(err) = (&ValidateProbe(&nested)).maybe_validate() else {
             panic!("the inner pair's value must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "0": { "1": length() } })));
+        assert_eq!(err.details(), Some(json!({ "0": { "1": length() } })));
 
         let optional = Some((0_u8, guarded("")));
         let Err(err) = (&ValidateProbe(&optional)).maybe_validate() else {
             panic!("the pair's value must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "1": length() })));
+        assert_eq!(err.details(), Some(json!({ "1": length() })));
     }
 
     #[test]
@@ -721,7 +718,7 @@ mod tests {
         let Err(err) = (&ValidateProbe(&widest)).maybe_validate() else {
             panic!("the last element must fail the length rule");
         };
-        assert_eq!(err.details(), Some(&json!({ "15": length() })));
+        assert_eq!(err.details(), Some(json!({ "15": length() })));
     }
 
     #[test]

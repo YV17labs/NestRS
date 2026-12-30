@@ -987,19 +987,37 @@ async fn update_many_patches_only_the_rows_its_scope_and_its_condition_admit() {
     }
 }
 
-/// `Update` on the articles of `org`, whatever column it sets.
+/// `Update` on the articles of `org` that are not sealed, whatever column it sets.
 fn updating_in(org: Uuid) -> Ability {
     granting(|b| {
         b.can(Action::Update, article::Entity)
+            .when(|p| p.ne(article::Column::Body, "sealed"))
             .when(|p| p.eq(article::Column::OrgId, org));
     })
 }
 
-fn handed_to(row: &article::Model, org: Uuid) -> article::ActiveModel {
-    article::ActiveModel {
-        org_id: Set(org),
-        ..row.clone().into_active_model()
-    }
+/// What `updating_in` refuses, and the column it names: a patch refused before it is sent, and one
+/// only the database refuses.
+fn refused_by_updating_in(other: Uuid) -> [(article::ActiveModel, &'static str); 2] {
+    let handed = article::ActiveModel {
+        org_id: Set(other),
+        ..Default::default()
+    };
+    let sealed = article::ActiveModel {
+        body: Set("sealed".to_owned()),
+        ..Default::default()
+    };
+    [(handed, "org_id"), (sealed, "body")]
+}
+
+fn update_of(
+    row: &article::Model,
+    patch: article::ActiveModel,
+) -> impl Future<Output = Result<article::Model, RepoError>> {
+    Repo::<article::Entity>::update(article::ActiveModel {
+        id: Set(row.id),
+        ..patch
+    })
 }
 
 fn retitled(row: &article::Model, title: &str) -> article::ActiveModel {
@@ -1029,22 +1047,25 @@ fn assert_refused<T: std::fmt::Debug>(answer: &Result<T, RepoError>, column: &st
 }
 
 #[tokio::test]
-async fn an_update_handing_its_row_to_another_org_is_refused_and_the_row_stands() {
+async fn a_refused_update_is_said_once_and_its_row_stands() {
     let conn = db().await;
     let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
     let row = an_article(&conn, org).await;
-    let logs = nest_rs_testing::LogCapture::install();
 
-    let handed = Repo::<article::Entity>::update(handed_to(&row, other));
-    let handed = under(&conn, updating_in(org), handed).await;
+    for (patch, column) in refused_by_updating_in(other) {
+        let logs = nest_rs_testing::LogCapture::install();
 
-    assert_refused(&handed, "org_id");
-    assert_eq!(stored(&conn, &row).await, row);
-    let line = logs.expect_one(nest_rs_seaorm::target::ORM, OUTSIDE_AS_WRITTEN);
-    assert_eq!(line.level, "warn");
-    assert_eq!(line.field("entity").as_deref(), Some("repo_probe_articles"));
-    assert_eq!(line.field("columns").as_deref(), Some("org_id"));
-    assert!(!line.quotes(&other.to_string()), "{line:?}");
+        let refused = under(&conn, updating_in(org), update_of(&row, patch)).await;
+
+        assert_refused(&refused, column);
+        assert_eq!(stored(&conn, &row).await, row);
+        let line = logs.expect_one(nest_rs_seaorm::target::ORM, OUTSIDE_AS_WRITTEN);
+        assert_eq!(line.level, "warn");
+        assert_eq!(line.field("entity").as_deref(), Some("repo_probe_articles"));
+        assert_eq!(line.field("columns").as_deref(), Some("org_id,body"));
+        assert!(!line.quotes(&other.to_string()), "{line:?}");
+        assert!(!line.quotes("sealed"), "{line:?}");
+    }
 }
 
 /// The update sets the code alone, and the table moves the row to another tenant, in the
@@ -1178,32 +1199,56 @@ async fn one_row_leaving_its_grants_refuses_a_whole_bulk_patch() {
     assert_eq!(stored(&conn, &stays).await, stays);
 }
 
+/// Its key addresses a row and is written nowhere: one the caller's grants do not hold is a row
+/// out of reach, and its unit goes on.
+#[tokio::test]
+async fn an_update_of_a_row_its_grants_hold_by_key_finds_no_other() {
+    let conn = db().await;
+    let org = Uuid::now_v7();
+    let (mine, other) = (an_article(&conn, org).await, an_article(&conn, org).await);
+    let retitled = |row: &article::Model| {
+        Repo::<article::Entity>::update(article::ActiveModel {
+            id: Set(row.id),
+            title: Set("second".to_owned()),
+            ..Default::default()
+        })
+    };
+
+    let unit = with_ability(Arc::new(managing_one(org, mine.id)), async {
+        let refused = retitled(&other).await;
+        assert!(matches!(refused, Err(RepoError::NotFound)), "{refused:?}");
+        retitled(&mine).await
+    });
+
+    let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
+    assert_eq!(stored(&conn, &mine).await, kept);
+    assert_eq!(stored(&conn, &other).await, other);
+}
+
 #[tokio::test]
 async fn a_refused_update_its_body_swallows_is_undone_with_its_whole_unit() {
     let conn = db().await;
-    let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let org = Uuid::now_v7();
     let (row, beside) = (an_article(&conn, org).await, an_article(&conn, org).await);
-    let handing = article::ActiveModel {
-        org_id: Set(other),
-        ..Default::default()
-    };
 
-    for bulk in [false, true] {
-        let unit = with_ability(Arc::new(updating_in(org)), async {
-            Repo::<article::Entity>::update(retitled(&beside, "second")).await?;
-            if bulk {
-                let only = article::Column::Id.eq(row.id);
-                let refused = Repo::<article::Entity>::update_many(handing.clone(), only).await;
-                assert_refused(&refused, "org_id");
-            } else {
-                let refused = Repo::<article::Entity>::update(handed_to(&row, other)).await;
-                assert_refused(&refused, "org_id");
+    for (patch, column) in refused_by_updating_in(Uuid::now_v7()) {
+        for bulk in [false, true] {
+            let patch = patch.clone();
+            let unit = with_ability(Arc::new(updating_in(org)), async {
+                Repo::<article::Entity>::update(retitled(&beside, "second")).await?;
+                if bulk {
+                    let only = article::Column::Id.eq(row.id);
+                    let refused = Repo::<article::Entity>::update_many(patch, only).await;
+                    assert_refused(&refused, column);
+                } else {
+                    assert_refused(&update_of(&row, patch).await, column);
+                }
+                Ok(())
+            });
+            assert!(in_a_unit(&conn, unit).await.is_err(), "nothing is kept");
+            for row in [&row, &beside] {
+                assert_eq!(stored(&conn, row).await, *row);
             }
-            Ok(())
-        });
-        assert!(in_a_unit(&conn, unit).await.is_err(), "nothing is kept");
-        for row in [&row, &beside] {
-            assert_eq!(stored(&conn, row).await, *row);
         }
     }
 }
@@ -1211,38 +1256,42 @@ async fn a_refused_update_its_body_swallows_is_undone_with_its_whole_unit() {
 #[tokio::test]
 async fn an_update_refused_in_an_atomic_block_is_undone_alone() {
     let conn = db().await;
-    let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let org = Uuid::now_v7();
     let (row, beside) = (an_article(&conn, org).await, an_article(&conn, org).await);
 
-    let unit = with_ability(Arc::new(updating_in(org)), async {
-        let handed = Repo::<article::Entity>::update(handed_to(&row, other));
-        assert_refused(&atomic(handed).await, "org_id");
-        Repo::<article::Entity>::update(retitled(&beside, "second")).await
-    });
+    for (patch, column) in refused_by_updating_in(Uuid::now_v7()) {
+        let title = format!("beside {column}");
+        let unit = with_ability(Arc::new(updating_in(org)), async {
+            assert_refused(&atomic(update_of(&row, patch)).await, column);
+            Repo::<article::Entity>::update(retitled(&beside, &title)).await
+        });
 
-    let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
-    assert_eq!(stored(&conn, &beside).await, kept);
-    assert_eq!(stored(&conn, &row).await, row);
+        let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
+        assert_eq!(kept.title, title);
+        assert_eq!(stored(&conn, &beside).await, kept);
+        assert_eq!(stored(&conn, &row).await, row);
+    }
 }
 
 #[tokio::test]
 async fn an_atomic_block_swallowing_a_refusal_is_undone_and_says_so() {
     let conn = db().await;
-    let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let org = Uuid::now_v7();
     let row = an_article(&conn, org).await;
 
-    let unit = with_ability(Arc::new(updating_in(org)), async {
-        let block = atomic(async {
-            let refused = Repo::<article::Entity>::update(handed_to(&row, other)).await;
-            assert_refused(&refused, "org_id");
-            Ok::<_, AtomicError>(())
+    for (patch, column) in refused_by_updating_in(Uuid::now_v7()) {
+        let unit = with_ability(Arc::new(updating_in(org)), async {
+            let block = atomic(async {
+                assert_refused(&update_of(&row, patch).await, column);
+                Ok::<_, AtomicError>(())
+            });
+            assert!(matches!(block.await, Err(AtomicError::Poisoned { .. })));
+            Ok(())
         });
-        assert!(matches!(block.await, Err(AtomicError::Poisoned { .. })));
-        Ok(())
-    });
 
-    in_a_unit(&conn, unit).await.expect("the unit commits");
-    assert_eq!(stored(&conn, &row).await, row);
+        in_a_unit(&conn, unit).await.expect("the unit commits");
+        assert_eq!(stored(&conn, &row).await, row);
+    }
 }
 
 #[tokio::test]

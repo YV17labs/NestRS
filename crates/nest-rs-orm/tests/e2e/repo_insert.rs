@@ -410,6 +410,109 @@ async fn a_row_is_looked_for_by_the_key_its_relation_points_to() {
     assert!(matches!(refused.await, Err(Failed::Unit(_))));
 }
 
+/// What the pages stand on. Another's delete looks for no row of theirs, the blog's holding none.
+#[expect(dead_code, reason = "none is read")]
+#[entity]
+struct Shelf {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+/// A page is met by its code, or by its slug, which its table lets no two hold, one deleted among
+/// them.
+#[expect(dead_code, reason = "none is read")]
+#[entity]
+struct Page {
+    #[column(key)]
+    code: String,
+    #[column(tenant)]
+    org_id: i64,
+    shelf_id: i64,
+    shelf: BelongsTo<Shelf>,
+    #[column(unique)]
+    slug: String,
+    deleted_at: Option<Timestamp>,
+}
+
+/// Its index holds the deleted rows too: met by one, an upsert is refused as a plain insert is, and
+/// running it again would change nothing.
+#[tokio::test]
+async fn an_upsert_met_by_a_deleted_row_is_a_key_held() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "CREATE TABLE shelf (id bigint PRIMARY KEY, org_id bigint NOT NULL, deleted_at timestamptz); \
+         INSERT INTO shelf VALUES (1, 1), (2, 2); \
+         CREATE TABLE page (code text PRIMARY KEY, org_id bigint NOT NULL, \
+         shelf_id bigint NOT NULL REFERENCES shelf, slug text NOT NULL, deleted_at timestamptz); \
+         CREATE UNIQUE INDEX page_slug ON page (slug) WHERE deleted_at IS NULL; \
+         CREATE UNIQUE INDEX page_slug_ever ON page (slug); \
+         INSERT INTO page VALUES ('gone', 1, 1, 'gone', now()), \
+         ('theirs', 2, 2, 'theirs', NULL), ('theirs gone', 2, 2, 'theirs gone', now())",
+    )
+    .await;
+    let member = || {
+        For::Caller(ability(|rules| {
+            rules.tenant(1).can(Manage, (Shelf, Page));
+        }))
+    };
+    let page = |code: &str, slug: &str| NewPage {
+        code: code.into(),
+        shelf_id: 1,
+        slug: slug.into(),
+    };
+    for there in ["gone", "theirs", "theirs gone"] {
+        for write in 0..4 {
+            let refused = unit(lab.pool(), member(), async {
+                let of = |code, slug| Repo::<Page>::insert(page(code, slug));
+                match write {
+                    0 => of(there, "new").or_update(Page::code).await.map(drop),
+                    1 => of(there, "new").or_existing(Page::code).await.map(drop),
+                    2 => of("new", there).or_update(Page::slug).await.map(drop),
+                    _ => of("new", there).or_existing(Page::slug).await.map(drop),
+                }
+            });
+            let Err(Failed::Repo(RepoError::UniqueViolation(held))) = refused.await else {
+                panic!("{there}, {write}: a key held");
+            };
+            if write < 2 {
+                assert_eq!(held.constraint(), Some("page_pkey"));
+            }
+        }
+    }
+    for there in ["gone", "theirs gone"] {
+        for write in 0..2 {
+            let refused = unit(lab.pool(), For::Job, async {
+                let of = |code, slug| {
+                    let new = Repo::<Page>::unscoped().insert(page(code, slug));
+                    new.set(Page::org_id, 1)
+                };
+                match write {
+                    0 => of(there, "new").or_update(Page::code).await.map(drop),
+                    _ => of("new", there).or_update(Page::slug).await.map(drop),
+                }
+            });
+            let refused = refused.await;
+            let held = matches!(refused, Err(Failed::Repo(RepoError::UniqueViolation(_))));
+            assert!(held, "{there}, {write}: {refused:?}");
+        }
+    }
+    let refused = unit(lab.pool(), For::Job, async {
+        let again = Repo::<Comment>::unscoped().insert(NewComment {
+            post_id: 110,
+            reply_to: None,
+            pinned_by: None,
+            body: "again".into(),
+        });
+        let again = again.set(Comment::org_id, 1).set(Comment::id, 1101);
+        again.or_update(Comment::id).await.map(drop)
+    });
+    let refused = refused.await;
+    let held = matches!(refused, Err(Failed::Repo(RepoError::UniqueViolation(_))));
+    assert!(held, "{refused:?}");
+}
+
 /// The slug of a post of org 2, of one whose author is banned, of one by a deleted author.
 const UNREACHED: [&str; 3] = ["p210", "p150", "p120"];
 

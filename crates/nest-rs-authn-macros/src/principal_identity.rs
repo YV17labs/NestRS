@@ -1,5 +1,5 @@
-//! `#[derive(PrincipalIdentity)]` — a claims type's subject, tenant and scopes,
-//! read off the fields `#[principal(…)]` marks.
+//! `#[derive(PrincipalIdentity)]` — a claims type's subject, tenant, scopes and
+//! language, read off the fields `#[principal(…)]` marks.
 
 use nest_rs_codegen::__private::takes_value;
 use nest_rs_codegen::{Grammar, take_single_attr};
@@ -10,16 +10,17 @@ use syn::spanned::Spanned;
 use syn::{Attribute, Data, DeriveInput, Fields, Ident, Member, Token};
 
 /// The roles a field plays, each played by one field.
-const PRINCIPAL: Grammar =
-    Grammar::new("principal", &["actor", "tenant", "scopes"]).with_remedies(&[
+const PRINCIPAL: Grammar = Grammar::new("principal", &["actor", "tenant", "scopes", "locale"])
+    .with_remedies(&[
         ("actor", "a principal names one subject"),
         ("tenant", "a principal acts within one tenant"),
         ("scopes", "a credential carries one scope list"),
+        ("locale", "a principal is spoken to in one language"),
     ]);
 
 /// What a misplaced or empty `#[principal]` is told.
 const NAMES_A_ROLE: &str = "#[principal] names the role its field plays — `#[principal(actor)]`, \
-                            `#[principal(tenant)]` or `#[principal(scopes)]`";
+                            `#[principal(tenant)]`, `#[principal(scopes)]` or `#[principal(locale)]`";
 
 pub(crate) fn principal_identity(input: TokenStream) -> TokenStream {
     expand(input).unwrap_or_else(syn::Error::into_compile_error)
@@ -42,6 +43,7 @@ struct Roles {
     actor: Option<Marked>,
     tenant: Option<Marked>,
     scopes: Option<Marked>,
+    locale: Option<Marked>,
 }
 
 fn expand(input: TokenStream) -> syn::Result<TokenStream> {
@@ -77,20 +79,25 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             &item.ident,
             "#[derive(PrincipalIdentity)] requires a field marked `#[principal(actor)]`: the \
              subject the verified credential names, an access token's `sub`; \
-             `#[principal(tenant)]` and `#[principal(scopes)]` are optional",
+             `#[principal(tenant)]`, `#[principal(scopes)]` and `#[principal(locale)]` are optional",
         ));
     };
 
     let ident = &item.ident;
-    let actor = identifier(&actor, Role::Actor);
-    let tenant = roles.tenant.map(|tenant| {
-        let read = identifier(&tenant, Role::Tenant);
-        quote! {
-            fn tenant_id(&self) -> ::std::option::Option<::std::string::String> {
+    let answers = |field: Option<Marked>, method: &str, role| {
+        let field = field?;
+        let (method, read) = (
+            Ident::new(method, Span::call_site()),
+            identifier(&field, role, &quote!(self)),
+        );
+        Some(quote! {
+            fn #method(&self) -> ::std::option::Option<::std::string::String> {
                 #read
             }
-        }
-    });
+        })
+    };
+    let actor = answers(Some(actor), "actor_id", Role::Actor);
+    let tenant = answers(roles.tenant, "tenant_id", Role::Tenant);
     let scopes = roles.scopes.map(|Marked { member, span }| {
         // A list, never an `Option`, so a credential sent without its scope
         // claim stays scope-aware; spanned at the field, so its refusal is.
@@ -102,13 +109,20 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     });
+    let locale = roles.locale.map(|field| {
+        let read = identifier(&field, Role::Locale, &quote!(principal));
+        quote! {
+            const LOCALE: ::std::option::Option<
+                fn(&Self) -> ::std::option::Option<::std::string::String>,
+            > = ::std::option::Option::Some(|principal| #read);
+        }
+    });
     Ok(quote! {
         impl ::nest_rs_authn::PrincipalIdentity for #ident {
-            fn actor_id(&self) -> ::std::option::Option<::std::string::String> {
-                #actor
-            }
+            #actor
             #tenant
             #scopes
+            #locale
         }
 
         impl ::nest_rs_core::AmbientValue for #ident {}
@@ -143,7 +157,8 @@ fn roles(fields: &Fields) -> syn::Result<Roles> {
         let role = match key.unraw().to_string().as_str() {
             "actor" => &mut roles.actor,
             "tenant" => &mut roles.tenant,
-            _ => &mut roles.scopes,
+            "scopes" => &mut roles.scopes,
+            _ => &mut roles.locale,
         };
         *role = Some(field);
     }
@@ -201,21 +216,23 @@ fn at(member: &Member, span: Span) -> Member {
 enum Role {
     Actor,
     Tenant,
+    Locale,
 }
 
-/// What an `actor` or `tenant` field answers, read by its type: the text its
+/// What an `actor`, `tenant` or `locale` field answers, read by its type: the text its
 /// value prints, `None` for an optional field holding none, and a type that
 /// prints nothing refused in its role's words at the field.
-fn identifier(field: &Marked, role: Role) -> TokenStream {
+fn identifier(field: &Marked, role: Role, principal: &TokenStream) -> TokenStream {
     let Marked { member, span } = field;
     let (marker, refusal) = match role {
         Role::Actor => (quote!(Actor), quote!(ActorRefusal)),
         Role::Tenant => (quote!(Tenant), quote!(TenantRefusal)),
+        Role::Locale => (quote!(Locale), quote!(LocaleRefusal)),
     };
     // Spanned at the field, so a refusal points at the type it refuses.
     let read = quote_spanned! {*span=>
         (&&::nest_rs_authn::__private::IdentifierProbe(
-            &self.#member,
+            &#principal.#member,
             ::std::marker::PhantomData::<::nest_rs_authn::__private::#marker>,
         ))
         .identifier()
@@ -254,6 +271,8 @@ mod tests {
                 pub org_id: Uuid,
                 #[principal(scopes)]
                 pub scope: Vec<String>,
+                #[principal(locale)]
+                pub locale: Option<String>,
                 pub roles: Vec<Role>,
             }
         });
@@ -279,6 +298,12 @@ mod tests {
             expanded.contains("fn scopes") && expanded.contains("scope_list (& self . scope)"),
             "{expanded}"
         );
+        assert!(
+            expanded.contains("const LOCALE")
+                && expanded.contains("IdentifierProbe (& principal . locale")
+                && expanded.contains("LocaleRefusal"),
+            "{expanded}"
+        );
         assert!(!expanded.contains("roles"), "{expanded}");
     }
 
@@ -293,6 +318,7 @@ mod tests {
         assert!(expanded.contains("fn actor_id"), "{expanded}");
         assert!(!expanded.contains("fn tenant_id"), "{expanded}");
         assert!(!expanded.contains("fn scopes"), "{expanded}");
+        assert!(!expanded.contains("const LOCALE"), "{expanded}");
     }
 
     #[test]
@@ -317,8 +343,10 @@ mod tests {
         });
         assert!(
             refusal.contains("requires a field marked `#[principal(actor)]`")
-                && refusal
-                    .contains("`#[principal(tenant)]` and `#[principal(scopes)]` are optional"),
+                && refusal.contains(
+                    "`#[principal(tenant)]`, `#[principal(scopes)]` and `#[principal(locale)]` \
+                     are optional"
+                ),
             "{refusal}"
         );
         assert!(
@@ -331,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_role_is_refused_listing_the_three() {
+    fn an_unknown_role_is_refused_listing_every_one() {
         assert_eq!(
             refused(quote! {
                 pub struct Claims {
@@ -339,7 +367,8 @@ mod tests {
                     pub sub: String,
                 }
             }),
-            "unknown #[principal] argument `subject`; expected `actor`, `tenant` or `scopes`",
+            "unknown #[principal] argument `subject`; expected `actor`, `tenant`, `scopes` or \
+             `locale`",
         );
     }
 

@@ -12,6 +12,8 @@ pub struct Claims {
     pub sub: Vec<u8>,
     #[principal(tenant)]
     pub org: Option<Opaque>,
+    #[principal(locale)]
+    pub language: Opaque,
 }
 
 fn main() {}

@@ -1,6 +1,7 @@
 use nest_rs::http::{
     Field, FromRequest, HttpError, Multipart, ProblemDetails, Request, RequestBody, Result,
 };
+use nest_rs::i18n::t;
 
 pub struct UploadedAudio {
     pub part: Field,
@@ -15,7 +16,7 @@ impl<'a> FromRequest<'a> for UploadedAudio {
             }
         }
         Err(HttpError::from(
-            ProblemDetails::bad_request().with_detail("multipart body has no `file` part"),
+            ProblemDetails::bad_request().with_detail(t!("audio.no_file")),
         ))
     }
 }

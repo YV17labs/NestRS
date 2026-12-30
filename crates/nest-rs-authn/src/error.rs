@@ -12,7 +12,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nest_rs_core::__private::{OpaqueCause, shorten};
+use nest_rs_core::__private::{OpaqueCause, sentence, shorten};
 use nest_rs_core::{Problem, ToProblem};
 use nest_rs_guards::BearerErrorCode;
 use nest_rs_http::{HeaderValue, IntoResponse, Response, ResponseError, StatusCode, header};
@@ -78,16 +78,6 @@ impl Error for PasswordError {
 #[non_exhaustive]
 pub struct UnknownAlgorithmError;
 
-/// What a caller is told when its credential could not be evaluated: the
-/// identity store was unreachable ([`AuthError::Unavailable`]), or the strategy
-/// asking it did not answer within
-/// [`AUTHENTICATE_TIMEOUT`](crate::AUTHENTICATE_TIMEOUT).
-pub(crate) const UNAVAILABLE: &str = "authentication unavailable";
-
-/// What a caller is told when a strategy or its configuration failed
-/// ([`AuthError::Failed`]).
-const FAILED: &str = "authentication failed";
-
 /// Opaque "wrong credentials" failure for any password-login path.
 ///
 /// Returned by services that verify a password against a stored hash: missing
@@ -96,7 +86,7 @@ const FAILED: &str = "authentication failed";
 /// is [`AuthError::Unavailable`].
 /// `Display` is the fixed `"invalid credentials"`.
 #[derive(Debug, Clone, thiserror::Error)]
-#[error("invalid credentials")]
+#[error("{}", sentence::INVALID_CREDENTIALS)]
 pub struct CredentialError;
 
 /// Why this server could not mint a token: it holds no signing key, or no
@@ -233,7 +223,7 @@ pub enum AuthError {
     /// challenge and logged at `warn`; it displays `"authentication failed"`,
     /// the body every caller reads. Built by [`failed`](Self::failed) or, with
     /// what failed, [`failed_because`](Self::failed_because).
-    #[error("{}", FAILED)]
+    #[error("{}", sentence::AUTHENTICATION_FAILED)]
     #[non_exhaustive]
     Failed {
         /// The detail, then the cause's chain, read through [`Error::source`].
@@ -249,7 +239,7 @@ pub enum AuthError {
     /// every caller reads.
     /// Built by [`unavailable`](Self::unavailable) or, with what failed,
     /// [`unavailable_because`](Self::unavailable_because).
-    #[error("{}", UNAVAILABLE)]
+    #[error("{}", sentence::AUTHENTICATION_UNAVAILABLE)]
     #[non_exhaustive]
     Unavailable {
         /// How long until a retry may succeed, when it is known — an identity
@@ -389,10 +379,10 @@ impl AuthError {
     /// Message safe to return in an HTTP 401 body (no strategy/configuration detail).
     pub fn client_message(&self) -> &'static str {
         match self {
-            Self::Failed { .. } => FAILED,
-            Self::MissingCredentials => "missing credentials",
-            Self::Unavailable { .. } => UNAVAILABLE,
-            _ => "invalid token",
+            Self::Failed { .. } => sentence::AUTHENTICATION_FAILED,
+            Self::MissingCredentials => sentence::MISSING_CREDENTIALS,
+            Self::Unavailable { .. } => sentence::AUTHENTICATION_UNAVAILABLE,
+            _ => sentence::INVALID_TOKEN,
         }
     }
 }

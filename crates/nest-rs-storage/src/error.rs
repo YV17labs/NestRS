@@ -536,9 +536,10 @@ pub(crate) const UNREAD: &str =
 /// (`client::get::GetResultError`, not reachable;
 /// `.claude/upstream/object_store.md`), and what that header holds. The first
 /// quotes the entry's name: only its start is read.
-const UNREAD_HEADERS: [(&str, &str); 2] = [
+const UNREAD_HEADERS: [(&str, &str); 3] = [
     ("Metadata value for ", "user metadata"),
     ("Content-Type header contained ", "Content-Type"),
+    ("Cache-Control header contained ", "Cache-Control"),
 ];
 
 /// What the store answered, read off object_store's sentence for a failed
@@ -714,6 +715,10 @@ mod tests {
             (
                 "Content-Type header contained non UTF-8 characters",
                 "Content-Type",
+            ),
+            (
+                "Cache-Control header contained non UTF-8 characters",
+                "Cache-Control",
             ),
         ];
         for (sentence, what) in sentences {

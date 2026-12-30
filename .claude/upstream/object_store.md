@@ -68,11 +68,11 @@
   `get_bytes` or `get_stream`, and the failure said only `S3`.
 - **Our side** — the store's HTTP connector drops the headers the client never
   returns before object_store reads them (`crates/nest-rs-storage/src/store.rs`,
-  `drop_unreturned`): the four entity headers from every answer, the type and
-  user metadata from an answer to a `GET`. `head`, which returns those two,
-  fails as `StorageError::Head`, its chain read off object_store's sentence by
-  `UNREAD_HEADERS` (`crates/nest-rs-storage/src/error.rs`), naming the header,
-  never its value.
+  `drop_unreturned`): the three entity headers no call returns from every
+  answer, the type, `Cache-Control` and user metadata from an answer to a
+  `GET`. `head`, which returns those three, fails as `StorageError::Head`, its
+  chain read off object_store's sentence by `UNREAD_HEADERS`
+  (`crates/nest-rs-storage/src/error.rs`), naming the header, never its value.
 - **Canary** —
   `an_object_answered_with_a_header_outside_visible_ascii_is_downloaded_and_head_fails_saying_what_it_holds`
   (`crates/nest-rs-storage/src/client.rs`): the day object_store reads such a

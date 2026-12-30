@@ -2,8 +2,8 @@
 //! which row each relation points to, and what deleting that row does.
 
 use nest_rs_database::__private::{
-    BelongsTo, Condition, Criteria, Entity, ErasedCondition, HasMany, HasOne, IndexInfo, OnDelete,
-    RowFilter, Statement, TableShape, Timestamp, Value,
+    BelongsTo, Condition, Criteria, Entity, ErasedCondition, HasMany, HasOne, IndexInfo, Lengthens,
+    OnDelete, ReadAs, RowFilter, Statement, TableShape, Timestamp, Value,
 };
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
@@ -172,12 +172,31 @@ struct Badge {
 fn asking<E: Entity>(condition: Condition<E>) -> String {
     let mut asked = Criteria::new();
     asked.filter(condition);
-    let read = Statement::rows(E::info(), RowFilter::unscoped(), asked);
-    let (_, asked) = read.text().split_once(" WHERE ").expect("a condition");
-    let plain = asked
-        .replace("OPERATOR(pg_catalog.", "")
-        .replace("pg_catalog.", "");
-    plain.replace("=) ", "= ").replace(">) ", "> ")
+    let read = plain(&Statement::rows(E::info(), RowFilter::unscoped(), asked));
+    let (_, asked) = read.split_once(" WHERE ").expect("a condition");
+    asked.to_owned()
+}
+
+/// The text of `statement`, its schemas left out.
+fn plain(statement: &Statement) -> String {
+    let text = statement.text().replace("OPERATOR(pg_catalog.", "");
+    let text = text.replace("pg_catalog.", "").replace("=) ", "= ");
+    text.replace(">) ", "> ")
+}
+
+/// The read of the rows `filter` reaches, and of `member` beside each.
+fn beside<E: Entity>(filter: RowFilter, member: impl Lengthens<E>) -> Statement {
+    let mut asked = Criteria::new();
+    drop(member.lengthen(ReadAs::new(E::read), &mut asked));
+    Statement::rows(E::info(), filter, asked)
+}
+
+fn refused(statement: &Statement) -> Option<&'static str> {
+    let why = |value: &Value| match value {
+        Value::Refused(_, why) => Some(*why),
+        _ => None,
+    };
+    statement.values().iter().find_map(why)
 }
 
 #[test]
@@ -248,17 +267,6 @@ fn a_rule_that_bars_by_the_rows_a_relation_chooses_is_refused_unsent() {
         Statement::rows(Seller::info(), filter, Criteria::new())
     };
     let chosen = || Seller::cheapest.has(Offer::price.lt(3));
-    let refused = |statement: &Statement| {
-        let refused = |value: &&Value| matches!(value, Value::Refused(..));
-        statement
-            .values()
-            .iter()
-            .find(refused)
-            .map(|value| match value {
-                Value::Refused(_, why) => *why,
-                _ => "",
-            })
-    };
     assert_eq!(refused(&rule(chosen())), None);
     assert_eq!(
         refused(&rule(!chosen())),
@@ -270,4 +278,63 @@ fn a_rule_that_bars_by_the_rows_a_relation_chooses_is_refused_unsent() {
     assert_eq!(refused(&rule(!Seller::offers.exists())), None);
     // A caller who asks for it is told of the rows as they are: it bars nothing.
     assert!(asking(!chosen()).starts_with("NOT (EXISTS (SELECT 1 FROM (SELECT "));
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Bid {
+    id: i64,
+    offer_id: i64,
+    offer: BelongsTo<Offer>,
+}
+
+/// What a relation reaches is held to its reader where it is joined: anywhere after, it would take
+/// the row it is added to away.
+#[test]
+fn a_row_one_points_to_is_joined_where_it_is_held_to_its_reader() {
+    let bids = RowFilter::scoped(Bid::id.gt(0).into(), |target| match target.name {
+        "Offer" => Offer::id.gt(1).into(),
+        _ => ErasedCondition::always(),
+    });
+    let offer = Bid::offer.filter(Offer::price.gt(3)).with(Offer::seller);
+    assert_eq!(
+        plain(&beside::<Bid>(bids, offer)),
+        concat!(
+            r#"SELECT t1."id", t1."offer_id", "#,
+            r#"t2."id", t2."price", t2."seller_code", t2."deleted_at", t3."id", t3."code" "#,
+            r#"FROM "bid" AS t1 "#,
+            r#"LEFT JOIN "offer" AS t2 ON t2."id" = t1."offer_id" AND t2."deleted_at" IS NULL "#,
+            r#"AND t2."id" > $1::int8 AND t2."price" > $2::int4 "#,
+            r#"LEFT JOIN "seller" AS t3 ON t3."code" = t2."seller_code" "#,
+            r#"WHERE t1."id" > $3::int8"#,
+        )
+    );
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Shop {
+    id: i64,
+    code: String,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Till {
+    id: i64,
+    shop_code: String,
+    #[relation(key = shop_code, to = code)]
+    shop: BelongsTo<Shop>,
+}
+
+/// Joined, two shops of one code would answer their till twice: the boot refuses it, and so does
+/// the read of an entity no app imports.
+#[test]
+fn a_row_is_joined_by_a_column_one_row_alone_holds() {
+    assert_eq!(
+        refused(&beside::<Till>(RowFilter::unscoped(), Till::shop)),
+        Some("a relation to one row goes by a column that several may hold: mark it unique")
+    );
+    let bid = beside::<Bid>(RowFilter::unscoped(), Bid::offer.with(Offer::seller));
+    assert_eq!(refused(&bid), None);
 }

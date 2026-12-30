@@ -94,6 +94,13 @@ async fn a_row_is_found_by_the_column_its_relation_points_to() {
             .filter(Customer::country.has(Country::name.eq("France")))
             .all();
         assert_eq!(ids_of(&french.await?), [10]);
+        let each = Repo::<Customer>::scoped(Read).order_by(Customer::id.asc());
+        let each = each.with(Customer::country).all().await?;
+        let each: Vec<_> = each
+            .iter()
+            .map(|(it, of)| (it.id, of.as_ref().map(|of| &*of.name)))
+            .collect();
+        assert_eq!(each, [(10, Some("France")), (11, None), (12, None)]);
         assert_eq!(named("fr").await?.country_code.as_deref(), Some("fr"));
         Ok(())
     });
@@ -109,6 +116,133 @@ async fn a_row_is_found_by_the_column_its_relation_points_to() {
         matches!(held, Err(Failed::Repo(RepoError::ForeignKeyViolation(_)))),
         "{held:?}"
     );
+}
+
+/// The posts of org 1 are one by each author and one by nobody, and their reader reads two of
+/// these authors: `bob` and `dan` are deleted, and `eve` is of org 2.
+#[tokio::test]
+async fn a_related_row_out_of_reach_takes_no_row_away() {
+    let lab = Lab::holding(BLOG).await;
+    let kept = unit(lab.pool(), of(1), async {
+        let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.desc());
+        let alone = |posts: Vec<Post>| -> Vec<i64> { posts.iter().map(|post| post.id).collect() };
+        type Named = Vec<(i64, Option<String>)>;
+        let named = |posts: Vec<(Post, Option<Author>)>| -> Named {
+            let name = |(post, author): (Post, Option<Author>)| (post.id, author.map(|it| it.name));
+            posts.into_iter().map(name).collect()
+        };
+        let every = named(posts().with(Post::author).all().await?);
+        let (ada, mal) = (Some("ada".to_owned()), Some("mal".to_owned()));
+        assert_eq!(
+            every,
+            [
+                (150, mal),
+                (140, None),
+                (130, None),
+                (120, None),
+                (110, ada),
+                (100, None),
+            ]
+        );
+        assert_eq!(
+            alone(posts().all().await?),
+            every.iter().map(|it| it.0).collect::<Vec<_>>()
+        );
+        for page in 0..4 {
+            let of = |posts: RepoSelect<Post>| posts.limit(2).offset(2 * page);
+            let with = named(of(posts()).with(Post::author).all().await?);
+            let ids: Vec<i64> = with.iter().map(|it| it.0).collect();
+            assert_eq!(alone(of(posts()).all().await?), ids, "page {page}");
+        }
+        // Whose name she asks for is asked of the related row alone.
+        let ada = || Post::author.filter(Author::name.eq("ada"));
+        let with = named(posts().with(ada()).all().await?);
+        assert_eq!((with.len(), with[0].1.as_deref()), (6, None));
+        let one = posts().filter(ada().exists()).with(ada()).one().await?;
+        assert_eq!(one.expect("hers").1.expect("herself").name, "ada");
+        let by_id = Repo::<Post>::scoped(Read)
+            .with(Post::author)
+            .find_by_id(130);
+        assert!(matches!(by_id.await?, Some((_, None))));
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// Each member of a row, and what is read beside it, are told apart where they are missing.
+#[tokio::test]
+async fn a_row_is_read_with_each_it_points_to_and_what_these_do() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "INSERT INTO comment (id, org_id, post_id, reply_to, pinned_by, body) VALUES
+             (1, 1, 110, NULL, 5, 'first'), (2, 1, 210, 1, NULL, 'second'),
+             (3, 1, 120, 2, 1, 'third'), (4, 1, 150, 1, 1, 'fourth')",
+    )
+    .await;
+    let kept = unit(lab.pool(), of_all(1), async {
+        let comments = Repo::<Comment>::scoped(Read)
+            .filter(Comment::id.lt(5))
+            .order_by(Comment::id.asc())
+            .with(Comment::post.with(Post::author))
+            .with(Comment::replied.with(Comment::replied.with(Comment::pinner)))
+            .with(Comment::pinner);
+        let said: Vec<_> = comments.all().await?;
+        let author = |it: &Option<Author>| it.as_ref().map(|it| it.name.clone());
+        let said: Vec<_> = said
+            .iter()
+            .map(|(comment, post, replied, pinner)| {
+                let post = post.as_ref().map(|(post, by)| (post.id, author(by)));
+                let replied = replied.as_ref().map(|(first, before)| {
+                    let before = before.as_ref();
+                    (first.id, before.map(|(it, pinner)| (it.id, author(pinner))))
+                });
+                (comment.id, post, replied, author(pinner))
+            })
+            .collect();
+        let named = |name: &str| Some(name.to_owned());
+        assert_eq!(
+            said,
+            [
+                (1, Some((110, named("ada"))), None, named("mal")),
+                // Its post is of org 2.
+                (2, None, Some((1, None)), None),
+                (
+                    3,
+                    Some((120, None)),
+                    Some((2, Some((1, named("mal"))))),
+                    named("ada")
+                ),
+                (4, Some((150, named("mal"))), Some((1, None)), named("ada")),
+            ]
+        );
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// The deleted ones a select reads are its own, whatever reaches the others.
+#[tokio::test]
+async fn what_a_relation_reaches_is_live_whatever_the_select_reads() {
+    let lab = Lab::holding(BLOG).await;
+    let kept = unit(lab.pool(), of(1), async {
+        let three = || {
+            let ids = Post::id.eq(111) | Post::id.eq(120) | Post::id.eq(121);
+            let posts = Repo::<Post>::with_tombstones(Read).filter(ids);
+            posts.order_by(Post::id.asc())
+        };
+        let with = three().with(Post::author).all().await?;
+        let with = with
+            .iter()
+            .map(|(post, by)| (post.id, by.as_ref().map(|it| &*it.name)));
+        assert_eq!(
+            with.collect::<Vec<_>>(),
+            [(111, Some("ada")), (120, None), (121, None)]
+        );
+        let kept = three().filter(Post::author.exists()).all().await?;
+        assert_eq!(kept.iter().map(|post| post.id).collect::<Vec<_>>(), [111]);
+        Ok(())
+    });
+    kept.await.expect("what stands");
 }
 
 /// The keys of the rows of `E` meeting each of `conditions` that the caller `of` says reads.

@@ -83,10 +83,10 @@ async fn cases(
     sent.expect("statements").iter().map(told).collect()
 }
 
-async fn read<E: Entity>(
+async fn read<E: Entity, R: Send + 'static>(
     lab: &Lab,
     said: &'static str,
-    select: RepoSelect<E>,
+    select: RepoSelect<E, R>,
     (filters, answers): (usize, &'static [i64]),
 ) -> Path {
     Path {
@@ -211,6 +211,36 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             "with the deleted, what points to it",
             Repo::<Author>::with_tombstones(Read).filter(posted()),
             (3, &[1, 2]),
+        )
+        .await,
+        read(&lab, "joined", posts().with(Post::author), (4, POSTS)).await,
+        read(
+            &lab,
+            "joined twice",
+            // Those on the posts of either org, on deleted ones and on ones by an author out of reach.
+            Repo::<Comment>::scoped(Read)
+                .filter(Comment::id.lte(1500) | Comment::id.eq(2100))
+                .with(Comment::post.with(Post::author)),
+            (
+                6,
+                &[
+                    1000, 1010, 1100, 1110, 1200, 1210, 1300, 1310, 1400, 1410, 1500, 2100,
+                ],
+            ),
+        )
+        .await,
+        read(
+            &lab,
+            "with the deleted, joined",
+            Repo::<Post>::with_tombstones(Read).with(Post::author),
+            (3, &[]),
+        )
+        .await,
+        read(
+            &lab,
+            "unscoped, joined",
+            Repo::<Post>::unscoped().with(Post::author),
+            (2, &[]),
         )
         .await,
         read(

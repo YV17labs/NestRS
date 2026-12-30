@@ -4,8 +4,8 @@ use std::marker::PhantomData;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, NullsSaid, OrderBy, RowCount, RowFilter, SoftDeletable, Statement,
-    UnitTurn, keyed,
+    Condition, Criteria, Entity, Is, Lengthens, NullsSaid, OrderBy, ReadAs, RowCount, RowFilter,
+    SoftDeletable, Statement, UnitTurn, keyed,
 };
 
 use crate::error::RepoError;
@@ -34,10 +34,11 @@ use crate::repo_scope::RepoScope;
 /// );
 /// ```
 #[must_use = "nothing is read until it runs"]
-pub struct RepoSelect<E> {
+pub struct RepoSelect<E, R = E> {
     scope: RepoScope,
     deleted: bool,
     asked: Criteria,
+    read: ReadAs<R>,
     of: PhantomData<fn() -> E>,
 }
 
@@ -48,6 +49,7 @@ impl<E: Entity> RepoSelect<E> {
             // A delete erases a row a soft delete stamped too.
             deleted: matches!(scope, RepoScope::Caller(Action::Delete)),
             asked: Criteria::default(),
+            read: ReadAs::new(E::read),
             of: PhantomData,
         }
     }
@@ -60,6 +62,54 @@ impl<E: Entity> RepoSelect<E> {
         Self {
             deleted: true,
             ..self
+        }
+    }
+}
+
+impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
+    /// Each row, and beside it what `member` adds to it: the one a relation points to, as an
+    /// `Option`, or a row and what was added to that one in its turn.
+    ///
+    /// The rows, their number and their order are the same with it and without: a related row that is
+    /// deleted, that its caller may not read or that is not there is `None`, and the three are alike.
+    ///
+    /// ```
+    /// use nest_rs_database::__private::BelongsTo;
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Author {
+    ///     id: i64,
+    ///     name: String,
+    /// }
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     author_id: i64,
+    ///     author: BelongsTo<Author>,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let posts = Repo::<Post>::unscoped().with(Post::author).all().await?;
+    /// for (post, author) in posts {
+    ///     println!("{} {:?}", post.id, author.map(|author| author.name));
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn with<M: Lengthens<R>>(mut self, member: M) -> RepoSelect<E, M::Row>
+    where
+        M::Of: Is<E>,
+    {
+        let read = member.lengthen(self.read, &mut self.asked);
+        RepoSelect {
+            scope: self.scope,
+            deleted: self.deleted,
+            asked: self.asked,
+            read,
+            of: PhantomData,
         }
     }
 
@@ -102,45 +152,52 @@ impl<E: Entity> RepoSelect<E> {
         Ok(Statement::rows(E::info(), self.filtered()?, self.asked))
     }
 
-    /// The same, and none where no row answers it whatever the table holds.
-    fn answerable(self) -> Result<Option<Statement>, RepoError> {
+    /// The same, and how its answer is read: none where no row answers it whatever the table holds.
+    fn answerable(self) -> Result<Option<(Statement, ReadAs<R>)>, RepoError> {
         let filter = self.filtered()?;
         let answerable = !filter.is_never();
-        Ok(answerable.then(|| Statement::rows(E::info(), filter, self.asked)))
+        Ok(answerable.then(|| (Statement::rows(E::info(), filter, self.asked), self.read)))
     }
 
     /// Every row it reads.
-    pub async fn all(self) -> Result<Vec<E>, RepoError> {
+    pub async fn all(self) -> Result<Vec<R>, RepoError> {
         Box::pin(self.run()).await
     }
 
     /// The first row it reads.
-    pub async fn one(mut self) -> Result<Option<E>, RepoError> {
-        self.asked.one();
-        Ok(Box::pin(self.run()).await?.pop())
+    pub async fn one(self) -> Result<Option<R>, RepoError> {
+        Box::pin(self.run_first()).await
     }
 
     /// The row whose key is `id`, where it is one of them. Where the table lets several rows hold
     /// it, that is refused, as a write of it is.
-    pub async fn find_by_id(mut self, id: E::Key) -> Result<Option<E>, RepoError> {
-        self.asked.filter(keyed::<E>(id));
-        Box::pin(self.run_one()).await
+    pub async fn find_by_id(self, id: E::Key) -> Result<Option<R>, RepoError> {
+        Box::pin(self.run_keyed(id)).await
     }
 
-    async fn run(self) -> Result<Vec<E>, RepoError> {
+    async fn run(self) -> Result<Vec<R>, RepoError> {
         let mut turn = UnitTurn::to_read().await?;
-        let Some(statement) = self.answerable()? else {
+        let Some((statement, read)) = self.answerable()? else {
             return Ok(Vec::new());
         };
-        Ok(turn.lease().await?.answered(statement, E::read).await?)
+        let lease = turn.lease().await?;
+        Ok(lease.answered(statement, |row| read.read(row)).await?)
     }
 
-    async fn run_one(self) -> Result<Option<E>, RepoError> {
+    async fn run_first(mut self) -> Result<Option<R>, RepoError> {
+        self.asked.one();
+        Ok(self.run().await?.pop())
+    }
+
+    async fn run_keyed(mut self, id: E::Key) -> Result<Option<R>, RepoError> {
+        self.asked.filter(keyed::<E>(id));
         let mut turn = UnitTurn::to_read().await?;
-        let Some(statement) = self.answerable()? else {
+        let Some((statement, read)) = self.answerable()? else {
             return Ok(None);
         };
         let lease = turn.lease().await?;
-        Ok(lease.one(statement, E::info(), E::read).await?)
+        Ok(lease
+            .one(statement, E::info(), |row| read.read(row))
+            .await?)
     }
 }

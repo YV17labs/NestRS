@@ -147,6 +147,8 @@ mod outbox;
 #[cfg(feature = "postgres")]
 mod pool;
 #[cfg(feature = "postgres")]
+mod read_as;
+#[cfg(feature = "postgres")]
 mod reference;
 #[cfg(feature = "postgres")]
 mod relation;
@@ -160,6 +162,8 @@ mod row_count;
 mod row_filter;
 #[cfg(feature = "postgres")]
 mod row_reader;
+#[cfg(feature = "postgres")]
+mod row_with;
 #[cfg(feature = "postgres")]
 mod settable;
 #[cfg(feature = "postgres")]
@@ -265,6 +269,7 @@ pub mod __private {
         on_delete::{Emptied, OnDelete, cascade, set_null},
         order::{Nullable, Nulls, NullsSaid, Order, OrderBy, Said, Unsaid},
         pool::DatabasePool,
+        read_as::ReadAs,
         reference::Reference,
         relation::{Finds, FoundBy, Relation, found, pointed, pointing, target},
         relation_info::{InverseInfo, RelationInfo},
@@ -272,6 +277,7 @@ pub mod __private {
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_reader::RowReader,
+        row_with::{Added, Adds, Is, Lengthens, RowWith},
         settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},
         soft_deletable::{Erased, SoftDeletable},
         statement::Statement,

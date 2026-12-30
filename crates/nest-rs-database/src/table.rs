@@ -2,6 +2,7 @@
 //! them: nothing else writes its name, and none finds a row of it without a [`RowFilter`].
 
 use std::fmt;
+use std::mem;
 use std::sync::OnceLock;
 
 use crate::changeset::Changeset;
@@ -16,10 +17,10 @@ use crate::reference::Reference;
 use crate::relation::Related;
 use crate::relation_info::RelationInfo;
 use crate::row_filter::RowFilter;
-use crate::sql::{ROW, Row, Sql, operator, quoted};
-use crate::statement::{Kind, Statement};
+use crate::sql::{ROW, Row, Selected, Sql, operator, quoted};
+use crate::statement::{Kind, Reading, Statement};
 use crate::timestamp::Timestamp;
-use crate::value::{Named, SqlType, Value};
+use crate::value::{SqlType, Value};
 
 /// An entity's table, which no statement names but the ones reading and writing its rows.
 pub struct Table {
@@ -81,7 +82,9 @@ impl fmt::Display for Table {
 
 fn texts(entity: &'static EntityInfo) -> &'static Texts {
     entity.table.texts.get_or_init(|| {
-        let columns: Vec<String> = entity.columns.iter().map(selected).collect();
+        let columns = entity.columns.iter();
+        let columns = columns.map(|column| Selected(Row::Of(1), column).to_string());
+        let columns: Vec<String> = columns.collect();
         let table = quoted(entity.table.name);
         let key = entity.key.iter().map(|place| entity.columns[*place].name);
         let (key, met): (Vec<String>, Vec<String>) = key
@@ -112,13 +115,34 @@ pub(crate) fn keys(entity: &'static EntityInfo) -> &'static [(usize, Pointer)] {
 }
 
 impl Statement {
-    /// The one reading the rows of `entity` that `filter` reaches and `criteria` asks for.
+    /// The one reading the rows of `entity` that `filter` reaches and `criteria` asks for, and what
+    /// it adds to each.
     pub fn rows(entity: &'static EntityInfo, filter: RowFilter, mut criteria: Criteria) -> Self {
         let texts = texts(entity);
         let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
-        sql.reads(&texts.columns);
+        let mut joins = Vec::new();
+        joined(mem::take(&mut criteria.with), &mut sql, &mut joins);
+        sql.reads(entity);
+        sql.push(&texts.columns);
+        for join in &joins {
+            let entity = (join.related.target)();
+            sql.off(join.row, |sql| {
+                for (place, column) in entity.columns.iter().enumerate() {
+                    sql.push(", ");
+                    if place == 0 {
+                        sql.reads(entity);
+                    }
+                    sql.selected(column);
+                }
+            });
+        }
         sql.push(&texts.from);
-        let conditions = std::mem::take(&mut criteria.conditions);
+        sql.reaching(filter.reaches, |sql| {
+            for join in joins {
+                join.write(sql);
+            }
+        });
+        let conditions = mem::take(&mut criteria.conditions);
         held(entity, &filter, conditions, " WHERE ", &mut sql);
         ordered(entity, &filter, criteria, &mut sql);
         sql.ended(Kind::Read, "SELECT")
@@ -174,6 +198,67 @@ impl Statement {
         sql.answers(SqlType::Bool);
         sql.ended(Kind::Read, "SELECT")
     }
+}
+
+/// A row of another entity read beside the one it is related to.
+struct Join {
+    related: Related,
+    /// What the row it is related to is called.
+    near: Row,
+    /// What it is called.
+    row: Row,
+}
+
+/// Name the rows that `members` read beside the one whose columns are read here, each before those
+/// read beside it, and answer how many values they take. A column is written after the name of its
+/// row is given.
+fn joined(members: Vec<Related>, sql: &mut Sql, joins: &mut Vec<Join>) -> usize {
+    let mut all = 0;
+    for mut related in members {
+        let (near, row, place) = (sql.row(), sql.another(), sql.relates());
+        let mut values = (related.target)().columns.len();
+        let within = mem::take(&mut related.asked.with);
+        joins.push(Join { related, near, row });
+        sql.off(row, |sql| values += joined(within, sql, joins));
+        sql.related(place, values);
+        all += values;
+    }
+    all
+}
+
+const SEVERAL: &str =
+    "a relation to one row goes by a column that several may hold: mark it unique";
+
+impl Join {
+    /// Bring in the row it is related to, where there is one its reader may read: asked of anywhere
+    /// but here, what holds it to them would take the row it is added to away.
+    fn write(self, sql: &mut Sql) {
+        let Related {
+            near: held,
+            far,
+            target,
+            asked,
+            ..
+        } = self.related;
+        let entity = target();
+        sql.push(" LEFT JOIN ");
+        sql.called(&texts(entity).table, self.row);
+        sql.push(" ON ");
+        if !entity.is_unique(&[far]) {
+            sql.bind(Value::Refused(SqlType::Bool, SEVERAL));
+            sql.push(" AND ");
+        }
+        let holds = |sql: &mut Sql| sql.off(self.near, |sql| sql.column(held));
+        let filter = reachable(entity, sql);
+        sql.off(self.row, |sql| {
+            holding(entity, &filter, (far, holds), asked.conditions, sql);
+        });
+    }
+}
+
+/// The rows of `entity` that a relation written here reaches.
+fn reachable(entity: &'static EntityInfo, sql: &Sql) -> RowFilter {
+    RowFilter::scoped(sql.reaches()(entity), sql.reaches())
 }
 
 /// Keep to the live rows of `entity` whose key is one of `keys`, a value for each of its columns.
@@ -316,7 +401,7 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         test,
     } = related;
     let (entity, points) = (target(), sql.row());
-    let filter = RowFilter::scoped(sql.reaches()(entity), sql.reaches());
+    let filter = reachable(entity, sql);
     let filter = match sql.bars() {
         true if asked.counts_off() => {
             return sql.bind(Value::Refused(SqlType::Bool, LIFTED));
@@ -325,7 +410,7 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         false => filter,
     };
     let holds = |sql: &mut Sql| sql.off(points, |sql| sql.column(near));
-    let conditions = std::mem::take(&mut asked.conditions);
+    let conditions = mem::take(&mut asked.conditions);
     if !asked.counts_off() {
         return stands(entity, &filter, (far, holds), conditions, "", sql);
     }
@@ -509,7 +594,8 @@ impl Statement {
         let (met, updated) = met.split();
         held(entity, &met, Vec::new(), " WHERE ", &mut sql);
         sql.push(" RETURNING ");
-        sql.reads(&texts.columns);
+        sql.reads(entity);
+        sql.push(&texts.columns);
         sql.push(", ");
         sql.answers(SqlType::Bool);
         sql.push(&texts.inserted);
@@ -771,7 +857,7 @@ fn found(
     tallied: bool,
     sql: &mut Sql,
 ) -> Option<(RowFilter, Vec<Node>)> {
-    let conditions = std::mem::take(&mut asked.conditions);
+    let conditions = mem::take(&mut asked.conditions);
     let mut joint = "WITH ";
     let mut apart = None;
     if let Some(lock) = lock {
@@ -821,7 +907,8 @@ fn answering(
     mut sql: Sql,
 ) -> Statement {
     sql.push(" RETURNING ");
-    sql.reads(&texts(entity).columns);
+    sql.reads(entity);
+    sql.push(&texts(entity).columns);
     if !left.is_always() {
         sql.answers(SqlType::Bool);
         sql.push(", ");
@@ -943,21 +1030,11 @@ fn sets(entity: &EntityInfo, mut changes: Changeset, sql: &mut Sql) {
     sql.writes(None);
 }
 
-/// What a statement reads `column` by. A native enum's is matched with its type as the
-/// statement is parsed, which its cast alone would hide: Postgres drops the null.
-fn selected(column: &ColumnInfo) -> String {
-    let ColumnInfo { name, sql, .. } = column;
-    match sql.cast() {
-        "" => format!("{ROW}.\"{name}\""),
-        cast => format!("COALESCE({ROW}.\"{name}\", NULL::{}){cast}", Named(*sql)),
-    }
-}
-
-/// The place of the column standing `at` bytes into the ones a statement reads: none past them.
-pub(crate) fn column_at(entity: &EntityInfo, at: usize) -> Option<usize> {
-    let mut end = 0;
-    entity.columns.iter().position(|column| {
-        end += selected(column).len() + ", ".len();
+/// The place of the column standing at `at` in a text that reads it as `read` says: none past them.
+pub(crate) fn column_at(read: &Reading, at: usize) -> Option<usize> {
+    let mut end = read.at;
+    read.entity.columns.iter().position(|column| {
+        end += Selected(read.row, column).to_string().len() + ", ".len();
         at < end
     })
 }

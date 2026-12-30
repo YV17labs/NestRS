@@ -6,6 +6,7 @@ use crate::condition::{Condition, Node, Op};
 use crate::entity::EntityInfo;
 use crate::expression::Expr;
 use crate::order::{NullsSaid, Order, OrderBy};
+use crate::relation::Related;
 use crate::relation_info::RelationInfo;
 use crate::sql::Sql;
 use crate::value::Value;
@@ -18,6 +19,8 @@ pub struct Criteria {
     orders: Vec<Order>,
     limit: Option<u64>,
     offset: Option<u64>,
+    /// What is read beside each of them.
+    pub(crate) with: Vec<Related>,
 }
 
 impl Criteria {
@@ -28,6 +31,7 @@ impl Criteria {
             orders: Vec::new(),
             limit: None,
             offset: None,
+            with: Vec::new(),
         }
     }
 
@@ -82,10 +86,12 @@ impl Criteria {
             orders,
             limit,
             offset,
+            with,
         } = said;
         self.conditions.extend(conditions);
         self.orders.splice(0..0, orders);
         (self.limit, self.offset) = (limit, offset);
+        self.with.extend(with);
     }
 
     /// Whether there is one alone, whichever it is.

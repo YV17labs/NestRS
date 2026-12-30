@@ -9,8 +9,10 @@ use crate::condition::{Condition, Node};
 use crate::criteria::Criteria;
 use crate::entity::{Entity, EntityInfo};
 use crate::order::{NullsSaid, OrderBy};
+use crate::read_as::ReadAs;
 use crate::relation_kind::{RelationKind, ToMany};
 use crate::row_count::RowCount;
+use crate::row_with::{Is, Lengthens};
 use crate::value::ColumnType;
 
 /// A key a column holding a `T` finds.
@@ -68,17 +70,19 @@ where
 ///
 /// Whatever asks for its rows, they are live, and ones their reader may read: any other is as one
 /// that is not there.
-pub struct Relation<E, K> {
+pub struct Relation<E, K: RelationKind, R = <K as RelationKind>::To> {
     /// The column of `E` it goes by.
     near: ColumnName,
     /// The one it goes by of the entity it reaches: its key, where none is said.
     far: Option<ColumnName>,
     declared: Option<fn(&mut Criteria)>,
     asked: Criteria,
+    /// What each of its rows is read as, where one adds it to its own.
+    read: ReadAs<R>,
     of: PhantomData<fn() -> (E, K)>,
 }
 
-impl<E, K> Relation<E, K> {
+impl<E, K: RelationKind> Relation<E, K> {
     /// The one through the columns `near` and `far`, of whose rows `declared` asks more: `#[entity]`
     /// alone writes it, having checked them.
     #[doc(hidden)]
@@ -92,21 +96,26 @@ impl<E, K> Relation<E, K> {
             far,
             declared,
             asked: Criteria::new(),
+            read: ReadAs::new(<K::To as Entity>::read),
             of: PhantomData,
         }
     }
 }
 
-impl<E, K> Clone for Relation<E, K> {
+impl<E, K: RelationKind, R> Clone for Relation<E, K, R> {
     fn clone(&self) -> Self {
         Self {
+            near: self.near,
+            far: self.far,
+            declared: self.declared,
             asked: self.asked.clone(),
-            ..*self
+            read: self.read.clone(),
+            of: PhantomData,
         }
     }
 }
 
-impl<E, K: RelationKind> Relation<E, K> {
+impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     /// Of the rows it reaches, those that meet `condition` too.
     pub fn filter(mut self, condition: Condition<K::To>) -> Self {
         self.asked.filter(condition);
@@ -141,6 +150,22 @@ impl<E, K: RelationKind> Relation<E, K> {
         self
     }
 
+    /// Each of its rows, and beside it what `member` adds to it: a relation of theirs.
+    pub fn with<M: Lengthens<R>>(mut self, member: M) -> Relation<E, K, M::Row>
+    where
+        M::Of: Is<K::To>,
+    {
+        let read = member.lengthen(self.read, &mut self.asked);
+        Relation {
+            near: self.near,
+            far: self.far,
+            declared: self.declared,
+            asked: self.asked,
+            read,
+            of: PhantomData,
+        }
+    }
+
     /// The rows one of whose rows meets `condition`: a live one, which their reader may read. It is
     /// true or false of every row, one that reaches none having none.
     ///
@@ -151,7 +176,7 @@ impl<E, K: RelationKind> Relation<E, K> {
     /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it. One that
     /// chooses its rows is refused there, since deleting the row it chose would choose another.
     pub fn has(&self, condition: Condition<K::To>) -> Condition<E> {
-        let mut related = self.related();
+        let mut related = self.clone().related();
         if related.asked.counts_off() {
             related.test = Some(condition.node);
         } else {
@@ -162,20 +187,26 @@ impl<E, K: RelationKind> Relation<E, K> {
 
     /// The rows it reaches one from, as [`has`](Self::has) says.
     pub fn exists(&self) -> Condition<E> {
-        let mut related = self.related();
+        let mut related = self.clone().related();
         related.asked.any();
         Condition::new(Node::Related(Box::new(related)))
     }
 
+    /// What it asks for, and how each of its rows is read.
+    pub(crate) fn parted(self) -> (Related, ReadAs<R>) {
+        let read = self.read.clone();
+        (self.related(), read)
+    }
+
     /// What it goes by, and all it asks of the rows it reaches: what its declaration does, then what
     /// its use does.
-    fn related(&self) -> Related {
+    fn related(self) -> Related {
         let mut asked = Criteria::new();
         if let Some(declared) = self.declared {
             declared(&mut asked);
         }
         let first = !K::MANY && asked.is_ordered();
-        asked.at_use(self.asked.clone());
+        asked.at_use(self.asked);
         if first {
             asked.one();
         }

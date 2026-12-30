@@ -18,6 +18,7 @@ fn what_a_handler_awaits_is_small() {
         ("filter, find_by_id", size_of_val(&rows().find_by_id(1))),
         ("filter, one", size_of_val(&rows().one())),
         ("filter, all", size_of_val(&rows().all())),
+        ("with, all", size_of_val(&rows().with(Post::author).all())),
         (
             "update",
             size_of_val(&Repo::<Post>::update(1).set(Post::title, "a").into_future()),

@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, NullsSaid, OrderBy, RowCount, SoftDeletable,
+    Condition, Entity, Insertable, Is, Lengthens, NullsSaid, OrderBy, RowCount, SoftDeletable,
 };
 
 use crate::error::RepoError;
@@ -57,6 +57,14 @@ impl<E: Entity> RepoUnscoped<E> {
     /// The live rows past the first `offset`; `None` for none skipped.
     pub fn offset(self, offset: impl RowCount) -> RepoSelect<E> {
         self.live().offset(offset)
+    }
+
+    /// Each live row, and beside it what `member` adds to it.
+    pub fn with<M: Lengthens<E>>(self, member: M) -> RepoSelect<E, M::Row>
+    where
+        M::Of: Is<E>,
+    {
+        self.live().with(member)
     }
 
     /// Every live row.

@@ -8,7 +8,7 @@ use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::reference::Reference;
 use crate::row_filter::{Reaches, live_alone};
-use crate::statement::{Binding, Kind, Mark, Statement};
+use crate::statement::{Binding, Kind, Mark, Reading, RelatedAt, Statement};
 use crate::value::{Named, SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
@@ -32,7 +32,7 @@ pub(crate) fn quoted(name: &str) -> String {
 }
 
 /// The row a column is read off.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Row {
     /// The one of the `n`th table the statement names, its own being the first.
     Of(usize),
@@ -46,6 +46,20 @@ impl fmt::Display for Row {
         match self {
             Self::Of(table) => write!(f, "t{table}"),
             Self::Old => f.write_str("old"),
+        }
+    }
+}
+
+/// What a statement reads a column of a row by. A native enum's is matched with its type as the
+/// statement is parsed, which its cast alone would hide: Postgres drops the null.
+pub(crate) struct Selected<'c>(pub(crate) Row, pub(crate) &'c ColumnInfo);
+
+impl fmt::Display for Selected<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(row, ColumnInfo { name, sql, .. }) = self;
+        match sql.cast() {
+            "" => write!(f, "{row}.\"{name}\""),
+            cast => write!(f, "COALESCE({row}.\"{name}\", NULL::{}){cast}", Named(*sql)),
         }
     }
 }
@@ -97,7 +111,8 @@ impl Sql {
                 entity,
                 values: Vec::new(),
                 written: Vec::new(),
-                read: None,
+                readings: Vec::new(),
+                related: Vec::new(),
                 beside: Vec::new(),
                 calls: false,
                 references: Vec::new(),
@@ -125,10 +140,32 @@ impl Sql {
         self.text.push_str(text);
     }
 
-    /// Write `columns`, the ones each row it answers holds.
-    pub(crate) fn reads(&mut self, columns: &'static str) {
-        self.bound.read = Some(self.text.len());
-        self.push(columns);
+    /// Say that each row it answers holds the columns of `entity`, written next off the row read here.
+    pub(crate) fn reads(&mut self, entity: &'static EntityInfo) {
+        let (row, at) = (self.row, self.text.len());
+        self.bound.readings.push(Reading { entity, row, at });
+    }
+
+    /// Write `column` as a statement reads it.
+    pub(crate) fn selected(&mut self, column: &ColumnInfo) {
+        let row = self.row;
+        self.write(format_args!("{}", Selected(row, column)));
+    }
+
+    /// Say that each row it answers holds one more that a relation reaches, and answer its place.
+    pub(crate) fn relates(&mut self) -> usize {
+        let related = &mut self.bound.related;
+        related.push(RelatedAt {
+            values: 0,
+            within: 0,
+        });
+        related.len() - 1
+    }
+
+    /// Say that the one at `place` takes `values`, with every one said since.
+    pub(crate) fn related(&mut self, place: usize, values: usize) {
+        let within = self.bound.related.len() - place - 1;
+        self.bound.related[place] = RelatedAt { values, within };
     }
 
     /// Say that each row it answers holds a `sql` after its columns, which is written next.

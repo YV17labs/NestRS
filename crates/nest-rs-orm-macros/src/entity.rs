@@ -134,6 +134,16 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
 
         impl ::nest_rs_database::__private::#deletable for #entity {}
 
+        impl<Next: ::core::marker::Send + 'static> ::nest_rs_database::__private::RowWith<Next>
+            for #entity
+        {
+            type Row = (Self, Next);
+
+            fn with(self, next: Next) -> Self::Row {
+                (self, next)
+            }
+        }
+
         impl ::nest_rs_database::__private::Entity for #entity {
             type Key = #key_type;
 

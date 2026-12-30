@@ -11,6 +11,8 @@ use std::fmt;
 pub enum Answer {
     /// The first is what the second is now.
     Rename(String, String),
+    /// An entity's table that is missing is none of those that stand.
+    New(String),
     /// It stays.
     Keep(String),
     /// It leaves, with what it holds.
@@ -32,6 +34,7 @@ impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (flag, word) = match self {
             Self::Rename(old, new) => ("rename", format!("{old}={new}")),
+            Self::New(what) => ("new", what.clone()),
             Self::Keep(what) => ("keep", what.clone()),
             Self::Drop(what) => ("drop", what.clone()),
             Self::Reorder(what) => ("reorder", what.clone()),

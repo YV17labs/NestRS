@@ -5,7 +5,7 @@
     reason = "an entity is declared for its table, and no test reads a row of one"
 )]
 
-use nest_rs_database::__private::{BelongsTo, Decimal, Entity as _};
+use nest_rs_database::__private::{BelongsTo, Decimal, Entity as _, Timestamp};
 use nest_rs_orm_macros::{column_enum, entity};
 use uuid::Uuid;
 
@@ -93,14 +93,10 @@ async fn a_table_a_type_and_a_label_gone_beside_a_missing_one_are_questions() {
     let (_, printed) = bench.printed(&entities, "").await;
     assert_eq!(
         printed,
-        r#"invoice is the table of no entity, and Article has no table. One of:
+        r#"Article has no table: one of these is it, renamed, or it is a new one. One of:
+    --rename post=article      the same table, under its new name: 2 of its 2 columns are there
     --rename invoice=article   the same table, under its new name: 1 of its 2 columns is there
-    --keep invoice             it stays beside the new one, with its rows
-    --drop invoice             it leaves, with its rows
-post is the table of no entity, and Article has no table. One of:
-    --rename post=article   the same table, under its new name: 2 of its 2 columns are there
-    --keep post             it stays beside the new one, with its rows
-    --drop post             it leaves, with its rows
+    --new article              it is made, and each other table stays, with its rows
 order_state is a type no field reads, and "order_status" is missing, of the same labels. One of:
     --rename order_state=order_status   the same type, under its new name
     --keep order_state                  it stays beside the new one
@@ -111,7 +107,7 @@ stage.paid is a label no variant reads, and "settled" is missing. One of:
     --drop stage.paid             it leaves
 
 nothing was written: run it again with an answer to each. This keeps all that may be kept:
-  nestrs g migration drafted --keep invoice --keep post --keep order_state --keep stage.paid"#
+  nestrs g migration drafted --new article --keep order_state --keep stage.paid"#
     );
 
     #[entity(table = "billing.invoice")]
@@ -125,12 +121,64 @@ nothing was written: run it again with an answer to each. This keeps all that ma
     assert_eq!(
         printed.lines().take(4).collect::<Vec<_>>(),
         [
-            "invoice is the table of no entity, and Invoice has no table. One of:",
+            "Invoice has no table: one of these is it, renamed, or it is a new one. One of:",
             "    --rename invoice=billing.invoice   the same table, in its new schema: 2 of its 2 columns are there",
-            "    --keep invoice                     it stays beside the new one, with its rows",
-            "    --drop invoice                     it leaves, with its rows",
+            "    --rename post=billing.invoice      the same table, in its new schema: 1 of its 2 columns is there",
+            "    --new billing.invoice              it is made, and each other table stays, with its rows",
         ]
     );
+}
+
+/// An app may keep tables of no entity for good: what is asked is what the new one is, once.
+#[tokio::test]
+async fn a_new_table_is_asked_about_once_however_many_no_entity_says() {
+    #[entity(table = "badge")]
+    struct Badge {
+        id: i64,
+        label: Option<String>,
+    }
+    let stands = ["a", "b", "c", "d", "e", "f", "g"].map(|name| {
+        let label = if name == "g" { ", label text" } else { "" };
+        format!("CREATE TABLE {name} (id bigint PRIMARY KEY{label});")
+    });
+    let mut bench = Bench::new(&stands.concat()).await;
+    let entities = [Badge::info()];
+    let (files, printed) = bench.printed(&entities, "").await;
+    assert_eq!(files, []);
+    assert_eq!(
+        printed,
+        "Badge has no table: one of these is it, renamed, or it is a new one. One of:
+    --rename g=badge         the same table, under its new name: 2 of its 2 columns are there
+    --rename a=badge         the same table, under its new name: 1 of its 1 columns is there
+    --rename b=badge         the same table, under its new name: 1 of its 1 columns is there
+    --rename c=badge         the same table, under its new name: 1 of its 1 columns is there
+    --rename d=badge         the same table, under its new name: 1 of its 1 columns is there
+    --rename <table>=badge   the same, for one of e, f
+    --new badge              it is made, and each other table stays, with its rows
+
+nothing was written: run it again with an answer to each. This keeps all that may be kept:
+  nestrs g migration drafted --new badge"
+    );
+    let answered = "--keep a --keep b --keep c --keep d --keep e --drop f --keep g";
+    let (files, printed) = bench.printed(&entities, answered).await;
+    assert_eq!(files.len(), 2, "{printed}");
+
+    let mut bench = Bench::new(&stands.concat()).await;
+    let cases = [
+        (
+            "--new a",
+            "--new a: no entity without a table is stored in a",
+        ),
+        (
+            "--rename g=badge --new badge",
+            "--new badge: no entity without a table is stored in badge",
+        ),
+    ];
+    bench.refuses(&entities, &cases).await;
+    let (files, _) = bench.printed(&entities, "--new badge").await;
+    assert_eq!(files.len(), 1, "{files:#?}");
+    bench.up();
+    assert_eq!(bench.drawn(&entities).await.0, []);
 }
 
 #[tokio::test]
@@ -192,7 +240,8 @@ nothing was written: run it again with an answer to each. This keeps all that ma
     let answers = "--drop post.note --rename post.note_ref=note";
     let (files, printed) = bench.printed(&entities, answers).await;
     assert_eq!(files.len(), 2, "{files:#?}");
-    let said = "post.note: dropped, with its values\npost.note_ref: renamed to note";
+    let said = "post.note: dropped, with its values; no `down` passes it\n\
+                post.note_ref: renamed to note";
     assert_eq!(printed, said);
     bench.up();
     assert!(
@@ -269,20 +318,39 @@ async fn what_an_entity_has_no_word_for_is_listed_and_never_said_to_agree() {
         id: i64,
         #[column(index)]
         code: String,
+        #[column(index)]
+        tag: Option<String>,
         #[column(unique)]
         slug: Option<String>,
         price: Decimal,
+        #[column(default = Uuid::nil())]
+        lot: Uuid,
+        created_at: Timestamp,
+        updated_at: Timestamp,
+        #[column(default = "a")]
+        grade: String,
         #[column(generated)]
         label: Option<String>,
     }
+    #[entity(table = "product")]
+    struct Graded {
+        id: i64,
+        #[column(default = "b")]
+        grade: String,
+    }
     let mut bench = Bench::new(
         "CREATE TABLE product (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
-             code varchar(8) NOT NULL, slug text UNIQUE NULLS NOT DISTINCT, \
-             price numeric(10,2) NOT NULL DEFAULT 0, label text GENERATED ALWAYS AS (upper(slug)) STORED);
-         CREATE INDEX product_code_idx ON product USING hash (code);",
+             code varchar(8) NOT NULL, tag text, slug text UNIQUE NULLS NOT DISTINCT, \
+             price numeric(10,2) NOT NULL DEFAULT 0, lot uuid NOT NULL DEFAULT gen_random_uuid(), \
+             created_at timestamptz NOT NULL DEFAULT 'epoch'::timestamptz, \
+             updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP, \
+             grade text NOT NULL DEFAULT 'a', label text GENERATED ALWAYS AS (upper(slug)) STORED);
+         CREATE INDEX product_code_idx ON product USING hash (code);
+         CREATE INDEX product_tag_idx ON product (tag COLLATE \"C\");",
     )
     .await;
-    let (files, printed) = bench.printed(&[Product::info()], "").await;
+    let entities = [Product::info(), Graded::info()];
+    let (files, printed) = bench.printed(&entities, "").await;
     assert_eq!(files, []);
     assert_eq!(
         printed,
@@ -292,9 +360,52 @@ Not compared, so check by hand:
   product.code is character varying(8), a limit its field does not say
   product.price is numeric(10,2), a limit its field does not say
   product.price has the default 0, which its field does not say
+  product.lot has the default gen_random_uuid(), and an insert of the entity writes its own value over it
+  product.created_at has the default '1970-01-01 00:00:00+00', and its field says now()
+  product.grade has the default 'a', which Product says, and Graded says 'b'
   product.label is computed as upper(slug)
   product_code_idx is a hash index, no btree
-  product_slug_key refuses two rows that hold a null"
+  product_slug_key refuses two rows that hold a null
+  product_tag_idx is built as (tag COLLATE \"C\"), which a search or a sort on it may not use"
+    );
+}
+
+/// What a draft does not touch is counted: an app has as many limits as it has columns.
+#[tokio::test]
+async fn what_is_not_compared_is_listed_where_the_draft_works_and_counted_elsewhere() {
+    #[entity(table = "customer")]
+    struct Customer {
+        id: i64,
+        name: String,
+        city: String,
+    }
+    #[entity(table = "product")]
+    struct Product {
+        id: i64,
+        code: String,
+        slug: Option<String>,
+    }
+    let mut bench = Bench::new(
+        "CREATE TABLE customer (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+             name varchar(80) NOT NULL, city varchar(80) NOT NULL);
+         CREATE TABLE product (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+             code varchar(8) NOT NULL);",
+    )
+    .await;
+    let entities = [Customer::info(), Product::info()];
+    let (_, printed) = bench.printed(&entities, "").await;
+    let unchecked = "\n\nNot compared, so check by hand:\n  \
+                     product.code is character varying(8), a limit its field does not say\n  \
+                     and 2 more on tables this draft leaves alone, listed once nothing is left to \
+                     draft";
+    assert!(printed.ends_with(unchecked), "{printed}");
+    bench.up();
+    let (files, printed) = bench.printed(&entities, "").await;
+    assert_eq!(files, []);
+    assert_eq!(
+        printed.matches("a limit its field does not say").count(),
+        3,
+        "{printed}"
     );
 }
 
@@ -308,8 +419,8 @@ async fn a_name_that_changes_with_another_is_asked_and_takes_the_rows_along() {
     #[entity]
     struct Article {
         id: i64,
-        headline: String,
         words: Words,
+        headline: String,
     }
     let entities = [Article::info()];
     let mut bench = Bench::new(

@@ -5,6 +5,7 @@ use nest_rs_database::__private::{Difference, Differing, Leftover, leftovers, ne
 use super::answer::Answer;
 use super::drafting::Drafting;
 use super::names::Name;
+use super::notes::naming;
 use super::object::Object;
 use super::outcome::Kept;
 use super::piece::Piece;
@@ -53,8 +54,8 @@ impl Answers {
         self.are(one, |given| matches!(given.answer, Answer::Drop(_)))
     }
 
-    pub(super) fn reorders(&self, one: &Object) -> bool {
-        self.are(one, |given| matches!(given.answer, Answer::Reorder(_)))
+    pub(super) fn is_new(&self, one: &Object) -> bool {
+        self.are(one, |given| matches!(given.answer, Answer::New(_)))
     }
 
     /// Whether `one` is still to be dropped: another may bear its name once it is.
@@ -125,11 +126,12 @@ impl Drafting {
             reading: &self.reading,
             differences: &self.differences(),
             types: &self.types(),
+            answers: &self.answers,
         };
         let questions = asking.questions().into_iter();
         let answered = |of: &Object| {
             let answers = &self.answers;
-            answers.keeps(of) || answers.drops(of) || answers.reorders(of)
+            answers.keeps(of) || answers.drops(of) || answers.is_new(of)
         };
         let left = questions.filter(|(of, _)| !answered(of));
         left.map(|(_, question)| question).collect()
@@ -151,25 +153,81 @@ impl Drafting {
         }
     }
 
-    /// Give each type the developer said so of the order of its enum.
+    /// Give each type the developer said so of the order of its enum, but one a label is to leave: it
+    /// takes both at once.
     pub(super) async fn reorder_answered(&mut self) -> Result<(), Ended> {
         for nth in self.left() {
             let given = &self.answers.given[nth];
-            let (Answer::Reorder(_), Some(of @ Object::Type(name))) = (&given.answer, &given.of)
-            else {
+            let (Answer::Reorder(_), Some(Object::Type(name))) = (&given.answer, &given.of) else {
                 continue;
             };
-            let said = self.types().remove(name);
-            let said = said.map(|said| said.labels).unwrap_or_default();
-            let line = of.said(&self.reading);
-            let piece = labels::reorder(&self.reading, name, &said);
-            self.answers.given[nth].done = true;
-            let mut words = String::from("reordered as its enum");
-            self.play(piece).await?.told(&mut words);
-            self.say(&format!("{line}: {words}"));
-            self.read().await?;
+            let mut others = self
+                .answers
+                .given
+                .iter()
+                .filter(|given| given.is_to_leave());
+            let loses =
+                others.any(|given| matches!(&given.of, Some(Object::Label(of, _)) if of == name));
+            if !loses {
+                self.remake(&name.clone()).await?;
+            }
         }
         Ok(())
+    }
+
+    /// Make the type `name` again without each label that is to leave, and in the order of its enum
+    /// where that was answered.
+    async fn remake(&mut self, name: &Name) -> Result<(), Ended> {
+        let (mut gone, mut ordered, mut renamed) = (Vec::new(), None, Vec::new());
+        for nth in self.left() {
+            let given = &self.answers.given[nth];
+            match (&given.answer, &given.of) {
+                (Answer::Drop(_), Some(of @ Object::Label(on, _))) if on == name => {
+                    gone.push((nth, of.clone()));
+                }
+                (Answer::Rename(_, new), Some(Object::Label(on, old))) if on == name => {
+                    renamed.push((new.clone(), old.clone()));
+                }
+                (Answer::Reorder(_), Some(of @ Object::Type(on))) if on == name => {
+                    ordered = Some((nth, of.clone()));
+                }
+                _ => {}
+            }
+        }
+        // One a variant still says is refused in its turn, unless another takes its name.
+        gone.retain(|(_, of)| {
+            let taken = renamed.iter().any(|(new, _)| new == of.name());
+            taken || self.says(of).is_none()
+        });
+        let said = self.types().remove(name);
+        let first = ordered.as_ref().and(said).map(|said| {
+            let first = said.labels.iter().map(|label| {
+                let old = renamed.iter().find(|(new, _)| new == label);
+                old.map_or(*label, |(_, old)| old)
+            });
+            first.collect::<Vec<_>>()
+        });
+        let labels: Vec<_> = gone.iter().map(|(_, of)| of.name()).collect();
+        let reading = &self.reading;
+        let piece = labels::remake(reading, name, &labels, first.as_deref());
+        let dropped = gone.iter().map(|(_, of)| {
+            let words = format!("dropped{}", naming(reading, of.name(), true));
+            (of.said(reading), words)
+        });
+        let ordered_of = ordered.iter();
+        let ordered_of =
+            ordered_of.map(|(_, of)| (of.said(reading), "reordered as its enum".to_owned()));
+        let lines: Vec<_> = dropped.chain(ordered_of).collect();
+        for (nth, _) in gone.iter().chain(&ordered) {
+            self.answers.given[*nth].done = true;
+        }
+        self.touch(&Object::Type(name.clone()));
+        let played = self.play(piece).await?;
+        for (of, mut words) in lines {
+            played.told(&mut words);
+            self.say(&format!("{of}: {words}"));
+        }
+        self.read().await
     }
 
     /// What stays and no entity says, but what the draft could not have written.
@@ -273,9 +331,19 @@ impl Drafting {
     /// What the answer `nth` is of, or why it is of nothing.
     fn found(&self, nth: usize) -> Result<Object, String> {
         let (Answer::Rename(word, _)
+        | Answer::New(word)
         | Answer::Keep(word)
         | Answer::Drop(word)
         | Answer::Reorder(word)) = &self.answers.given[nth].answer;
+        if let Answer::New(_) = &self.answers.given[nth].answer {
+            let missing = self.differences().into_iter();
+            let missing = missing.filter(|met| matches!(met.what, Differing::NoTable(_)));
+            let mut tables = missing.map(|met| self.reading.table_of(met.entity));
+            let found = tables
+                .find(|table| [self.reading.names().said(table), table.to_string()].contains(word));
+            let none = || format!("no entity without a table is stored in {word}");
+            return found.map(Object::Table).ok_or_else(none);
+        }
         Object::named(&self.reading, &self.answers.renamed, word)
     }
 
@@ -327,6 +395,7 @@ impl Drafting {
         {
             pieces.push(tables::schema(&self.reading, &name.schema));
         }
+        let functions = naming(&self.reading, of.name(), true);
         let (piece, followed) = self.renaming(&of, &to);
         pieces.push(piece);
         for piece in pieces {
@@ -334,7 +403,8 @@ impl Drafting {
                 return Err(self.refused(nth, format!("Postgres refuses it: {words}")));
             }
         }
-        self.say(&format!("{old}: renamed to {new}"));
+        self.say(&format!("{old}: renamed to {new}{functions}"));
+        self.touch(&to);
         for (was, is) in followed.iter().chain([&(of, to)]) {
             self.answers.moved(was, is);
         }
@@ -454,6 +524,9 @@ impl Drafting {
             }
         }
         let answer = &self.answers.given[nth].answer;
+        if let Answer::New(_) = answer {
+            return Ok(());
+        }
         if let Answer::Reorder(_) = answer {
             return match self.is_misordered(of) {
                 true => Ok(()),
@@ -466,7 +539,7 @@ impl Drafting {
         let may = match answer {
             Answer::Keep(_) => {
                 let filled = self.is_recomputed(of) && self.is_triggered(of);
-                filled || self.is_loosened(of) || self.is_misordered(of)
+                filled || self.is_loosened(of)
             }
             _ => self.is_recomputed(of),
         };
@@ -525,6 +598,9 @@ impl Drafting {
 
     /// Drop `of`, once what holds it left where the developer said it does.
     async fn drop(&mut self, nth: usize, of: &Object) -> Result<(), Ended> {
+        if let Object::Label(name, _) = of {
+            return self.remake(name).await;
+        }
         self.answers.given[nth].done = true;
         while let Some((first, why)) = of.held(&self.reading) {
             let mut first = first.iter();
@@ -546,9 +622,8 @@ impl Drafting {
             Object::ForeignKey(table, name) => standing
                 .foreign_key(table, name)
                 .map(|held| foreign_keys::drop(reading, table, held)),
-            Object::Label(name, label) => of
-                .stands(reading)
-                .then(|| labels::drop(reading, name, label)),
+            // Each label of a type at once.
+            Object::Label(..) => None,
             Object::Type(name) => standing
                 .of_type(name)
                 .map(|held| labels::drop_type(reading, held)),
@@ -562,8 +637,14 @@ impl Drafting {
             Object::Column(..) => "dropped, with its values",
             _ => "dropped",
         };
+        let functions = match of {
+            Object::Table(_) | Object::Column(..) => naming(reading, of.name(), false),
+            Object::Type(_) => naming(reading, of.name(), true),
+            _ => String::new(),
+        };
         let said = of.said(reading);
-        let mut words = words.to_owned();
+        let mut words = format!("{words}{functions}");
+        self.touch(of);
         self.play(piece).await?.told(&mut words);
         self.say(&format!("{said}: {words}"));
         self.read().await

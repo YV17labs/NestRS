@@ -1,19 +1,43 @@
-//! What a table that stands has and an entity has no word for, so that nothing compares it.
+//! What a table that stands has and an entity has no word for, or says and the draft leaves: nothing
+//! compares it, and the developer is told.
 
 use nest_rs_database::__private::{Leftover, leftovers};
 
-use super::columns::{is_computed, is_given, literal, name};
+use super::columns::{Fills, fills, is_computed, literal, name};
 use super::drafting::Drafting;
+use super::labels::misordered;
 use super::names::Name;
 use super::object::Object;
-use super::standing::StandingTable;
+use super::standing::{StandingColumn, StandingTable};
 
 impl Drafting {
-    /// A line for each, on what an entity reads and this draft did not make.
+    /// A line for each on the tables this draft changes, on every table where it changes nothing;
+    /// and each thing the entities say that it leaves as it is.
     pub(super) fn unchecked(&self) -> Vec<String> {
+        let tables = self.standing().filter(|table| self.lists(table));
+        let mut lines: Vec<_> = tables.flat_map(|table| self.of_table(table)).collect();
+        lines.extend(self.left_to_triggers());
+        lines.extend(self.misordered());
+        lines
+    }
+
+    /// How many lines there are on the other tables.
+    pub(super) fn elsewhere(&self) -> usize {
+        let tables = self.standing().filter(|table| !self.lists(table));
+        tables.map(|table| self.of_table(table).len()).sum()
+    }
+
+    /// The tables this draft did not make.
+    fn standing(&self) -> impl Iterator<Item = &StandingTable> {
         let standing = self.reading.standing.tables.iter();
-        let stood = standing.filter(|table| !self.made.contains(&table.name));
-        let mut lines: Vec<_> = stood.flat_map(|table| self.of_table(table)).collect();
+        standing.filter(|table| !self.made.contains(&table.name))
+    }
+
+    fn lists(&self, table: &StandingTable) -> bool {
+        self.is_empty() || self.touched.contains(&table.name)
+    }
+
+    fn left_to_triggers(&self) -> Vec<String> {
         let mut met = self.differences();
         // An answer said that a trigger fills one computed.
         met.retain(|met| {
@@ -22,26 +46,41 @@ impl Drafting {
                 .is_some_and(|place| is_computed(met.entity, place));
             !computed && self.is_left_to_a_trigger(met)
         });
-        for met in met {
+        let lines = met.into_iter().map(|met| {
             let table = self.reading.table_of(met.entity);
             let trigger = self.reading.trigger(&table).unwrap_or_default();
             let name = met.column.map(|place| name(met.entity, place));
             let column = Object::Column(table.clone(), name.unwrap_or_default());
-            lines.push(format!(
+            format!(
                 "{} has no default, and the trigger {trigger} may fill it",
                 column.said(&self.reading)
-            ));
-        }
-        lines
+            )
+        });
+        lines.collect()
+    }
+
+    /// Each type whose labels its enum orders otherwise. No condition compares two, and no query of
+    /// `Repo` orders by one.
+    fn misordered(&self) -> Vec<String> {
+        let types = self.types();
+        let lines = types.iter().filter_map(|(name, said)| {
+            let held = self.reading.standing.of_type(name)?;
+            let (held, wanted) = misordered(&said.labels, &held.labels)?;
+            let of = Object::Type(name.clone()).said(&self.reading);
+            Some(format!(
+                "{of} is ordered {}, and its enum {}: --reorder {of} makes ORDER BY, < and > follow \
+                 the enum, and writes each table that stores it again",
+                held.join(", "),
+                wanted.join(", ")
+            ))
+        });
+        lines.collect()
     }
 
     fn of_table(&self, table: &StandingTable) -> Vec<String> {
         let entities = self.reading.entities_of(&table.name);
-        let Some(shape) = self
-            .reading
-            .shape(&table.name)
-            .filter(|_| !entities.is_empty())
-        else {
+        let shape = self.reading.shape(&table.name);
+        let Some(shape) = shape.filter(|_| !entities.is_empty()) else {
             return Vec::new();
         };
         let left = leftovers(entities, shape);
@@ -57,17 +96,12 @@ impl Drafting {
                     "{column} is {length}, a limit its field does not say"
                 ));
             }
-            let mut read = entities.iter().flat_map(|entity| {
-                let places = 0..entity.columns.len();
-                places.map(move |place| (*entity, place))
-            });
-            let given = read
-                .all(|(entity, place)| name(entity, place) != held.name || is_given(entity, place));
-            if let Some(default) = held.default.as_deref().filter(|_| given && held.filled) {
-                lines.push(format!(
-                    "{column} has the default {}, which its field does not say",
-                    literal(default)
-                ));
+            let default = held.default.as_deref().filter(|_| held.filled);
+            if let Some(default) = default.map(literal) {
+                let otherwise = self.filled_otherwise(table, held, default);
+                lines.extend(
+                    otherwise.map(|why| format!("{column} has the default {default}, {why}")),
+                );
             }
             let mut added = self.unfilled.iter();
             let added = added.any(|(of, name)| *of == table.name && *name == held.name);
@@ -81,10 +115,54 @@ impl Drafting {
             if held.method != "btree" {
                 lines.push(format!("{index} is a {} index, no btree", held.method));
             }
+            if held.ordered_otherwise {
+                let on = held.definition.split_once(" USING btree ");
+                let (_, on) = on.unwrap_or(("", &held.definition));
+                lines.push(format!(
+                    "{index} is built as {on}, which a search or a sort on it may not use"
+                ));
+            }
             if held.unique && held.nulls_not_distinct {
                 lines.push(format!("{index} refuses two rows that hold a null"));
             }
         }
         lines
+    }
+
+    /// What the fields of the column `held` say of its `default`, where it is not what they fill it
+    /// with.
+    fn filled_otherwise(
+        &self,
+        table: &StandingTable,
+        held: &StandingColumn,
+        default: &str,
+    ) -> Option<String> {
+        let entities = self.reading.entities_of(&table.name).iter();
+        let read = entities.flat_map(|entity| {
+            let places = 0..entity.columns.len();
+            let places = places.filter(|place| name(entity, *place) == held.name);
+            places.map(|place| (entity.name, fills(entity, place)))
+        });
+        let read: Vec<_> = read.collect();
+        // Another entity leaves the column to it.
+        if read.iter().any(|(_, fills)| *fills == Fills::Table) {
+            return None;
+        }
+        let mut constants = read.iter().filter_map(|(entity, fills)| match fills {
+            Fills::Constant(constant) => Some((entity, constant)),
+            _ => None,
+        });
+        if let Some((first, constant)) = constants.next() {
+            let (other, said) = constants.find(|(_, other)| *other != constant)?;
+            return Some(format!("which {first} says, and {other} says {said}"));
+        }
+        let now = ["now()", "CURRENT_TIMESTAMP"].contains(&default);
+        match read.first()? {
+            (_, Fills::Now) => (!now).then(|| "and its field says now()".into()),
+            (_, Fills::Insert) => {
+                Some("and an insert of the entity writes its own value over it".into())
+            }
+            _ => Some("which its field does not say".into()),
+        }
     }
 }

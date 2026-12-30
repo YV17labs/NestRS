@@ -388,8 +388,8 @@ async fn no_draft_reads_the_catalog_by_what_another_role_left_on_the_apps_path()
     let mut lab = Lab::new().await;
     lab.execute(PARCELS).await;
     lab.execute(CATALOG_TRAPS).await;
-    let kept = ["parcel", "sample"].map(|table| Answer::Keep(table.into()));
-    let outcome = drafted(lab.scratch(), &[Region::info()], "nothing", &kept).await;
+    let new = [Answer::New("region".into())];
+    let outcome = drafted(lab.scratch(), &[Region::info()], "drafted", &new).await;
     let Ok(Outcome::Drafted { .. }) = outcome else {
         panic!("a draft: {outcome:?}");
     };

@@ -18,20 +18,24 @@ names any of it until apps are handed the ORM.
 - What differs is what the boot says differs, `differences`, and a new variant of `Differing` does not
   compile until the draft answers it. After the last statement it answers what the draft said it left,
   and nothing else: a second draft of the same entities writes nothing.
-- It never says that the two agree. What it compares and the boot does not is a default and the order
-  of an enum's labels; what no entity has the words for, on a table or a column at hand, is listed as
-  not compared: a length, a precision, a default its field does not say, an index's method,
-  `NULLS NOT DISTINCT`, an expression.
+- It never says that the two agree. What it compares and the boot does not is a default. What it
+  leaves is listed as not compared: a length, a precision, a default its fields do not say or say in
+  two ways, an index's method, its collation or operator class, `NULLS NOT DISTINCT`, an expression.
+  Those of the tables it changes are listed and the others counted, for an app has as many as it has
+  columns; a draft that changes nothing lists each.
+- Labels an enum orders otherwise are listed too, and `--reorder` makes the type follow. It was a
+  question first, wrongly: no condition of the ORM compares two labels and no query orders by one,
+  while the question stopped every draft until it was answered again.
 - No file is written while a question stands, an answer is refused, two entities disagree, the server
   is lost or a signal came. The command dates the files after the last listed, lists them and writes
   them at once, or none.
-- A table no entity says beside an entity with no table is a question, whatever its columns, for one
-  renamed with a column of its own would be left aside with its rows; the way says how many of them
-  match. So are a column gone beside a missing one, of its type or not; a type and a label; a field
-  that took the name of one that went; a required column nothing fills any more; a plain column whose
-  field is computed now, whose values leave; and labels an enum orders otherwise, since following it
-  writes each table that stores them again. Each is printed at once, with the flags that answer it.
-- The command printed to be pasted keeps everything that may be kept: a rename or a drop in it would
+- An entity with no table, where tables stand that no entity says, is a question, whatever their
+  columns, for one renamed with a column of its own would be left aside with its rows; each way says
+  how many of them match. It is asked of the new table, which `--new` answers once: the others may stay
+  for good, and one question for each came back at every new table. So are a column gone beside a missing one, of its type or not; a type and a label; a field
+  that took the name of one that went; a required column nothing fills any more; and a plain column
+  whose field is computed now, whose values leave. Each is printed at once, with the flags that answer it.
+- The command printed to be pasted leaves in place all that may be: a rename or a drop in it would
   be a guess one paste away.
 - What destroys is written where `--drop` names it, and nowhere else. What no entity says and no
   answer drops stays, and is listed with what it still does. Neither SeaORM's record nor a check or a
@@ -52,15 +56,24 @@ names any of it until apps are handed the ORM.
   line to write, with its reason. What foreign keys join changes in one file, the keys dropped and
   added back `NOT VALID`, then validated in the next: Postgres would read each table whole for a key
   that stands. A column a sequence of its own fills takes the sequence along: the
-  sequence of a `serial` stops at 2,147,483,647 whatever its column became.
+  sequence of a `serial` stops at 2,147,483,647 whatever its column became. An identity whose key is no
+  integer any more is none.
+- A table is written again once for all that is done to a type: each column that stores it, each label
+  dropped and the new order are one statement a table.
 - A file names each table it holds and for how long, and each function whose source holds a name it
-  takes away: Postgres reads that text when it runs, and no trigger fires on empty tables. A view, a
-  policy and a computed column it holds by itself.
+  takes away: Postgres reads that text when it runs, and no trigger fires on empty tables. The line
+  printed names them too, and says that `down` needs them as they were. A view, a policy and a computed
+  column it holds by itself.
+- What cannot be undone says so where it is printed, before it is applied: no `down` passes it, so
+  neither does one of a file drafted before it.
 - Nobody waits for what reads a whole table. An index of a table that stood is built `CONCURRENTLY`,
   alone in its file, before the one it replaces leaves. A foreign key and a `NOT NULL` are added
   `NOT VALID`, which holds every new row, and validated in the next file, which reads the table under a
   lock its readers and writers do not meet. A table the draft creates says them inline.
-- A required column with no constant takes four files: added, filled, required, validated. The one to
+- A required column with no constant is added, required, filled and validated, in that order: a release
+  still running writes rows while the others are filled, and one it left null would refuse the last
+  file each time. It is refused those inserts instead, and its updates of a row not filled yet; the file
+  says so, and that two releases, the field an `Option` in the first, have nothing refused. The one to
   fill is a line for the developer, and says that `#[column(default = …)]` does it in one file where
   one value is right for every row.
 - A name or a label never leaves its line in a comment or a sentence, no function an entity names as a
@@ -106,7 +119,8 @@ named, each of them what stood in the way of a drop. Three hundred tables are dr
   one that makes a name out of pieces is not found.
 - A field that took the name of another of the same type is not seen: the column is the same to
   Postgres. The old name is listed as kept, and `--drop post.note --rename post.note_ref=note` says it.
-- A `--keep` is asked again at each draft until the column leaves.
+- A column, a type or a label that is kept is asked about again beside each new one it may be.
+- Two columns of a table that change type apart, no key joining them, write it again twice.
 - Rows that break a change are met by `up`, not by the draft: the file says which.
 - A `NOT NULL` and an identity's sequence keep their first name after a rename, and an emptied schema
   stays.

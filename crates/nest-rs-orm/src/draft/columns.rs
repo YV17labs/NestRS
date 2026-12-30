@@ -2,7 +2,6 @@
 
 use nest_rs_database::__private::{EntityInfo, SqlType, text_in_sql};
 
-use super::cast::Cast;
 use super::foreign_keys::{inline, may_point};
 use super::names::{Name, Names, Suffix, derived, free};
 use super::notes::{commented, fails, note, reads, rewrites, stops};
@@ -343,9 +342,26 @@ pub(super) fn is_computed(entity: &EntityInfo, place: usize) -> bool {
     matches!(filling(entity, place), Filling::Computed)
 }
 
-/// Whether each insert gives the column of `entity` at `place`: nothing else fills it.
-pub(super) fn is_given(entity: &EntityInfo, place: usize) -> bool {
-    matches!(filling(entity, place), Filling::Nothing)
+/// What an entity says of what fills a column where a row is inserted.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum Fills {
+    /// The table itself, or what it is computed from.
+    Table,
+    Now,
+    Constant(String),
+    /// The insert, by a value of its own.
+    Insert,
+    /// The one who inserts.
+    Caller,
+}
+
+pub(super) fn fills(entity: &EntityInfo, place: usize) -> Fills {
+    match filling(entity, place) {
+        Filling::Default(_) => entity.constant(place).map_or(Fills::Now, Fills::Constant),
+        Filling::Nothing if entity.columns[place].given => Fills::Caller,
+        Filling::Nothing => Fills::Insert,
+        Filling::Identity(_) | Filling::Computed | Filling::Given => Fills::Table,
+    }
 }
 
 /// What fills the column of `entity` at `place`, a plain one that stood, as the developer is to
@@ -403,7 +419,7 @@ pub(super) fn rename(
     };
     let now = |column: &str| if column == old { new } else { column }.to_owned();
     let mut followed = follow(reading, table, table, now);
-    let mut up = stops(reading, old, old);
+    let mut up = stops(reading, old, old, true);
     up.push(renamed(old, new));
     up.append(&mut followed.up);
     followed.down.push(renamed(new, old));
@@ -415,7 +431,7 @@ pub(super) fn rename(
 pub(super) fn drop(reading: &Reading, table: &Name, column: &str) -> Piece {
     let names = reading.names();
     let mut up = leaves(reading, table, column);
-    up.extend(stops(reading, column, column));
+    up.extend(stops(reading, column, column, false));
     up.push(format!(
         "ALTER TABLE {} DROP COLUMN {};",
         names.relation(table),
@@ -453,115 +469,4 @@ pub(super) fn literal(default: &str) -> &str {
         }
         _ => default,
     }
-}
-
-fn fits() -> String {
-    fails("a value does not fit")
-}
-
-/// The column of `entity` at `place`, of the type `held` says, made the one its field reads; and
-/// what its line says.
-pub(super) fn retype(
-    reading: &Reading,
-    table: &Name,
-    entity: &EntityInfo,
-    place: usize,
-    held: &str,
-) -> (Piece, String) {
-    let names = reading.names();
-    let (of, column) = (names.relation(table), name(entity, place));
-    let written = names.one(&column);
-    let (sql, said) = (
-        entity.columns[place].sql,
-        entity.columns[place].sql.to_string(),
-    );
-    let to = written_type(reading, sql);
-    let standing = reading.standing.column(table, &column);
-    let from = standing.map_or(held, |column| &column.sql);
-    let default = standing.and_then(|column| column.default.as_deref());
-    let sequence = standing.and_then(|column| column.sequence.as_ref());
-    let does = Cast::between(held, &said);
-    let using = Cast::using(&written, held, &said, &to);
-    // Postgres casts a default as it does a value, by itself or not at all.
-    let by_itself = using.is_empty() && !matches!(does, Cast::Loses(_));
-    let renewed = default.filter(|_| !by_itself || Cast::renews_a_default(held, &said));
-    let changed = |to: &str, using: &str, default: Option<&str>| {
-        let mut clauses = vec![format!("ALTER COLUMN {written} TYPE {to}{using}")];
-        if renewed.is_some() {
-            clauses.insert(0, format!("ALTER COLUMN {written} DROP DEFAULT"));
-        }
-        if let Some(default) = default {
-            clauses.push(format!("ALTER COLUMN {written} SET DEFAULT {default}"));
-        }
-        altered(&of, &clauses)
-    };
-    let own = entity.constant(place);
-    let set = renewed.and_then(|default| match (&own, does) {
-        (Some(own), _) => Some(own.as_str()),
-        (None, Cast::Loses(_)) => None,
-        _ => Some(literal(default)),
-    });
-    let whole =
-        sequence.filter(|_| matches!(sql, SqlType::SmallInt | SqlType::Int | SqlType::BigInt));
-    let counted = |to: &str| whole.map(|(name, _)| format!("ALTER SEQUENCE {name} AS {to};"));
-    let mut up = Vec::new();
-    let mut rehearsed = None;
-    let words = match does {
-        Cast::Loses(why) => {
-            let how = Cast::to_correct(&written, held, sql, &to);
-            let lost = renewed.filter(|_| own.is_none()).map(literal);
-            let lost = lost.map(|default| format!(". Its default was {default}: say it again"));
-            up.push(note(&format!(
-                "to write: how each {from} becomes {to}. By itself, {why}{}",
-                lost.unwrap_or_default()
-            )));
-            let nulls = format!(" USING NULL::{to}");
-            rehearsed = Some(vec![changed(&to, &nulls, set)]);
-            up.push(commented(&changed(&to, &how, set)));
-            format!("to write: by itself, {why}")
-        }
-        _ => {
-            up.extend(Cast::rewrites(held, &to).then(|| rewrites(&of)));
-            up.push(note(&format!(
-                "a release still running that reads {}.{column} as {from} fails from the moment \
-                 this is applied",
-                names.said(table)
-            )));
-            if does == Cast::Fails {
-                up.push(fits());
-            }
-            up.push(changed(&to, &using, set));
-            up.extend(counted(&to));
-            match does {
-                Cast::Fails => format!("made {to}, where every value fits"),
-                Cast::Loosens(why) => format!("made {to}: {why}"),
-                _ => format!("made {to}"),
-            }
-        }
-    };
-    // One of no length takes any text.
-    let bounded = from != "character varying";
-    let back = Cast::between(&said, if bounded { held } else { "text" });
-    let undone = match back {
-        Cast::Loses(why) => Undone::Never(format!("from {to} to {from}, {why}")),
-        _ => {
-            let using = Cast::using(&written, &said, held, from);
-            let rewrites = Cast::rewrites(&said, from).then(|| rewrites(&of));
-            let mut down: Vec<_> = rewrites.into_iter().collect();
-            // A length or a precision, which no entity says.
-            if back == Cast::Fails || standing.is_some_and(|held| held.length().is_some()) {
-                down.push(fits());
-            }
-            if !matches!(does, Cast::Loses(_)) {
-                down.extend(whole.map(|(name, was)| format!("ALTER SEQUENCE {name} AS {was};")));
-            }
-            down.push(changed(from, &using, renewed.map(literal)));
-            Undone::By(down)
-        }
-    };
-    let piece = Piece {
-        rehearsed,
-        ..Piece::alone(format!("change_{}_{column}", table.name), up, undone)
-    };
-    (piece, words)
 }

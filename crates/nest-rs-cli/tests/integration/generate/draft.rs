@@ -165,8 +165,7 @@ fn a_draft_is_dated_listed_and_written_as_the_app_drafted_it() {
         said,
         format!(
             "Post.slug: no column \"slug\"; added\n\n\
-             Wrote 2 migrations, each applied by itself, so that no table stops being read for \
-             another\n  \
+             Wrote 2 files, so that the app keeps running while each is applied\n  \
              + crates/migrations/sql/{add}.sql\n  \
              + crates/migrations/sql/{fill}.sql\n  \
              ~ crates/migrations/src/lib.rs\n\

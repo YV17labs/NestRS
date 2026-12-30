@@ -11,7 +11,7 @@ use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _, Row as _};
 
 use super::names::{Name, Names};
-use super::piece::{Piece, Place};
+use super::piece::{Piece, Place, Undone};
 use super::standing::{STANDING, Standing};
 use crate::ended::Ended;
 use crate::migrations::lost;
@@ -38,6 +38,8 @@ pub(super) struct Reading {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Played {
     Whole,
+    /// It stands, and no way down passes it.
+    ForGood,
     /// It stands, and Postgres refuses what undoes it, which is left to the developer.
     NotUndone,
     /// Postgres refused it, in these words, and it is left to the developer.
@@ -49,6 +51,7 @@ impl Played {
     pub(super) fn told(&self, words: &mut String) {
         match self {
             Self::Whole => {}
+            Self::ForGood => words.push_str("; no `down` passes it"),
             Self::NotUndone => words.push_str("; to write: what undoes it"),
             Self::Refused(_) => "to write: Postgres refuses it as drafted".clone_into(words),
         }
@@ -176,7 +179,10 @@ impl Rehearsal {
             return Ok(Played::Refused(words));
         }
         let Some(down) = piece.undoes() else {
-            return Ok(Played::Whole);
+            return Ok(match piece.undone {
+                Undone::Never(_) => Played::ForGood,
+                Undone::By(_) => Played::Whole,
+            });
         };
         // One outside a transaction is a statement each way.
         let whole = piece.place != Place::Outside;

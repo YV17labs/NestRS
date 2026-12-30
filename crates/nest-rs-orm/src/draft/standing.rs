@@ -49,6 +49,8 @@ pub(super) struct StandingColumn {
     pub(super) default: Option<String>,
     /// Whether it is filled where a row is written without it, whatever a trigger does.
     pub(super) filled: bool,
+    /// Whether the table numbers it, as an identity.
+    pub(super) identity: bool,
     /// The constraint refusing it a null that no row standing was held to yet.
     pub(super) unchecked: Option<String>,
     /// What it is computed from, where it is.
@@ -70,6 +72,8 @@ pub(super) struct StandingIndex {
     pub(super) live: bool,
     pub(super) method: String,
     pub(super) nulls_not_distinct: bool,
+    /// Whether it orders its columns otherwise than each says itself.
+    pub(super) ordered_otherwise: bool,
     /// Whether an entity has the words for it: its columns, in their order, and nothing else.
     pub(super) plain: bool,
     pub(super) definition: String,
@@ -234,6 +238,7 @@ THEN json_build_object(
                     'filled', a.attidentity <> '' OR a.attgenerated <> ''
                         OR coalesce(pg_get_expr(d.adbin, c.oid), t.typdefault, 'NULL::')
                             NOT LIKE 'NULL::%',
+                    'identity', a.attidentity <> '',
                     'unchecked', (
                         SELECT conname FROM pg_constraint
                         WHERE conrelid = c.oid AND contype = 'n' AND NOT convalidated
@@ -275,18 +280,12 @@ THEN json_build_object(
                     'live', l.live,
                     'method', m.amname,
                     'nulls_not_distinct', i.indnullsnotdistinct,
+                    'ordered_otherwise', o.otherwise,
                     'plain', i.indisvalid AND m.amname = 'btree' AND i.indexprs IS NULL
                         AND (i.indpred IS NULL OR l.live) AND i.indnkeyatts = i.indnatts
                         AND NOT i.indnullsnotdistinct AND r.reloptions IS NULL
-                        AND r.reltablespace = 0
+                        AND r.reltablespace = 0 AND NOT o.otherwise
                         AND NOT EXISTS (SELECT FROM unnest(i.indoption) o (way) WHERE way <> 0)
-                        AND NOT EXISTS (
-                            SELECT FROM unnest(i.indclass) o (id) JOIN pg_opclass p ON p.oid = o.id
-                            WHERE NOT p.opcdefault)
-                        AND NOT EXISTS (
-                            SELECT FROM unnest(i.indkey, i.indcollation) o (num, rule)
-                            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = o.num
-                            WHERE a.attcollation <> o.rule)
                         AND NOT EXISTS (
                             SELECT FROM pg_constraint
                             WHERE conrelid = c.oid AND conindid = i.indexrelid
@@ -306,6 +305,14 @@ THEN json_build_object(
                         WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
                             AND pg_get_expr(i.indpred, c.oid)
                                 = '(' || quote_ident(a.attname) || ' IS NULL)')) l (live)
+                CROSS JOIN LATERAL (
+                    SELECT EXISTS (
+                        SELECT FROM unnest(i.indclass) o (id) JOIN pg_opclass p ON p.oid = o.id
+                        WHERE NOT p.opcdefault)
+                    OR EXISTS (
+                        SELECT FROM unnest(i.indkey, i.indcollation) o (num, rule)
+                        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = o.num
+                        WHERE a.attcollation <> o.rule)) o (otherwise)
                 WHERE i.indrelid = c.oid
                 ORDER BY r.relname),
             'foreign_keys', ARRAY(

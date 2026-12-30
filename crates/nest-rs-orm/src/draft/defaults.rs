@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use super::columns::{literal, name, set_default};
 use super::drafting::Drafting;
 use super::names::Name;
+use super::object::Object;
 use crate::ended::Ended;
 
 /// A column of a table, and the constant that fills it.
@@ -44,6 +45,7 @@ impl Drafting {
                 None => ("it has no default".to_owned(), "added".to_owned()),
                 Some(held) => (format!("its default is {held}"), "changed".to_owned()),
             };
+            self.touch(&Object::Table(table));
             self.play(piece).await?.told(&mut words);
             self.say(&format!(
                 "{by}.{column}: {stands}, and the field says {constant}; {words}"

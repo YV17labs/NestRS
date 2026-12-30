@@ -16,7 +16,8 @@ pub(super) struct Command {
 /// What a word it does not take is answered: never quoted, since it may be a URL pasted with its
 /// password.
 pub(super) const TAKES: &str = "draft takes <name> --into <folder> [--rename <old>=<new>]… \
-                                [--keep <what>]… [--drop <what>]… [--reorder <what>]…";
+                                [--new <table>]… [--keep <what>]… [--drop <what>]… \
+                                [--reorder <what>]…";
 
 impl Command {
     pub(super) fn read(words: &[String]) -> Result<Self, &'static str> {
@@ -29,6 +30,7 @@ impl Command {
             match flag.as_str() {
                 "--into" if into.is_none() => into = Some(PathBuf::from(word)),
                 "--rename" => answers.push(Answer::rename(word).ok_or(TAKES)?),
+                "--new" => answers.push(Answer::New(word.clone())),
                 "--keep" => answers.push(Answer::Keep(word.clone())),
                 "--drop" => answers.push(Answer::Drop(word.clone())),
                 "--reorder" => answers.push(Answer::Reorder(word.clone())),
@@ -71,12 +73,15 @@ mod tests {
             "--odd",
             "--reorder",
             "state",
+            "--new",
+            "badge",
         ]);
         let answers = vec![
             Answer::Rename("state.in review".into(), "it's".into()),
             Answer::Keep("post.title".into()),
             Answer::Drop("--odd".into()),
             Answer::Reorder("state".into()),
+            Answer::New("badge".into()),
         ];
         let command = Command {
             name: "add_slug".into(),

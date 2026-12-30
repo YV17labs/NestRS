@@ -15,6 +15,7 @@ use crate::scaffold::{Scaffold, rel, rustfmt};
 #[derive(Debug, Default)]
 pub(crate) struct Answers {
     pub(crate) rename: Vec<String>,
+    pub(crate) new: Vec<String>,
     pub(crate) keep: Vec<String>,
     pub(crate) drop: Vec<String>,
     pub(crate) reorder: Vec<String>,
@@ -28,6 +29,7 @@ impl Answers {
     fn flags(&self) -> Vec<&str> {
         let of = [
             ("--rename", &self.rename),
+            ("--new", &self.new),
             ("--keep", &self.keep),
             ("--drop", &self.drop),
             ("--reorder", &self.reorder),
@@ -179,11 +181,10 @@ fn write(
     }
     s.edit(ws.migrations_lib(), add_migrations(names.clone()));
     let what = match names.len() {
-        1 => "1 migration".to_owned(),
-        several => format!(
-            "{several} migrations, each applied by itself, so that no table stops being read for \
-             another"
-        ),
+        1 => "1 file".to_owned(),
+        several => {
+            format!("{several} files, so that the app keeps running while each is applied")
+        }
     };
     let mut report = s.apply(dry_run)?;
     if !dry_run {

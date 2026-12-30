@@ -157,7 +157,7 @@ pub(super) fn key(reading: &Reading, table: &Name, entity: &EntityInfo) -> (Piec
 pub(super) fn rename(reading: &Reading, old: &Name, new: &Name) -> (Piece, Vec<(Object, Object)>) {
     let names = reading.names();
     let (mut up, mut down) = renamed(names, "TABLE", old, new, Names::relation);
-    up.splice(0..0, stops(reading, &names.said(old), &old.name));
+    up.splice(0..0, stops(reading, &names.said(old), &old.name, true));
     let followed = follow(reading, old, new, str::to_owned);
     up.extend(followed.up);
     down.splice(0..0, followed.down);
@@ -169,7 +169,7 @@ pub(super) fn rename(reading: &Reading, old: &Name, new: &Name) -> (Piece, Vec<(
 pub(super) fn drop(reading: &Reading, table: &Name) -> Piece {
     let names = reading.names();
     let said = names.said(table);
-    let mut up = stops(reading, &said, &table.name);
+    let mut up = stops(reading, &said, &table.name, false);
     up.push(format!("DROP TABLE {};", names.relation(table)));
     Piece::alone(
         format!("drop_{}", table.name),

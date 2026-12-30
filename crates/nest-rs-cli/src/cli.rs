@@ -292,6 +292,10 @@ pub struct MigrationTarget {
     #[arg(long, value_name = "OLD=NEW", hide = true)]
     pub rename: Vec<String>,
 
+    /// An entity's table that is missing is a new one, and none that stands: `badge`.
+    #[arg(long, value_name = "TABLE", hide = true)]
+    pub new: Vec<String>,
+
     /// What no entity says any more stays: `post.title`.
     #[arg(long, value_name = "WHAT", hide = true)]
     pub keep: Vec<String>,
@@ -305,7 +309,7 @@ pub struct MigrationTarget {
     pub reorder: Vec<String>,
 
     /// Write one file to fill by hand, drafting nothing.
-    #[arg(long, hide = true, conflicts_with_all = ["rename", "keep", "drop", "reorder"])]
+    #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder"])]
     pub empty: bool,
 }
 
@@ -471,6 +475,7 @@ fn run_generate(cmd: GenerateCommand) -> CliResult<()> {
             dry_run: t.dry_run,
             answers: commands::Answers {
                 rename: t.rename,
+                new: t.new,
                 keep: t.keep,
                 drop: t.drop,
                 reorder: t.reorder,

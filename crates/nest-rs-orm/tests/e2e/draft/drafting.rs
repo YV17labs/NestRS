@@ -452,9 +452,9 @@ async fn a_default_leaves_or_is_said_again_before_its_column_takes_another_type(
             "Note.seen: the column has a default, and a `None` writes a null over it: mark the \
              field `#[column(default)]` to leave it to the table; its default is dropped",
             "Note.seen: the column is integer, and the field reads boolean; to write: by itself, a \
-             value may change",
+             value may change; no `down` passes it",
             "Note.read: the column is integer, and the field reads boolean; to write: by itself, a \
-             value may change",
+             value may change; no `down` passes it",
         ],
         written: &[
             ("-- ALTER TABLE note", "ALTER TABLE note"),
@@ -628,8 +628,9 @@ async fn what_a_foreign_key_joins_changes_type_in_one_file_and_is_checked_in_the
 ALTER TABLE log DROP CONSTRAINT log_team_id_fkey;
 ALTER TABLE team DROP CONSTRAINT team_parent_id_fkey;
 ALTER TABLE event ALTER COLUMN team_id TYPE bigint;
-ALTER TABLE team ALTER COLUMN id TYPE bigint;
-ALTER TABLE team ALTER COLUMN parent_id TYPE bigint;
+ALTER TABLE team
+    ALTER COLUMN id TYPE bigint,
+    ALTER COLUMN parent_id TYPE bigint;
 ALTER TABLE event ADD CONSTRAINT event_team_id_fkey FOREIGN KEY (team_id) REFERENCES team(id) ON DELETE RESTRICT NOT VALID;
 ALTER TABLE log ADD CONSTRAINT log_team_id_fkey FOREIGN KEY (team_id) REFERENCES team(id) DEFERRABLE NOT VALID;
 ALTER TABLE team ADD CONSTRAINT team_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES team(id) ON DELETE RESTRICT NOT VALID;
@@ -840,9 +841,9 @@ async fn a_change_that_would_alter_a_value_is_the_developers_to_write() {
             "Sheet.code: the column is text, and the field reads integer; to write: by itself, \
              007 becomes 7",
             "Sheet.at: the column is timestamp, and the field reads timestamptz; to write: by \
-             itself, the time zone is the session's",
+             itself, the time zone is the session's; no `down` passes it",
             "Sheet.day: the column is date, and the field reads timestamp; made timestamp, where \
-             every value fits",
+             every value fits; no `down` passes it",
         ],
         written: &[("-- ALTER TABLE", "ALTER TABLE")],
         holds: "(SELECT code = 7 AND at = '2026-01-01 00:00+00' FROM sheet)",
@@ -883,8 +884,7 @@ async fn a_label_is_added_at_the_place_of_its_variant() {
     }
     let files = Change {
         said: &[
-            r#"Purchase.state: "stage" has no label "paid"; added"#,
-            r#"Purchase.state: "stage" has no label "late"; added"#,
+            r#"Purchase.state: "stage" has no label "paid"; added, and "late" with it"#,
             "Purchase.state: its default is 'pending', and the field says 'late'; changed",
         ],
         holds: "(SELECT array_agg(state ORDER BY state) = '{pending,sent}' FROM purchase)",
@@ -901,31 +901,18 @@ async fn a_label_is_added_at_the_place_of_its_variant() {
     assert_eq!(
         files,
         [
-            "ALTER TYPE stage ADD VALUE 'paid' AFTER 'pending';\n\n\
+            "ALTER TYPE stage ADD VALUE 'paid' AFTER 'pending';\n\
+             ALTER TYPE stage ADD VALUE 'late';\n\n\
              -- down\n\
              -- fails if a row still has 'paid'; nothing is changed\n\
+             -- fails if a row still has 'late'; nothing is changed\n\
              ALTER TYPE stage RENAME TO stage_old;\n\
              CREATE TYPE stage AS ENUM ('pending', 'sent');\n\
              -- rewrites every row of purchase, which no one reads nor writes meanwhile\n\
              ALTER TABLE purchase\n    ALTER COLUMN state DROP DEFAULT,\n    \
              ALTER COLUMN state TYPE stage USING state::text::stage,\n    \
-             ALTER COLUMN state SET DEFAULT 'pending';\n\
-             -- rewrites every row of purchase, which no one reads nor writes meanwhile\n\
-             ALTER TABLE purchase\n    ALTER COLUMN past DROP DEFAULT,\n    \
-             ALTER COLUMN past TYPE stage[] USING past::text[]::stage[],\n    \
-             ALTER COLUMN past SET DEFAULT '{}';\n\
-             DROP TYPE stage_old;\n",
-            "ALTER TYPE stage ADD VALUE 'late';\n\n\
-             -- down\n\
-             -- fails if a row still has 'late'; nothing is changed\n\
-             ALTER TYPE stage RENAME TO stage_old;\n\
-             CREATE TYPE stage AS ENUM ('pending', 'paid', 'sent');\n\
-             -- rewrites every row of purchase, which no one reads nor writes meanwhile\n\
-             ALTER TABLE purchase\n    ALTER COLUMN state DROP DEFAULT,\n    \
-             ALTER COLUMN state TYPE stage USING state::text::stage,\n    \
-             ALTER COLUMN state SET DEFAULT 'pending';\n\
-             -- rewrites every row of purchase, which no one reads nor writes meanwhile\n\
-             ALTER TABLE purchase\n    ALTER COLUMN past DROP DEFAULT,\n    \
+             ALTER COLUMN state SET DEFAULT 'pending',\n    \
+             ALTER COLUMN past DROP DEFAULT,\n    \
              ALTER COLUMN past TYPE stage[] USING past::text[]::stage[],\n    \
              ALTER COLUMN past SET DEFAULT '{}';\n\
              DROP TYPE stage_old;\n",
@@ -1096,6 +1083,41 @@ async fn a_key_is_made_and_counted() {
     .drafted()
     .await;
     assert_eq!(files.len(), 2, "{files:#?}");
+}
+
+#[tokio::test]
+async fn an_identity_made_no_integer_is_none_any_more() {
+    #[entity(table = "part")]
+    struct Part {
+        id: Uuid,
+    }
+    let files = Change {
+        said: &[
+            "Part.id: the column is bigint, and the field reads uuid; to write: by itself, a value \
+             may change. It is an identity no more, which takes integers alone; no `down` passes it",
+        ],
+        written: &[
+            ("-- ALTER TABLE", "ALTER TABLE"),
+            ("USING id::uuid", "USING gen_random_uuid()"),
+        ],
+        undone: false,
+        ..Change::of::<Part>(
+            "CREATE TABLE part (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY);",
+            "INSERT INTO part DEFAULT VALUES;",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "-- to write: how each bigint becomes uuid. By itself, a value may change\n\
+             -- an identity takes integers alone: id is one no more, and each insert says it\n\
+             -- ALTER TABLE part ALTER COLUMN id DROP IDENTITY;\n\
+             -- ALTER TABLE part ALTER COLUMN id TYPE uuid USING id::uuid;\n\n\
+             -- cannot be undone: from uuid to bigint, a value may change\n"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1309,13 +1331,24 @@ async fn settled(
                 answers.extend_from_slice(ways[draws.under(ways.len())]);
             }
             Outcome::Drafted {
-                files, kept, said, ..
-            } if kept.is_empty() => {
-                tell(&format!("answers: {flags}\n{}", said.join("\n")));
-                return files;
-            }
-            Outcome::Drafted { kept, .. } => {
-                answers.extend(kept.into_iter().map(|kept| Answer::Drop(kept.name)));
+                files,
+                kept,
+                said,
+                unchecked,
+                ..
+            } => {
+                let ordered = unchecked.iter().filter_map(|line| {
+                    let (_, flag) = line.split_once(": --reorder ")?;
+                    let (of, _) = flag.split_once(" makes ")?;
+                    Some(Answer::Reorder(of.trim_matches('\'').to_owned()))
+                });
+                let left = kept.into_iter().map(|kept| Answer::Drop(kept.name));
+                let left: Vec<_> = left.chain(ordered).collect();
+                if left.is_empty() {
+                    tell(&format!("answers: {flags}\n{}", said.join("\n")));
+                    return files;
+                }
+                answers.extend(left);
             }
         }
     }

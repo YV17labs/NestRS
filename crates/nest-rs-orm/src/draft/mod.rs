@@ -21,6 +21,7 @@ mod piece;
 mod question;
 mod rehearsal;
 mod renames;
+mod retype;
 mod run;
 mod standing;
 mod tables;

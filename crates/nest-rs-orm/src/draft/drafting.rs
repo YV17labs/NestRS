@@ -73,6 +73,7 @@ pub async fn drafted(
             files: files(&drafting.pieces, name),
             kept: drafting.kept(),
             unchecked: drafting.unchecked(),
+            elsewhere: drafting.elsewhere(),
             said: drafting.said,
         })
     };
@@ -97,6 +98,8 @@ pub(super) struct Drafting {
     settled: BTreeMap<Key, bool>,
     /// The tables this draft made, which are empty.
     pub(super) made: BTreeSet<Name>,
+    /// The tables it changed.
+    pub(super) touched: BTreeSet<Name>,
     /// The columns this draft added, null on each row that stood until the developer fills them.
     pub(super) unfilled: BTreeSet<(Name, String)>,
 }
@@ -126,6 +129,7 @@ impl Drafting {
             said: Vec::new(),
             settled: BTreeMap::new(),
             made: BTreeSet::new(),
+            touched: BTreeSet::new(),
             unfilled: BTreeSet::new(),
         })
     }
@@ -182,6 +186,9 @@ impl Drafting {
         }
         self.read().await?;
         let table = self.reading.table_of(settles.entity);
+        for met in also.iter().chain([&settles]) {
+            self.touched.insert(self.reading.table_of(met.entity));
+        }
         match &settles.what {
             Differing::NoTable(_) if ran => {
                 self.made.insert(table);
@@ -211,6 +218,29 @@ impl Drafting {
         let settled = also.iter().map(self::key).chain([key]);
         self.settled.extend(settled.map(|key| (key, ran)));
         Ok(())
+    }
+
+    /// That this draft changes `of`: its table, or each one that stores the type.
+    pub(super) fn touch(&mut self, of: &Object) {
+        match of {
+            Object::Table(table)
+            | Object::Column(table, _)
+            | Object::Index(table, _)
+            | Object::ForeignKey(table, _) => {
+                self.touched.insert(table.clone());
+            }
+            Object::Type(name) | Object::Label(name, _) => {
+                let held = self.reading.standing.of_type(name).into_iter();
+                let stored = held.flat_map(|held| &held.stored_in);
+                self.touched
+                    .extend(stored.map(|stored| stored.table.clone()));
+            }
+        }
+    }
+
+    /// Whether it changes nothing.
+    pub(super) fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
     }
 
     /// Play `piece`, and keep it.
@@ -307,29 +337,30 @@ impl Drafting {
         next.map(|(_, met)| self.step(met, &types)).transpose()
     }
 
-    /// The first label a type that stands lacks: no statement uses it before it is committed.
+    /// Each label the first type that stands lacks: no statement uses one before it is committed.
     fn next_label(&self, types: &BTreeMap<Name, Said>) -> Option<Step> {
         types.iter().find_map(|(name, said)| {
             let held = &self.reading.standing.of_type(name)?.labels;
-            let lacking = said.labels.iter().filter(|label| {
-                let label: &str = label;
-                !held.iter().any(|held| held == label)
-            });
             let (entity, place) = said.by;
-            let mut lacking = lacking.map(|label| Difference {
-                entity,
-                column: Some(place),
-                what: Differing::NoLabel((*label).to_owned()),
+            let lacking = said.labels.iter().filter_map(|label| {
+                let met = Difference {
+                    entity,
+                    column: Some(place),
+                    what: Differing::NoLabel((*label).to_owned()),
+                };
+                let is_held = held.iter().any(|held| held == label);
+                (!is_held && !self.settled.contains_key(&key(&met))).then_some((*label, met))
             });
-            let settles = lacking.find(|met| !self.settled.contains_key(&key(met)))?;
-            let Differing::NoLabel(label) = &settles.what else {
-                return None;
-            };
+            let (labels, mut lacking): (Vec<_>, Vec<_>) = lacking.unzip();
+            let others = labels.iter().skip(1);
+            let others = others.map(|label| format!(", and {label:?} with it"));
+            let words = ["added".to_owned()].into_iter().chain(others).collect();
+            let also = lacking.split_off(1.min(lacking.len()));
             Some(Step {
-                pieces: vec![labels::add(&self.reading, name, label, &said.labels)],
-                settles,
-                also: Vec::new(),
-                words: Some("added".into()),
+                settles: lacking.pop()?,
+                also,
+                pieces: vec![labels::add(&self.reading, name, &labels, &said.labels)],
+                words: Some(words),
             })
         })
     }

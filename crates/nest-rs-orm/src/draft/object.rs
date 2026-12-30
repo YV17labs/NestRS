@@ -28,6 +28,17 @@ impl Object {
         }
     }
 
+    /// What it is called where it is, as a source names it.
+    pub(super) fn name(&self) -> &str {
+        match self {
+            Self::Table(name) | Self::Type(name) => &name.name,
+            Self::ForeignKey(_, name)
+            | Self::Index(_, name)
+            | Self::Column(_, name)
+            | Self::Label(_, name) => name,
+        }
+    }
+
     pub(super) fn stands(&self, reading: &Reading) -> bool {
         let standing = &reading.standing;
         match self {

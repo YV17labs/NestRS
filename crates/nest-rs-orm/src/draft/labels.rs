@@ -71,64 +71,89 @@ pub(super) fn create(reading: &Reading, name: &Name, labels: &[&str]) -> Piece {
     )
 }
 
-/// Where `label` goes among `held`, as `said` orders them: Postgres compares by that order. The end
-/// of the statement, empty where it is the last.
-fn place(label: &str, said: &[&str], held: &[String]) -> String {
+/// Where `label` goes among `held`, as `said` orders them: Postgres compares by that order.
+fn place(label: &str, said: &[&str], held: &[&str]) -> usize {
     let before = said.iter().take_while(|one| **one != label);
-    let before = before.filter(|one| held.iter().any(|held| held == *one));
-    match (before.last(), held.first()) {
-        (Some(before), _) if held.last().is_some_and(|last| last == before) => String::new(),
-        (Some(before), _) => format!(" AFTER {}", text_in_sql(before)),
-        (None, Some(first)) => format!(" BEFORE {}", text_in_sql(first)),
-        (None, None) => String::new(),
+    let before = before.filter_map(|one| held.iter().position(|held| held == one));
+    before.last().map_or(0, |before| before + 1)
+}
+
+/// The end of the statement adding a label at `place` among `held`, empty where it is the last.
+fn beside(place: usize, held: &[&str]) -> String {
+    match (place, held.get(place)) {
+        (_, None) => String::new(),
+        (0, Some(first)) => format!(" BEFORE {}", text_in_sql(first)),
+        _ => format!(" AFTER {}", text_in_sql(held[place - 1])),
     }
 }
 
-/// `label`, one of `said`, added to the type `name`, which stands. What uses it needs it committed.
-pub(super) fn add(reading: &Reading, name: &Name, label: &str, said: &[&str]) -> Piece {
-    let held = reading.standing.of_type(name);
-    let held = held.map_or(&[][..], |held| &held.labels);
-    let up = format!(
-        "ALTER TYPE {} ADD VALUE {}{};",
-        reading.names().of_type(name),
-        text_in_sql(label),
-        place(label, said, held)
-    );
-    let mut down = vec![holds(label)];
-    let held: Vec<_> = held.iter().map(String::as_str).collect();
-    down.extend(remade(reading, name, &held, stood));
-    Piece::alone(format!("label_{}", name.name), vec![up], Undone::By(down))
+/// Each of `labels`, of those `said`, added to the type `name`, which stands. What uses one needs it
+/// committed.
+pub(super) fn add(reading: &Reading, name: &Name, labels: &[&str], said: &[&str]) -> Piece {
+    let was = held(reading, name);
+    let mut held = was.clone();
+    let added = labels.iter().map(|label| {
+        let place = place(label, said, &held);
+        let added = format!(
+            "ALTER TYPE {} ADD VALUE {}{};",
+            reading.names().of_type(name),
+            text_in_sql(label),
+            beside(place, &held)
+        );
+        held.insert(place, label);
+        added
+    });
+    let up = added.collect();
+    let mut down: Vec<_> = labels.iter().map(|label| holds(label)).collect();
+    down.extend(remade(reading, name, &was, stood));
+    Piece::alone(format!("label_{}", name.name), up, Undone::By(down))
 }
 
-/// `label`, which no variant reads, taken off the type `name`.
-pub(super) fn drop(reading: &Reading, name: &Name, label: &str) -> Piece {
+/// The labels of the type `name`, as it stands.
+fn held<'a>(reading: &'a Reading, name: &Name) -> Vec<&'a str> {
     let held = reading.standing.of_type(name);
     let held = held.map_or(&[][..], |held| &held.labels);
-    let held: Vec<_> = held.iter().map(String::as_str).collect();
-    let left: Vec<_> = held.iter().copied().filter(|one| *one != label).collect();
-    let written = text_in_sql(label);
-    let mut up = stops(reading, &written, label);
-    up.push(holds(label));
+    held.iter().map(String::as_str).collect()
+}
+
+/// The type `name` without the labels `gone`, which no variant reads, and with the `first` of the
+/// others in that order, where one is given: every table that stores it is written again once.
+pub(super) fn remake(
+    reading: &Reading,
+    name: &Name,
+    gone: &[&str],
+    first: Option<&[&str]>,
+) -> Piece {
+    let held = held(reading, name);
+    let written: Vec<_> = gone.iter().map(|label| text_in_sql(label)).collect();
+    let mut up = Vec::new();
+    for (label, written) in gone.iter().zip(&written) {
+        up.extend(stops(reading, written, label, true));
+    }
+    up.extend(gone.iter().map(|label| holds(label)));
+    let left = held.iter().filter(|label| !gone.contains(label));
+    let mut left: Vec<_> = left.copied().collect();
+    if let Some(first) = first {
+        up.push(note(
+            "ORDER BY, < and > on it follow the new order from the moment this is applied",
+        ));
+        // Those no variant reads after the others.
+        left.sort_by_key(|label| {
+            let place = first.iter().position(|one| one == label);
+            place.unwrap_or(first.len())
+        });
+    }
     // One it was the default of is left without any.
     up.extend(remade(reading, name, &left, |stored| {
-        stood(stored).filter(|default| *default != written)
+        stood(stored).filter(|default| !written.contains(default))
     }));
+    let file = match (gone, first) {
+        ([label], None) => format!("drop_{}_{label}", name.name),
+        ([], _) => format!("reorder_{}", name.name),
+        _ => format!("change_{}", name.name),
+    };
     let down = remade(reading, name, &held, stood);
-    Piece::alone(format!("drop_{}_{label}", name.name), up, Undone::By(down))
-}
-
-/// The type `name` in the order of `said`, the labels no variant reads after them.
-pub(super) fn reorder(reading: &Reading, name: &Name, said: &[&str]) -> Piece {
-    let held = reading.standing.of_type(name);
-    let held = held.map_or(&[][..], |held| &held.labels);
-    let held: Vec<_> = held.iter().map(String::as_str).collect();
-    let unread = held.iter().filter(|label| !said.contains(label));
-    let ordered: Vec<_> = said.iter().chain(unread).copied().collect();
-    let follows =
-        note("ORDER BY, < and > on it follow the new order from the moment this is applied");
-    let up = [vec![follows], remade(reading, name, &ordered, stood)].concat();
-    let down = remade(reading, name, &held, stood);
-    Piece::alone(format!("reorder_{}", name.name), up, Undone::By(down))
+    Piece::alone(file, up, Undone::By(down))
 }
 
 /// `old`, a label of the type `name`, called `new` from now on: a row that holds it holds the new
@@ -137,7 +162,7 @@ pub(super) fn rename(reading: &Reading, name: &Name, old: &str, new: &str) -> Pi
     let of = reading.names().of_type(name);
     let (old_label, new_label) = (text_in_sql(old), text_in_sql(new));
     let renamed = |from: &str, to: &str| format!("ALTER TYPE {of} RENAME VALUE {from} TO {to};");
-    let mut up = stops(reading, &old_label, old);
+    let mut up = stops(reading, &old_label, old, true);
     up.push(renamed(&old_label, &new_label));
     Piece::shared(
         format!("rename_{}_{old}", name.name),
@@ -150,7 +175,7 @@ pub(super) fn rename(reading: &Reading, name: &Name, old: &str, new: &str) -> Pi
 pub(super) fn rename_type(reading: &Reading, old: &Name, new: &Name) -> Piece {
     let names = reading.names();
     let (mut up, down) = renames::renamed(names, "TYPE", old, new, Names::of_type);
-    up.splice(0..0, stops(reading, &names.said(old), &old.name));
+    up.splice(0..0, stops(reading, &names.said(old), &old.name, true));
     Piece::shared(format!("rename_{}", old.name), up, down)
 }
 
@@ -159,7 +184,10 @@ pub(super) fn drop_type(reading: &Reading, held: &StandingType) -> Piece {
     let labels: Vec<_> = held.labels.iter().map(String::as_str).collect();
     let gone = format!("DROP TYPE {};", reading.names().of_type(&held.name));
     let made = creation(reading, &held.name, &labels);
-    Piece::shared(format!("drop_{}", held.name.name), vec![gone], vec![made])
+    // No column holds it, and a function may cast to it.
+    let mut up = stops(reading, &held.name.name, &held.name.name, true).split_off(1);
+    up.push(gone);
+    Piece::shared(format!("drop_{}", held.name.name), up, vec![made])
 }
 
 /// The default `stored` has.
@@ -172,7 +200,7 @@ fn holds(label: &str) -> String {
 }
 
 /// The type `name` made again of `labels`, for Postgres takes none off one: each column it is
-/// stored in goes to the new one by its text, and takes `default` again.
+/// stored in goes to the new one by its text, and takes `default` again, those of a table together.
 fn remade(
     reading: &Reading,
     name: &Name,
@@ -190,21 +218,24 @@ fn remade(
         creation(reading, name, labels),
     ];
     let stored = reading.standing.of_type(name);
-    for stored in stored.into_iter().flat_map(|held| &held.stored_in) {
-        let (column, list) = (
-            names.one(&stored.column),
-            if stored.list { "[]" } else { "" },
-        );
-        let mut ways = vec![format!(
-            "ALTER COLUMN {column} TYPE {written}{list} USING {column}::text{list}::{written}{list}"
-        )];
-        if stored.default.is_some() {
-            ways.insert(0, format!("ALTER COLUMN {column} DROP DEFAULT"));
+    let stored = stored.map_or(&[][..], |held| &held.stored_in);
+    for stored in stored.chunk_by(|one, next| one.table == next.table) {
+        let mut ways = Vec::new();
+        for stored in stored {
+            let column = names.one(&stored.column);
+            let list = if stored.list { "[]" } else { "" };
+            if stored.default.is_some() {
+                ways.push(format!("ALTER COLUMN {column} DROP DEFAULT"));
+            }
+            ways.push(format!(
+                "ALTER COLUMN {column} TYPE {written}{list} USING \
+                 {column}::text{list}::{written}{list}"
+            ));
+            if let Some(default) = default(stored) {
+                ways.push(format!("ALTER COLUMN {column} SET DEFAULT {default}"));
+            }
         }
-        if let Some(default) = default(stored) {
-            ways.push(format!("ALTER COLUMN {column} SET DEFAULT {default}"));
-        }
-        let of = names.relation(&stored.table);
+        let of = names.relation(&stored[0].table);
         remade.extend([rewrites(&of), altered(&of, &ways)]);
     }
     remade.push(format!("DROP TYPE {};", names.of_type(&name.beside(&old))));
@@ -235,13 +266,9 @@ mod tests {
             ("new", ["gone", "new"], &["it's"], " BEFORE 'it''s'"),
             ("new", ["new", "sent"], &[], ""),
         ];
-        for (label, said, held, place) in cases {
-            let held: Vec<_> = held.iter().map(ToString::to_string).collect();
-            assert_eq!(
-                super::place(label, &said, &held),
-                place,
-                "{label} in {held:?}"
-            );
+        for (label, said, held, end) in cases {
+            let end_of = beside(place(label, &said, held), held);
+            assert_eq!(end_of, end, "{label} in {held:?}");
         }
     }
 }

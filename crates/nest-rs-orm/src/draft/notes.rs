@@ -40,17 +40,46 @@ pub(super) fn reads_unwritten(of: &str) -> String {
 
 /// That a release still running fails on `what`, called `name`, which this takes from it, and so
 /// may each function: Postgres reads none before it runs, and the scratch database runs none.
-pub(super) fn stops(reading: &Reading, what: &str, name: &str) -> Vec<String> {
+/// `undone` says that a way down gives the name back.
+pub(super) fn stops(reading: &Reading, what: &str, name: &str, undone: bool) -> Vec<String> {
     let released =
         format!("a release still running that reads {what} fails from the moment this is applied");
+    let back = match undone {
+        true => ", and put it back after `-- down`",
+        false => "",
+    };
     let functions = reading.standing.naming(name).map(|function| {
         let function = &function.name;
         format!(
-            "the function {function} names {name}: where it is this one, change it in this file"
+            "the function {function} names {name}: where it is this one, change it in this \
+             file{back}"
         )
     });
     let said = [released].into_iter().chain(functions);
     said.map(|said| note(&said)).collect()
+}
+
+/// What the line of a change says of the functions [`stops`] names in its file, empty where there
+/// is none.
+pub(super) fn naming(reading: &Reading, name: &str, undone: bool) -> String {
+    let functions = reading.standing.naming(name);
+    let functions: Vec<_> = functions.map(|function| function.name.as_str()).collect();
+    let (said, them, they) = match functions[..] {
+        [] => return String::new(),
+        [_] => ("the function", "it", "it was"),
+        _ => ("the functions", "them", "they were"),
+    };
+    let names = if functions.len() == 1 {
+        "names"
+    } else {
+        "name"
+    };
+    let down = match undone {
+        true => format!(", and `down` needs {them} as {they}"),
+        false => String::new(),
+    };
+    let functions = functions.join(", ");
+    format!("; {said} {functions} {names} {name}: change {them} in the file{down}")
 }
 
 /// That a statement fails whole on a row that `holds` what it refuses.

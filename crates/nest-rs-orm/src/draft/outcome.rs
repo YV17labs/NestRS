@@ -26,6 +26,8 @@ pub enum Outcome {
         kept: Vec<Kept>,
         /// What an entity has no word for, and nothing compared.
         unchecked: Vec<String>,
+        /// How many more there are on tables it does not change.
+        elsewhere: usize,
     },
     /// Nothing is written while a question stands.
     Asked {
@@ -74,6 +76,7 @@ impl fmt::Display for Outcome {
                 said,
                 kept,
                 unchecked,
+                elsewhere,
             } => {
                 match (&files[..], &said[..]) {
                     ([], []) => f.write_str(
@@ -82,11 +85,19 @@ impl fmt::Display for Outcome {
                     )?,
                     _ => f.write_str(&said.join("\n"))?,
                 }
-                if !unchecked.is_empty() {
+                if !unchecked.is_empty() || *elsewhere > 0 {
                     f.write_str("\n\nNot compared, so check by hand:")?;
                 }
                 for line in unchecked {
                     write!(f, "\n  {}", LineSafe(line))?;
+                }
+                if *elsewhere > 0 {
+                    let and = if unchecked.is_empty() { "" } else { "and " };
+                    write!(
+                        f,
+                        "\n  {and}{elsewhere} more on tables this draft leaves alone, listed once \
+                         nothing is left to draft"
+                    )?;
                 }
                 stays(f, kept)
             }

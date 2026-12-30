@@ -197,6 +197,7 @@ fn flags(flags: &str) -> Vec<Answer> {
             let (old, new) = word.rsplit_once('=').expect("a rename");
             Answer::Rename(old.into(), new.into())
         }
+        ["--new", word] => Answer::New((*word).into()),
         ["--keep", word] => Answer::Keep((*word).into()),
         ["--drop", word] => Answer::Drop((*word).into()),
         ["--reorder", word] => Answer::Reorder((*word).into()),

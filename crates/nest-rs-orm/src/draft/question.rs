@@ -8,17 +8,22 @@ use nest_rs_core::__private::LineSafe;
 use nest_rs_database::__private::{ColumnShape, Difference, Differing, Leftover, leftovers};
 
 use super::answer::Answer;
+use super::answers::Answers;
 use super::columns;
-use super::labels::{Said, misordered};
+use super::labels::Said;
 use super::names::Name;
 use super::object::Object;
 use super::rehearsal::Reading;
+use super::standing::StandingTable;
 
 /// What was found, and each way of settling it.
 #[derive(Clone, Debug)]
 pub struct Question {
     pub(super) said: String,
     pub(super) ways: Vec<Way>,
+    /// The words of an answer that says one of many, each no better than those before it, and what
+    /// it does.
+    pub(super) more: Option<(String, String)>,
 }
 
 /// The answers that settle a question together, and what they make of it.
@@ -44,11 +49,11 @@ impl Way {
     }
 }
 
-/// What keeps each of `questions` as it stands, where one may be kept: a command is pasted as it is
+/// What leaves all that stands of `questions` as it is, where that is an answer: a command is pasted as it is
 /// printed, and nothing is guessed in it that loses a value.
 pub(super) fn kept(questions: &[Question]) -> Vec<Answer> {
     let ways = questions.iter().flat_map(Question::ways);
-    let kept = ways.filter(|way| matches!(way, [Answer::Keep(_)]));
+    let kept = ways.filter(|way| matches!(way, [Answer::Keep(_) | Answer::New(_)]));
     kept.flatten().cloned().collect()
 }
 
@@ -56,7 +61,10 @@ impl fmt::Display for Question {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}. One of:", LineSafe(&self.said))?;
         let ways = self.ways.iter().map(|way| (typed(&way.answers), &way.does));
-        let ways: Vec<_> = ways.collect();
+        let mut ways: Vec<_> = ways.collect();
+        if let Some((typed, does)) = &self.more {
+            ways.insert(ways.len() - 1, (typed.clone(), does));
+        }
         let wide = ways.iter().map(|(typed, _)| typed.chars().count()).max();
         let wide = wide.unwrap_or_default();
         for (typed, does) in ways {
@@ -77,6 +85,7 @@ pub(super) struct Asking<'a> {
     pub(super) reading: &'a Reading,
     pub(super) differences: &'a [Difference],
     pub(super) types: &'a BTreeMap<Name, Said>,
+    pub(super) answers: &'a Answers,
 }
 
 /// What dropping a column does.
@@ -94,13 +103,15 @@ impl Asking<'_> {
             self.columns(),
             self.computed(),
             self.labels(),
-            self.orders(),
         ];
         of.into_iter().flatten().collect()
     }
 
-    /// A table no entity says beside each one that is missing.
+    /// A table that is missing beside those no entity says: one of them may be it, renamed. It is new
+    /// once, where they may stay for good.
     fn tables(&self) -> Vec<Asked> {
+        /// How many a question lists: those that share the most columns with it.
+        const LISTED: usize = 5;
         let mut missing = BTreeMap::new();
         for met in self.differences {
             if let Differing::NoTable(_) = met.what {
@@ -109,44 +120,58 @@ impl Asking<'_> {
             }
         }
         let standing = self.reading.standing.tables.iter();
-        let unsaid = standing.filter(|table| self.reading.entities_of(&table.name).is_empty());
-        let unsaid = unsaid.filter(|_| !missing.is_empty());
-        let asked = unsaid.map(|table| {
-            let read = |name: &Name, column: &str| {
-                let of = self.reading.entities_of(name).iter();
-                let mut read = of.flat_map(|entity| entity.columns);
-                read.any(|read| read.name.to_string() == column)
-            };
-            let shared = |name: &Name| {
-                let columns = table.columns.iter();
-                columns.filter(|held| read(name, &held.name)).count()
-            };
+        let unsaid = standing.filter(|table| {
             let of = Object::Table(table.name.clone());
-            let old = of.said(self.reading);
-            let mut new: Vec<_> = missing.keys().map(|name| (shared(name), name)).collect();
-            new.sort_by_key(|(shared, _)| Reverse(*shared));
-            let renames = new.into_iter().map(|(shared, new)| {
-                let new_place = match new.schema == table.name.schema {
-                    true => "under its new name",
-                    false => "in its new schema",
-                };
-                let does = format!(
-                    "the same table, {new_place}: {shared} of its {} columns {} there",
-                    table.columns.len(),
-                    if shared == 1 { "is" } else { "are" }
-                );
-                let rename = Answer::Rename(old.clone(), beside(&table.name, new));
-                Way::new([rename], does)
+            let answered = self.answers.keeps(&of) || self.answers.drops(&of);
+            !answered && self.reading.entities_of(&table.name).is_empty()
+        });
+        let unsaid: Vec<_> = unsaid.collect();
+        let missing = missing.into_iter().filter(|_| !unsaid.is_empty());
+        let asked = missing.map(|(new, entity)| {
+            let read: BTreeSet<_> = self
+                .reading
+                .entities_of(&new)
+                .iter()
+                .flat_map(|entity| entity.columns)
+                .map(|column| column.name.to_string())
+                .collect();
+            let shared = |table: &StandingTable| {
+                let columns = table.columns.iter();
+                columns.filter(|held| read.contains(&held.name)).count()
+            };
+            let mut old: Vec<_> = unsaid.iter().map(|table| (shared(table), table)).collect();
+            old.sort_by_key(|(shared, _)| Reverse(*shared));
+            let more = old.split_off(LISTED.min(old.len()));
+            let of = Object::Table(new.clone());
+            let named = of.said(self.reading);
+            let mut ways: Vec<_> = old
+                .into_iter()
+                .map(|(shared, table)| {
+                    let new_place = match new.schema == table.name.schema {
+                        true => "under its new name",
+                        false => "in its new schema",
+                    };
+                    let does = format!(
+                        "the same table, {new_place}: {shared} of its {} columns {} there",
+                        table.columns.len(),
+                        if shared == 1 { "is" } else { "are" }
+                    );
+                    let old = Object::Table(table.name.clone()).said(self.reading);
+                    Way::new([Answer::Rename(old, beside(&table.name, &new))], does)
+                })
+                .collect();
+            let does = "it is made, and each other table stays, with its rows";
+            ways.push(Way::new([Answer::New(named.clone())], does));
+            let more = more.into_iter();
+            let more = more.map(|(_, table)| Object::Table(table.name.clone()).said(self.reading));
+            let more: Vec<_> = more.collect();
+            let more = (!more.is_empty()).then(|| {
+                let does = format!("the same, for one of {}", more.join(", "));
+                (format!("--rename <table>={named}"), does)
             });
-            let entities: Vec<_> = missing.values().copied().collect();
-            let has = if entities.len() == 1 { "has" } else { "have" };
-            let said = format!(
-                "{old} is the table of no entity, and {} {has} no table",
-                entities.join(", ")
-            );
-            let keep = "it stays beside the new one, with its rows";
-            let drop = "it leaves, with its rows";
-            (of, question(said, renames, &old, keep, drop))
+            let said =
+                format!("{entity} has no table: one of these is it, renamed, or it is a new one");
+            (of, Question { said, ways, more })
         });
         asked.collect()
     }
@@ -308,7 +333,8 @@ impl Asking<'_> {
             let does = format!("{LEAVES}, and is made again, computed");
             let drop = Way::new([Answer::Drop(old)], does);
             let ways = keep.into_iter().chain([drop]).collect();
-            asked.push((of, Question { said, ways }));
+            let more = None;
+            asked.push((of, Question { said, ways, more }));
         }
         asked
     }
@@ -340,35 +366,6 @@ impl Asking<'_> {
         }
         asked
     }
-
-    /// A type whose labels its enum orders otherwise.
-    fn orders(&self) -> Vec<Asked> {
-        let types = self.types.iter().filter_map(|(name, said)| {
-            let held = self.reading.standing.of_type(name)?;
-            let (held, wanted) = misordered(&said.labels, &held.labels)?;
-            let of = Object::Type(name.clone());
-            let old = of.said(self.reading);
-            let question = Question {
-                said: format!(
-                    "{old} is ordered {}, and its enum {}: ORDER BY, < and > follow the type",
-                    held.join(", "),
-                    wanted.join(", ")
-                ),
-                ways: vec![
-                    Way::new(
-                        [Answer::Keep(old.clone())],
-                        "it stays so: nothing changes for an app that never sorts by it",
-                    ),
-                    Way::new(
-                        [Answer::Reorder(old)],
-                        "ORDER BY, < and > follow the enum; each table that stores it is rewritten",
-                    ),
-                ],
-            };
-            Some((of, question))
-        });
-        types.collect()
-    }
 }
 
 /// The question on `old`: one of `renames`, or it stays, or it leaves, each saying what that does.
@@ -386,6 +383,7 @@ fn question(
     Question {
         said,
         ways: renames.into_iter().chain(left).collect(),
+        more: None,
     }
 }
 

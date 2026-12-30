@@ -34,9 +34,9 @@ use crate::scratch_database::ScratchDatabase;
 /// ```
 ///
 /// It takes a name, `--into <folder>`, and an answer to each question of a former run:
-/// `--rename <old>=<new>`, `--keep <what>`, `--drop <what>` or `--reorder <what>`. The folder takes
-/// a file for each migration, `000000_add_slug.sql` first, not dated yet, and stdout what each
-/// settles. A line says how far it is every two seconds.
+/// `--rename <old>=<new>`, `--new <table>`, `--keep <what>`, `--drop <what>` or `--reorder <what>`.
+/// The folder takes a file for each migration, `000000_add_slug.sql` first, not dated yet, and
+/// stdout what each settles. A line says how far it is every two seconds.
 ///
 /// The list is applied on a scratch database of the server `<PREFIX>_DATABASE__URL` names, made for
 /// it and dropped after it: nothing of it stays there. The database that URL names is neither read

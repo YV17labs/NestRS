@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 
 use nest_rs_database::__private::EntityInfo;
 
-use super::columns::{name, retype};
 use super::foreign_keys::checked;
 use super::names::Name;
 use super::notes::{note, reads};
 use super::piece::{Piece, Undone};
 use super::rehearsal::Reading;
+use super::retype::{retype, whole};
 use super::standing::StandingKey;
 
 /// A column, by its table.
@@ -65,7 +65,7 @@ pub(super) struct Retyped<'a> {
     pub(super) held: &'a str,
 }
 
-/// Each of `columns` made the type its field reads, in one statement each and one file, the `keys`
+/// Each of `columns` made the type its field reads, in one statement a table and one file, the `keys`
 /// that join them dropped before and added back after; then each key held to the rows that stand,
 /// which the app reads and writes meanwhile. And what the line of the first says.
 pub(super) fn change(
@@ -76,23 +76,19 @@ pub(super) fn change(
     let names = reading.names();
     let changes = columns.iter().map(|one| {
         let table = reading.table_of(one.entity);
-        let column = format!("{}.{}", names.said(&table), name(one.entity, one.place));
-        (
-            column,
-            retype(reading, &table, one.entity, one.place, one.held),
-        )
+        retype(reading, &table, one.entity, one.place, one.held)
     });
-    let mut changes = changes.collect::<Vec<_>>().into_iter();
-    let Some((_, (mut whole, mut words))) = changes.next() else {
+    let changes: Vec<_> = changes.collect();
+    let Some(mut whole) = whole(reading, &changes) else {
         return (Vec::new(), String::new());
     };
-    let first = words.clone();
-    for (column, (piece, does)) in changes {
-        words.push_str(&match does == first {
+    let mut words = changes[0].words.clone();
+    for other in &changes[1..] {
+        let column = format!("{}.{}", names.said(&other.table), other.column);
+        words.push_str(&match other.words == changes[0].words {
             true => format!(", and {column} with it"),
-            false => format!("; {column} {does}"),
+            false => format!("; {column} {}", other.words),
         });
-        whole = with(whole, piece);
     }
     if keys.is_empty() {
         return (vec![whole], words);
@@ -145,21 +141,4 @@ pub(super) fn change(
     let pieces = [whole].into_iter().chain(checks).collect();
     words.push_str("; the keys that join them are checked again by themselves");
     (pieces, words)
-}
-
-/// `one`, then `other`, as one piece: undone where each is.
-fn with(one: Piece, other: Piece) -> Piece {
-    let rehearsed = [&one, &other].map(Piece::plays);
-    let stands_in = one.rehearsed.is_some() || other.rehearsed.is_some();
-    let undone = match (one.undone, other.undone) {
-        (Undone::By(one), Undone::By(other)) => Undone::By([other, one].concat()),
-        (Undone::Never(one), Undone::Never(other)) => Undone::Never(format!("{one}; {other}")),
-        (Undone::Never(why), _) | (_, Undone::Never(why)) => Undone::Never(why),
-    };
-    Piece {
-        up: [one.up, other.up].concat(),
-        rehearsed: stands_in.then(|| rehearsed.into()),
-        undone,
-        ..one
-    }
 }

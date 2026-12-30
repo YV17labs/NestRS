@@ -4,14 +4,12 @@ use std::time::Duration;
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use nest_rs_core::{
-    Container, Discovery, ReachableProviders, Unanswered, injectable, inventory, within,
+    Container, Discovery, IndicatorEntry, IndicatorRun, ProbeKind, ReachableProviders, Unanswered,
+    injectable, inventory, within,
 };
 
 use crate::config::HealthConfig;
-use crate::indicator::{
-    HealthIndicator, IndicatorEntry, IndicatorReport, IndicatorRun, IndicatorStatus, ProbeKind,
-    ProbeReport,
-};
+use crate::indicator::{HealthIndicator, IndicatorReport, IndicatorStatus, ProbeReport};
 
 /// The reason a body carries for a check that failed. Fixed and opaque:
 /// `/health/*` is routinely unauthenticated, so the error chain goes to the
@@ -74,10 +72,10 @@ impl From<&HealthIndicator> for Indicator {
 impl From<&IndicatorEntry> for Indicator {
     fn from(entry: &IndicatorEntry) -> Self {
         Self {
-            name: entry.name.clone(),
-            kind: entry.kind,
-            origin: entry.origin,
-            run: entry.run,
+            name: entry.name().clone(),
+            kind: entry.kind(),
+            origin: entry.origin(),
+            run: entry.run(),
         }
     }
 }
@@ -394,7 +392,7 @@ mod tests {
         report_inert_indicator(
             app.container(),
             &health_indicator(
-                "nest_rs_seaorm::health::indicator",
+                "features::upstream::indicator",
                 "db",
                 ProbeKind::Readiness,
                 std::any::TypeId::of::<UpHost>,

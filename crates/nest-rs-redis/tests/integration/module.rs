@@ -25,7 +25,7 @@ use crate::harness::tls::trusting_the_test_authority;
 pub(crate) struct Cache;
 
 /// The cache instance's server, set by each test booting a module that pins
-/// [`cache_config`] — [`TwoInstances`], `health`'s two probed instances:
+/// [`cache_config`] — [`TwoInstances`], `indicator`'s two probed instances:
 /// nextest runs each test in a process of its own.
 pub(crate) static CACHE_URL: OnceLock<String> = OnceLock::new();
 

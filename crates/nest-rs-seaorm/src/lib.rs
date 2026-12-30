@@ -4,9 +4,9 @@
 //! - [`SeaOrmModule`] resolves [`SeaOrmConfig`] (`<PREFIX>_SEAORM__*`)
 //!   and opens the one `sea_orm::DatabaseConnection` every binding shares,
 //!   closing it when the app ends, after every shutdown hook, without waiting
-//!   past the settle for a connection no unit holds. Under the `health`
-//!   feature it attaches the pool's indicator, `seaorm`, which an app
-//!   importing `HealthModule` runs on the readiness and startup probes.
+//!   past the settle for a connection no unit holds. It attaches the pool's
+//!   indicator, `seaorm`, which an app importing `HealthModule` runs on the
+//!   readiness and startup probes.
 //! - [`SeaOrmDatabaseModule`] (bare), which imports the pool it runs on, binds
 //!   the `nest-rs-database` port: [`SeaOrmUnitOfWork`], which every edge — an
 //!   HTTP request, a WS message, an MCP operation, a queue attempt, a scheduled
@@ -100,10 +100,9 @@ mod wire_id;
 
 #[cfg(feature = "graphql")]
 pub mod graphql;
-#[cfg(feature = "health")]
-mod health;
 #[cfg(feature = "http")]
 mod http;
+mod indicator;
 #[cfg(feature = "queue")]
 pub mod queue;
 #[cfg(feature = "schedule")]

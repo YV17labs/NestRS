@@ -248,7 +248,6 @@ impl Store {
     /// boots, with the boot's `warn` filed again whenever the store starts
     /// refusing; a store rejecting the key is refused, as the boot refuses it; an
     /// in-process store has nothing to reach.
-    #[cfg(feature = "health")]
     pub(crate) async fn answers(&self) -> Result<()> {
         let Some(probe) = &self.probe else {
             return Ok(());

@@ -24,6 +24,7 @@ mod exception_filter;
 mod export;
 mod field_probe;
 mod host_runtime;
+mod indicator_entry;
 mod instance;
 mod interceptor;
 mod layer_chain;

@@ -1,8 +1,9 @@
 //! The pool's indicator: a round-trip on the readiness and startup probes,
 //! under the crate's own name on both — the probe is the route.
 
-use nest_rs_core::{Container, ContainerBuilder, Module};
-use nest_rs_health::{IndicatorEntry, IndicatorFuture, ProbeKind};
+use nest_rs_core::{
+    Container, ContainerBuilder, IndicatorEntry, IndicatorFuture, Module, ProbeKind,
+};
 use sea_orm::DatabaseConnection;
 
 /// The probe body's key: the crate owning the pool, never a probe-suffixed

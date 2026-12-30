@@ -31,11 +31,11 @@ nest_rs_core::inventory::submit! {
     )
 }
 
-/// The SeaORM substrate: the pool, its budgets, its close and, under the
-/// `health` feature, its indicator. Every binding imports it, so an app names
-/// it only to pin it, through [`SeaOrmModule::for_root`], or for a pool reached
-/// by injection alone, bare, which reads `<PREFIX>_SEAORM__*`. It is imported
-/// by type, so two imports open, close and report one pool.
+/// The SeaORM substrate: the pool, its budgets, its close and its indicator.
+/// Every binding imports it, so an app names it only to pin it, through
+/// [`SeaOrmModule::for_root`], or for a pool reached by injection alone, bare,
+/// which reads `<PREFIX>_SEAORM__*`. It is imported by type, so two imports
+/// open, close and report one pool.
 pub struct SeaOrmModule;
 
 impl SeaOrmModule {
@@ -69,9 +69,7 @@ impl Module for SeaOrmModule {
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        #[cfg(feature = "health")]
-        let builder = crate::health::register::<Self>(builder);
-        builder
+        crate::indicator::register::<Self>(builder)
     }
 }
 

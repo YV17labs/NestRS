@@ -3,11 +3,11 @@
 use std::any::TypeId;
 use std::sync::Arc;
 
-use nest_rs_core::{Container, Discovery};
+use nest_rs_core::{Container, Discovery, ProbeKind};
 use nest_rs_http::__private::{join_path, normalize_mount_path};
 use nest_rs_http::{HttpConfig, HttpControllerMeta, controller, routes};
 
-use crate::indicator::{ProbeKind, ProbeReport};
+use crate::indicator::ProbeReport;
 use crate::service::HealthService;
 
 /// Serves the Kubernetes-style probe endpoints under `/health`, delegating each

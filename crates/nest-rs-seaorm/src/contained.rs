@@ -1,5 +1,8 @@
 use nest_rs_authz::__private::{Uncontained, contained_text, contained_value};
-use sea_orm::sea_query::{Condition, Expr, Order, Values};
+use sea_orm::sea_query::{
+    BinOper, Condition, Expr, ExprTrait, Order, PostgresQueryBuilder, QueryBuilder,
+    SqlWriterValues, Values,
+};
 use sea_orm::{ActiveModelTrait, DbErr, EntityTrait, Iterable, Value};
 
 /// `condition` as one parenthesized operand, so a balanced text holding an `OR` stays
@@ -13,6 +16,24 @@ pub(crate) fn contained(condition: Condition) -> Result<Option<Expr>, Uncontaine
     }
     contained_text(&expr)?;
     Ok(Some(Expr::tuple([expr])))
+}
+
+/// `asked`, each part of it holding a subquery in an `IS TRUE`: a write that waited for its row
+/// then asks it of the row as it is (`.claude/decisions/field-grant-limits-a-write.md`,
+/// 2026-12-30). The others still find their index.
+pub(crate) fn asked_anew(asked: Expr) -> Expr {
+    match asked {
+        Expr::Binary(left, BinOper::And, right) => asked_anew(*left).and(asked_anew(*right)),
+        part if holds_a_subquery(&part) => Expr::tuple([part]).is(Condition::all()),
+        part => part,
+    }
+}
+
+/// By its text, where one a developer wrote raw reads as one built.
+fn holds_a_subquery(part: &Expr) -> bool {
+    let mut text = SqlWriterValues::new("$", true);
+    PostgresQueryBuilder.prepare_expr(part, &mut text);
+    text.into_parts().0.to_ascii_uppercase().contains("SELECT")
 }
 
 /// Refuses a value of `active` whose enum type name would leave its quotes: the one

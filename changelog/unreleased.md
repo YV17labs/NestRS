@@ -1530,6 +1530,19 @@ A developer runs it on their own machine, like every other provider
   that `NotFound`, and for a `BEFORE` trigger rewriting such a value into the caller's own:
   move that line to the entity's `before_save` (upgrading, step 34).
 
+- **A write that waited for its row asks its rule of the row as it is.** Where another
+  transaction moved a row while a `Repo` write waited for it, a `cannot` through a relation was
+  asked of the parent the row had left: a page moved into a locked folder was deleted, though
+  no caller may delete a page there, and an update that `.from` bars there was made. So with a
+  `has_many` starting from another column than the primary key, and with a `belongs_to` on
+  PostgreSQL 19. The rule is now asked of the row as the other transaction left it, by
+  `delete`, `soft_delete`, `update` and `update_many`. A row moved between two parents its
+  caller may both reach was left out of the write, and is now written. A subquery in the
+  condition given to `update_many` had both faults, and holds as a rule now does. What either
+  reads in the other table stays as it was when the write began. Also fixed in 7.2.0, but for
+  `update_many`, which 7.x has not.
+  ([Relational scoping](https://nestrs.dev/main/authz/#relational-scoping))
+
 - **A rule on a relation holds what its relation says.** Where the filter handed to
   `related` is an `any`, the relation's own `on_condition` was one more way into it, so
   the rule reached rows neither names; it now narrows the filter whole. A `has_many` to
@@ -1774,9 +1787,9 @@ A developer runs it on their own machine, like every other provider
   answered, is told in doubt, and never run again. An `atomic` block on the pool failed as if
   nothing it wrote stood, so a queue ran the attempt again and made its effect twice; a unit
   said `transaction commit failed` over rows that were there. An `ERROR` Postgres answers is
-  still a refusal, but for those that do not say it was undone, a cancel (`57014`) among them. Such a job is now dead-lettered with
-  `outcome="in_doubt"`, and a block's cancelled `COMMIT` is a `RepoError::Other`, a `500`, where
-  it was a `QueryCanceled`, a `503`. Also fixed in 7.2.0.
+  still a refusal, but for those that do not say it was undone, a cancel (`57014`) among them.
+  Such a job is now dead-lettered with `outcome="in_doubt"`, and a block's cancelled `COMMIT` is a
+  `RepoError::Other`, a `500`, where it was a `QueryCanceled`, a `503`. Also fixed in 7.2.0.
   ([A deadline cuts the body, never the commit](https://nestrs.dev/main/database/#a-deadline-cuts-the-body-never-the-commit))
 - What an `atomic` block on the pool held for its commit runs though its caller is cut while it
   commits, where the row stood and its events were never sent, with no line. A commit in doubt
@@ -1984,6 +1997,11 @@ A developer runs it on their own machine, like every other provider
   ASCII, in the caller's spelling, where `http` 1.6 dropped them in silence. One no
   header carries is said at `error` on `nest_rs::http`, naming the header, and leaves
   none standing, the body's own included.
+- The `Link` to the next page keeps the caller's query, `first` and `after` replaced: a
+  client following it from `/posts?tag=rust` read the next page of every post. A page's
+  head now repeats that query, which a proxy's buffer must hold (nginx's
+  `proxy_buffer_size`, 4 or 8 KB by default). Also fixed in 7.2.0.
+  ([Following the next link](https://nestrs.dev/main/seaorm/#following-the-next-link))
 - A Server-Timing description outside ASCII leaves whole, where `http` 1.6 refused it
   and the whole header with it.
 - A record of the `log` crate is exported under its own target, as its line names it,

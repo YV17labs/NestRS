@@ -357,10 +357,13 @@ impl Drafting {
             Differing::Type(_) => return Ok(self.retyped(met, types)),
             Differing::Nullable(true) => {
                 let column = columns::name(entity, place);
-                let required = columns::require(reading, &table, &column);
-                if self.is_unfilled(&table, &column) {
+                let unfilled = self.is_unfilled(&table, &column);
+                let mut required = columns::require(reading, &table, &column, unfilled);
+                if unfilled {
+                    // Required first: a row written while the others are filled would keep a null.
                     let fill = columns::fill(reading, &table, entity, place);
-                    let pieces = [fill].into_iter().chain(required).collect();
+                    required.insert(required.len() - 1, fill);
+                    let pieces = required;
                     return Ok(Step {
                         settles: met,
                         also: Vec::new(),

@@ -81,6 +81,16 @@ impl Bench {
         self.migrate().run("up", 0);
     }
 
+    /// Apply each file, `between` being run after each but the last.
+    pub(crate) async fn up_beside(&mut self, between: &str) {
+        for file in 1..self.files {
+            let to = format!("up --to {file:03}_draft");
+            self.migrate().run(&to, 0);
+            self.lab.execute(between).await;
+        }
+        self.up();
+    }
+
     /// What `up` prints where the rows refuse a file.
     #[track_caller]
     pub(crate) fn fails(&self) -> String {

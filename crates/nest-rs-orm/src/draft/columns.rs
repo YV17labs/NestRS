@@ -202,8 +202,8 @@ pub(super) fn fill(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
 }
 
 /// `column` never null: held to each row written from the first on, then to those that stand,
-/// which the last reads while the app goes on.
-pub(super) fn require(reading: &Reading, table: &Name, column: &str) -> Vec<Piece> {
+/// which the last reads while the app goes on. `added` says that this draft made it.
+pub(super) fn require(reading: &Reading, table: &Name, column: &str, added: bool) -> Vec<Piece> {
     let names = reading.names();
     let (of, written) = (names.relation(table), names.one(column));
     let validate = |constraint: &str| {
@@ -217,14 +217,22 @@ pub(super) fn require(reading: &Reading, table: &Name, column: &str) -> Vec<Piec
     let derived = derived(&table.name, &[column.to_owned()], Suffix::NotNull);
     let constraint = free(&derived, |name| reading.constrains(table, name));
     let constraint = names.one(&constraint);
+    let mut up = vec![note(&format!(
+        "from the moment this is applied, a release still running that says nothing of {column} is \
+         refused its inserts, and its updates of a row whose {column} is null"
+    ))];
+    up.extend(added.then(|| {
+        note(
+            "to have none refused, take two releases: in the first the field is an Option, which \
+             it writes, and the rows that stand are filled; in the second it is required",
+        )
+    }));
+    up.push(format!(
+        "ALTER TABLE {of} ADD CONSTRAINT {constraint} NOT NULL {written} NOT VALID;"
+    ));
     let first = Piece::shared(
         format!("require_{}_{column}", table.name),
-        vec![
-            "-- a release still running that does not fill it is refused its inserts from the \
-             moment this is applied"
-                .into(),
-            format!("ALTER TABLE {of} ADD CONSTRAINT {constraint} NOT NULL {written} NOT VALID;"),
-        ],
+        up,
         vec![format!(
             "ALTER TABLE {of} ALTER COLUMN {written} DROP NOT NULL;"
         )],

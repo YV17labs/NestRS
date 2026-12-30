@@ -28,7 +28,7 @@ pub const MIGRATION_LOCK: i64 = 0x6e65_7374_7273;
 /// its transaction alone: waiting there would hold a snapshot, and say nothing.
 ///
 /// A domain over another says neither the size nor the `NOT NULL` of that one, and a column is held
-/// to both.
+/// to both. The walk over them is within a `CASE`: one of each column tripled the time of the whole.
 ///
 /// A default of no value is none: a bounded type keeps one as an expression, printed
 /// `NULL::character varying` where a text is quoted. That printing names no table, so it waits for
@@ -73,7 +73,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
                 WHEN word = 'varchar' THEN ARRAY[word, 'text']
                 ELSE ARRAY[word] END,
             'size', CASE WHEN word IN ('varchar', 'numeric') THEN regexp_match(
-                format_type(t.oid, greatest(a.atttypmod, domains.size)),
+                format_type(t.oid, greatest(a.atttypmod, domains[1])),
                 '\((\d+)(?:,(-?\d+))?\)')::integer[] END,
             'labels', ARRAY(
                 SELECT enumlabel FROM pg_enum WHERE enumtypid = e.oid ORDER BY enumsortorder),
@@ -99,14 +99,14 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
         CROSS JOIN LATERAL (SELECT CASE t.typcategory WHEN 'A' THEN '[]' ELSE '' END) y (list)
         CROSS JOIN LATERAL (SELECT CASE WHEN e.typcategory = 'D' OR e.typname = 'varchar'
             THEN e.typname ELSE format_type(e.oid, NULL) END || list) w (word)
-        CROSS JOIN LATERAL (
+        CROSS JOIN LATERAL (SELECT CASE WHEN d.typtype = 'd' THEN (
             WITH RECURSIVE over (base, size, held) AS (
                 SELECT d.typbasetype, d.typtypmod, d.typnotnull
                 UNION ALL SELECT o.typbasetype, o.typtypmod, o.typnotnull
                 FROM over JOIN pg_type o ON o.oid = base)
-            SELECT max(size), bool_or(held) FROM over) domains (size, held)
+            SELECT ARRAY[max(size), bool_or(held)::integer] FROM over) END) o (domains)
         LEFT JOIN pg_attrdef f ON f.adrelid = c.oid AND f.adnum = a.attnum AND a.attgenerated = ''
-        CROSS JOIN LATERAL (SELECT a.attnotnull OR domains.held,
+        CROSS JOIN LATERAL (SELECT a.attnotnull OR coalesce(domains[2] = 1, false),
             coalesce(pg_get_expr(f.adbin, 0), d.typdefault, 'NULL::')) v (required, given)
         WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
         ORDER BY a.attnum),

@@ -1,12 +1,15 @@
 //! [`Rehearsal`] — the scratch database a draft is played on, statement by statement, and what it
 //! holds after each.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use nest_rs_core::error_message;
+use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     Catalog, ColumnShape, DirectDialer, EntityInfo, TableShape, catalog, text_in_sql,
 };
+use serde::de::DeserializeOwned;
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _, Row as _};
 
@@ -23,6 +26,8 @@ const NAME: &str = "nestrs draft";
 pub(super) struct Rehearsal {
     session: PgConnection,
     entities: Vec<&'static EntityInfo>,
+    /// The tables a statement held a lock on since one was read.
+    held: BTreeSet<Name>,
 }
 
 /// What the database holds: as the boot compares it with the entities, and as a statement says it.
@@ -122,6 +127,16 @@ JOIN pg_catalog.pg_attribute a
 WHERE d.adrelid OPERATOR(pg_catalog.=) {of}::pg_catalog.regclass
     AND a.attname OPERATOR(pg_catalog.=) {column}";
 
+/// Each table the transaction this ends holds a lock on. None is changed without: neither one that
+/// inherits, nor one a trigger of the database's reaches.
+const HELD: &str = r#"
+SET LOCAL search_path = pg_catalog;
+SELECT json_agg(json_build_object('schema', n.nspname, 'name', c.relname))::text
+FROM pg_locks l
+JOIN pg_class c ON c.oid = l.relation
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation'"#;
+
 impl Rehearsal {
     /// On `database`, which it changes, emptied of the rows its migrations put there: what fails on
     /// a row is met by the developer's own `migrate up`, and a draft reads the schema alone. What it
@@ -137,6 +152,7 @@ impl Rehearsal {
         let mut rehearsal = Self {
             session,
             entities: entities.to_vec(),
+            held: BTreeSet::new(),
         };
         // The catalog is read after each statement: the server would compile what it runs in no time.
         let quiet = "SET client_min_messages = error; SET jit = off";
@@ -153,33 +169,93 @@ impl Rehearsal {
         Ok((rehearsal, reading))
     }
 
+    /// What stands, whole.
     pub(super) async fn read(&mut self) -> Result<Reading, Ended> {
-        let held = catalog(&mut self.session, &self.entities).await;
-        let catalog = held.map_err(|met| Ended::unwritten(error_message(&met)))?;
-        let rows = sqlx::raw_sql(STANDING).fetch_all(&mut self.session).await;
-        let standing = rows.and_then(|rows| {
-            let told: String = rows.last().ok_or(sqlx::Error::RowNotFound)?.try_get(0)?;
-            serde_json::from_str(&told).map_err(|met| sqlx::Error::Decode(met.into()))
-        });
         let mut reading = Reading {
-            catalog,
-            standing: standing.map_err(|met| unread(&met))?,
+            catalog: Catalog {
+                migrating: false,
+                schemas: String::new(),
+                tables: vec![None; self.entities.len()],
+            },
+            standing: Standing::default(),
             entities: self.entities.clone(),
             of: BTreeMap::new(),
         };
+        self.read_into(&mut reading, None).await?;
+        Ok(reading)
+    }
+
+    /// Read `table` again, and each other a statement held since. `reading` keeps the rest, where a
+    /// label its type was given, which holds no table, is still missing.
+    pub(super) async fn read_again(
+        &mut self,
+        reading: &mut Reading,
+        table: Name,
+    ) -> Result<(), Ended> {
+        let mut held = mem::take(&mut self.held);
+        held.insert(table);
+        self.read_into(reading, Some(held)).await
+    }
+
+    /// Read each table of `asked`, or all of them, in place of what `reading` says of it.
+    async fn read_into(
+        &mut self,
+        reading: &mut Reading,
+        asked: Option<BTreeSet<Name>>,
+    ) -> Result<(), Ended> {
+        let among = asked.as_ref().map_or("true".into(), |asked| {
+            let names = asked.iter().map(|name| {
+                let [schema, name] = [&name.schema, &name.name].map(|word| text_in_sql(word));
+                format!("({schema}, {name})")
+            });
+            let names: Vec<_> = names.collect();
+            format!("(c.nspname, c.relname) IN ({})", names.join(", "))
+        });
+        let standing = self.answer(STANDING.replace("{asked}", &among)).await;
+        let mut standing: Standing = standing.map_err(|met| unread(&met))?;
+        let tables = standing.tables.len();
+        if let Some(asked) = &asked {
+            let kept = mem::take(&mut reading.standing.tables).into_iter();
+            let kept = kept.filter(|table| !asked.contains(&table.name));
+            standing.tables.extend(kept);
+            standing
+                .tables
+                .sort_by(|one, other| one.name.cmp(&other.name));
+        }
+        reading.standing = standing;
+        let entities = self.entities.iter().enumerate().filter(|(_, entity)| {
+            let table = reading.table_of(entity);
+            asked.as_ref().is_none_or(|asked| asked.contains(&table))
+        });
+        let (places, entities): (Vec<_>, Vec<_>) = entities.unzip();
+        let held = catalog(&mut self.session, &entities).await;
+        let held = held.map_err(|met| Ended::unwritten(error_message(&met)))?;
+        reading.catalog.schemas = held.schemas;
+        for (place, table) in places.into_iter().zip(held.tables) {
+            reading.catalog.tables[place] = table;
+        }
+        reading.of = BTreeMap::new();
         for entity in &self.entities {
             let table = reading.table_of(entity);
             reading.of.entry(table).or_default().push(entity);
         }
         reading.fill();
-        Ok(reading)
+        let entities = entities.len();
+        tracing::debug!(target: ORM, tables, entities, "catalog read");
+        Ok(())
     }
 
     /// Run `piece`, then what undoes it and it again. What Postgres refuses is made a line for the
     /// developer to write: `Err` is a server that no longer answers.
     pub(super) async fn play(&mut self, piece: &mut Piece) -> Result<Played, Ended> {
         let up = piece.plays();
-        if let Err(met) = self.run(&up).await {
+        // One outside a transaction is a statement each way, on an index of the table it is for.
+        let whole = piece.place != Place::Outside;
+        let ran = match whole {
+            true => self.run_held(&up).await,
+            false => self.run(&up).await,
+        };
+        if let Err(met) = ran {
             let words = words(&met)?;
             piece.refused(&words);
             return Ok(Played::Refused(words));
@@ -190,8 +266,6 @@ impl Rehearsal {
                 Undone::By(_) => Played::Whole,
             });
         };
-        // One outside a transaction is a statement each way.
-        let whole = piece.place != Place::Outside;
         if whole {
             self.run("BEGIN").await.map_err(|met| unread(&met))?;
         }
@@ -232,6 +306,21 @@ impl Rehearsal {
         };
         self.run("ROLLBACK").await.map_err(|met| unread(&met))?;
         printed
+    }
+
+    /// Run `up`, and keep which tables it holds.
+    async fn run_held(&mut self, up: &str) -> Result<(), sqlx::Error> {
+        let held: Vec<Name> = self.answer(format!("{up}\n{HELD}")).await?;
+        self.held.extend(held);
+        Ok(())
+    }
+
+    /// What the last statement of `sql` answers, a JSON text.
+    async fn answer<T: DeserializeOwned>(&mut self, sql: String) -> Result<T, sqlx::Error> {
+        let rows = sqlx::raw_sql(AssertSqlSafe(sql));
+        let rows = rows.fetch_all(&mut self.session).await?;
+        let told: &str = rows.last().ok_or(sqlx::Error::RowNotFound)?.try_get(0)?;
+        serde_json::from_str(told).map_err(|met| sqlx::Error::Decode(met.into()))
     }
 
     async fn run(&mut self, sql: &str) -> Result<(), sqlx::Error> {

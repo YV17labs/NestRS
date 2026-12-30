@@ -4,6 +4,7 @@ mod failure;
 mod lock;
 mod plan;
 mod record;
+mod replaces;
 mod run;
 mod session;
 mod status;

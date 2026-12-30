@@ -146,10 +146,10 @@ impl Lab {
         .await;
     }
 
-    /// The names recorded, in the order they were applied.
+    /// The names recorded, in the order they were applied, but for those another file replaced.
     pub(crate) async fn applied(&mut self) -> Vec<String> {
         let names: Vec<(String,)> = self
-            .rows("SELECT name FROM nestrs_migrations ORDER BY place")
+            .rows("SELECT name FROM nestrs_migrations WHERE replaced_by IS NULL ORDER BY place")
             .await;
         names.into_iter().map(|(name,)| name).collect()
     }

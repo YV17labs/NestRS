@@ -14,6 +14,7 @@ use crate::atomic::AtomicExecutor;
 use crate::savepoint::Savepoint;
 use crate::statements::Statements;
 use crate::turn::Turn;
+use crate::unit::{PoolUnit, Settles};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, ExecResult,
     QueryResult, Statement, TransactionTrait,
@@ -77,6 +78,8 @@ pub struct LazyTransaction {
     after_commit: Mutex<Option<Vec<Deferred>>>,
     /// Held by an open atomic block from its `SAVEPOINT` until it settles.
     turn: Turn,
+    /// Where the binding that opened it settles, handed on with its pool.
+    settles: Option<Settles>,
     /// The outbox a push inside this transaction writes its jobs into, when
     /// the binding that opened it keeps one.
     #[cfg(feature = "queue")]
@@ -108,9 +111,16 @@ impl LazyTransaction {
             statements: std::sync::OnceLock::new(),
             after_commit: Mutex::new(Some(Vec::new())),
             turn: Turn::new(),
+            settles: None,
             #[cfg(feature = "queue")]
             outbox: None,
         }
+    }
+
+    /// The same boundary, its pool's blocks committing on `settles`.
+    pub(crate) fn settling_on(mut self, settles: Settles) -> Self {
+        self.settles = Some(settles);
+        self
     }
 
     /// The same boundary, writing a push's jobs into `outbox` once a relay
@@ -134,15 +144,14 @@ impl LazyTransaction {
     }
 
     /// The pool handle whatever leaves this boundary runs on — its
-    /// after-commit work, a step out of its transaction — keeping the
-    /// binding's outbox for a block of its own and a cancel.
+    /// after-commit work, a step out of its transaction — a pool unit's:
+    /// its blocks commit where the binding settles, keeping its outbox.
     pub(crate) fn pool_handle(&self) -> Arc<dyn nest_rs_database::Executor> {
-        let pool = self.pool.clone();
+        let pool = Arc::new(Installed(SeaOrmExecutor::Pool(self.pool.clone())));
+        let pool = PoolUnit::new(pool, self.settles.clone().unwrap_or_default());
         #[cfg(feature = "queue")]
-        if let Some(outbox) = &self.outbox {
-            return Arc::new(crate::queue::KeepingPool::new(pool, Arc::clone(outbox)));
-        }
-        SeaOrmExecutor::Pool(pool).into()
+        let pool = pool.keeping(self.outbox.clone());
+        Arc::new(pool)
     }
 
     pub(crate) fn transport(&self) -> &'static str {
@@ -243,6 +252,12 @@ impl LazyTransaction {
         record_failure(&self.poisoned, result)
     }
 
+    /// What a failed statement left this transaction, for a block whose own
+    /// settle failed on it.
+    pub(crate) fn poisoned(&self) -> &AtomicU8 {
+        &self.poisoned
+    }
+
     /// Leave the boundary unable to commit, whatever a statement says next: an
     /// atomic block left its savepoint in a state nothing can vouch for, or an
     /// update wrote a row its caller's grants refuse, or that nobody judged.
@@ -278,12 +293,17 @@ impl LazyTransaction {
             armed: self.is_opened(),
         };
         self.settled.store(true, Ordering::Relaxed);
-        let work = self.take_after_commit();
-        let outcome = Self::settle(self, success).await;
+        let mut work = self.take_after_commit();
+        let outcome = Self::settle(self, success, work.len()).await;
         abandoned.armed = false;
         let committed = match outcome {
             FinalizeOutcome::Committed => true,
             FinalizeOutcome::NoTransaction => success,
+            // Nothing vouches for the fact it would announce: said with the doubt.
+            FinalizeOutcome::InDoubt => {
+                work.clear();
+                false
+            }
             _ => false,
         };
         (
@@ -305,7 +325,8 @@ impl LazyTransaction {
             .is_some_and(|held| !held.is_empty())
     }
 
-    async fn settle(self: Arc<Self>, success: bool) -> FinalizeOutcome {
+    /// Settle the transaction, `held` works waiting for its commit.
+    async fn settle(self: Arc<Self>, success: bool, held: usize) -> FinalizeOutcome {
         let transport = self.transport;
         let escaped_outcome = if success {
             "rollback_and_fail"
@@ -379,7 +400,20 @@ impl LazyTransaction {
         if success {
             match statements.sent("COMMIT", txn.commit()).await {
                 Ok(()) => FinalizeOutcome::Committed,
-                Err(err) => FinalizeOutcome::CommitFailed(err),
+                Err(err) if crate::error::is_refused_commit(&err) => {
+                    FinalizeOutcome::CommitFailed(err)
+                }
+                Err(err) => {
+                    tracing::error!(
+                        target: crate::target::ORM,
+                        transport,
+                        outcome = "in_doubt",
+                        discarded = held,
+                        error = %nest_rs_core::error_message(&err),
+                        "the transaction's commit was not confirmed; its writes may have landed",
+                    );
+                    FinalizeOutcome::InDoubt
+                }
             }
         } else {
             if let Err(err) = statements.sent("ROLLBACK", txn.rollback()).await {
@@ -623,8 +657,12 @@ pub enum FinalizeOutcome {
     /// No "nothing opened" flag: the escaped handle is still live, and can open
     /// a transaction and write later.
     Escaped,
-    /// The commit itself failed — the caller classifies and logs it.
+    /// The database refused the commit, and nothing it wrote stands — the
+    /// caller classifies and logs it.
     CommitFailed(DbErr),
+    /// Nothing says whether the commit was made, so what it wrote may stand:
+    /// never run again. Already logged at `error`.
+    InDoubt,
     /// A statement failed inside the transaction, yet the boundary reported
     /// success: nothing was committed. The caller fails the outcome loudly, like
     /// [`CommitFailed`](Self::CommitFailed). Already logged at `error`.

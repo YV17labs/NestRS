@@ -153,8 +153,9 @@ What your binding owes:
   `isError`, a job's `Ok`. `Settlement::Unhonoured` turns a success you could
   not keep into the edge's failure; a failure stands unless you answer it `Unhonoured::IN_DOUBT`.
 - **Answer within your settle net.** Past `settle_net` without your store's
-  answer to a commit, answer `Unhonoured::IN_DOUBT`: the commit may have
-  landed, so the unit is never retried. Wait for the held work until the
+  answer to a commit, or on an error that does not say it was refused, answer
+  `Unhonoured::IN_DOUBT`: the commit may have landed, so the unit is never
+  retried. Wait for the held work until the
   unit's deadline, then answer and let it run on: a slow listener never fails
   a committed unit.
 - **Fail closed on an escaped handle.** `settle` is called once the body and
@@ -208,10 +209,11 @@ unit waits for it, so none of its statements lands inside the block's
 savepoint; a failure inside poisons the block, not the unit; a refused
 `RELEASE` or `ROLLBACK TO`, or a block dropped before it settled, leaves the
 unit unable to commit; nothing is sent before the block's first statement;
-and a block of its own on a pool unit commits on your settle task, its pool
-unit answering `Unhonoured::IN_DOUBT` when the body was cut before it saw
-that commit's answer. `crates/nest-rs-seaorm/src/savepoint.rs` and `turn.rs`
-are the reference shape.
+and a block of its own on a pool unit commits on your settle task, which then
+runs what it held. A commit nothing confirmed is `AtomicError::Database` with
+`Unhonoured::IN_DOUBT` in its chain, and a pool unit that failed before it saw
+that commit confirmed answers `Unhonoured::IN_DOUBT`.
+`crates/nest-rs-seaorm/src/savepoint.rs` and `turn.rs` are the reference shape.
 
 ### The outbox (optional)
 

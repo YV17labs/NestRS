@@ -8,16 +8,13 @@
 //! holds, never a developer's row, their arguments cast as that file asks
 //! (CVE-2018-1058).
 
-use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use nest_rs_core::ContainerBuilder;
-use nest_rs_database::{
-    AtomicBlock, ClaimedRecord, OutboxClaim, OutboxError, OutboxRecord, OutboxStore,
-};
+use nest_rs_database::{ClaimedRecord, OutboxClaim, OutboxError, OutboxRecord, OutboxStore};
 use nest_rs_queue::OutboxModule;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, ExecResult,
@@ -25,8 +22,6 @@ use sea_orm::{
 };
 use tokio::sync::Notify;
 
-use crate::atomic::AtomicExecutor;
-use crate::executor::{Installed, SeaOrmExecutor};
 use crate::statements::Statements;
 
 /// The table the store keeps its records in.
@@ -88,63 +83,6 @@ impl SeaOrmOutbox {
     /// transaction, answering whether it deleted one.
     pub(crate) async fn remove_on_pool(&self, removal: Statement) -> Result<bool, OutboxError> {
         removed(self.db.execute_raw(removal).await)
-    }
-}
-
-/// The pool a boundary keeping an outbox hands on — to its after-commit work,
-/// to a step out of its transaction: a push there is filed at once, as on any
-/// pool, while a block of its own keeps its pushes until it commits and a
-/// cancel deletes a record no relay has filed, as on a pool unit.
-pub(crate) struct KeepingPool {
-    pool: Installed,
-    outbox: Arc<SeaOrmOutbox>,
-}
-
-impl KeepingPool {
-    /// `pool`, keeping `outbox`.
-    pub(crate) fn new(pool: DatabaseConnection, outbox: Arc<SeaOrmOutbox>) -> Self {
-        Self {
-            pool: Installed(SeaOrmExecutor::Pool(pool)),
-            outbox,
-        }
-    }
-
-    /// The outbox a cancel deletes a kept record from, once a relay armed it.
-    fn outbox(&self) -> Option<&Arc<SeaOrmOutbox>> {
-        Some(&self.outbox).filter(|outbox| outbox.is_armed())
-    }
-}
-
-impl nest_rs_database::Executor for KeepingPool {
-    fn as_any(&self) -> &dyn Any {
-        &self.pool
-    }
-
-    fn atomic(&self) -> Option<Arc<dyn AtomicBlock>> {
-        let own = self
-            .pool
-            .0
-            .own_block()?
-            .keeping(Some(Arc::clone(&self.outbox)));
-        Some(Arc::new(AtomicExecutor::own(Arc::new(own))))
-    }
-
-    fn remove_outbox<'a>(
-        &'a self,
-        queue: &'a str,
-        id: uuid::Uuid,
-    ) -> Option<BoxFuture<'a, Result<bool, OutboxError>>> {
-        let outbox = self.outbox()?;
-        Some(Box::pin(outbox.remove_on_pool(removal_of_job(queue, id))))
-    }
-
-    fn remove_outbox_unique<'a>(
-        &'a self,
-        queue: &'a str,
-        key: &'a str,
-    ) -> Option<BoxFuture<'a, Result<bool, OutboxError>>> {
-        let outbox = self.outbox()?;
-        Some(Box::pin(outbox.remove_on_pool(removal_of_key(queue, key))))
     }
 }
 

@@ -14,10 +14,10 @@ use std::sync::Arc;
 
 use nest_rs_core::__private::OpaqueCause;
 use nest_rs_core::DecodeError;
-use nest_rs_database::AtomicError;
+use nest_rs_database::{AtomicError, Unhonoured};
 use ref_cast::RefCast;
 use sea_orm::sqlx::error::{DatabaseError, ErrorKind};
-use sea_orm::sqlx::postgres::PgDatabaseError;
+use sea_orm::sqlx::postgres::{PgDatabaseError, PgSeverity};
 use sea_orm::{DbErr, RuntimeErr, SqlxError};
 use validator::ValidationErrors;
 
@@ -354,6 +354,9 @@ pub enum RepoError {
         /// What the failure is, as every reader prints it.
         #[doc(hidden)]
         __said: Arc<str>,
+        /// Whether it is a `COMMIT` that may have been made.
+        #[doc(hidden)]
+        __in_doubt: bool,
     },
 }
 
@@ -362,6 +365,15 @@ impl RepoError {
     fn other(said: impl Into<Arc<str>>) -> Self {
         Self::Other {
             __said: said.into(),
+            __in_doubt: false,
+        }
+    }
+
+    /// A `COMMIT` nothing says was made, which no edge runs again.
+    pub(crate) fn in_doubt() -> Self {
+        Self::Other {
+            __said: "the transaction's commit was not confirmed".into(),
+            __in_doubt: true,
         }
     }
 
@@ -388,7 +400,7 @@ impl fmt::Display for RepoError {
             | Self::ForeignKeyViolation(diagnostics)
             | Self::SerializationFailure(diagnostics)
             | Self::QueryCanceled(diagnostics) => fmt::Display::fmt(diagnostics, f),
-            Self::Other { __said } => f.write_str(__said),
+            Self::Other { __said, .. } => f.write_str(__said),
         }
     }
 }
@@ -403,7 +415,7 @@ impl fmt::Debug for RepoError {
                     .field("columns", columns)
                     .finish();
             }
-            Self::Other { __said } => return f.debug_tuple("Other").field(__said).finish(),
+            Self::Other { __said, .. } => return f.debug_tuple("Other").field(__said).finish(),
             Self::UniqueViolation(diagnostics) => ("UniqueViolation", diagnostics),
             Self::ForeignKeyViolation(diagnostics) => ("ForeignKeyViolation", diagnostics),
             Self::SerializationFailure(diagnostics) => ("SerializationFailure", diagnostics),
@@ -414,8 +426,17 @@ impl fmt::Debug for RepoError {
 }
 
 /// Everything a `RepoError` knows is in its sentence: no link below it holds the
-/// server's own words.
-impl Error for RepoError {}
+/// server's own words, only what an edge looks a chain for.
+impl Error for RepoError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Other {
+                __in_doubt: true, ..
+            } => Some(&Unhonoured::IN_DOUBT),
+            _ => None,
+        }
+    }
+}
 
 /// sea-orm's error read into its class: a server's refusal by its SQLSTATE, a
 /// write `Repo` found no row for, or one a field grant refused, by what it
@@ -582,6 +603,27 @@ pub(crate) const DEADLOCK_DETECTED: &str = "40P01";
 /// Whether Postgres cancelled the statement `err` reports.
 pub(crate) fn is_cancelled(err: &DbErr) -> bool {
     server_error(err).is_some_and(|server| server.code().as_deref() == Some(CANCELLED))
+}
+
+/// The codes no `ERROR` met at a `COMMIT` proves it refused by: a connection
+/// lost (`08`), a transaction whose end is not known (`40003`), an operator, a
+/// stop or a bound (`57`), the system or the server itself (`58`, `XX`). Postgres
+/// says a cancel (`57014`) once the `COMMIT` is done, and a pooler that lost its
+/// server answers one of the others in its place.
+const PROVES_NO_REFUSAL: [&str; 5] = ["08", "40003", "57", "58", "XX"];
+
+/// Whether a `COMMIT` that met `err` was not made: an `ERROR` undoes the
+/// transaction, which Postgres never does to one it committed. A connection lost
+/// proves nothing, nor does a server or a session ending (`FATAL`, `PANIC`).
+pub(crate) fn is_refused_commit(err: &DbErr) -> bool {
+    server_error(err)
+        .and_then(<dyn DatabaseError>::try_downcast_ref::<PgDatabaseError>)
+        .is_some_and(|server| {
+            matches!(server.severity(), PgSeverity::Error)
+                && !PROVES_NO_REFUSAL
+                    .iter()
+                    .any(|unproven| server.code().starts_with(unproven))
+        })
 }
 
 /// The error the database server answered, when `err` carries one.

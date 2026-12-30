@@ -94,7 +94,9 @@ impl PostsService {
 
 The closure's transaction is yours, committed out of the framework's sight,
 so an event emitted inside it would not wait for it: emit once
-`retry_on_conflict` has returned `Ok`, after the commit that stood.
+`retry_on_conflict` has returned `Ok`, after the commit that stood. An error
+other than a conflict is no proof that its `commit` was refused: what it wrote
+[may stand](/database/transactions/#a-deadline-cuts-the-body-never-the-commit).
 
 `retry_on_conflict` runs the closure up to `attempts` times, sleeping
 `initial_backoff << attempt` between tries (5 ms → 10 ms → 20 ms with the

@@ -222,17 +222,18 @@ so you don't have to think about them separately:
   naming it, and the job dead-letters on the **first** attempt: a configuration mistake
   rather than a transient, so investigate it.
 - **A transaction that could not be settled** — the body returned `Ok`,
-  and the attempt's transaction could not be committed, so nothing it
-  wrote landed. The attempt fails rather than reporting writes that were
-  never made, and **the database decides whether it is retried** — with
-  the answer depending on *where* it failed. A statement inside the
+  and the attempt's transaction could not be committed. The attempt fails
+  rather than reporting writes that were never made, and **the database
+  decides whether it is retried** — with the answer depending on *where* it
+  failed. A statement inside the
   attempt failed on a serialization conflict, a deadlock, a pool that
   timed out, or a connection the server closed: retryable, because
   nothing is durable before `COMMIT` and the framework therefore knows
-  the attempt wrote nothing. A constraint checked at `COMMIT`, or a
-  commit whose outcome is unknown because the connection dropped
-  mid-flight, is not — it dead-letters at once, because that one may have
-  landed and replaying it would write twice. Retrying replays
+  the attempt wrote nothing. A constraint checked at `COMMIT` is not, nor is
+  a commit whose outcome is unknown because the connection dropped or the
+  server stopped mid-flight, the attempt's or an atomic block's own: it
+  dead-letters at once, because it may have landed and replaying it would
+  write twice. Retrying replays
   the whole body, side effects included, so spending the budget on a
   failure that repeats identically costs several times over and
   dead-letters anyway. See

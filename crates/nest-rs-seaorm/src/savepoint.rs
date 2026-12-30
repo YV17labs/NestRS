@@ -214,8 +214,7 @@ impl Savepoint {
             };
             unsettled.disarm();
             self.give_back_turn();
-            if let Err(err) = sent {
-                self.enclosing.poison_deterministic();
+            if let Err(err) = record_failure(self.enclosing.poisoned(), sent) {
                 report_discarded(transport, held.len());
                 tracing::error!(
                     target: crate::target::ORM,
@@ -279,11 +278,15 @@ impl Enclosing {
         }
     }
 
-    fn poison_deterministic(&self) {
+    fn poisoned(&self) -> &AtomicU8 {
         match self {
-            Enclosing::Boundary(boundary) => boundary.poison_deterministic(),
-            Enclosing::Block(block) => block.poison_deterministic(),
+            Enclosing::Boundary(boundary) => boundary.poisoned(),
+            Enclosing::Block(block) => &block.poisoned,
         }
+    }
+
+    fn poison_deterministic(&self) {
+        poison_once(self.poisoned(), POISON_DETERMINISTIC);
     }
 
     fn adopt(&self, work: impl IntoIterator<Item = Deferred>) {

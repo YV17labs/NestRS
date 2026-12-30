@@ -35,8 +35,9 @@ its record alike:
 
 A body that returned within its timeout is never retried for what comes after
 it: its `COMMIT` runs to its answer, and a listener on what it committed runs
-on past the timeout rather than failing the attempt. A commit that does not
-answer within the driver's bound may have landed, so that attempt is
+on past the timeout rather than failing the attempt. A commit
+[nothing confirmed](/database/transactions/#a-deadline-cuts-the-body-never-the-commit)
+may have landed, so that attempt is
 **dead-lettered, never replayed** — running it again could write twice:
 
 ```text frame="terminal"

@@ -7,54 +7,97 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Attribute, Expr, ExprLit, Field, ItemStruct, Lit, Meta, Token};
+use syn::{Attribute, Expr, ExprLit, ItemStruct, Lit, Meta, Path, Token, parse_quote};
 
-use crate::args::site;
-use crate::attrs::cfg_attrs;
+use crate::args::{missing_argument, site, takes_value};
+use crate::attrs::{cfg_attrs, written_attr};
+use crate::grammar::Grammar;
 use crate::inject::names_a_parameter;
 use crate::refusals::Refusals;
 use crate::ty::type_label;
+use crate::validate::{any_declared, run_rules};
 
 /// The impl of `Validate` for `item`, a struct of named fields, or each word of `validator`'s that
-/// `decorator` leaves no meaning: `root` names the module holding `nest-rs-core`'s `rules`, and
-/// `item`'s derive is given its `NoContext` as `context`.
+/// `decorator` leaves no meaning: `root` names the module re-exporting `nest-rs-core`'s `rules`, and
+/// `item`'s derive is given its `NoContext` as `context`. A `schema` leaves `item`, whose derive
+/// would run it before anything a field holds.
 ///
 /// A field whose type names a parameter of `item` is asked with no last choice, so one nothing says
 /// is `Validate` does not compile, where the probe would take it for a type with no rule.
 pub fn held_rules(
-    decorator: &str,
+    decorator: &'static str,
     root: &TokenStream,
-    item: &ItemStruct,
+    item: &mut ItemStruct,
 ) -> syn::Result<TokenStream> {
     let mut refusals = Refusals::default();
     let decorated = site(decorator, None);
+    let mut judged = Vec::new();
+    for rule in take_rules(&mut item.attrs, "schema") {
+        if !refuse_context(&rule, &decorated, &mut refusals) {
+            judged.extend(refusals.handle(schema(root, &rule, decorator)));
+        }
+    }
     for rule in rules(&item.attrs) {
         if rule.path().is_ident("nest_all_fields") {
             let why = format!(
-                "{decorated}: the rules of what each field holds run already: take \
+                "{decorated}: every field is held to the rules its type declares: take \
                  `nest_all_fields` off"
             );
             refusals.push(syn::Error::new_spanned(&rule, why));
         }
         refuse_context(&rule, &decorated, &mut refusals);
     }
-    let params = item.generics.type_params();
-    let params: HashSet<String> = params.map(|param| param.ident.to_string()).collect();
+    let types = item.generics.type_params();
+    let types: HashSet<_> = types.map(|param| param.ident.to_string()).collect();
+    let consts = item.generics.const_params();
+    let consts: HashSet<_> = consts.map(|param| param.ident.to_string()).collect();
+    let path = quote!(#root::rules);
     let mut held = Vec::new();
-    for field in &item.fields {
+    let mut nested = Vec::new();
+    for field in &mut item.fields {
+        refuse_conditional(&field.attrs, &decorated, &mut refusals);
+        let ty = &field.ty;
+        let generic = names_a_parameter(ty.to_token_stream(), &types);
+        for rule in take_rules(&mut field.attrs, "nested") {
+            let runs = format!(
+                "{decorated}: a field is held to the rules its type declares: take `nested` off"
+            );
+            if generic {
+                refusals.push(syn::Error::new_spanned(&rule, runs));
+                continue;
+            }
+            let none = format!(
+                "{decorated}: `{}` declares no rule, and `nested` would run none: write \
+                 `#[input]` on the struct it holds, or `impl Validate` for it, and take `nested` off",
+                type_label(ty)
+            );
+            let cfgs = cfg_attrs(&field.attrs);
+            let declared = any_declared(&path, ty, &consts);
+            nested.push(quote_spanned! {rule.span()=>
+                #(#cfgs)*
+                const _: () = if #declared { ::core::panic!(#runs) } else { ::core::panic!(#none) };
+            });
+        }
         let rules = rules(&field.attrs);
         for rule in &rules {
-            if rule.path().is_ident("nested") {
-                let why = format!(
-                    "{decorated}: the rules of `{}` run already: take `nested` off",
-                    type_label(&field.ty)
-                );
-                refusals.push(syn::Error::new_spanned(rule, why));
-            }
             refuse_context(rule, &decorated, &mut refusals);
         }
-        if !rules.iter().any(skips) {
-            held.push(beneath(root, field, &params));
+        if let Some(ident) = &field.ident
+            && !rules.iter().any(skips)
+        {
+            let value = quote!(&self.#ident);
+            let run = if generic {
+                quote_spanned!(ty.span()=> <#ty as #path::Rules<_>>::check(#value))
+            } else {
+                run_rules(&path, ty, &value, &consts)
+            };
+            let cfgs = cfg_attrs(&field.attrs);
+            // As `validator` files the field's own.
+            let key = ident.to_string();
+            held.push(quote! {
+                #(#cfgs)*
+                #path::beneath(&mut errors, #key, || #run);
+            });
         }
     }
     refusals.finish()?;
@@ -63,16 +106,21 @@ pub fn held_rules(
     let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
     Ok(quote! {
         const _: () = {
-            use #root::{HeldRun as _, NothingHeld as _};
+            use #path::{DeclaresNone as _, HeldRun as _};
 
+            #(#nested)*
+
+            // A field of the item's may be one its own crate retires.
+            #[allow(deprecated)]
             impl #impl_generics #root::validator::Validate for #name #ty_generics #where_clause {
                 fn validate(&self) -> ::core::result::Result<(), #root::validator::ValidationErrors> {
                     let ruled = <Self as #root::validator::ValidateArgs<'_>>::validate_with_args(
                         self,
-                        &#root::NoContext,
+                        &#path::NoContext,
                     );
                     let mut errors = ruled.err().unwrap_or_default();
                     #(#held)*
+                    #(#judged)*
                     if errors.is_empty() {
                         ::core::result::Result::Ok(())
                     } else {
@@ -84,23 +132,90 @@ pub fn held_rules(
     })
 }
 
-/// What runs the rules of what `field` holds.
-fn beneath(root: &TokenStream, field: &Field, params: &HashSet<String>) -> TokenStream {
-    let (Some(ident), ty) = (&field.ident, &field.ty) else {
-        return TokenStream::new();
-    };
-    let cfgs = cfg_attrs(&field.attrs);
-    // As `validator` files the field's own.
-    let key = ident.to_string();
-    let run = if names_a_parameter(ty.to_token_stream(), params) {
-        quote_spanned!(ty.span()=> <#ty as #root::Rules<_>>::check(&self.#ident))
-    } else {
-        quote!((&#root::HeldRules(&self.#ident)).run())
-    };
-    quote! {
-        #(#cfgs)*
-        #root::beneath(&mut errors, #key, || #run);
+/// What judges the value as a whole by `rule`, a `schema(…)`, read as `validator` reads it.
+fn schema(root: &TokenStream, rule: &Meta, decorator: &'static str) -> syn::Result<TokenStream> {
+    const KEYS: &[&str] = &["function", "code", "message", "skip_on_field_errors"];
+    let takes = |key, what| takes_value(decorator, Some(key), what);
+    let mut function = None;
+    let mut always = false;
+    let mut said = TokenStream::new();
+    let grammar = Grammar::new(decorator, KEYS).under("schema");
+    let list = rule.require_list()?;
+    grammar.parse2(list.tokens.clone(), |arg| {
+        match arg.key() {
+            "function" => {
+                function = Some(match arg.expr()? {
+                    Expr::Path(path) => path.path,
+                    Expr::Lit(ExprLit {
+                        lit: Lit::Str(path),
+                        ..
+                    }) => path.parse()?,
+                    other => {
+                        let why = takes("schema(function)", "a path, `function = check`");
+                        return Err(syn::Error::new_spanned(other, why));
+                    }
+                });
+            }
+            "skip_on_field_errors" => match arg.expr()? {
+                Expr::Lit(ExprLit {
+                    lit: Lit::Bool(skip),
+                    ..
+                }) => always = !skip.value,
+                other => {
+                    let why = takes("schema(skip_on_field_errors)", "`true` or `false`");
+                    return Err(syn::Error::new_spanned(other, why));
+                }
+            },
+            "code" => {
+                let code = arg.str_lit("dates_in_order")?;
+                said.extend(quote!(refused.code = ::std::borrow::Cow::Borrowed(#code);));
+            }
+            _ => {
+                let message = arg.str_lit("must end after it starts")?;
+                said.extend(quote! {
+                    refused.message =
+                        ::core::option::Option::Some(::std::borrow::Cow::Borrowed(#message));
+                });
+            }
+        }
+        Ok(())
+    })?;
+    let missing = || missing_argument(decorator, "schema(function)", "check");
+    let function: Path = function.ok_or_else(|| syn::Error::new_spanned(rule, missing()))?;
+    let said = (!said.is_empty()).then(|| quote!(.map_err(|mut refused| { #said refused })));
+    Ok(quote! {
+        #root::rules::whole(&mut errors, #always, || #function(self) #said);
+    })
+}
+
+/// Refuse a `validate` under a field's `cfg_attr`: `validator` would read it, and nothing here
+/// would. The struct's own are expanded before a decorator reads it.
+fn refuse_conditional(attrs: &[Attribute], decorated: &str, refusals: &mut Refusals) {
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("cfg_attr")) {
+        if written_attr(std::slice::from_ref(attr), "validate").is_some() {
+            let why = format!(
+                "{decorated}: `validate` is written on a line of its own, since this reads it \
+                 before any condition is known: put the condition on the field as a `#[cfg]`"
+            );
+            refusals.push(syn::Error::new_spanned(attr, why));
+        }
     }
+}
+
+/// The rules named `word` that the `#[validate(…)]` among `attrs` say, taken off them.
+fn take_rules(attrs: &mut [Attribute], word: &str) -> Vec<Meta> {
+    let mut taken = Vec::new();
+    for attr in attrs {
+        let said = rules(std::slice::from_ref(attr));
+        let (named, kept): (Vec<_>, Vec<_>) = said
+            .into_iter()
+            .partition(|rule| rule.path().is_ident(word));
+        if !named.is_empty() {
+            attr.meta = parse_quote!(validate(#(#kept),*));
+            taken.extend(named);
+        }
+    }
+    taken
 }
 
 /// Every rule the `#[validate(…)]` among `attrs` say. What `validator` alone can refuse is left
@@ -129,27 +244,28 @@ fn skips(rule: &Meta) -> bool {
     }
 }
 
-/// Refuse a context `rule` declares, or asks for.
-fn refuse_context(rule: &Meta, decorated: &str, refusals: &mut Refusals) {
+/// Refuse a context `rule` declares, or asks for: whether it does.
+fn refuse_context(rule: &Meta, decorated: &str, refusals: &mut Refusals) -> bool {
     let word = rule.path();
-    if let Meta::List(list) = rule
-        && (word.is_ident("custom") || word.is_ident("schema"))
-        && let Ok(keys) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-    {
-        for key in keys.iter().filter(|key| key.path().is_ident("use_context")) {
-            refuse_context(key, decorated, refusals);
+    let asks = |word: &Path| {
+        let words = ["context", "mutable", "use_context"];
+        words.iter().any(|key| word.is_ident(key))
+    };
+    let named = match rule {
+        Meta::List(list) if word.is_ident("custom") || word.is_ident("schema") => {
+            let keys = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+            keys.into_iter().flatten().find(|key| asks(key.path()))
         }
-    }
-    if ["context", "mutable", "use_context"]
-        .iter()
-        .any(|key| word.is_ident(key))
-    {
+        _ => asks(word).then(|| rule.clone()),
+    };
+    if let Some(named) = &named {
         let why = format!(
             "{decorated}: nothing has a context to give a rule, and none of its rules would run: \
              write the rule as a function of the field alone, and judge the rest in a service"
         );
-        refusals.push(syn::Error::new_spanned(rule, why));
+        refusals.push(syn::Error::new_spanned(named, why));
     }
+    named.is_some()
 }
 
 #[cfg(test)]
@@ -158,14 +274,16 @@ mod tests {
 
     use super::*;
 
-    fn written(item: &ItemStruct) -> String {
-        let written = held_rules("input", &quote!(::nest_rs_core::__private), item);
-        written.expect("nothing to refuse").to_string()
+    /// What is written beside `item`, and what `item` is left as.
+    fn written(mut item: ItemStruct) -> [String; 2] {
+        let written = held_rules("input", &quote!(::nest_rs_core::__private), &mut item);
+        let written = written.expect("nothing to refuse").to_string();
+        [written, quote!(#item).to_string()]
     }
 
     #[test]
     fn each_field_is_asked_but_one_that_skips_its_rules() {
-        let written = written(&parse_quote! {
+        let [written, _] = written(parse_quote! {
             struct OrderDto {
                 #[validate(length(max = 3), skip = false)]
                 lines: Vec<Line>,
@@ -175,44 +293,140 @@ mod tests {
                 r#type: String,
             }
         });
-        assert!(written.contains("HeldRules (& self . lines)"), "{written}");
+        assert!(
+            written.contains("match & self . lines { held => (&"),
+            "{written}"
+        );
         assert!(!written.contains("draft"), "{written}");
         assert!(
-            written.contains("# [cfg (windows)] :: nest_rs_core :: __private :: beneath (& mut errors , \"r#type\""),
+            written.contains("# [cfg (windows)] :: nest_rs_core :: __private :: rules :: beneath (& mut errors , \"r#type\""),
             "{written}"
         );
     }
 
     #[test]
     fn a_field_naming_a_parameter_has_no_last_choice() {
-        let written = written(&parse_quote! {
+        let [written, _] = written(parse_quote! {
             struct Page<T: Validate> { items: Vec<T>, total: u64 }
         });
         assert!(
-            written
-                .contains("< Vec < T > as :: nest_rs_core :: __private :: Rules < _ >> :: check"),
+            written.contains(
+                "< Vec < T > as :: nest_rs_core :: __private :: rules :: Rules < _ >> :: check"
+            ),
             "{written}"
         );
-        assert!(written.contains("HeldRules (& self . total)"), "{written}");
+        assert!(
+            written.contains("match & self . total { held => (&"),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn what_a_nested_rule_says_is_told_by_what_the_field_declares() {
+        let [written, item] = written(parse_quote! {
+            struct OrderDto { #[validate(length(max = 3), nested)] lines: Vec<Line> }
+        });
+        assert!(
+            written.contains(
+                "= if :: nest_rs_core :: __private :: rules :: Declares :: < Vec < Line > >"
+            ),
+            "{written}"
+        );
+        for said in [
+            "#[input]: a field is held to the rules its type declares: take `nested` off",
+            "#[input]: `Vec<Line>` declares no rule, and `nested` would run none",
+        ] {
+            assert!(written.contains(said), "{written}");
+        }
+        assert!(item.contains("# [validate (length (max = 3))]"), "{item}");
+    }
+
+    #[test]
+    fn a_schema_leaves_the_struct_and_judges_it_last() {
+        let [written, item] = written(parse_quote! {
+            #[validate(schema(function = "dates::ordered"))]
+            #[validate(schema(function = paid, skip_on_field_errors = false, code = "unpaid", message = "pay it"))]
+            struct OrderDto { lines: Vec<Line> }
+        });
+        assert!(!item.contains("schema"), "{item}");
+        let whole = written.replace(' ', "");
+        let (fields, judged) = whole.split_once("rules::whole(").expect("judged");
+        assert!(fields.contains("&self.lines"), "{written}");
+        assert!(!judged.contains("&self.lines"), "{written}");
+        for judges in [
+            "&muterrors,false,||dates::ordered(self))",
+            "&muterrors,true,||paid(self).map_err(|mutrefused|{refused.code=::std::borrow::Cow::Borrowed(\"unpaid\");",
+            "Some(::std::borrow::Cow::Borrowed(\"payit\"));refused}))",
+        ] {
+            assert!(judged.contains(judges), "`{judges}`: {written}");
+        }
+    }
+
+    #[test]
+    fn a_schema_nothing_reads_whole_is_refused_by_its_key() {
+        for (rule, said) in [
+            (
+                quote!(schema(function = check, codes = "x")),
+                "unknown #[input] argument `schema(codes)`",
+            ),
+            (
+                quote!(schema(function = 3)),
+                "#[input] `schema(function)` takes a path",
+            ),
+            (
+                quote!(schema(function = check, skip_on_field_errors = no)),
+                "takes `true` or `false`",
+            ),
+            (quote!(schema(code = "x")), "requires `schema(function)`"),
+            (
+                quote!(schema),
+                "expected attribute arguments in parentheses",
+            ),
+        ] {
+            let mut item: ItemStruct = parse_quote!(
+                #[validate(#rule)]
+                struct OrderDto {
+                    id: u8,
+                }
+            );
+            let refused = held_rules("input", &quote!(root), &mut item).expect_err("refused");
+            assert!(refused.to_string().contains(said), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_rule_under_a_condition_is_refused_where_it_is_written() {
+        let mut item = parse_quote! {
+            struct OrderDto {
+                #[cfg_attr(all(), doc = "x", validate(skip))]
+                draft: Option<Address>,
+                #[cfg_attr(windows, serde(default))]
+                note: String,
+            }
+        };
+        let refused = held_rules("input", &quote!(root), &mut item).expect_err("refused");
+        let refused: Vec<_> = refused.into_iter().map(|error| error.to_string()).collect();
+        assert_eq!(refused.len(), 1, "{refused:#?}");
+        assert!(refused[0].contains("`validate` is written on a line of its own"));
     }
 
     #[test]
     fn every_word_left_no_meaning_is_refused_at_once() {
-        let item = parse_quote! {
+        let mut item = parse_quote! {
             #[validate(nest_all_fields, context = Limits, schema(function = "s", use_context))]
-            struct OrderDto {
+            struct OrderDto<T: Validate> {
                 #[validate(nested)]
-                shipping: Option<Address>,
+                shipping: Option<T>,
                 #[validate(custom(function = "c", use_context = true))]
                 note: String,
             }
         };
-        let refused = held_rules("config", &quote!(root), &item).expect_err("refused");
+        let refused = held_rules("config", &quote!(root), &mut item).expect_err("refused");
         let refused: Vec<_> = refused.into_iter().map(|error| error.to_string()).collect();
         assert_eq!(refused.len(), 5, "{refused:#?}");
         assert_eq!(
             refused[3],
-            "#[config]: the rules of `Option<Address>` run already: take `nested` off"
+            "#[config]: a field is held to the rules its type declares: take `nested` off"
         );
     }
 }

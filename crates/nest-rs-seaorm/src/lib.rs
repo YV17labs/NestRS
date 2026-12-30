@@ -167,7 +167,7 @@ pub mod __private {
     // What `#[expose]` emits, so an entity crate declares none of these; each
     // derive carries a `crate = ` override pointing here.
     pub use async_trait::async_trait;
-    pub use nest_rs_core::__private::{HeldRules, HeldRun, NoContext, NothingHeld, Rules, beneath};
+    pub use nest_rs_core::__private::rules;
     #[cfg(feature = "graphql")]
     pub use nest_rs_graphql::__private::{
         FieldFailure, GraphqlRelationRegistration, LoaderOwner, seeded_loader,

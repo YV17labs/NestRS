@@ -1,8 +1,10 @@
 //! Configuration failures.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use nest_rs_core::__private::rules::{Said, said};
 use nest_rs_core::DecodeError;
 use thiserror::Error;
 use validator::{ValidationErrors, ValidationErrorsKind};
@@ -365,9 +367,13 @@ impl Fields<'_> {
     reason = "fmt::Write for String never fails"
 )]
 fn render_into(out: &mut String, fields: &Fields<'_>, errors: &ValidationErrors, prefix: &str) {
-    for (field, kind) in errors.errors() {
+    let failing = match said(errors) {
+        Said::Items(items) => return render_items(out, fields, items, prefix),
+        Said::Fields(failing) => failing,
+    };
+    for (field, kind) in failing {
         let path = if prefix.is_empty() {
-            field.to_string()
+            field.to_owned()
         } else {
             format!("{prefix}.{field}")
         };
@@ -383,12 +389,19 @@ fn render_into(out: &mut String, fields: &Fields<'_>, errors: &ValidationErrors,
                 }
             }
             ValidationErrorsKind::Struct(nested) => render_into(out, fields, nested, &path),
-            ValidationErrorsKind::List(items) => {
-                for (index, nested) in items {
-                    render_into(out, fields, nested, &format!("{path}[{index}]"));
-                }
-            }
+            ValidationErrorsKind::List(items) => render_items(out, fields, items, &path),
         }
+    }
+}
+
+fn render_items(
+    out: &mut String,
+    fields: &Fields<'_>,
+    items: &BTreeMap<usize, Box<ValidationErrors>>,
+    path: &str,
+) {
+    for (index, nested) in items {
+        render_into(out, fields, nested, &format!("{path}[{index}]"));
     }
 }
 
@@ -494,6 +507,37 @@ mod tests {
         );
         assert!(
             text.contains(&line("issuer", "clients[0].secret", "CLIENTS", "length")),
+            "{text}"
+        );
+    }
+
+    /// `validator` files a list inside a list under a made-up name, and a raw identifier with
+    /// its `r#`: neither is in a variable an operator sets.
+    #[test]
+    fn a_list_inside_a_list_and_a_raw_field_are_named_as_they_are_set() {
+        #[derive(Validate)]
+        struct Zones {
+            #[validate(nested)]
+            rows: Vec<Vec<Client>>,
+            #[validate(length(min = 1))]
+            r#type: String,
+        }
+        let empty = || Client {
+            secret: String::new(),
+        };
+        let text = rendered(
+            "issuer",
+            &Zones {
+                rows: vec![vec![], vec![empty()]],
+                r#type: String::new(),
+            },
+        );
+        assert!(
+            text.contains(&line("issuer", "rows[1][0].secret", "ROWS", "length")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&line("issuer", "type", "TYPE", "length")),
             "{text}"
         );
     }

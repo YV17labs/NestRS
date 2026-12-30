@@ -368,10 +368,13 @@ pub mod __private {
     };
     pub use crate::request_scope::AnswerContext;
     pub use crate::row_probe::{CrossesAWire, Holds, RowProbe, RowProbeFallback};
-    pub use crate::rules::{
-        Declared, HeldRules, HeldRun, NoContext, NothingHeld, Rules, Through, UNNAMED_LIST,
-        beneath, check_each,
-    };
+    pub mod rules {
+        //! What an edge's tail and a generated `Validate` run.
+        pub use crate::rules::{
+            Declared, Declares, DeclaresNone, HeldRules, HeldRun, NoContext, Rules, Said, Through,
+            UNNAMED_LIST, beneath, check_each, said, whole,
+        };
+    }
     #[cfg(feature = "logging")]
     pub use crate::said_errors::SaidErrors;
     pub use crate::secret::reveal_secrets;

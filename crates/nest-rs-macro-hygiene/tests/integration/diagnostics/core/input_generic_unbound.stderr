@@ -1,39 +1,9 @@
-error[E0277]: the trait bound `Vec<T>: nest_rs::core::__private::Rules<_>` is not satisfied
+error[E0277]: nothing says which rules a `Vec<T>` is held to
  --> tests/integration/diagnostics/core/input_generic_unbound.rs:8:16
   |
 8 |     pub items: Vec<T>,
-  |                ^^^^^^ the trait `nest_rs::core::__private::Rules<_>` is not implemented for `Vec<T>`
+  |                ^^^^^^ whether this declares rules is not known here
   |
-help: `Vec<T>` implements trait `nest_rs::core::__private::Rules<Reach>`
- --> $WORKSPACE/crates/nest-rs-core/src/rules.rs
-  |
-  | /             impl<T, Reach> Rules<Through<Through<Reach>>> for $list
-  | |             where
-  | |                 T: Rules<Through<Reach>>,
-  | |_________________________________________^ `nest_rs::core::__private::Rules<nest_rs::core::__private::Through<nest_rs::core::__private::Through<Reach>>>`
-...
-  | / lists!(
-  | |     Vec<T>,
-  | |     VecDeque<T>,
-  | |     LinkedList<T>,
-... |
-  | |     [T]
-  | | );
-  | |_- in this macro invocation
-  |
- ::: $WORKSPACE/crates/nest-rs-graphql/src/carried.rs
-  |
-  | /             impl<T, Reach> Rules<Carried<Carried<Reach>>> for $list
-  | |             where
-  | |                 T: Rules<Carried<Reach>>,
-  | |_________________________________________^ `nest_rs::core::__private::Rules<nest_rs::graphql::__private::Carried<nest_rs::graphql::__private::Carried<Reach>>>`
-...
-  | / lists!(
-  | |     Vec<T>,
-  | |     VecDeque<T>,
-  | |     LinkedList<T>,
-... |
-  | |     [T]
-  | | );
-  | |_- in this macro invocation
-  = note: this error originates in the macro `lists` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = help: the trait `nest_rs::core::__private::rules::Rules<_>` is not implemented for `Vec<T>`
+  = note: bound the type parameter with `nest_rs::pipes::validator::Validate`: `struct Page<T: Validate>`
+  = note: or write `#[validate(skip)]` on the field, and none of its rules run

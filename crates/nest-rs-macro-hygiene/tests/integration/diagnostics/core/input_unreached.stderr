@@ -1,0 +1,99 @@
+error[E0277]: `Vec<(Slot, Address)>` holds a value whose rules nothing would run
+  --> tests/integration/diagnostics/core/input_unreached.rs:34:16
+   |
+34 |     pub stops: Vec<(Slot, Address)>,
+   |                ^^^ a type written here declares rules, where nothing reaches them
+   |
+   = help: the trait `nest_rs_core::rules::HoldsNoRule<Vec<(Slot, Address)>>` is not implemented for `nest_rs_core::rules::Unreached<true>`
+   = note: a map's key, a `Result`'s `Err`, a tuple's element beside one that is neither a scalar nor held to rules, and what a type of another crate holds are not reached
+   = note: give it a struct of its own that is an `#[input]`, a field for each part, and take that here
+   = note: or write `#[validate(skip)]` on a field of an input: none of its rules run then
+note: required by a bound in `nest_rs::core::__private::rules::HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+  --> $WORKSPACE/crates/nest-rs-core/src/rules.rs
+   |
+   | impl<T: ?Sized, const DECLARED: bool, const PASSED: bool> HeldRules<'_, T, DECLARED, PASSED> {
+   |     /// Last choice: the value is not reached, which is right of one that holds no rule.
+   |     pub fn __nestrs_run(self) -> Result<(), ValidationErrors>
+   |     where
+   |         Unreached<DECLARED>: HoldsNoRule<T>,
+   |                              ^^^^^^^^^^^^^^ required by this bound in `HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+
+error[E0277]: `RefCell<Address>` holds a value whose rules nothing would run
+  --> tests/integration/diagnostics/core/input_unreached.rs:35:15
+   |
+35 |     pub cell: RefCell<Address>,
+   |               ^^^^^^^ a type written here declares rules, where nothing reaches them
+   |
+   = help: the trait `nest_rs_core::rules::HoldsNoRule<RefCell<Address>>` is not implemented for `nest_rs_core::rules::Unreached<true>`
+   = note: a map's key, a `Result`'s `Err`, a tuple's element beside one that is neither a scalar nor held to rules, and what a type of another crate holds are not reached
+   = note: give it a struct of its own that is an `#[input]`, a field for each part, and take that here
+   = note: or write `#[validate(skip)]` on a field of an input: none of its rules run then
+note: required by a bound in `nest_rs::core::__private::rules::HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+  --> $WORKSPACE/crates/nest-rs-core/src/rules.rs
+   |
+   | impl<T: ?Sized, const DECLARED: bool, const PASSED: bool> HeldRules<'_, T, DECLARED, PASSED> {
+   |     /// Last choice: the value is not reached, which is right of one that holds no rule.
+   |     pub fn __nestrs_run(self) -> Result<(), ValidationErrors>
+   |     where
+   |         Unreached<DECLARED>: HoldsNoRule<T>,
+   |                              ^^^^^^^^^^^^^^ required by this bound in `HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+
+error[E0277]: `BTreeMap<Country, u32>` holds a value whose rules nothing would run
+  --> tests/integration/diagnostics/core/input_unreached.rs:36:15
+   |
+36 |     pub sold: BTreeMap<Country, u32>,
+   |               ^^^^^^^^ a type written here declares rules, where nothing reaches them
+   |
+   = help: the trait `nest_rs_core::rules::HoldsNoRule<BTreeMap<Country, u32>>` is not implemented for `nest_rs_core::rules::Unreached<true>`
+   = note: a map's key, a `Result`'s `Err`, a tuple's element beside one that is neither a scalar nor held to rules, and what a type of another crate holds are not reached
+   = note: give it a struct of its own that is an `#[input]`, a field for each part, and take that here
+   = note: or write `#[validate(skip)]` on a field of an input: none of its rules run then
+note: required by a bound in `nest_rs::core::__private::rules::HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+  --> $WORKSPACE/crates/nest-rs-core/src/rules.rs
+   |
+   | impl<T: ?Sized, const DECLARED: bool, const PASSED: bool> HeldRules<'_, T, DECLARED, PASSED> {
+   |     /// Last choice: the value is not reached, which is right of one that holds no rule.
+   |     pub fn __nestrs_run(self) -> Result<(), ValidationErrors>
+   |     where
+   |         Unreached<DECLARED>: HoldsNoRule<T>,
+   |                              ^^^^^^^^^^^^^^ required by this bound in `HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+
+error[E0277]: `BTreeMap<Country, Address>` holds a value whose rules nothing would run
+  --> tests/integration/diagnostics/core/input_unreached.rs:37:15
+   |
+37 |     pub held: BTreeMap<Country, Address>,
+   |               ^^^^^^^^ a type written here declares rules, where nothing reaches them
+   |
+   = help: the trait `nest_rs_core::rules::HoldsNoRule<BTreeMap<Country, Address>>` is not implemented for `nest_rs_core::rules::Unreached<true>`
+   = note: a map's key, a `Result`'s `Err`, a tuple's element beside one that is neither a scalar nor held to rules, and what a type of another crate holds are not reached
+   = note: give it a struct of its own that is an `#[input]`, a field for each part, and take that here
+   = note: or write `#[validate(skip)]` on a field of an input: none of its rules run then
+note: required by a bound in `nest_rs::core::__private::rules::HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+  --> $WORKSPACE/crates/nest-rs-core/src/rules.rs
+   |
+   | impl<T: ?Sized, const DECLARED: bool, const PASSED: bool> HeldRules<'_, T, DECLARED, PASSED> {
+   |     /// Last choice: the value is not reached, which is right of one that holds no rule.
+   |     pub fn __nestrs_run(self) -> Result<(), ValidationErrors>
+   |     where
+   |         Unreached<DECLARED>: HoldsNoRule<T>,
+   |                              ^^^^^^^^^^^^^^ required by this bound in `HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+
+error[E0277]: `Result<u32, Address>` holds a value whose rules nothing would run
+  --> tests/integration/diagnostics/core/input_unreached.rs:38:17
+   |
+38 |     pub answer: Result<u32, Address>,
+   |                 ^^^^^^ a type written here declares rules, where nothing reaches them
+   |
+   = help: the trait `nest_rs_core::rules::HoldsNoRule<Result<u32, Address>>` is not implemented for `nest_rs_core::rules::Unreached<true>`
+   = note: a map's key, a `Result`'s `Err`, a tuple's element beside one that is neither a scalar nor held to rules, and what a type of another crate holds are not reached
+   = note: give it a struct of its own that is an `#[input]`, a field for each part, and take that here
+   = note: or write `#[validate(skip)]` on a field of an input: none of its rules run then
+note: required by a bound in `nest_rs::core::__private::rules::HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
+  --> $WORKSPACE/crates/nest-rs-core/src/rules.rs
+   |
+   | impl<T: ?Sized, const DECLARED: bool, const PASSED: bool> HeldRules<'_, T, DECLARED, PASSED> {
+   |     /// Last choice: the value is not reached, which is right of one that holds no rule.
+   |     pub fn __nestrs_run(self) -> Result<(), ValidationErrors>
+   |     where
+   |         Unreached<DECLARED>: HoldsNoRule<T>,
+   |                              ^^^^^^^^^^^^^^ required by this bound in `HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`

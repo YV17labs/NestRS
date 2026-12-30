@@ -61,10 +61,6 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
     }
 
     let root = quote!(::nest_rs_core::__private);
-    let validate = match held_rules("input", &root, &item) {
-        Ok(validate) => validate,
-        Err(error) => return error.into_compile_error(),
-    };
     let mut messages = TokenStream2::new();
     let attrs = item.fields.iter_mut().flat_map(|field| &mut field.attrs);
     for attr in attrs.chain(&mut item.attrs) {
@@ -81,6 +77,11 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
         }
     }
 
+    let validate = match held_rules("input", &root, &mut item) {
+        Ok(validate) => validate,
+        Err(error) => return error.into_compile_error(),
+    };
+
     // A derive expands against the call site's prelude: without each `crate = `
     // override it emits `::serde::` and the DTO's crate must declare serde.
     quote! {
@@ -93,7 +94,7 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
         #[serde(crate = "::nest_rs_core::__private::serde", deny_unknown_fields)]
         #[validate(
             crate = ::nest_rs_core::__private::validator,
-            context = ::nest_rs_core::__private::NoContext
+            context = ::nest_rs_core::__private::rules::NoContext
         )]
         #[schemars(crate = "::nest_rs_core::__private::schemars")]
         #item

@@ -18,6 +18,7 @@ use nest_rs_core::{
     Module, Registering, Unnamed, hooks, injectable, module,
 };
 use nest_rs_testing::LogCapture;
+use validator::Validate;
 
 const UNDECLARED: &str = "no environment declared; running as production";
 
@@ -331,10 +332,10 @@ async fn a_config_hosts_a_hook_with_no_statement_of_its_own() {
     clippy::result_large_err,
     reason = "figment::Jail fixes the closure's error type"
 )]
-fn refused<M: Module + 'static>() -> anyhow::Error {
+fn refused<M: Module + 'static>(variable: &str, set: &str) -> anyhow::Error {
     let mut refused = None;
     figment::Jail::expect_with(|jail| {
-        jail.set_env(var_name("kiln_door", "WIDTH"), "wide");
+        jail.set_env(variable, set);
         let booted = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("test runtime")
@@ -342,16 +343,19 @@ fn refused<M: Module + 'static>() -> anyhow::Error {
         refused = booted.err();
         Ok(())
     });
-    refused.expect("a width that does not parse fails the boot")
+    refused.expect("a value the config refuses fails the boot")
 }
 
 #[test]
 fn a_config_that_fails_to_read_fails_the_boot_with_its_own_refusal_however_it_is_loaded() {
     let variable = var_name("kiln_door", "WIDTH");
     for (loaded, refused) in [
-        ("a bare import", refused::<KilnDoorRead>()),
-        ("a pin", refused::<KilnDoorPinned>()),
-        ("an injection", refused::<KilnDoorInjected>()),
+        ("a bare import", refused::<KilnDoorRead>(&variable, "wide")),
+        ("a pin", refused::<KilnDoorPinned>(&variable, "wide")),
+        (
+            "an injection",
+            refused::<KilnDoorInjected>(&variable, "wide"),
+        ),
     ] {
         assert!(
             refused
@@ -371,4 +375,38 @@ fn a_config_that_fails_to_read_fails_the_boot_with_its_own_refusal_however_it_is
             "{loaded}: the boot's error is the config's own: {refused:#}"
         );
     }
+}
+
+#[derive(Clone, Debug, serde::Deserialize, Validate)]
+struct Zone {
+    #[validate(range(max = 1300))]
+    heat: u16,
+}
+
+#[config(namespace = "kiln_firing")]
+#[derive(Clone, Debug, Default)]
+struct KilnFiringConfig {
+    #[config(json)]
+    passes: Vec<Vec<Zone>>,
+}
+
+#[injectable]
+struct KilnFiring {
+    #[inject]
+    _config: Arc<KilnFiringConfig>,
+}
+
+#[module(providers = [KilnFiring])]
+struct KilnFiringModule;
+
+#[test]
+fn a_boot_reads_a_config_from_its_variable_and_refuses_what_its_items_refuse() {
+    let variable = var_name("kiln_firing", "PASSES");
+    let sent = r#"[[{ "heat": 900 }], [{ "heat": 1200 }, { "heat": 1400 }]]"#;
+    let refused = refused::<KilnFiringModule>(&variable, sent).to_string();
+    assert!(
+        refused.contains(&format!("- passes[1][1].heat ({variable}): range")),
+        "{refused}"
+    );
+    assert!(!refused.contains("1400"), "{refused}");
 }

@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use nest_rs_core::{Secret, input, module};
-use nest_rs_http::{IntoResponse, Json, StatusCode, controller, routes};
+use nest_rs_http::{Form, IntoResponse, Json, Query, StatusCode, controller, routes};
 use nest_rs_pipes::validation_details;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
-use validator::{Validate, ValidationErrors};
+use validator::{Validate, ValidationError, ValidationErrors};
 
 #[input]
 #[derive(Debug)]
@@ -97,15 +97,27 @@ struct Address {
     country: String,
 }
 
-/// Methods of the app's own, which the expansion never calls.
+/// An app's own methods on every type, which the expansion never calls.
 #[expect(dead_code, reason = "declared for the expansion to pass by")]
-impl Address {
-    fn run(&self) {
-        unreachable!("the app's own")
-    }
+trait Everywhere {
+    fn run(&self) {}
+    fn check(&self) {}
+    fn whole(&self) {}
+}
 
-    fn check(&self) {
-        unreachable!("the app's own")
+impl<T: ?Sized> Everywhere for T {}
+
+/// A field its app retires is no warning where the DTO is declared.
+mod retired {
+    #![deny(deprecated)]
+
+    use super::{Address, input};
+
+    #[input]
+    pub(super) struct ShippingDto {
+        #[deprecated(note = "send `shipping`")]
+        pub(super) address: Option<Address>,
+        pub(super) shipping: Address,
     }
 }
 
@@ -202,6 +214,8 @@ struct EveryShapeDto {
     any: Value,
     #[schemars(with = "String")]
     kept: Secret<String>,
+    #[schemars(with = "Address")]
+    sealed: Secret<Address>,
     #[cfg(windows)]
     absent: Address,
 }
@@ -224,6 +238,7 @@ fn every_shape_an_argument_is_held_through_a_field_is_too() {
         unruled: vec![String::new()],
         any: json!({ "country": "FRA" }),
         kept: Secret::new("FRA".to_owned()),
+        sealed: Secret::new(far()),
         #[cfg(windows)]
         absent: far(),
     };
@@ -232,7 +247,8 @@ fn every_shape_an_argument_is_held_through_a_field_is_too() {
         "pair": { "1": no_country() },
         "boxed": no_country(),
         "paid": { "1": no_country() },
-        "r#type": no_country(),
+        "type": no_country(),
+        "sealed": no_country(),
     });
     assert_eq!(said(&refused), expected);
 }
@@ -279,4 +295,154 @@ fn a_generic_input_is_held_to_the_rules_of_what_it_is_given() {
         items: vec![Address { country }],
     };
     assert_eq!(said(&page), json!({ "items": { "0": no_country() } }));
+}
+
+#[input]
+struct GiftDto {
+    #[serde(flatten)]
+    to: Address,
+    card: String,
+}
+
+#[test]
+fn a_flattened_field_is_held_to_the_rules_of_its_type() {
+    let sent = r#"{"country":"FRA","card":"with love"}"#;
+    let gift: GiftDto = serde_json::from_str(sent).expect("parses");
+    assert_eq!(gift.card, "with love");
+    assert_eq!(said(&gift), json!({ "to": no_country() }));
+}
+
+#[test]
+#[expect(deprecated, reason = "the field under test is one its DTO retires")]
+fn a_retired_field_is_held_to_its_rules_as_long_as_it_is_read() {
+    let sent = |country: &str| {
+        let country = country.to_owned();
+        Address { country }
+    };
+    let refused = retired::ShippingDto {
+        address: Some(sent("FRA")),
+        shipping: sent("FR"),
+    };
+    assert_eq!(said(&refused), json!({ "address": no_country() }));
+}
+
+/// Slices the country, which its own rule makes safe.
+fn abroad(order: &ShippedDto) -> Result<(), ValidationError> {
+    if &order.shipping.country[..2] == "FR" {
+        return Err(ValidationError::new("not_abroad"));
+    }
+    Ok(())
+}
+
+fn short(order: &ShippedDto) -> Result<(), ValidationError> {
+    if order.note.len() > 3 {
+        return Err(ValidationError::new("long").with_message("said by the function".into()));
+    }
+    Ok(())
+}
+
+#[input]
+#[cfg_attr(all(), validate(schema(function = "abroad")))]
+#[cfg_attr(any(), validate(schema(function = "absent")))]
+#[validate(schema(
+    function = short,
+    skip_on_field_errors = false,
+    code = "too_long",
+    message = "say it in three letters"
+))]
+struct ShippedDto {
+    shipping: Address,
+    note: String,
+}
+
+#[test]
+fn a_schema_judges_the_whole_once_what_the_fields_hold_passed_unless_it_says_otherwise() {
+    let sent = |country: &str, note: &str| ShippedDto {
+        shipping: Address {
+            country: country.to_owned(),
+        },
+        note: note.to_owned(),
+    };
+    let long = json!({ "code": "too_long", "message": "say it in three letters" });
+    let abroad = json!({ "code": "not_abroad" });
+    assert_eq!(
+        said(&sent("F", "a long note")),
+        json!({ "shipping": no_country(), "__all__": [long] }),
+        "the first would slice past the country's end, and the second always judges"
+    );
+    assert_eq!(said(&sent("FR", "")), json!({ "__all__": [abroad] }));
+    assert_eq!(
+        said(&sent("FR", "a long note")),
+        json!({ "__all__": [abroad, long] })
+    );
+    assert!(sent("BE", "").validate().is_ok());
+}
+
+/// A country a form and a query say in one word.
+#[derive(serde::Serialize, serde::Deserialize, JsonSchema)]
+#[serde(transparent)]
+struct Country(String);
+
+impl Validate for Country {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut errors = ValidationErrors::new();
+        if self.0.len() != 2 {
+            errors.add("code", ValidationError::new("length"));
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+#[input]
+struct SearchDto {
+    to: Country,
+    from: Option<Country>,
+}
+
+#[controller(path = "/search")]
+struct SearchController;
+
+#[routes]
+impl SearchController {
+    #[get("/")]
+    #[public]
+    async fn asked(&self, Query(search): Query<SearchDto>) -> String {
+        search.to.0
+    }
+
+    #[post("/")]
+    #[public]
+    async fn sent(&self, Form(search): Form<SearchDto>) -> String {
+        search.to.0
+    }
+}
+
+#[module(providers = [SearchController])]
+struct SearchModule;
+
+#[tokio::test]
+async fn a_query_and_a_form_are_held_to_the_rules_of_what_their_fields_hold() {
+    let client = crate::boot::<SearchModule>().await;
+    let form = |sent: &'static str| {
+        let form = "application/x-www-form-urlencoded";
+        client.post("/search").content_type(form).body(sent).send()
+    };
+    let refused = [
+        client.get("/search?to=FR&from=FRA").send().await,
+        form("to=FR&from=FRA").await,
+    ];
+    for refused in refused {
+        refused.assert_status(StatusCode::BAD_REQUEST);
+        let refused = refused.0.into_body().into_string().await.expect("a body");
+        let refused: Value = serde_json::from_str(&refused).expect("a problem");
+        let code = json!({ "from": { "code": [{ "code": "length" }] } });
+        assert_eq!(refused["errors"], code);
+    }
+    let kept = client.get("/search?to=FR&from=BE").send().await;
+    kept.assert_text("FR").await;
+    form("to=FR").await.assert_text("FR").await;
 }

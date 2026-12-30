@@ -1,11 +1,8 @@
-//! `#[config]` runs the rules of what each field holds, as `#[input]` does, and gives a rule no context.
+//! `#[config]` holds each field to the rules its type declares, as `#[input]` does.
 
 use nest_rs::config::config;
 
-pub struct Limits;
-
 #[config(namespace = "kiln")]
-#[validate(context = Limits)]
 #[derive(Clone, Debug, Default)]
 pub struct KilnConfig {
     #[validate(nested)]

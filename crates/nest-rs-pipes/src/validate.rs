@@ -4,14 +4,15 @@
 //! through the shapes `nest-rs-core`'s `rules` module reaches.
 //!
 //! The probe is autoref specialization, resolved where the expansion names a
-//! concrete type: `(&ValidateProbe(&arg)).maybe_validate()` runs the rules the
+//! concrete type: `validated!(&arg)` runs the rules the
 //! argument is held to, and is a compile-time no-op for a type held
 //! to none. The two traits must be in scope at the call site; the expansion
 //! imports them.
 
 use std::collections::BTreeMap;
 
-use nest_rs_core::__private::{Rules, UNNAMED_LIST, said_errors, sentence};
+use nest_rs_core::__private::rules::{Said, said};
+use nest_rs_core::__private::{said_errors, sentence};
 use serde_json::{Map, Value};
 use validator::{ValidationError, ValidationErrors, ValidationErrorsKind};
 
@@ -97,44 +98,21 @@ pub fn written_details(errors: &ValidationErrors) -> Value {
 }
 
 fn object(errors: &ValidationErrors) -> Value {
-    Value::Object(match unnamed_list(errors) {
-        Some(items) => positions(items),
-        None => fields(errors)
-            .into_iter()
-            .map(|(field, said)| (field.to_owned(), said))
-            .collect(),
-    })
-}
-
-/// The failing items of a list validated as a value. The key is read as a list
-/// only alone and over a list, so no failure beside it is dropped.
-fn unnamed_list(errors: &ValidationErrors) -> Option<&BTreeMap<usize, Box<ValidationErrors>>> {
-    match errors.errors().get(UNNAMED_LIST) {
-        Some(ValidationErrorsKind::List(items)) if errors.errors().len() == 1 => Some(items),
-        _ => None,
-    }
-}
-
-/// Sorted by name: `validator` holds the fields in a `HashMap`, whose order
-/// changes with every refusal, and a `Map` built with `serde_json/preserve_order`
-/// keeps the order it is given.
-fn fields(errors: &ValidationErrors) -> Vec<(&str, Value)> {
-    let mut fields: Vec<(&str, Value)> = errors
-        .errors()
-        .iter()
-        .map(|(field, kind)| {
-            let said = match kind {
-                ValidationErrorsKind::Field(failures) => {
-                    Value::Array(failures.iter().map(failure).collect())
-                }
-                ValidationErrorsKind::Struct(nested) => object(nested),
-                ValidationErrorsKind::List(items) => Value::Object(positions(items)),
-            };
-            (field.as_ref(), said)
-        })
-        .collect();
-    fields.sort_unstable_by_key(|(field, _)| *field);
-    fields
+    let fields = match said(errors) {
+        Said::Items(items) => return Value::Object(positions(items)),
+        Said::Fields(fields) => fields,
+    };
+    let fields = fields.into_iter().map(|(field, kind)| {
+        let said = match kind {
+            ValidationErrorsKind::Field(failures) => {
+                Value::Array(failures.iter().map(failure).collect())
+            }
+            ValidationErrorsKind::Struct(nested) => object(nested),
+            ValidationErrorsKind::List(items) => Value::Object(positions(items)),
+        };
+        (field.to_owned(), said)
+    });
+    Value::Object(fields.collect())
 }
 
 fn positions(items: &BTreeMap<usize, Box<ValidationErrors>>) -> Map<String, Value> {
@@ -158,54 +136,20 @@ fn failure(error: &ValidationError) -> Value {
     Value::Object(said)
 }
 
-/// A borrowed decoded argument, wrapped so method resolution picks
-/// [`DeclaredRules`] over [`NoRules`].
-pub struct ValidateProbe<'a, T>(pub &'a T);
-
-impl<T> Clone for ValidateProbe<'_, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> Copy for ValidateProbe<'_, T> {}
-
-/// First choice: the argument is held to rules ([`Rules`]), which run.
-pub trait DeclaredRules<Reach> {
-    /// Run the rules the argument, or each value it holds, declares.
-    fn maybe_validate(&self) -> Result<(), PipeError>;
-}
-
-impl<T, Reach> DeclaredRules<Reach> for ValidateProbe<'_, T>
-where
-    T: Rules<Reach>,
-{
-    fn maybe_validate(&self) -> Result<(), PipeError> {
-        <T as Rules<Reach>>::check(self.0).map_err(PipeError::from)
-    }
-}
-
-/// Last choice: a type declaring no rules, which nothing checks.
-pub trait NoRules {
-    /// Accept the argument.
-    fn maybe_validate(self) -> Result<(), PipeError>;
-}
-
-impl<T> NoRules for ValidateProbe<'_, T> {
-    fn maybe_validate(self) -> Result<(), PipeError> {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
-#[expect(
-    clippy::needless_borrow,
-    reason = "each probe is called as an expansion calls it, whichever choice resolves"
-)]
 mod tests {
     use super::*;
+    use nest_rs_core::__private::rules::{HeldRules, HeldRun as _, UNNAMED_LIST};
     use std::collections::HashMap;
     use validator::Validate;
+
+    macro_rules! validated {
+        ($value:expr) => {
+            (&HeldRules::<_, false, false>($value))
+                .__nestrs_run()
+                .map_err(PipeError::from)
+        };
+    }
 
     #[derive(Validate)]
     struct Guarded {
@@ -226,13 +170,13 @@ mod tests {
     #[test]
     fn a_validate_type_that_passes_is_ok() {
         let ok = guarded("x");
-        assert!((&ValidateProbe(&ok)).maybe_validate().is_ok());
+        assert!(validated!(&ok).is_ok());
     }
 
     #[test]
     fn a_validate_type_that_fails_surfaces_the_error_with_details() {
         let bad = guarded("");
-        let Err(err) = (&ValidateProbe(&bad)).maybe_validate() else {
+        let Err(err) = validated!(&bad) else {
             panic!("empty name must fail the length rule");
         };
         assert_eq!(err.message(), "validation failed");
@@ -242,17 +186,17 @@ mod tests {
     #[test]
     fn an_optional_value_is_validated_when_it_is_there() {
         let given = Some(guarded(""));
-        assert!((&ValidateProbe(&given)).maybe_validate().is_err());
+        assert!(validated!(&given).is_err());
         let absent: Option<Guarded> = None;
-        assert!((&ValidateProbe(&absent)).maybe_validate().is_ok());
+        assert!(validated!(&absent).is_ok());
         let plain = Some(3_u8);
-        assert!((&ValidateProbe(&plain)).maybe_validate().is_ok());
+        assert!(validated!(&plain).is_ok());
     }
 
     #[test]
     fn a_list_is_validated_item_by_item() {
         let listed = vec![guarded("x"), guarded("")];
-        let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
+        let Err(err) = validated!(&listed) else {
             panic!("the second item must fail the length rule");
         };
         assert_eq!(
@@ -264,7 +208,7 @@ mod tests {
     #[test]
     fn an_optional_list_reads_as_its_list_does() {
         let listed = Some(vec![guarded("x"), guarded("")]);
-        let Err(err) = (&ValidateProbe(&listed)).maybe_validate() else {
+        let Err(err) = validated!(&listed) else {
             panic!("the second item must fail the length rule");
         };
         assert_eq!(
@@ -279,7 +223,7 @@ mod tests {
             ("draft".to_owned(), guarded("")),
             ("final".to_owned(), guarded("x")),
         ]);
-        let Err(err) = (&ValidateProbe(&keyed)).maybe_validate() else {
+        let Err(err) = validated!(&keyed) else {
             panic!("the value under `draft` must fail the length rule");
         };
         let details = err.details().expect("the failing value's fields");
@@ -289,19 +233,19 @@ mod tests {
         );
         assert!(!details.to_string().contains("draft"), "{details}");
         let failing = HashMap::from([("draft".to_owned(), guarded(""))]);
-        assert!((&ValidateProbe(&failing)).maybe_validate().is_err());
+        assert!(validated!(&failing).is_err());
         let passing = HashMap::from([("final".to_owned(), guarded("x"))]);
-        assert!((&ValidateProbe(&passing)).maybe_validate().is_ok());
+        assert!(validated!(&passing).is_ok());
         let plain = HashMap::from([("draft".to_owned(), String::new())]);
-        assert!((&ValidateProbe(&plain)).maybe_validate().is_ok());
+        assert!(validated!(&plain).is_ok());
     }
 
     #[test]
     fn an_optional_map_is_validated_when_it_is_there() {
         let given = Some(BTreeMap::from([("draft".to_owned(), guarded(""))]));
-        assert!((&ValidateProbe(&given)).maybe_validate().is_err());
+        assert!(validated!(&given).is_err());
         let absent = None::<BTreeMap<String, Guarded>>;
-        assert!((&ValidateProbe(&absent)).maybe_validate().is_ok());
+        assert!(validated!(&absent).is_ok());
     }
 
     #[derive(Validate)]
@@ -576,25 +520,21 @@ mod tests {
         );
     }
 
-    /// Read off `fields`, not the wire: without `serde_json/preserve_order`, which
-    /// no build here turns on, a `Map` sorts itself and would hide the order.
     #[test]
-    fn fields_are_said_in_the_order_of_their_names() {
-        const NAMES: [&str; 16] = [
-            "tango", "alpha", "sierra", "bravo", "romeo", "charlie", "quebec", "delta", "papa",
-            "echo", "oscar", "foxtrot", "november", "golf", "mike", "hotel",
-        ];
-        let mut errors = ValidationErrors::new();
-        for name in NAMES {
-            errors.add(name, ValidationError::new("required"));
+    fn a_field_written_raw_is_said_by_the_name_the_client_sent() {
+        #[derive(Validate)]
+        struct Asset {
+            #[validate(length(min = 1))]
+            r#type: String,
         }
-        let said: Vec<&str> = fields(&errors)
-            .into_iter()
-            .map(|(field, _)| field)
-            .collect();
-        let mut sorted = NAMES;
-        sorted.sort_unstable();
-        assert_eq!(said, sorted);
+        let refused = Asset {
+            r#type: String::new(),
+        };
+        let errors = refused.validate().expect_err("an empty type");
+        assert_eq!(
+            validation_details(&errors),
+            serde_json::json!({ "type": [{ "code": "length" }] })
+        );
     }
 
     /// `.claude/upstream/validator.md`: the day this fails, `UNNAMED_LIST` goes.
@@ -646,6 +586,6 @@ mod tests {
         let plain = Plain {
             _name: "anything".into(),
         };
-        assert!((&ValidateProbe(&plain)).maybe_validate().is_ok());
+        assert!(validated!(&plain).is_ok());
     }
 }

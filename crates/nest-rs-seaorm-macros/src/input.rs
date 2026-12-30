@@ -66,14 +66,14 @@ fn input_struct(
     let graphql_derives = graphql_object_derive(model, "InputObject");
     let graphql_crate = graphql_crate_attr(model);
 
-    let item: ItemStruct = parse_quote! {
+    let mut item: ItemStruct = parse_quote! {
         pub struct #name {
             #(#decls),*
         }
     };
     let root = quote!(::nest_rs_seaorm::__private);
     let validate =
-        held_rules("expose", &root, &item).unwrap_or_else(syn::Error::into_compile_error);
+        held_rules("expose", &root, &mut item).unwrap_or_else(syn::Error::into_compile_error);
 
     quote! {
         #[derive(
@@ -85,7 +85,7 @@ fn input_struct(
             ::nest_rs_seaorm::__private::schemars::JsonSchema,
         )]
         #[serde(crate = "::nest_rs_seaorm::__private::serde")]
-        #[validate(crate = #root::validator, context = #root::NoContext)]
+        #[validate(crate = #root::validator, context = #root::rules::NoContext)]
         #[schemars(crate = "::nest_rs_seaorm::__private::schemars")]
         #graphql_crate
         #item

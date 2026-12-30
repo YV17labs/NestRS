@@ -74,7 +74,8 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::PipeError;
     pub use crate::registry::{PipeSpec, pipe, resolve_global_pipes};
-    pub use crate::validate::{DeclaredRules, NoRules, ValidateProbe, written_details};
-    pub use nest_rs_core::__private::{Declared, Rules, Through, check_each};
+    pub use crate::validate::written_details;
+    pub use nest_rs_core::__private::rules;
 }

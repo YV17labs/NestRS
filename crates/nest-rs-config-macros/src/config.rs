@@ -19,23 +19,22 @@ pub(crate) fn config(args: TokenStream, input: TokenStream) -> TokenStream {
         Ok(fields) => fields,
         Err(err) => return err.to_compile_error().into(),
     };
-    let name = &item.ident;
-    let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
-    let namespace_lit = args.namespace.value();
-
     let root = quote!(::nest_rs_config::__private);
-    let validate = (!args.manual_validate).then(|| held_rules("config", &root, &item));
+    let validate = (!args.manual_validate).then(|| held_rules("config", &root, &mut item));
     let validate = match validate.transpose() {
         Ok(validate) => validate,
         Err(err) => return err.to_compile_error().into(),
     };
+    let name = &item.ident;
+    let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
+    let namespace_lit = args.namespace.value();
 
     // Without `crate = ` the derive emits `::validator::`, which the call site
     // would have to depend on.
     let derive = (!args.manual_validate).then(|| {
         quote! {
             #[derive(::nest_rs_config::__private::validator::Validate)]
-            #[validate(crate = #root::validator, context = #root::NoContext)]
+            #[validate(crate = #root::validator, context = #root::rules::NoContext)]
         }
     });
 

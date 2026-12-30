@@ -168,7 +168,7 @@ pub mod __private {
 
     pub use nest_rs_core::__private::InjectedFactory;
     // What `#[config]` holds its nested values to their rules by.
-    pub use nest_rs_core::__private::{HeldRules, HeldRun, NoContext, NothingHeld, Rules, beneath};
+    pub use nest_rs_core::__private::rules;
     pub use nest_rs_core::ProviderResidency;
     pub use nest_rs_core::inventory;
     pub use validator;

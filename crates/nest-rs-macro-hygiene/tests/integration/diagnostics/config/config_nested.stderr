@@ -1,11 +1,5 @@
-error: #[config]: nothing has a context to give a rule, and none of its rules would run: write the rule as a function of the field alone, and judge the rest in a service
- --> tests/integration/diagnostics/config/config_nested.rs:8:12
+error[E0080]: evaluation panicked: #[config]: `String` declares no rule, and `nested` would run none: write `#[input]` on the struct it holds, or `impl Validate` for it, and take `nested` off
+ --> tests/integration/diagnostics/config/config_nested.rs:8:16
   |
-8 | #[validate(context = Limits)]
-  |            ^^^^^^^^^^^^^^^^
-
-error: #[config]: the rules of `String` run already: take `nested` off
-  --> tests/integration/diagnostics/config/config_nested.rs:11:16
-   |
-11 |     #[validate(nested)]
-   |                ^^^^^^
+8 |     #[validate(nested)]
+  |                ^^^^^^ evaluation of `_::_` failed here

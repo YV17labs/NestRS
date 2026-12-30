@@ -1,20 +1,18 @@
 //! Which values are held to rules, an edge's argument and what a field of an input or of a config
-//! holds, and how each is reached. A type
-//! implementing `validator::Validate` is validated by it ([`Declared`]); an
-//! `Option`, a `Result`, a list, a map, a pointer and a tuple answer for the
-//! values they hold ([`Through`]), one inside another to any depth, since
-//! `validator` validates no `Option`, no `Result`, no owned map, no pointer and
-//! no tuple and so reaches none of them inside a list
-//! (`.claude/upstream/validator.md`). `Reach` keeps the impls apart and a type
-//! has one reach or none: a shape its owner validates when its value is
-//! `Validate` (a list or a slice, by `validator`) answers here only over a
-//! value itself reached [`Through`] a shape; one nothing validates (an
-//! `Option`, a `Result`, a map, a pointer, a tuple) answers over any. A second
-//! reach for one type is E0283 at every use, so a shape joins only where no
-//! developer's crate can implement `Validate` for it, which the orphan rule
-//! decides. A `Box` alone joins all the same: one written for a `Box` of an
-//! app's own type, itself `Validate`, does not compile, where leaving it out
-//! would run no rule and say nothing.
+//! holds, and how each is reached. A type implementing `validator::Validate` is validated by it
+//! ([`Declared`]); an `Option`, a `Result`, a list, a map, a pointer, a `Secret` and a tuple answer
+//! for the values they hold ([`Through`]), one inside another to any depth, since `validator`
+//! validates no `Option`, no `Result`, no owned map, no pointer and no tuple and so reaches none of
+//! them inside a list (`.claude/upstream/validator.md`). A type that declares rules and is written
+//! where none of them reaches is refused where it is written ([`HeldRules`]).
+//!
+//! `Reach` keeps the impls apart and a type has one reach or none: a shape its owner validates when
+//! its value is `Validate` (a list or a slice, by `validator`) answers here only over a value itself
+//! reached [`Through`] a shape; one nothing validates (an `Option`, a `Result`, a map, a pointer, a
+//! tuple) answers over any. A second reach for one type is E0283 at every use, so a shape joins only
+//! where no developer's crate can implement `Validate` for it, which the orphan rule decides. A
+//! `Box` alone joins all the same: one written for a `Box` of an app's own type, itself `Validate`,
+//! does not compile, where leaving it out would run no rule and say nothing.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
@@ -23,7 +21,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use uuid::Uuid;
-use validator::{Validate, ValidationErrors, ValidationErrorsKind};
+use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKind};
+
+use crate::secret::Secret;
 
 /// The key `validator` files a list's failures under when the list is validated
 /// as a value, an argument or an item of another list, where no field names it
@@ -31,6 +31,12 @@ use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 pub const UNNAMED_LIST: &str = "_tmp_validator";
 
 /// A value held to rules, `Reach` saying where they are declared.
+#[diagnostic::on_unimplemented(
+    message = "nothing says which rules a `{Self}` is held to",
+    label = "whether this declares rules is not known here",
+    note = "bound the type parameter with `nest_rs::pipes::validator::Validate`: `struct Page<T: Validate>`",
+    note = "or write `#[validate(skip)]` on the field, and none of its rules run"
+)]
 pub trait Rules<Reach> {
     /// Run the rules the value, or each value it holds, declares.
     fn check(&self) -> Result<(), ValidationErrors>;
@@ -42,12 +48,14 @@ pub struct Declared(());
 /// The reach of a shape answering for the value it holds, itself reached by `Reach`.
 pub struct Through<Reach>(PhantomData<Reach>);
 
+#[diagnostic::do_not_recommend]
 impl<T: Validate + ?Sized> Rules<Declared> for T {
     fn check(&self) -> Result<(), ValidationErrors> {
         T::validate(self)
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<T, Reach> Rules<Through<Reach>> for Option<T>
 where
     T: Rules<Reach>,
@@ -60,6 +68,7 @@ where
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<T, E, Reach> Rules<Through<Reach>> for Result<T, E>
 where
     T: Rules<Reach>,
@@ -74,6 +83,7 @@ where
 
 // A key is held to nothing, as `validator` holds a map's (`.claude/upstream/validator.md`):
 // a reach over `K` beside this one gives a map of ruled keys and ruled values two, E0283.
+#[diagnostic::do_not_recommend]
 impl<K, V, S, Reach> Rules<Through<Reach>> for HashMap<K, V, S>
 where
     V: Rules<Reach>,
@@ -83,6 +93,7 @@ where
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<K, V, Reach> Rules<Through<Reach>> for BTreeMap<K, V>
 where
     V: Rules<Reach>,
@@ -97,6 +108,7 @@ where
 macro_rules! pointers {
     ($($pointer:ident),* $(,)?) => {
         $(
+            #[diagnostic::do_not_recommend]
             impl<T: ?Sized, Reach> Rules<Through<Reach>> for $pointer<T>
             where
                 T: Rules<Reach>,
@@ -111,6 +123,7 @@ macro_rules! pointers {
 
 pointers!(Arc, Box, Rc);
 
+#[diagnostic::do_not_recommend]
 impl<T: ?Sized + ToOwned, Reach> Rules<Through<Reach>> for Cow<'_, T>
 where
     T: Rules<Reach>,
@@ -120,12 +133,23 @@ where
     }
 }
 
+#[diagnostic::do_not_recommend]
+impl<T, Reach> Rules<Through<Reach>> for Secret<T>
+where
+    T: Rules<Reach>,
+{
+    fn check(&self) -> Result<(), ValidationErrors> {
+        <T as Rules<Reach>>::check(self.expose_secret())
+    }
+}
+
 /// The lists `validator` validates when their item is `Validate`, a slice among
 /// them: each answers here over an item reached through a shape, which
 /// `validator` does not validate.
 macro_rules! lists {
     ($($list:ty),* $(,)?) => {
         $(
+            #[diagnostic::do_not_recommend]
             impl<T, Reach> Rules<Through<Through<Reach>>> for $list
             where
                 T: Rules<Through<Reach>>,
@@ -148,6 +172,7 @@ lists!(
     [T]
 );
 
+#[diagnostic::do_not_recommend]
 impl<T, Reach, const N: usize> Rules<Through<Through<Reach>>> for [T; N]
 where
     T: Rules<Through<Reach>>,
@@ -209,6 +234,7 @@ macro_rules! scalar {
 macro_rules! tuples {
     (@from [$($before:ident)*]) => {};
     (@from [$($before:ident)*] $first:ident $first_reach:ident $first_position:tt $($after:ident $after_reach:ident $after_position:tt)*) => {
+        #[diagnostic::do_not_recommend]
         impl<$($before,)* $first, $first_reach, $($after, $after_reach,)*>
             Rules<Through<($(scalar!($before),)* Held<$first_reach>, $($after_reach,)*)>>
             for ($($before,)* $first, $($after,)*)
@@ -289,39 +315,80 @@ fn listed(failing: Failing) -> Result<(), ValidationErrors> {
 /// alone and leaves `Validate` to it.
 pub struct NoContext;
 
-/// What a field holds, for [`HeldRun`] to be picked over [`NothingHeld`] where its type is
-/// reached: `(&HeldRules(&self.address)).run()`.
-pub struct HeldRules<'a, T: ?Sized>(pub &'a T);
+/// A value an edge decoded, or a field holds, about to be held to its rules:
+/// `(&HeldRules::<_, DECLARED, PASSED>(&self.address)).__nestrs_run()`. `DECLARED` says that a type
+/// written inside the value's declares rules, and `PASSED` that one does where [`Rules`] passes by,
+/// a map's key or a `Result`'s `Err`: a value some rule of which nothing would run does not compile.
+pub struct HeldRules<'a, T: ?Sized, const DECLARED: bool, const PASSED: bool>(pub &'a T);
 
-impl<T: ?Sized> Clone for HeldRules<'_, T> {
+impl<T: ?Sized, const DECLARED: bool, const PASSED: bool> Clone
+    for HeldRules<'_, T, DECLARED, PASSED>
+{
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<T: ?Sized> Copy for HeldRules<'_, T> {}
-
-/// First choice: what the field holds declares rules, which run.
-pub trait HeldRun<Reach> {
-    /// Run them.
-    fn run(&self) -> Result<(), ValidationErrors>;
+impl<T: ?Sized, const DECLARED: bool, const PASSED: bool> Copy
+    for HeldRules<'_, T, DECLARED, PASSED>
+{
 }
 
-impl<T: Rules<Reach> + ?Sized, Reach> HeldRun<Reach> for HeldRules<'_, T> {
-    fn run(&self) -> Result<(), ValidationErrors> {
+/// First choice: the value is reached, and its rules run.
+pub trait HeldRun<Reach> {
+    /// Run them.
+    fn __nestrs_run(&self) -> Result<(), ValidationErrors>;
+}
+
+impl<T: Rules<Reach> + ?Sized, Reach, const DECLARED: bool> HeldRun<Reach>
+    for HeldRules<'_, T, DECLARED, false>
+{
+    fn __nestrs_run(&self) -> Result<(), ValidationErrors> {
         <T as Rules<Reach>>::check(self.0)
     }
 }
 
-/// Last choice: it declares none.
-pub trait NothingHeld: Sized {
-    /// Accept it.
-    fn run(self) -> Result<(), ValidationErrors> {
+impl<T: ?Sized, const DECLARED: bool, const PASSED: bool> HeldRules<'_, T, DECLARED, PASSED> {
+    /// Last choice: the value is not reached, which is right of one that holds no rule.
+    pub fn __nestrs_run(self) -> Result<(), ValidationErrors>
+    where
+        Unreached<DECLARED>: HoldsNoRule<T>,
+    {
         Ok(())
     }
 }
 
-impl<T: ?Sized> NothingHeld for HeldRules<'_, T> {}
+/// A value [`Rules`] does not reach, `DECLARED` saying that a type inside it declares some.
+pub struct Unreached<const DECLARED: bool>(());
+
+/// A value whose type names none that declares rules.
+#[diagnostic::on_unimplemented(
+    message = "`{T}` holds a value whose rules nothing would run",
+    label = "a type written here declares rules, where nothing reaches them",
+    note = "a map's key, a `Result`'s `Err`, a tuple's element beside one that is neither a scalar nor held to rules, and what a type of another crate holds are not reached",
+    note = "give it a struct of its own that is an `#[input]`, a field for each part, and take that here",
+    note = "or write `#[validate(skip)]` on a field of an input: none of its rules run then"
+)]
+pub trait HoldsNoRule<T: ?Sized> {}
+
+#[diagnostic::do_not_recommend]
+impl<T: ?Sized> HoldsNoRule<T> for Unreached<false> {}
+
+/// Whether `T` declares rules: `Declares::<T>::__NESTRS_RULES`.
+pub struct Declares<T: ?Sized>(PhantomData<T>);
+
+impl<T: Validate + ?Sized> Declares<T> {
+    /// It does.
+    pub const __NESTRS_RULES: bool = true;
+}
+
+/// Last choice for [`Declares`]: it declares none.
+pub trait DeclaresNone {
+    /// It does not.
+    const __NESTRS_RULES: bool = false;
+}
+
+impl<T: ?Sized> DeclaresNone for Declares<T> {}
 
 /// File under `field` what `held` refuses, unless a rule of the field's own did: what a list too
 /// long holds is not looked at.
@@ -335,11 +402,52 @@ pub fn beneath(
     }
 }
 
-#[cfg(test)]
+/// The key `validator` files what a `schema` refuses under.
+const WHOLE: &str = "__all__";
+
+/// Judge the value as a whole, once every field passed or `always`.
+pub fn whole(
+    errors: &mut ValidationErrors,
+    always: bool,
+    judged: impl FnOnce() -> Result<(), ValidationError>,
+) {
+    if (always || errors.errors().keys().all(|field| field == WHOLE))
+        && let Err(refused) = judged()
+    {
+        errors.add(WHOLE, refused);
+    }
+}
+
+/// What a refusal says, read one way by an edge's reply and a config's boot error.
 #[expect(
-    clippy::needless_borrow,
-    reason = "each probe is called as an expansion calls it, whichever choice resolves"
+    clippy::exhaustive_enums,
+    reason = "each reader says both, so one added fails its build rather than going unsaid"
 )]
+pub enum Said<'a> {
+    /// Each failing item of a list validated as a value, by its position.
+    Items(&'a BTreeMap<usize, Box<ValidationErrors>>),
+    /// Each failing field by the name it is read under, sorted: `validator` holds them in a
+    /// `HashMap`, whose order changes with every refusal.
+    Fields(Vec<(&'a str, &'a ValidationErrorsKind)>),
+}
+
+/// Read `errors`. The key a list is filed under is read as one only alone and over a list, so no
+/// failure beside it is dropped; `validator` writes a raw identifier's `r#`, which no wire says.
+pub fn said(errors: &ValidationErrors) -> Said<'_> {
+    if let Some(ValidationErrorsKind::List(items)) = errors.errors().get(UNNAMED_LIST)
+        && errors.errors().len() == 1
+    {
+        return Said::Items(items);
+    }
+    let fields = errors.errors().iter();
+    let mut fields: Vec<_> = fields
+        .map(|(field, kind)| (field.strip_prefix("r#").unwrap_or(field), kind))
+        .collect();
+    fields.sort_unstable_by_key(|(field, _)| *field);
+    Said::Fields(fields)
+}
+
+#[cfg(test)]
 mod tests {
     use std::borrow::Cow;
     use std::collections::{
@@ -350,9 +458,17 @@ mod tests {
 
     use serde_json::{Value, json};
     use uuid::Uuid;
-    use validator::{Validate, ValidationErrors, ValidationErrorsKind};
+    use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKind};
 
-    use super::{HeldRules, HeldRun as _, NothingHeld as _, UNNAMED_LIST};
+    use crate::Secret;
+
+    use super::{Declares, DeclaresNone as _, HeldRules, HeldRun as _, UNNAMED_LIST};
+
+    macro_rules! run {
+        ($value:expr) => {
+            (&HeldRules::<_, false, false>($value)).__nestrs_run()
+        };
+    }
 
     #[derive(Validate, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
     struct Guarded {
@@ -396,7 +512,7 @@ mod tests {
     #[test]
     fn an_option_inside_a_list_is_held_at_the_position_the_client_sent() {
         let listed = vec![Some(guarded("x")), None, Some(guarded(""))];
-        let Err(err) = (&HeldRules(&listed)).run() else {
+        let Err(err) = run!(&listed) else {
             panic!("the third item must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "2": length() })));
@@ -408,7 +524,7 @@ mod tests {
             BTreeMap::new(),
             BTreeMap::from([("draft".to_owned(), guarded(""))]),
         ];
-        let Err(err) = (&HeldRules(&listed)).run() else {
+        let Err(err) = run!(&listed) else {
             panic!("the value under `draft` must fail the length rule");
         };
         let details = said(&err).expect("the failing value's fields");
@@ -422,19 +538,19 @@ mod tests {
             "outer".to_owned(),
             BTreeMap::from([("inner".to_owned(), guarded(""))]),
         )]);
-        let Err(err) = (&HeldRules(&nested)).run() else {
+        let Err(err) = run!(&nested) else {
             panic!("the inner value must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": { "0": length() } })));
 
         let optional = HashMap::from([("draft".to_owned(), Some(guarded("")))]);
-        let Err(err) = (&HeldRules(&optional)).run() else {
+        let Err(err) = run!(&optional) else {
             panic!("the value under `draft` must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": length() })));
 
         let absent = HashMap::from([("draft".to_owned(), None::<Guarded>)]);
-        assert!((&HeldRules(&absent)).run().is_ok());
+        assert!(run!(&absent).is_ok());
     }
 
     #[derive(Validate)]
@@ -446,15 +562,15 @@ mod tests {
     #[test]
     fn a_map_is_held_to_its_values_rules_alone_whatever_its_key_declares() {
         let both = BTreeMap::from([(guarded(""), guarded(""))]);
-        let Err(err) = (&HeldRules(&both)).run() else {
+        let Err(err) = run!(&both) else {
             panic!("the value must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": length() })));
 
         let key_alone = HashMap::from([(guarded(""), guarded("x"))]);
-        assert!((&HeldRules(&key_alone)).run().is_ok());
+        assert!(run!(&key_alone).is_ok());
         let unruled = BTreeMap::from([(guarded(""), 0_u8)]);
-        assert!((&HeldRules(&unruled)).run().is_ok());
+        assert!(run!(&unruled).is_ok());
     }
 
     /// `.claude/upstream/validator.md`: the day this fails, `validator` validates a key
@@ -470,19 +586,19 @@ mod tests {
     #[test]
     fn a_list_inside_a_map_or_an_option_keeps_each_position() {
         let keyed = BTreeMap::from([("draft".to_owned(), vec![guarded("x"), guarded("")])]);
-        let Err(err) = (&HeldRules(&keyed)).run() else {
+        let Err(err) = run!(&keyed) else {
             panic!("the second item must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": { "1": length() } })));
 
         let optional = Some(vec![Some(guarded(""))]);
-        let Err(err) = (&HeldRules(&optional)).run() else {
+        let Err(err) = run!(&optional) else {
             panic!("the first item must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": length() })));
 
         let twice = Some(Some(guarded("")));
-        let Err(err) = (&HeldRules(&twice)).run() else {
+        let Err(err) = run!(&twice) else {
             panic!("the value must fail the length rule");
         };
         assert_eq!(said(&err), Some(length()));
@@ -491,23 +607,23 @@ mod tests {
     #[test]
     fn a_result_is_held_to_the_rules_of_the_value_its_ok_holds_and_its_err_to_none() {
         let held = Ok::<Guarded, Guarded>(guarded(""));
-        let Err(err) = (&HeldRules(&held)).run() else {
+        let Err(err) = run!(&held) else {
             panic!("the value its `Ok` holds must fail the length rule");
         };
         assert_eq!(said(&err), Some(length()));
 
         let unheld = Err::<Guarded, Guarded>(guarded(""));
-        assert!((&HeldRules(&unheld)).run().is_ok());
+        assert!(run!(&unheld).is_ok());
         let kept = Ok::<Guarded, Guarded>(guarded("x"));
-        assert!((&HeldRules(&kept)).run().is_ok());
+        assert!(run!(&kept).is_ok());
         let unruled = Ok::<u8, Guarded>(3);
-        assert!((&HeldRules(&unruled)).run().is_ok());
+        assert!(run!(&unruled).is_ok());
 
         let listed = vec![
             Ok::<Option<Guarded>, ()>(Some(guarded("x"))),
             Ok(Some(guarded(""))),
         ];
-        let Err(err) = (&HeldRules(&listed)).run() else {
+        let Err(err) = run!(&listed) else {
             panic!("the second item must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "1": length() })));
@@ -523,12 +639,12 @@ mod tests {
         let heap = BinaryHeap::from([Some(guarded(""))]);
         let array = [Some(guarded(""))];
         for (list, refused) in [
-            ("VecDeque", (&HeldRules(&deque)).run()),
-            ("LinkedList", (&HeldRules(&linked)).run()),
-            ("HashSet", (&HeldRules(&hashed)).run()),
-            ("BTreeSet", (&HeldRules(&ordered)).run()),
-            ("BinaryHeap", (&HeldRules(&heap)).run()),
-            ("array", (&HeldRules(&array)).run()),
+            ("VecDeque", run!(&deque)),
+            ("LinkedList", run!(&linked)),
+            ("HashSet", run!(&hashed)),
+            ("BTreeSet", run!(&ordered)),
+            ("BinaryHeap", run!(&heap)),
+            ("array", run!(&array)),
         ] {
             let Err(err) = refused else {
                 panic!("the {list}'s item must fail the length rule");
@@ -538,16 +654,75 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_is_held_to_the_rules_of_the_value_it_keeps() {
+        let kept = Secret::new(vec![guarded("x"), guarded("")]);
+        let Err(err) = run!(&kept) else {
+            panic!("the second value it keeps must fail the length rule");
+        };
+        assert_eq!(said(&err), Some(json!({ "1": length() })));
+        assert!(run!(&Secret::new(String::new())).is_ok());
+    }
+
+    #[test]
+    fn a_type_says_whether_it_declares_rules() {
+        const {
+            assert!(Declares::<Guarded>::__NESTRS_RULES);
+            assert!(Declares::<Vec<Guarded>>::__NESTRS_RULES);
+            assert!(!Declares::<(u8, Guarded)>::__NESTRS_RULES);
+            assert!(!Declares::<str>::__NESTRS_RULES);
+        }
+    }
+
+    #[test]
+    fn a_whole_is_judged_once_every_field_passed_or_always() {
+        let refuse = || Err(ValidationError::new("order"));
+        let codes = |errors: &ValidationErrors| {
+            let whole = errors.field_errors().get(super::WHOLE).copied();
+            whole.map_or(0, Vec::len)
+        };
+        let mut passed = ValidationErrors::new();
+        super::whole(&mut passed, false, refuse);
+        super::whole(&mut passed, false, refuse);
+        assert_eq!(codes(&passed), 2, "one judgment hides no other");
+
+        let mut failed = ValidationErrors::new();
+        failed.add("name", ValidationError::new("length"));
+        super::whole(&mut failed, false, || panic!("a field failed"));
+        assert_eq!(codes(&failed), 0);
+        super::whole(&mut failed, true, refuse);
+        assert_eq!(codes(&failed), 1);
+    }
+
+    #[test]
+    fn failing_fields_are_read_in_the_order_of_the_names_the_wire_says() {
+        const NAMES: [&str; 16] = [
+            "tango", "alpha", "sierra", "bravo", "romeo", "charlie", "quebec", "delta", "papa",
+            "echo", "oscar", "foxtrot", "november", "golf", "mike", "r#type",
+        ];
+        let mut errors = ValidationErrors::new();
+        for name in NAMES {
+            errors.add(name, ValidationError::new("required"));
+        }
+        let super::Said::Fields(fields) = super::said(&errors) else {
+            panic!("no list");
+        };
+        let said: Vec<_> = fields.into_iter().map(|(field, _)| field).collect();
+        let mut sorted = NAMES.map(|name| name.trim_start_matches("r#"));
+        sorted.sort_unstable();
+        assert_eq!(said, sorted);
+    }
+
+    #[test]
     fn a_shape_holding_no_rules_is_a_no_op() {
         let listed = vec![Some(String::new())];
-        assert!((&HeldRules(&listed)).run().is_ok());
+        assert!(run!(&listed).is_ok());
         let keyed = HashMap::from([(
             "k".to_owned(),
             vec![BTreeMap::from([("k".to_owned(), 0_u8)])],
         )]);
-        assert!((&HeldRules(&keyed)).run().is_ok());
+        assert!(run!(&keyed).is_ok());
         let twice = Some(Some(3_u8));
-        assert!((&HeldRules(&twice)).run().is_ok());
+        assert!(run!(&twice).is_ok());
     }
 
     enum Ruled {
@@ -569,13 +744,13 @@ mod tests {
     #[test]
     fn a_tagged_union_is_held_to_the_rules_it_declares_itself_and_to_none_it_does_not() {
         let declared = Ruled::One(guarded(""));
-        let Err(err) = (&HeldRules(&declared)).run() else {
+        let Err(err) = run!(&declared) else {
             panic!("the payload must fail the length rule");
         };
         assert_eq!(said(&err), Some(length()));
 
         let undeclared = Unruled::One(guarded(""));
-        assert!((&HeldRules(&undeclared)).run().is_ok());
+        assert!(run!(&undeclared).is_ok());
         let Unruled::One(payload) = undeclared;
         assert!(
             payload.validate().is_err(),
@@ -586,29 +761,29 @@ mod tests {
     #[test]
     fn a_pointer_is_held_to_the_rules_of_the_value_it_points_to() {
         let shared = Arc::new(guarded(""));
-        let Err(err) = (&HeldRules(&shared)).run() else {
+        let Err(err) = run!(&shared) else {
             panic!("the value the `Arc` points to must fail the length rule");
         };
         assert_eq!(said(&err), Some(length()));
 
         let counted = Rc::new(guarded(""));
-        assert!((&HeldRules(&counted)).run().is_err(), "Rc");
+        assert!(run!(&counted).is_err(), "Rc");
         let owned = Cow::<Guarded>::Owned(guarded(""));
-        assert!((&HeldRules(&owned)).run().is_err(), "Cow");
+        assert!(run!(&owned).is_err(), "Cow");
 
         let kept = Arc::new(guarded("x"));
-        assert!((&HeldRules(&kept)).run().is_ok());
+        assert!(run!(&kept).is_ok());
         let unruled = Arc::new(String::new());
-        assert!((&HeldRules(&unruled)).run().is_ok());
+        assert!(run!(&unruled).is_ok());
 
         let optional = Arc::new(Some(guarded("")));
-        let Err(err) = (&HeldRules(&optional)).run() else {
+        let Err(err) = run!(&optional) else {
             panic!("the value the `Option` holds must fail the length rule");
         };
         assert_eq!(said(&err), Some(length()));
 
         let listed = vec![Arc::new(guarded("x")), Arc::new(guarded(""))];
-        let Err(err) = (&HeldRules(&listed)).run() else {
+        let Err(err) = run!(&listed) else {
             panic!("the second item must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "1": length() })));
@@ -623,10 +798,10 @@ mod tests {
         let counted: Rc<[Guarded]> = Rc::from(items());
         let owned: Cow<'_, [Guarded]> = Cow::Owned(items());
         for (pointer, refused) in [
-            ("Box", (&HeldRules(&boxed)).run()),
-            ("Arc", (&HeldRules(&shared)).run()),
-            ("Rc", (&HeldRules(&counted)).run()),
-            ("Cow", (&HeldRules(&owned)).run()),
+            ("Box", run!(&boxed)),
+            ("Arc", run!(&shared)),
+            ("Rc", run!(&counted)),
+            ("Cow", run!(&owned)),
         ] {
             let Err(err) = refused else {
                 panic!("the {pointer}'s second item must fail the length rule");
@@ -635,13 +810,13 @@ mod tests {
         }
 
         let optional: Box<[Option<Guarded>]> = vec![None, Some(guarded(""))].into_boxed_slice();
-        let Err(err) = (&HeldRules(&optional)).run() else {
+        let Err(err) = run!(&optional) else {
             panic!("the second item must fail the length rule");
         };
         assert_eq!(said(&err), Some(expected));
 
         let unruled: Box<[String]> = vec![String::new()].into_boxed_slice();
-        assert!((&HeldRules(&unruled)).run().is_ok());
+        assert!(run!(&unruled).is_ok());
     }
 
     /// As a type that holds itself does.
@@ -653,60 +828,48 @@ mod tests {
         let optional = Some(Box::new(guarded("")));
         let listed = vec![Box::new(Some(guarded("")))];
         for (shape, refused, expected) in [
-            ("Box", (&HeldRules(&boxed)).run(), length()),
-            (
-                "Box of an array",
-                (&HeldRules(&array)).run(),
-                json!({ "1": length() }),
-            ),
-            (
-                "Box of a tuple",
-                (&HeldRules(&tuple)).run(),
-                json!({ "1": length() }),
-            ),
-            ("Option of a Box", (&HeldRules(&optional)).run(), length()),
-            (
-                "list of a Box",
-                (&HeldRules(&listed)).run(),
-                json!({ "0": length() }),
-            ),
+            ("Box", run!(&boxed), length()),
+            ("Box of an array", run!(&array), json!({ "1": length() })),
+            ("Box of a tuple", run!(&tuple), json!({ "1": length() })),
+            ("Option of a Box", run!(&optional), length()),
+            ("list of a Box", run!(&listed), json!({ "0": length() })),
         ] {
             let Err(err) = refused else {
                 panic!("{shape}: the value must fail the length rule");
             };
             assert_eq!(said(&err), Some(expected), "{shape}");
         }
-        assert!((&HeldRules(&Box::new(0_u8))).run().is_ok());
+        assert!(run!(&Box::new(0_u8)).is_ok());
     }
 
     #[test]
     fn a_tuple_is_held_to_the_rules_of_each_element_under_its_position() {
         let both = (guarded(""), guarded(""));
-        let Err(err) = (&HeldRules(&both)).run() else {
+        let Err(err) = run!(&both) else {
             panic!("both elements must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": length(), "1": length() })));
 
         let second = (guarded("x"), guarded(""));
-        let Err(err) = (&HeldRules(&second)).run() else {
+        let Err(err) = run!(&second) else {
             panic!("the second element must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "1": length() })));
 
         let single = (guarded(""),);
-        let Err(err) = (&HeldRules(&single)).run() else {
+        let Err(err) = run!(&single) else {
             panic!("the element must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": length() })));
 
         let kept = (guarded("x"), guarded("x"));
-        assert!((&HeldRules(&kept)).run().is_ok());
+        assert!(run!(&kept).is_ok());
     }
 
     #[test]
     fn a_tuple_holds_a_scalar_beside_a_held_element_and_never_says_it() {
         let paired = ("draft".to_owned(), guarded(""));
-        let Err(err) = (&HeldRules(&paired)).run() else {
+        let Err(err) = run!(&paired) else {
             panic!("the second element must fail the length rule");
         };
         let details = said(&err).expect("the failing element's fields");
@@ -714,19 +877,19 @@ mod tests {
         assert!(!details.to_string().contains("draft"), "{details}");
 
         let scalars = (guarded(""), 7_u64, true, 'x', 1.5_f64, Uuid::nil());
-        let Err(err) = (&HeldRules(&scalars)).run() else {
+        let Err(err) = run!(&scalars) else {
             panic!("the first element must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": length() })));
 
         let between = (0_u8, guarded(""), String::new());
-        let Err(err) = (&HeldRules(&between)).run() else {
+        let Err(err) = run!(&between) else {
             panic!("the second element must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "1": length() })));
 
         let kept = ("draft".to_owned(), guarded("x"));
-        assert!((&HeldRules(&kept)).run().is_ok());
+        assert!(run!(&kept).is_ok());
     }
 
     #[test]
@@ -735,13 +898,13 @@ mod tests {
             ("a".to_owned(), guarded("x")),
             ("b".to_owned(), guarded("")),
         ];
-        let Err(err) = (&HeldRules(&pairs)).run() else {
+        let Err(err) = run!(&pairs) else {
             panic!("the second pair's value must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "1": { "1": length() } })));
 
         let shapes = (vec![guarded("x"), guarded("")], Some(guarded("")));
-        let Err(err) = (&HeldRules(&shapes)).run() else {
+        let Err(err) = run!(&shapes) else {
             panic!("the list's second item and the option's value must fail");
         };
         assert_eq!(
@@ -750,13 +913,13 @@ mod tests {
         );
 
         let nested = (("k".to_owned(), guarded("")), 0_u8);
-        let Err(err) = (&HeldRules(&nested)).run() else {
+        let Err(err) = run!(&nested) else {
             panic!("the inner pair's value must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "0": { "1": length() } })));
 
         let optional = Some((0_u8, guarded("")));
-        let Err(err) = (&HeldRules(&optional)).run() else {
+        let Err(err) = run!(&optional) else {
             panic!("the pair's value must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "1": length() })));
@@ -765,14 +928,14 @@ mod tests {
     #[test]
     fn a_tuple_holding_no_rules_or_an_element_it_cannot_place_is_a_no_op() {
         let scalars = ("draft".to_owned(), 7_u64);
-        assert!((&HeldRules(&scalars)).run().is_ok());
+        assert!(run!(&scalars).is_ok());
         let listed = vec![("a".to_owned(), 0_u8)];
-        assert!((&HeldRules(&listed)).run().is_ok());
+        assert!(run!(&listed).is_ok());
         let unplaced = (None::<String>, guarded(""));
-        assert!((&HeldRules(&unplaced)).run().is_ok());
+        assert!(run!(&unplaced).is_ok());
 
         let placed = (Unruled::One(guarded("x")), guarded(""));
-        assert!((&HeldRules(&placed)).run().is_ok());
+        assert!(run!(&placed).is_ok());
         assert!(
             placed.1.validate().is_err(),
             "the element breaks rules no edge ran"
@@ -799,7 +962,7 @@ mod tests {
             0_u8,
             guarded(""),
         );
-        let Err(err) = (&HeldRules(&widest)).run() else {
+        let Err(err) = run!(&widest) else {
             panic!("the last element must fail the length rule");
         };
         assert_eq!(said(&err), Some(json!({ "15": length() })));
@@ -808,11 +971,11 @@ mod tests {
     #[test]
     fn a_shape_whose_values_keep_their_rules_passes() {
         let listed = vec![Some(guarded("x"))];
-        assert!((&HeldRules(&listed)).run().is_ok());
+        assert!(run!(&listed).is_ok());
         let nested = BTreeMap::from([(
             "outer".to_owned(),
             BTreeMap::from([("inner".to_owned(), guarded("x"))]),
         )]);
-        assert!((&HeldRules(&nested)).run().is_ok());
+        assert!(run!(&nested).is_ok());
     }
 }

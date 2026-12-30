@@ -1,17 +1,23 @@
-error: #[input]: the rules of `Option<Address>` run already: take `nested` off
-  --> tests/integration/diagnostics/core/input_nested.rs:14:16
+error: #[input]: every field is held to the rules its type declares: take `nest_all_fields` off
+  --> tests/integration/diagnostics/core/input_nested.rs:35:12
    |
-14 |     #[validate(nested)]
-   |                ^^^^^^
-
-error: #[input]: the rules of `Vec<Address>` run already: take `nested` off
-  --> tests/integration/diagnostics/core/input_nested.rs:16:33
-   |
-16 |     #[validate(length(min = 1), nested = true)]
-   |                                 ^^^^^^^^^^^^^
-
-error: #[input]: the rules of what each field holds run already: take `nest_all_fields` off
-  --> tests/integration/diagnostics/core/input_nested.rs:21:12
-   |
-21 | #[validate(nest_all_fields)]
+35 | #[validate(nest_all_fields)]
    |            ^^^^^^^^^^^^^^^
+
+error[E0080]: evaluation panicked: #[input]: a field is held to the rules its type declares: take `nested` off
+  --> tests/integration/diagnostics/core/input_nested.rs:26:16
+   |
+26 |     #[validate(nested)]
+   |                ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: #[input]: a field is held to the rules its type declares: take `nested` off
+  --> tests/integration/diagnostics/core/input_nested.rs:28:33
+   |
+28 |     #[validate(length(min = 1), nested = true)]
+   |                                 ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: #[input]: `Vec<Payment>` declares no rule, and `nested` would run none: write `#[input]` on the struct it holds, or `impl Validate` for it, and take `nested` off
+  --> tests/integration/diagnostics/core/input_nested.rs:30:16
+   |
+30 |     #[validate(nested)]
+   |                ^^^^^^ evaluation of `_::_` failed here

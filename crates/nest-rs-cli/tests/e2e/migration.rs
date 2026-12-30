@@ -50,8 +50,6 @@ async fn the_generated_migrate_binary_does_what_was_asked_or_nothing() {
         )
     };
 
-    // First, so the build ends before the database opens, whose reaper drops one
-    // older than five minutes.
     for (words, refusal) in [
         (&["upp"][..], "nothing was run"),
         (&["up", "3"], "nothing was run"),

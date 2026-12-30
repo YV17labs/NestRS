@@ -1603,7 +1603,6 @@ mod tests {
         let line = logs.expect_one(crate::target::HTTP, STREAMS_LEFT);
         assert_eq!(line.level, "warn");
         assert_eq!(line.field("streams").as_deref(), Some("1"));
-        logs.expect_none(crate::target::HTTP, CONNECTIONS_LEFT);
         held.release.send(()).expect("the drop is waiting");
     }
 

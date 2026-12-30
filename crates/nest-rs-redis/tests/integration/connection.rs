@@ -5,12 +5,14 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nest_rs_redis::{RedisConfig, RedisConnection, RedisError};
+use nest_rs_testing::__private::StillClock;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 
+use crate::harness::RETRYING;
 use crate::harness::connection::{
     NOT_READY, ScriptedRedis, answer, answer_each_command, config, database_refused_at_once,
 };
@@ -24,24 +26,24 @@ const HUNG: Duration = Duration::from_secs(60);
 /// A Redis that stays not ready spends the budget and fails as one that
 /// answered — its last answer as the source, the budget to widen — never as an
 /// unreachable one sent to check its URL.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_redis_that_stays_busy_fails_at_the_budget_naming_its_answer() {
+    let logs = nest_rs_testing::LogCapture::install();
+    let clock = StillClock::hold();
     let proxy = ScriptedRedis::start(None, None).await;
     proxy.answer_with(Some(NOT_READY[0]));
     let budget = Duration::from_millis(1500);
-    let started = Instant::now();
-    let Ok(Err(error)) = tokio::time::timeout(
-        HUNG,
-        RedisConnection::connect(&RedisConfig {
-            url: proxy.url().into(),
-            connect_timeout: budget,
-            tls: crate::harness::tls::trusting_the_test_authority(),
-            ..RedisConfig::default()
-        }),
-    )
-    .await
-    else {
-        panic!("a Redis that never serves must not connect, and must not hang")
+    let started = tokio::time::Instant::now();
+    let config = RedisConfig {
+        url: proxy.url().into(),
+        connect_timeout: budget,
+        tls: crate::harness::tls::trusting_the_test_authority(),
+        ..RedisConfig::default()
+    };
+    let answered = || !logs.find(nest_rs_redis::TARGET, RETRYING).is_empty();
+    let connecting = clock.elapse_once(answered, RedisConnection::connect(&config));
+    let Err(error) = connecting.await else {
+        panic!("a Redis that never serves must not connect")
     };
     let took = started.elapsed();
 
@@ -107,10 +109,7 @@ async fn refused_quoting_no_password(case: &str, config: RedisConfig) {
 /// it quoted, on any topology, before anything is dialled or after.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_refusal_of_a_url_prints_what_the_url_holds() {
-    let closed = {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
-        listener.local_addr().expect("its address")
-    };
+    let closed = "127.0.0.1:1";
     let budget = Duration::from_millis(300);
     let urls = [
         (
@@ -383,8 +382,8 @@ impl DemotedRedis {
     pub(crate) fn config(&self) -> RedisConfig {
         RedisConfig {
             url: self.url().into(),
-            connect_timeout: Duration::from_secs(2),
             tls: crate::harness::tls::trusting_the_test_authority(),
+            ..RedisConfig::default()
         }
     }
 

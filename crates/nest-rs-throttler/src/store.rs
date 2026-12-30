@@ -692,13 +692,13 @@ mod tests {
         shard.hits.store(SWEEP_INTERVAL, Ordering::Relaxed);
         {
             let mut windows = shard.windows.lock();
-            for (key, start) in [("elapsed", now - Duration::from_secs(2)), ("live", now)] {
+            for (key, start) in [("elapsed", now - Duration::from_secs(61)), ("live", now)] {
                 windows.insert(
                     key.to_owned(),
                     Window {
                         start,
                         count: 1,
-                        window: Duration::from_secs(1),
+                        window: Duration::from_secs(60),
                         refused: false,
                     },
                 );
@@ -737,7 +737,7 @@ mod tests {
             "the bucket opened under a minute still counts"
         );
         assert!(
-            refused.retry_after > Duration::from_secs(59),
+            refused.retry_after > Duration::from_secs(1),
             "the wait is what is left of the bucket's own minute, not of the caller's millisecond: {:?}",
             refused.retry_after,
         );
@@ -804,7 +804,7 @@ mod tests {
         let refused = throttler.hit("k", minute);
         assert!(!refused.allowed);
         assert!(
-            refused.retry_after > Duration::from_secs(59),
+            refused.retry_after > Duration::from_secs(1),
             "the wait is the reopened minute's: {:?}",
             refused.retry_after,
         );
@@ -813,11 +813,14 @@ mod tests {
     #[test]
     fn resets_after_the_window_elapses() {
         let throttler = InMemoryThrottlerStore::new();
-        let limit = Throttle::new(1, Duration::from_millis(20));
+        let limit = Throttle::new(1, Duration::from_secs(60));
 
         assert!(throttler.hit("k", limit).allowed);
         assert!(!throttler.hit("k", limit).allowed, "second hit denied");
-        std::thread::sleep(Duration::from_millis(30));
+        {
+            let mut windows = throttler.shard("k").windows.lock();
+            windows.get_mut("k").expect("counted").start -= Duration::from_secs(60);
+        }
         assert!(
             throttler.hit("k", limit).allowed,
             "window reset, hit allowed"

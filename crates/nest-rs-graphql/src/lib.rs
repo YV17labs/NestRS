@@ -74,8 +74,6 @@ mod resolver;
 mod root_fields;
 mod scope;
 mod subscription;
-#[cfg(test)]
-mod testing;
 pub mod unit;
 mod view;
 

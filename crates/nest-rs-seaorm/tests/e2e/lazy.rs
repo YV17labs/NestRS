@@ -182,7 +182,7 @@ async fn a_boundary_abandoned_mid_statement_says_so() {
                     .await
                     .expect("the first statement opens the transaction");
                 // In flight when dropped: the rollback cannot go out until it drains.
-                let _ = executor.execute_unprepared("SELECT pg_sleep(1)").await;
+                let _ = executor.execute_unprepared("SELECT pg_sleep(30)").await;
                 true
             },
         );

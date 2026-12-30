@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use crate::asked_columns::AskedColumns;
+use crate::asked_columns::{AskedColumns, words};
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
@@ -64,6 +64,19 @@ impl Expr {
             Self::Position(list, held) => list.can_fail() || held.can_fail(),
             Self::Sure(_, slots) => slots.iter().any(Self::can_fail),
             Self::Written(..) | Self::Generated(_) => true,
+        }
+    }
+
+    /// Whether it is computed from a window, which is over the rows a statement finds.
+    pub(crate) fn is_window(&self) -> bool {
+        let over = |text: &&str| words(text).any(|word| word.eq_ignore_ascii_case("over"));
+        match self {
+            Self::Value(_) | Self::Column(_) | Self::Generated(_) | Self::Given(_) => false,
+            Self::Caseless(held) | Self::Literal(held) => held.is_window(),
+            Self::Position(list, held) => list.is_window() || held.is_window(),
+            Self::Written(texts, slots) | Self::Sure(texts, slots) => {
+                texts.iter().any(over) || slots.iter().any(Self::is_window)
+            }
         }
     }
 

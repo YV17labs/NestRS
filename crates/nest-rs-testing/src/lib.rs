@@ -57,6 +57,8 @@ mod app;
 mod client;
 #[cfg(feature = "geoip")]
 mod country_file;
+#[cfg(unix)]
+mod cpu_time;
 mod env;
 #[cfg(feature = "http")]
 mod form;
@@ -76,6 +78,7 @@ mod printed;
 mod response;
 #[cfg(feature = "authn")]
 mod signer;
+mod still_clock;
 #[cfg(feature = "database")]
 mod unit;
 mod url;
@@ -144,6 +147,9 @@ pub mod __private {
     pub use crate::app::on_database;
     #[cfg(feature = "geoip")]
     pub use crate::country_file::country_file;
+    #[cfg(unix)]
+    pub use crate::cpu_time::{assert_linear, thread_cpu_time};
+    pub use crate::still_clock::StillClock;
 
     /// What `queue_kit!` expands to: the cases and the runner each one goes through.
     #[cfg(feature = "queue")]

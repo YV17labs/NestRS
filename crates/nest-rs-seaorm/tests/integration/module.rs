@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use nest_rs_core::{App, ProviderResidency, module};
 use nest_rs_seaorm::queue::SeaOrmOutbox;
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmModule, SeaOrmOccurrenceLock};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::TestAuthority;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -89,6 +90,10 @@ fn error_response(code: &str, message: &str) -> Vec<u8> {
 const LOGIN_REFUSED: &str = "28P01";
 
 const RETRYING: &str = "database unreachable — retrying within the connect budget";
+
+/// Where nothing listens: never the port of a dropped listener, which another
+/// test may be given.
+const CLOSED: u16 = 1;
 
 /// How long a boot may run before the test calls it hung: a guard alone, far
 /// past every budget a test here sets, so a loaded machine never reaches it.
@@ -360,20 +365,17 @@ async fn a_host_whose_name_does_not_resolve_is_retried_within_the_budget_then_re
     let logs = nest_rs_testing::LogCapture::install();
     let budget = Duration::from_secs(2);
 
-    let Ok(Err(refused)) = tokio::time::timeout(
-        HUNG,
-        App::builder()
-            .provide(SeaOrmConfig {
-                url: "postgres://nestrs:s3cret@nestrs-boot-proof.invalid:5432/app".into(),
-                connect_timeout: budget,
-                ..Default::default()
-            })
-            .module::<PoolModule>()
-            .build(),
-    )
-    .await
-    else {
-        panic!("a pool opened on a host that does not resolve, or no budget ended its proof");
+    let boot = App::builder()
+        .provide(SeaOrmConfig {
+            url: "postgres://nestrs:s3cret@nestrs-boot-proof.invalid:5432/app".into(),
+            connect_timeout: budget,
+            ..Default::default()
+        })
+        .module::<PoolModule>()
+        .build();
+    let attempts = || logs.find(nest_rs_seaorm::target::ORM, RETRYING).len();
+    let Err(refused) = StillClock::hold().retried(attempts, boot).await else {
+        panic!("a pool opened on a host that does not resolve");
     };
 
     let rendered = format!("{refused:#}");
@@ -455,23 +457,20 @@ fn plaintext_url(password: &str, port: u16) -> String {
 /// Boots a pool on `url` with a 1 s connect budget, which must refuse it as
 /// unreachable after retrying, and hands back the refusal as the framework
 /// says it and the `error` field of every retry line.
-async fn unreachable_after_retrying(url: String) -> (String, Vec<String>) {
+async fn unreachable_after_retrying(clock: &StillClock, url: String) -> (String, Vec<String>) {
     let logs = nest_rs_testing::LogCapture::install();
     let budget = Duration::from_secs(1);
-    let Ok(Err(refused)) = tokio::time::timeout(
-        HUNG,
-        App::builder()
-            .provide(SeaOrmConfig {
-                url: url.into(),
-                connect_timeout: budget,
-                ..Default::default()
-            })
-            .module::<PoolModule>()
-            .build(),
-    )
-    .await
-    else {
-        panic!("a pool opened on a server that let no connection in, or no budget ended its proof");
+    let boot = App::builder()
+        .provide(SeaOrmConfig {
+            url: url.into(),
+            connect_timeout: budget,
+            ..Default::default()
+        })
+        .module::<PoolModule>()
+        .build();
+    let attempts = || logs.find(nest_rs_seaorm::target::ORM, RETRYING).len();
+    let Err(refused) = clock.retried(attempts, boot).await else {
+        panic!("a pool opened on a server that let no connection in");
     };
     let rendered = nest_rs_core::error_message(&*refused);
     assert!(
@@ -500,11 +499,9 @@ async fn unreachable_after_retrying(url: String) -> (String, Vec<String>) {
 /// the refusal carries the last one's cause.
 #[tokio::test]
 async fn a_refused_connection_is_retried_and_said_per_attempt_then_named_in_the_refusal() {
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        listener.local_addr().expect("its address").port()
-    };
-    let (rendered, errors) = unreachable_after_retrying(plaintext_url("s3cret", port)).await;
+    let clock = StillClock::hold();
+    let (rendered, errors) =
+        unreachable_after_retrying(&clock, plaintext_url("s3cret", CLOSED)).await;
 
     assert!(
         rendered.to_lowercase().contains("connection refused"),
@@ -522,10 +519,12 @@ async fn a_refused_connection_is_retried_and_said_per_attempt_then_named_in_the_
 /// once it clears, so each is retried and said, never refused at once.
 #[tokio::test]
 async fn a_starting_or_full_server_is_retried_and_said_per_attempt() {
+    let clock = StillClock::hold();
     for code in ["57P03", "53300"] {
         let port =
             postgres_refusing(code, "the database system cannot accept connections yet").await;
-        let (rendered, errors) = unreachable_after_retrying(plaintext_url("s3cret", port)).await;
+        let (rendered, errors) =
+            unreachable_after_retrying(&clock, plaintext_url("s3cret", port)).await;
 
         assert!(rendered.contains(code), "{code}: {rendered}");
         for error in errors {
@@ -598,10 +597,6 @@ async fn refused_quoting_no_password(case: &str, url: String) -> String {
 /// silent, unnamed or refusing.
 #[tokio::test]
 async fn no_refused_boot_prints_the_urls_password() {
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        listener.local_addr().expect("its address").port()
-    };
     let refused_password = postgres_refusing(
         "28P01",
         "password authentication failed for user \"nestrs\"",
@@ -611,7 +606,7 @@ async fn no_refused_boot_prints_the_urls_password() {
     let starting = postgres_refusing("57P03", "the database system is starting up").await;
     let (untrusted, _) = postgres_signed_by(&TestAuthority::new(), None).await;
     let cases = [
-        ("nothing listens", plaintext_url(PASSWORD, closed)),
+        ("nothing listens", plaintext_url(PASSWORD, CLOSED)),
         (
             "no such host",
             format!("postgres://nestrs:{PASSWORD}@no-such-host.invalid/postgres?sslmode=disable"),

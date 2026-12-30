@@ -5,7 +5,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
 use nest_rs_core::{App, Handler, Posture, module};
@@ -110,7 +109,6 @@ async fn a_redis_that_stops_denies_with_one_line_from_the_guard_and_none_from_th
     let app = App::builder()
         .provide(RedisConfig {
             url: server.url().into(),
-            connect_timeout: Duration::from_secs(1),
             tls: crate::harness::tls::trusting_the_test_authority(),
             ..RedisConfig::default()
         })

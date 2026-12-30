@@ -14,6 +14,7 @@ use nest_rs_testing::{LogCapture, TestAuthority, printed, url_as};
 use crate::postgres_peer::{
     Login, MARKED, MARKED_PASSWORD, MARKED_USER, PostgresPeer, QUOTING, Refusal, config_at, pool_on,
 };
+use nest_rs_testing::__private::StillClock;
 
 const RETRYING: &str = "database unreachable — retrying within the connect budget";
 const READ_AGAIN: &str = "database password read again";
@@ -23,8 +24,15 @@ const RENEWED: &str = "renewed-password";
 /// How the boot refused `config`, nothing it prints or logs holding what the URL or
 /// the server marked.
 async fn refused(config: DatabaseConfig) -> String {
+    refused_while(config, async |_| ()).await
+}
+
+/// The same, `meanwhile` run beside it, which hears what the boot logs.
+async fn refused_while(config: DatabaseConfig, meanwhile: impl AsyncFnOnce(&LogCapture)) -> String {
     let logs = LogCapture::install();
-    let refused = pool_on(config).prove().await.expect_err("it is refused");
+    let pool = pool_on(config);
+    let (proved, ()) = tokio::join!(pool.prove(), meanwhile(&logs));
+    let refused = proved.expect_err("it is refused");
     let printed = printed(refused.as_ref());
     for marked in [MARKED, MARKED_PASSWORD, MARKED_USER] {
         assert!(!printed.contains(marked), "{marked}: {printed}");
@@ -258,9 +266,11 @@ async fn a_server_older_than_the_oldest_is_refused_as_it_opens() {
 
 #[tokio::test]
 async fn what_may_clear_is_tried_again_within_the_connect_timeout() {
-    for (login, said) in [
+    let clock = StillClock::hold();
+    for (login, again, said) in [
         (
             Login::Refused(Refusal::fatal("53300", "sorry, too many clients already")),
+            true,
             "has no connection left: lower ",
         ),
         (
@@ -268,19 +278,31 @@ async fn what_may_clear_is_tried_again_within_the_connect_timeout() {
                 "57P03",
                 "the database system is starting up",
             )),
+            true,
             "check that it runs and that ",
         ),
-        (Login::Silent, "did not answer within the 1s of "),
+        (Login::Silent, false, "did not answer within the 1s of "),
     ] {
         let peer = PostgresPeer::start().await;
-        peer.script(|script| script.login = login.clone());
-        let refused = refused(DatabaseConfig {
+        peer.script(|script| script.login = login);
+        let config = DatabaseConfig {
             connect_timeout: Duration::from_secs(1),
             ..peer.config()
+        };
+        let refused = refused_while(config, async |logs| {
+            let refusals =
+                |count| clock.until(move || logs.find(DATABASE, RETRYING).len() == count);
+            if again {
+                refusals(1).await;
+                clock.advance(Duration::from_millis(500)).await;
+                refusals(2).await;
+            } else {
+                clock.until(|| peer.accepted() == 1).await;
+            }
+            clock.advance(Duration::from_millis(1_010)).await;
         })
         .await;
         assert!(refused.contains(said), "{said}\n{refused}");
-        assert!(matches!(login, Login::Silent) || peer.accepted() > 1);
     }
 }
 

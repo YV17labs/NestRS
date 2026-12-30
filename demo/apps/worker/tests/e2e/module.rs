@@ -9,10 +9,12 @@ use nest_rs::mail::{MailAttachment, MailQueue};
 use nest_rs::queue::{Jobs, PushReceipt, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::schedule::Scheduler;
-use nest_rs::testing::{HeadlessApp, wait_until};
+use nest_rs::testing::{HeadlessApp, wait_for, wait_until};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
 use uuid::Uuid;
 use worker::WorkerModule;
+
+const HANGS: Duration = Duration::from_secs(60);
 
 #[module(imports = [RedisQueueModule])]
 struct SuitesProducer;
@@ -83,15 +85,8 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
         .expect("enqueue a mail");
 
     let conn = connection(worker.container());
-    let mut ran = false;
-    for _ in 0..60 {
-        if notifications(&conn, ours).await == 1 {
-            ran = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    wait_until(Duration::from_secs(15), || {
+    wait_for(HANGS, || async { notifications(&conn, ours).await == 1 }).await;
+    wait_until(HANGS, || {
         worker
             .mail()
             .sent::<PostPublishedMail>()
@@ -111,7 +106,6 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
         .await
         .expect("the suites' database answers the cancel");
 
-    assert!(ran, "the worker ran the job enqueued on its own database");
     let _ = worker.mail().assert_sent::<PostPublishedMail>(&author);
     assert_eq!(
         (stolen, waiting),

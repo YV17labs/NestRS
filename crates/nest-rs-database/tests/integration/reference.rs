@@ -121,7 +121,7 @@ fn an_insert_asks_each_policy_for_the_row_its_key_points_to() {
     let written = format!(
         "{}{OF_ONE}{}",
         r#"INSERT INTO "article" AS t1 ("author_id", "slug") SELECT $1::int8, $2::text HAVING "#,
-        r#" AND (t2."org_id" = $4::int8 AND t2."name" = $5::text) FOR KEY SHARE)"#,
+        r#" AND (t2."org_id" = $4::int8 AND t2."name" = $5::text) FOR KEY SHARE) IS TRUE"#,
     );
     assert_eq!(text(&insert), written);
     let bound = [
@@ -165,7 +165,7 @@ fn a_key_is_asked_of_each_policy_that_does_not_hold_it_and_else_to_be_live() {
         match asked {
             Some(asked) => {
                 let (_, held) = text.split_once(OF_ONE).expect("its author is asked for");
-                assert_eq!(held, format!("{asked} FOR KEY SHARE)"));
+                assert_eq!(held, format!("{asked} FOR KEY SHARE) IS TRUE"));
             }
             None => assert_eq!(text, ALONE),
         }
@@ -185,7 +185,11 @@ fn a_row_no_one_is_asked_to_read_is_asked_to_be_live_where_a_deleted_one_stays()
     let mut note = Changeset::default();
     note.set(Note::author_id, 7);
     let live = Statement::insert(Note::info(), RowFilter::unscoped(), note.clone());
-    assert!(text(&live).ends_with(" FOR KEY SHARE)"), "{}", text(&live));
+    assert!(
+        text(&live).ends_with(" FOR KEY SHARE) IS TRUE"),
+        "{}",
+        text(&live)
+    );
     // One that is deleted as it is written points where it likes.
     note.set(Note::deleted_at, Timestamp::now());
     let deleted = Statement::insert(Note::info(), RowFilter::unscoped(), note);
@@ -252,7 +256,7 @@ fn given(author: i64) -> Changeset {
 fn an_update_asks_for_the_row_its_key_points_to_before_the_one_it_changes() {
     let of = |place: usize| {
         format!(
-            r#"EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = ${place}::int8 AND t2."deleted_at" IS NULL AND (t2."org_id" = ${}::int8 AND t2."name" = ${}::text) FOR KEY SHARE)"#,
+            r#"EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = ${place}::int8 AND t2."deleted_at" IS NULL AND (t2."org_id" = ${}::int8 AND t2."name" = ${}::text) FOR KEY SHARE) IS TRUE"#,
             place + 1,
             place + 2,
         )

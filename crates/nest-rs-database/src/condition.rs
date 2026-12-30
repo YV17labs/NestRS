@@ -4,11 +4,12 @@ use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr, Not};
 
 use crate::asked_columns::AskedColumns;
-use crate::entity::EntityInfo;
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::expression::{Expr, written};
 use crate::relation::{Origin, Related};
 use crate::sql::{Row, Sql, operator};
 use crate::table;
+use crate::value::Value;
 
 /// What a row of `E` meets: comparisons of its columns, joined with `&`, `|` and `!`. Rust
 /// keeps `&&` and `||` for a `bool`, which this is not.
@@ -88,6 +89,11 @@ pub(crate) enum Node {
     ReachedFrom(Box<Origin>),
     /// The same condition, asked of the row a write found, as it stood.
     OfOld(Box<Node>),
+    /// That it comes after the one holding these in its key, in the order of the key.
+    After {
+        key: Vec<(&'static ColumnInfo, Value)>,
+        descending: bool,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -244,6 +250,7 @@ impl Node {
             Self::Not(node) | Self::OfOld(node) => node.can_fail(),
             Self::Related(related) => related.can_fail(),
             Self::ReachedFrom(origin) => origin.related.can_fail(),
+            Self::After { .. } => false,
         }
     }
 
@@ -270,6 +277,8 @@ impl Node {
                 keyed.asks(entity(), columns);
                 related.asks(entity(), columns);
             }
+            // A key is anyone's to ask who reads the row.
+            Self::After { .. } => {}
         }
     }
 
@@ -309,6 +318,26 @@ impl Node {
             Self::Related(related) => table::related(*related, sql),
             Self::ReachedFrom(origin) => table::reached_from(*origin, sql),
             Self::OfOld(node) => sql.off(Row::Old, |sql| node.write(sql)),
+            // Compared whole, it is a range of the key's index: column by column, a filter over it.
+            Self::After { key, descending } => {
+                let mut joint = "(";
+                for (column, _) in &key {
+                    sql.push(joint);
+                    sql.column(column.name);
+                    joint = ", ";
+                }
+                sql.push(match descending {
+                    true => concat!(")", operator!("<")),
+                    false => concat!(")", operator!(">")),
+                });
+                joint = "(";
+                for (column, last) in key {
+                    sql.push(joint);
+                    sql.bind_as(column.sql, last);
+                    joint = ", ";
+                }
+                sql.push(")");
+            }
         }
     }
 }

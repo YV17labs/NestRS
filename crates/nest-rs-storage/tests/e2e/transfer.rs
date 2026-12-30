@@ -139,27 +139,33 @@ async fn a_download_broken_past_the_retries_is_resumed_and_says_so() {
     let (key, body) = stored("broken.bin").await;
     let _deleting = deleting(&key);
     let budget = Duration::from_secs(1);
-    // 16 KiB every 10 ms: the 960 KiB before the break take over half the budget.
-    let (proxy, connections) = proxy(|n| Carry {
-        answer_pace: (n == 0).then_some(16 * 1024),
-        answer_ends: (n == 0).then_some((Until::Bytes(960 * 1024), Then::Close)),
-        ..Carry::default()
-    })
-    .await;
-    let proxied = proxied(
-        proxy,
-        StorageConfig {
+    let mut rounds = 0..5;
+    let (got, connections, logs) = loop {
+        assert!(
+            rounds.next().is_some(),
+            "five downloads outlasted their budget"
+        );
+        // 16 KiB every 10 ms: the 960 KiB before the break take over half the budget.
+        let (proxy, connections) = proxy(|n| Carry {
+            answer_pace: (n == 0).then_some(16 * 1024),
+            answer_ends: (n == 0).then_some((Until::Bytes(960 * 1024), Then::Close)),
+            ..Carry::default()
+        })
+        .await;
+        let config = StorageConfig {
             operation_timeout: budget,
             ..config()
-        },
-    )
-    .await;
-    let logs = nest_rs_testing::LogCapture::install();
-
-    let got = proxied
-        .get_bytes(&key)
-        .await
-        .expect("the download resumes past the break");
+        };
+        let proxied = proxied(proxy, config).await;
+        let logs = nest_rs_testing::LogCapture::install();
+        let asked = Instant::now();
+        let got = proxied.get_bytes(&key).await;
+        // A process held up spends the budget itself, which proves nothing: another is asked.
+        if got.is_ok() || asked.elapsed() < budget {
+            break (got, connections, logs);
+        }
+    };
+    let got = got.expect("the download resumes past the break");
     assert_eq!(
         got.as_ref(),
         body.as_slice(),

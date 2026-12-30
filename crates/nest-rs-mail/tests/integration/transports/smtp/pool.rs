@@ -1,13 +1,14 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nest_rs_mail::{MailConfig, MailError, MailMessage, MailQueue, MailQueueModule, Mailer};
 use nest_rs_queue::__private::consume::{self, AttemptOutcome};
 use nest_rs_queue::Queue as _;
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{HeadlessApp, TestAuthority, printed, wait_until};
 use tokio::task::JoinSet;
 
-use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
+use super::{SHORT, booted, certificate, dialling, heard, signing_in, verbs};
 use crate::smtp_peer::{CONNECT, MESSAGE, SmtpPeer};
 use crate::{WELCOME, delivered, method, ring};
 
@@ -152,16 +153,18 @@ async fn a_mail_waiting_for_a_connection_waits_within_its_own_bound() {
         ..dialling(&peer, &authority)
     };
     let (app, mailer) = draining(config).await;
+    let clock = StillClock::hold();
     // A queued mail keeps the connection past the bound of one sent at once.
     let first = tokio::spawn(queued(&app));
-    reached(&peer, "DATA", 1).await;
-    let asked = Instant::now();
-    let refused = mailer.send(mail()).await.expect_err("no connection freed");
+    clock.until(|| heard(&peer, "DATA") == 1).await;
+    let asked = tokio::time::Instant::now();
+    let refused = clock.elapse(mailer.send(mail())).await;
+    let refused = refused.expect_err("no connection freed");
     assert!(
         matches!(refused, MailError::Unanswered { within } if within == SHORT),
         "{refused:?}"
     );
-    assert!(asked.elapsed() < SHORT * 3);
+    assert!(asked.elapsed() < SHORT * 2);
     peer.release();
     let outcome = first.await.expect("joined");
     assert!(matches!(outcome, AttemptOutcome::Ok), "{outcome:?}");
@@ -180,7 +183,11 @@ async fn a_mail_waiting_on_the_only_server_dials_it_once_the_mail_before_it_fail
         ..dialling(&peer, &authority)
     };
     let (_app, mailer) = booted(config).await;
-    let (first, second) = tokio::join!(mailer.send(mail()), mailer.send(mail()));
+    let clock = StillClock::hold();
+    let (first, second) = tokio::join!(
+        clock.elapse_once(|| peer.taken(CONNECT), mailer.send(mail())),
+        mailer.send(mail()),
+    );
     first.expect_err("the server is silent");
     second.expect("the server is back");
     assert_eq!(peer.connections(), 2);
@@ -213,7 +220,7 @@ async fn an_idle_connection_the_server_gave_up_is_replaced_once() {
 /// the next mail spoken on it would reach them too.
 #[tokio::test]
 async fn a_mail_that_fails_takes_its_connection_with_it() {
-    let authority = TestAuthority::new();
+    let (clock, authority) = (StillClock::hold(), TestAuthority::new());
     for (verb, reply) in [
         ("MAIL", Some("550 never")),
         ("RCPT", Some("550 5.1.1 never")),
@@ -233,7 +240,12 @@ async fn a_mail_that_fails_takes_its_connection_with_it() {
             ..dialling(&peer, &authority)
         };
         let (_app, mailer) = booted(config).await;
-        mailer.send(mail()).await.expect_err("it fails");
+        let failed = async { mailer.send(mail()).await.expect_err("it fails") };
+        if reply.is_none() {
+            clock.elapse_once(|| peer.taken(verb), failed).await;
+        } else {
+            failed.await;
+        }
         sent(&mailer).await;
         sent(&mailer).await;
         assert_eq!(peer.connections(), 2, "{verb}: {reply:?}");
@@ -261,18 +273,12 @@ async fn a_connection_idle_for_a_minute_is_not_reused() {
     let authority = TestAuthority::new();
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let clock = StillClock::hold();
     for (idle, connections) in [(0, 1), (59, 1), (60, 2)] {
-        idle_for(Duration::from_secs(idle)).await;
+        clock.advance(Duration::from_secs(idle)).await;
         sent(&mailer).await;
         assert_eq!(peer.connections(), connections, "idle for {idle}s");
     }
-}
-
-/// Move the clock `idle` on, whatever the connections do meanwhile.
-async fn idle_for(idle: Duration) {
-    tokio::time::pause();
-    tokio::time::advance(idle).await;
-    tokio::time::resume();
 }
 
 #[tokio::test]
@@ -280,12 +286,11 @@ async fn a_connection_idle_for_a_minute_is_told_goodbye_with_no_mail_sent() {
     let authority = TestAuthority::new();
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let clock = StillClock::hold();
     sent(&mailer).await;
-    idle_for(Duration::from_secs(59)).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    reached(&peer, "QUIT", 0).await;
-    idle_for(Duration::from_secs(1)).await;
-    reached(&peer, "QUIT", 1).await;
+    clock.advance(Duration::from_secs(59)).await;
+    let last = clock.advance_until(|| heard(&peer, "QUIT") > 0).await;
+    assert!(last >= Duration::from_secs(1), "{last:?}");
     assert_eq!(peer.connections(), 1);
 }
 
@@ -327,7 +332,7 @@ async fn a_connection_whose_send_was_cut_is_never_reused() {
 
 #[tokio::test]
 async fn closing_the_app_says_goodbye_on_every_idle_connection() {
-    let authority = TestAuthority::new();
+    let (clock, authority) = (StillClock::hold(), TestAuthority::new());
     for silent in [false, true] {
         let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
         peer.hold(MESSAGE);
@@ -345,14 +350,18 @@ async fn closing_the_app_says_goodbye_on_every_idle_connection() {
             let mailer = Arc::clone(&mailer);
             sending.spawn(async move { mailer.send(mail()).await });
         }
-        reached(&peer, "DATA", 2).await;
+        clock.until(|| heard(&peer, "DATA") == 2).await;
         peer.release();
         for sent in sending.join_all().await {
             sent.expect("accepted");
         }
-        let asked = Instant::now();
-        app.close().await;
-        assert!(asked.elapsed() < SHORT * 2, "one bound for them all");
+        tokio::join!(app.close(), async {
+            clock.until(|| heard(&peer, "QUIT") == 2).await;
+            if silent {
+                // One bound for them all.
+                clock.advance(SHORT + Duration::from_millis(1)).await;
+            }
+        });
         for session in verbs(&peer) {
             assert_eq!(session.last().map(String::as_str), Some("QUIT"));
         }

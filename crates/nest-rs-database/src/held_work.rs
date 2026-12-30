@@ -7,18 +7,21 @@ use std::task::Poll;
 use tokio::time::{Instant, sleep_until};
 
 use crate::target::ORM;
+use crate::unseen_commit::UnseenCommit;
 
 /// Wait for `ran`, the end of the work [`after_commit`](crate::after_commit) held for a commit that
 /// was answered, for as long as its caller has time: until `deadline`, a unit's own, and until the
 /// deadline of the unit of work it runs in. That work runs on past it, so a slow listener never
 /// turns what was committed into a failure.
 ///
-/// `transport` names that caller in the line saying so, as it does in the driver's others.
+/// `transport` names that caller in the line saying so, as it does in the driver's others. Dropped
+/// before it ends, it leaves its caller in doubt, as an [`UnseenCommit`] does: nothing told it.
 pub async fn wait_for_held_work(
     ran: impl Future,
     deadline: Option<Instant>,
     transport: &'static str,
 ) {
+    let commit = UnseenCommit::sent();
     let mut ran = pin!(ran);
     let around = nest_rs_core::__private::deadline();
     let until = deadline.into_iter().chain(around).min();
@@ -47,6 +50,7 @@ pub async fn wait_for_held_work(
             "after-commit work outlived the time its caller had",
         );
     }
+    commit.answered();
 }
 
 #[cfg(test)]

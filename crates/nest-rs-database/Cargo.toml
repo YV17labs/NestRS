@@ -48,6 +48,8 @@ uuid.workspace = true
 # `run_unit` settles once its body is gone: `then` drops the body's future
 # before the settle's is built.
 futures-util.workspace = true
+# The body of a unit, polled in place beside what it left in doubt.
+pin-project-lite.workspace = true
 # The lines the pool files, and the level a notice of the database is written from.
 tracing.workspace = true
 # Behind `postgres`: what a boot that cannot prove its pool ends with.

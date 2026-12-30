@@ -225,7 +225,7 @@ mod unit_pool;
 mod unit_transaction;
 #[cfg(feature = "postgres")]
 mod unit_turn;
-mod unseen_commits;
+mod unseen_commit;
 #[cfg(feature = "postgres")]
 mod url;
 #[cfg(feature = "postgres")]
@@ -243,6 +243,7 @@ pub use unit::{
     BACKEND_REMEDY, JobRef, OpenUnit, Settlement, TransactionPolicy, UnitOfWork, UnitSpec,
     current_unit_of_work, provide_unit_of_work, run_unit,
 };
+pub use unseen_commit::UnseenCommit;
 
 #[doc(hidden)]
 pub mod __private {
@@ -255,7 +256,6 @@ pub mod __private {
         with_request_executor,
     };
     pub use crate::unit::run_unit_bounded;
-    pub use crate::unseen_commits::UnseenCommits;
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;
 

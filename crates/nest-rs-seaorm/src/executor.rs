@@ -3,16 +3,15 @@
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use nest_rs_core::{Continuation, RequestContinuation};
-use nest_rs_database::__private::UnseenCommits;
 use nest_rs_database::{
     AtomicBlock, Deferred, HeldPool, HeldTransaction, Holds, Outbox, OutboxKept,
 };
 
-use crate::atomic::{AtomicExecutor, PoolCommit};
+use crate::atomic::AtomicExecutor;
 use crate::savepoint::Savepoint;
 use crate::statements::Statements;
 use crate::turn::Turn;
@@ -796,10 +795,9 @@ struct NoPublicHandle;
 /// could run a statement on outside [`Repo`](crate::Repo).
 pub(crate) struct InstalledPool {
     pool: DatabaseConnection,
-    /// On a framework pool unit, where a block of its own commits — the
-    /// binding's settle task — and the commits of such blocks the body has not
-    /// seen answered, or that nothing confirmed, allocated by the first block.
-    commits: Option<(Settles, OnceLock<Arc<UnseenCommits>>)>,
+    /// On a framework pool unit, where a block of its own commits: the
+    /// binding's settle task.
+    settles: Option<Settles>,
     /// The outbox a block of its own writes a push's jobs into, and a cancel
     /// here deletes a kept record from; a push on the pool itself is filed at
     /// once.
@@ -812,7 +810,7 @@ impl InstalledPool {
     pub(crate) fn new(pool: DatabaseConnection) -> Self {
         Self {
             pool,
-            commits: None,
+            settles: None,
             #[cfg(feature = "queue")]
             outbox: None,
         }
@@ -821,7 +819,7 @@ impl InstalledPool {
     /// The same pool, as a framework pool unit installs it: a block of its
     /// own commits on `settles`, so the body's cut never drops its `COMMIT`.
     pub(crate) fn settling_on(mut self, settles: Settles) -> Self {
-        self.commits = Some((settles, OnceLock::new()));
+        self.settles = Some(settles);
         self
     }
 
@@ -830,12 +828,6 @@ impl InstalledPool {
     pub(crate) fn keeping(mut self, outbox: Option<Arc<crate::queue::SeaOrmOutbox>>) -> Self {
         self.outbox = outbox;
         self
-    }
-
-    /// The commits of the body's blocks it has not seen answered, once it opened one.
-    pub(crate) fn unseen(&self) -> Option<&UnseenCommits> {
-        let (_, unseen) = self.commits.as_ref()?;
-        unseen.get().map(|unseen| &**unseen)
     }
 }
 
@@ -848,21 +840,15 @@ impl nest_rs_database::Executor for InstalledPool {
 impl HeldPool for InstalledPool {
     fn transaction(&self) -> Arc<dyn AtomicBlock> {
         let own = LazyTransaction::new(self.pool.clone(), ATOMIC);
-        let own = match &self.commits {
-            Some((settles, _)) => own.settling_on(settles.clone()),
+        let own = match &self.settles {
+            Some(settles) => own.settling_on(settles.clone()),
             None => own,
         };
         #[cfg(feature = "queue")]
         let own = own.keeping(self.outbox.clone());
         let own = Arc::new(own);
-        Arc::new(match &self.commits {
-            Some((settles, unseen)) => AtomicExecutor::own_on_pool(
-                own,
-                PoolCommit::new(
-                    settles.clone(),
-                    Arc::clone(unseen.get_or_init(Arc::default)),
-                ),
-            ),
+        Arc::new(match &self.settles {
+            Some(settles) => AtomicExecutor::own_on_pool(own, settles.clone()),
             None => AtomicExecutor::own(own),
         })
     }

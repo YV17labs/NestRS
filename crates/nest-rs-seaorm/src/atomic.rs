@@ -2,7 +2,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use nest_rs_database::__private::UnseenCommits;
 use nest_rs_database::{AtomicBlock, AtomicError, Holds};
 
 use crate::executor::{FinalizeOutcome, InstalledTransaction, LazyTransaction};
@@ -13,8 +12,10 @@ use crate::unit::Settles;
 /// which a [`Repo`](crate::Repo) reads, and the block settles it once.
 pub(crate) struct AtomicExecutor {
     held: InstalledTransaction,
-    /// Where a block of its own on a framework pool unit commits.
-    on_pool: Option<PoolCommit>,
+    /// Where a block of its own on a framework pool unit commits: the binding's
+    /// settle task, so the body's cut drops neither its `COMMIT` nor the work it
+    /// held.
+    on_pool: Option<Settles>,
 }
 
 impl AtomicExecutor {
@@ -27,8 +28,8 @@ impl AtomicExecutor {
     }
 
     /// A block running on a transaction of its own, opened on a pool unit,
-    /// whose commit runs where `on_pool` says.
-    pub(crate) fn own_on_pool(transaction: Arc<LazyTransaction>, on_pool: PoolCommit) -> Self {
+    /// which commits on `on_pool`.
+    pub(crate) fn own_on_pool(transaction: Arc<LazyTransaction>, on_pool: Settles) -> Self {
         Self {
             held: InstalledTransaction::Lazy(transaction),
             on_pool: Some(on_pool),
@@ -63,32 +64,12 @@ impl AtomicBlock for AtomicExecutor {
                 InstalledTransaction::Savepoint(savepoint) => savepoint.settle(ok).await,
                 InstalledTransaction::Lazy(own) => match on_pool {
                     Some(on_pool) if ok && (own.is_opened() || own.holds_work()) => {
-                        on_pool.commit(own).await
+                        settled(on_pool.commit(own).await)
                     }
                     _ => settled(own.finalize(ok).await),
                 },
             }
         })
-    }
-}
-
-/// Where a block of its own on a pool unit commits: on the binding's settle
-/// task, so the body's cut drops neither its `COMMIT` nor the work it held.
-#[derive(Clone)]
-pub(crate) struct PoolCommit {
-    settles: Settles,
-    /// The commits the pool unit's body has not seen answered.
-    unseen: Arc<UnseenCommits>,
-}
-
-impl PoolCommit {
-    pub(crate) fn new(settles: Settles, unseen: Arc<UnseenCommits>) -> Self {
-        Self { settles, unseen }
-    }
-
-    /// Commit `own` on the settle task, which runs the work it held.
-    async fn commit(self, own: Arc<LazyTransaction>) -> Result<(), AtomicError> {
-        settled(self.settles.commit(own, self.unseen).await)
     }
 }
 

@@ -3278,6 +3278,7 @@ dependencies = [
  "nest-rs-schedule",
  "nest-rs-seaorm",
  "nest-rs-testing",
+ "pin-project-lite",
  "rust_decimal",
  "schemars",
  "sea-orm",

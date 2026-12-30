@@ -22,6 +22,7 @@ use crate::lease::{Lease, unanswered};
 use crate::outbox::Outbox;
 use crate::target::ORM;
 use crate::unit_pool::UnitPool;
+use crate::unseen_commit::UnseenCommit;
 
 /// A transaction its first statement opens: a unit's own, or the level of one an atomic block
 /// rolls back alone.
@@ -188,15 +189,9 @@ impl UnitTransaction {
             && self.held().as_ref().is_none_or(Vec::is_empty)
     }
 
-    /// Whether a statement opened it, or may be opening it.
-    pub(crate) fn is_begun(&self) -> bool {
-        let stands = self.stands.try_lock();
-        stands.map_or(true, |stands| matches!(*stands, Stands::Begun(_)))
-    }
-
     /// Keep `work` until this ends, under what its unit carries into its commit.
     fn hold(&self, work: Deferred) {
-        let on_pool = with_executor(Arc::new(self.pool().anew()), work);
+        let on_pool = with_executor(Arc::new(self.pool().clone()), work);
         self.adopt(vec![
             match RequestContinuation::capture(Continuation::Commit) {
                 Some(carried) => Box::pin(carried.scope(on_pool)),
@@ -238,22 +233,20 @@ impl UnitTransaction {
     }
 
     /// Settle it on a task no caller cuts, which then runs what it held: how it ended, said at once
-    /// where a handle on it `escaped`, and that task. `heard` reads how it ended there, before
-    /// what it held runs, whether or not its caller still waits.
+    /// where a handle on it `escaped`, and that task.
     pub(crate) fn settling(
         self: Arc<Self>,
         ok: bool,
         escaped: bool,
-        heard: impl FnOnce(&Ended) + Send + 'static,
     ) -> (impl Future<Output = Ended> + Send + 'static, JoinHandle<()>) {
         let settles = self.pool().pool().settles().clone();
+        let commit = (ok && !escaped).then(UnseenCommit::sent);
         let (answer, answered) = oneshot::channel();
         // What names the unit crosses with it: a line filed on a bare task would not.
         let settling = TaskContext::capture(Continuation::Commit).carry(async move {
             let transport = self.transport;
             let settled = panic::contain(async move {
                 let (ended, held) = self.settle(ok, escaped).await;
-                heard(&ended);
                 // Its caller may have stopped listening, and the settle goes on.
                 let _unheard = answer.send(ended);
                 held.run().await;
@@ -272,10 +265,17 @@ impl UnitTransaction {
             if escaped {
                 return Ended::Escaped;
             }
-            answered.await.unwrap_or_else(|_gone| match ok {
+            let ended = answered.await.unwrap_or_else(|_gone| match ok {
                 true => Ended::InDoubt(EngineError::unanswered()),
                 false => Ended::Settled { kept: false },
-            })
+            });
+            if let Some(commit) = commit {
+                match ended {
+                    Ended::InDoubt(_) => commit.lost(),
+                    _ => commit.answered(),
+                }
+            }
+            ended
         };
         (ended, task)
     }

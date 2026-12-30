@@ -8,10 +8,9 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use nest_rs_core::{Continuation, TaskContext, Unanswered, within};
-use nest_rs_database::__private::UnseenCommits;
 use nest_rs_database::{
     ExecutorScope, OpenUnit, Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
-    wait_for_held_work,
+    UnseenCommit, wait_for_held_work,
 };
 use sea_orm::{DatabaseConnection, DbErr};
 use tokio::sync::oneshot;
@@ -139,10 +138,7 @@ impl UnitOfWork for SeaOrmUnitOfWork {
             .edge()
             .map_or(spec.unit.name(), nest_rs_core::Edge::as_str);
         match spec.policy {
-            TransactionPolicy::Pool => Ok(Box::new(OnPool {
-                pool: Arc::new(self.pool()),
-                transport,
-            })),
+            TransactionPolicy::Pool => Ok(Box::new(OnPool(Arc::new(self.pool())))),
             TransactionPolicy::PerUnit => Ok(Box::new(InTransaction {
                 lazy: Arc::new(self.lazy(transport)),
                 observe_conflicts: self.observe_conflicts && spec.scope == ExecutorScope::Request,
@@ -183,13 +179,14 @@ impl Settles {
     }
 
     /// Settle `lazy` on a task its caller's cut never ends, which then runs the
-    /// work it held: what `read` makes of the outcome, and that task's end.
+    /// work it held: what `read` makes of the outcome, beside whether that
+    /// leaves it in doubt, and that task's end.
     fn settling<T: Send + 'static>(
         &self,
         lazy: Arc<LazyTransaction>,
         ok: bool,
         read: impl FnOnce(FinalizeOutcome) -> T + Send + 'static,
-    ) -> (oneshot::Receiver<T>, JoinHandle<()>) {
+    ) -> (oneshot::Receiver<(T, bool)>, JoinHandle<()>) {
         let transport = lazy.transport();
         let (answer, answered) = oneshot::channel();
         // The correlation crosses with it: the events it files name the unit,
@@ -197,8 +194,9 @@ impl Settles {
         let task = TaskContext::capture(Continuation::Commit).carry(async move {
             let settled = nest_rs_core::panic::contain(async move {
                 let (outcome, held) = lazy.answer(ok).await;
+                let in_doubt = matches!(outcome, FinalizeOutcome::InDoubt);
                 // The caller may have stopped listening; the settle goes on regardless.
-                let _unheard = answer.send(read(outcome));
+                let _unheard = answer.send((read(outcome), in_doubt));
                 held.run().await;
             })
             .await;
@@ -215,30 +213,11 @@ impl Settles {
     }
 
     /// Commit `lazy`, an atomic block's own transaction, then wait for the work
-    /// it held: `unseen` counts that commit until it is answered, whether or not the
-    /// block still waits.
-    pub(crate) async fn commit(
-        &self,
-        lazy: Arc<LazyTransaction>,
-        unseen: Arc<UnseenCommits>,
-    ) -> FinalizeOutcome {
+    /// it held.
+    pub(crate) async fn commit(&self, lazy: Arc<LazyTransaction>) -> FinalizeOutcome {
         let transport = lazy.transport();
-        // Where no statement opened one, there is no `COMMIT` to doubt.
-        let commits = lazy.is_opened();
-        if commits {
-            unseen.sent();
-        }
-        let counted = Arc::clone(&unseen);
-        let (answered, finished) = self.settling(lazy, true, move |outcome| {
-            match outcome {
-                FinalizeOutcome::InDoubt => counted.said(),
-                _ if commits => counted.answered(),
-                _ => {}
-            }
-            outcome
-        });
+        let (answered, finished) = self.settling(lazy, true, std::convert::identity);
         let Some(outcome) = heard(true, transport, self.net, answered).await else {
-            unseen.said();
             return FinalizeOutcome::InDoubt;
         };
         if let FinalizeOutcome::Committed | FinalizeOutcome::NoTransaction = outcome {
@@ -255,24 +234,16 @@ impl Settles {
     }
 }
 
-/// A unit on the pool: each statement commits on its own, and nothing settles
-/// but a failure over an atomic block's own commit left in doubt.
-struct OnPool {
-    pool: Arc<InstalledPool>,
-    transport: &'static str,
-}
+/// A unit on the pool: each statement commits on its own, and nothing settles.
+struct OnPool(Arc<InstalledPool>);
 
 impl OpenUnit for OnPool {
     fn executor(&self) -> Arc<dyn nest_rs_database::Executor> {
-        Arc::clone(&self.pool) as Arc<dyn nest_rs_database::Executor>
+        Arc::clone(&self.0) as Arc<dyn nest_rs_database::Executor>
     }
 
-    fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> {
-        let unseen = self.pool.unseen().filter(|_| !ok);
-        match unseen.and_then(|unseen| unseen.doubt(self.transport)) {
-            Some(why) => Box::pin(std::future::ready(Settlement::Unhonoured(why))),
-            None => Box::pin(Settled),
-        }
+    fn settle(self: Box<Self>, _ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> {
+        Box::pin(Settled)
     }
 }
 
@@ -325,41 +296,49 @@ impl OpenUnit for InTransaction {
 }
 
 /// What a settle running on its task tells the edge: the transaction's answer
-/// within `net` — in doubt past it for a commit — then the end of the work it
-/// held for the commit, waited for until the unit's `deadline`.
+/// within `net` — in doubt past it where it `commits` — then the end of the
+/// work it held for the commit, waited for until the unit's `deadline`.
 async fn told(
-    ok: bool,
+    commits: bool,
     transport: &'static str,
     net: Duration,
     deadline: Option<Instant>,
-    answered: impl Future<Output = Result<Settlement, oneshot::error::RecvError>>,
+    answered: impl Future<Output = Result<(Settlement, bool), oneshot::error::RecvError>>,
     finished: impl Future,
 ) -> Settlement {
-    let Some(settlement) = heard(ok, transport, net, answered).await else {
-        return unanswered(ok);
+    let Some(settlement) = heard(commits, transport, net, answered).await else {
+        return unanswered(commits);
     };
-    if ok && settlement == Settlement::Settled {
+    if commits && settlement == Settlement::Settled {
         wait_for_held_work(finished, deadline, transport).await;
     }
     settlement
 }
 
 /// What a settle running on its task `answered` within `net`; `None`, said,
-/// where it did not.
+/// where it did not. Where it `commits`, its caller cut here is left in doubt.
 async fn heard<T>(
-    ok: bool,
+    commits: bool,
     transport: &'static str,
     net: Duration,
-    answered: impl Future<Output = Result<T, oneshot::error::RecvError>>,
+    answered: impl Future<Output = Result<(T, bool), oneshot::error::RecvError>>,
 ) -> Option<T> {
-    match within(net, answered).await {
-        Ok(Ok(answer)) => return Some(answer),
+    let commit = commits.then(UnseenCommit::sent);
+    let heard = within(net, answered).await;
+    if let Some(commit) = commit {
+        match heard {
+            Ok(Ok((_, false))) => commit.answered(),
+            _ => commit.lost(),
+        }
+    }
+    match heard {
+        Ok(Ok((answer, _))) => return Some(answer),
         // The task unwound before answering, and said so.
         Ok(Err(_)) | Err(Unanswered::Panicked(_)) => return None,
         Err(_) => {}
     }
     let net_ms = u64::try_from(net.as_millis()).unwrap_or(u64::MAX);
-    if ok {
+    if commits {
         tracing::error!(
             target: crate::target::ORM,
             transport,
@@ -380,8 +359,8 @@ async fn heard<T>(
 
 /// What a settle that never answered means: a commit that may have landed, or
 /// a rollback, whose failure stands.
-fn unanswered(ok: bool) -> Settlement {
-    if ok {
+fn unanswered(commits: bool) -> Settlement {
+    if commits {
         Settlement::Unhonoured(UnhonouredError::IN_DOUBT)
     } else {
         Settlement::Settled
@@ -499,47 +478,6 @@ mod tests {
         }
     }
 
-    /// A pool unit settles nothing, but a failure its body met before a block
-    /// of its own saw its commit answered: that commit may have landed.
-    #[tokio::test]
-    async fn a_pool_unit_failed_before_a_block_saw_its_commit_answered_is_in_doubt() {
-        let logs = nest_rs_testing::LogCapture::install();
-        for (blocks_unseen, ok, settled) in [
-            (None, false, Settlement::Settled),
-            (Some(0), false, Settlement::Settled),
-            (Some(1), true, Settlement::Settled),
-            (
-                Some(1),
-                false,
-                Settlement::Unhonoured(UnhonouredError::IN_DOUBT),
-            ),
-        ] {
-            let pool = Arc::new(
-                InstalledPool::new(DatabaseConnection::default()).settling_on(Settles::default()),
-            );
-            if let Some(unseen) = blocks_unseen {
-                let block = nest_rs_database::HeldPool::transaction(&*pool);
-                assert!(matches!(seaorm(&*block), SeaOrmExecutor::Lazy(_)));
-                let commits = pool.unseen().expect("the block counts its commit");
-                (0..unseen).for_each(|_| commits.sent());
-            }
-            let open = Box::new(OnPool {
-                pool,
-                transport: "queue",
-            });
-            assert_eq!(
-                open.settle(ok).await,
-                settled,
-                "{blocks_unseen:?} unseen, ok = {ok}"
-            );
-        }
-        let line = logs.expect_one(
-            crate::target::ORM,
-            "the unit failed over a commit it saw no answer to; its writes may have landed",
-        );
-        assert_eq!(line.field("outcome").as_deref(), Some("in_doubt"));
-    }
-
     #[test]
     fn the_settle_net_is_the_statement_budget_and_a_second() {
         assert_eq!(unit_of_work().settle_net(), Duration::from_secs(16));
@@ -557,9 +495,9 @@ mod tests {
     async fn answering(
         after: Duration,
         settlement: Settlement,
-    ) -> Result<Settlement, oneshot::error::RecvError> {
+    ) -> Result<(Settlement, bool), oneshot::error::RecvError> {
         tokio::time::sleep(after).await;
-        Ok(settlement)
+        Ok((settlement, false))
     }
 
     #[tokio::test(start_paused = true)]

@@ -402,11 +402,11 @@ async fn what_a_block_on_the_pool_held_runs_though_its_caller_is_cut_as_it_commi
     }
 }
 
-/// A caller given up on once its block's `COMMIT` was answered, or where it had none to
-/// send, saw what the block did: its unit fails as its body says, and is worth another run.
+/// A body that gives up on its block itself is not told what the block did, which stands: its unit
+/// failing then is in doubt, whether the block wrote or held work alone.
 #[tokio::test]
-async fn a_unit_cut_while_what_its_block_held_runs_is_in_no_doubt() {
-    // Cut as what it held runs, or before the task that runs it was scheduled.
+async fn a_unit_that_gave_up_on_its_block_is_in_doubt_until_the_block_answers() {
+    // Given up on as what it held runs, or before the task that runs it was scheduled.
     for (writes, at_once) in [(true, false), (false, false), (false, true)] {
         let told = job_on(TransactionPolicy::Pool, |_| Reply::Done, async move {
             let started = Arc::new(Notify::new());
@@ -437,8 +437,23 @@ async fn a_unit_cut_while_what_its_block_held_runs_is_in_no_doubt() {
             Err(ServiceError::internal("the body ran out of time"))
         })
         .await;
-        assert_eq!(told, Err(None), "writes: {writes}, at once: {at_once}");
+        let doubt = Err(Some(UnhonouredError::IN_DOUBT));
+        assert_eq!(told, doubt, "writes: {writes}, at once: {at_once}");
     }
+    let told = job_on(TransactionPolicy::Pool, |_| Reply::Done, async {
+        let block = atomic(async {
+            write().await?;
+            after_commit(async {}).await;
+            Ok::<_, ServiceError>(())
+        });
+        block.await?;
+        Err(ServiceError::internal("what follows the block failed"))
+    });
+    assert_eq!(
+        told.await,
+        Err(None),
+        "told of its commit, it fails as it says"
+    );
 }
 
 /// A block on the pool answers what it committed as its unit's time ends, in place of being cut

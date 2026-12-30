@@ -9,11 +9,13 @@ use futures_util::future::Either;
 use nest_rs_core::__private::{HookFuture, LifecycleUnitOfWork};
 use nest_rs_core::anyhow;
 use nest_rs_core::operation_log::Unit;
-use nest_rs_core::{Container, ContainerBuilder, FactoryInputs};
+use nest_rs_core::{Container, ContainerBuilder, Edge, FactoryInputs};
 use tokio::time::Instant;
 
 use crate::error::UnhonouredError;
 use crate::executor::{Executor, ExecutorScope, install_unit};
+use crate::target::ORM;
+use crate::unseen_commit::{Unseen, Watched};
 
 /// What one unit of work is, as the edge running it declares it.
 ///
@@ -364,9 +366,9 @@ where
         unit_of_work: Arc::clone(binding),
         unit: spec.unit,
     };
-    let deadline = spec.deadline;
-    let ran = install_unit(open.executor(), spec.scope, bound, body);
-    Either::Right(ran.then(move |outcome| settle(open, outcome, ok, unhonoured, deadline)))
+    let (unit, deadline) = (spec.unit, spec.deadline);
+    let ran = Watched::new(install_unit(open.executor(), spec.scope, bound, body));
+    Either::Right(ran.then(move |ran| settle(open, unit, ran, ok, unhonoured, deadline)))
 }
 
 /// [`run_unit`] for a unit no edge deadline bounds — a queue attempt, a
@@ -405,34 +407,40 @@ where
 }
 
 /// Settle `open` on `outcome`, which a success the driver could not honour
-/// replaces.
+/// replaces, and a failure over a commit its body left `unseen`.
 async fn settle<T>(
     open: Box<dyn OpenUnit>,
-    outcome: T,
+    unit: Unit,
+    (outcome, unseen): (T, Unseen),
     ok: fn(&T) -> bool,
     unhonoured: fn(UnhonouredError) -> T,
-    deadline: Option<tokio::time::Instant>,
+    deadline: Option<Instant>,
 ) -> T {
     let succeeded = ok(&outcome);
     let settling = open.settle(succeeded);
-    if !succeeded {
-        // A rollback may wait on a statement the cut body left running: the
-        // edge answers by its deadline, and the driver's task finishes it.
-        let settled = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, settling).await.ok(),
-            None => Some(settling.await),
-        };
-        return match settled {
-            Some(Settlement::Unhonoured(why)) if why == UnhonouredError::IN_DOUBT => {
-                unhonoured(why)
-            }
-            _ => outcome,
+    if succeeded {
+        return match settling.await {
+            Settlement::Settled => outcome,
+            Settlement::Unhonoured(why) => unhonoured(why),
         };
     }
-    match settling.await {
-        Settlement::Settled => outcome,
-        Settlement::Unhonoured(why) => unhonoured(why),
+    // A rollback may wait on a statement the cut body left running: the
+    // edge answers by its deadline, and the driver's task finishes it.
+    match deadline {
+        Some(deadline) => drop(tokio::time::timeout_at(deadline, settling).await),
+        None => drop(settling.await),
     }
+    match unseen {
+        Unseen::Nothing => return outcome,
+        Unseen::Said => {}
+        Unseen::Unsaid => tracing::error!(
+            target: ORM,
+            transport = unit.edge().map_or(unit.name(), Edge::as_str),
+            outcome = "in_doubt",
+            "the unit failed over a commit it saw no answer to; its writes may have landed",
+        ),
+    }
+    unhonoured(UnhonouredError::IN_DOUBT)
 }
 
 /// The binding that opened the running unit, for in-process work that opens a

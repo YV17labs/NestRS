@@ -229,6 +229,7 @@ test("a copy holding a page and a redirect to it builds, the redirect's page ref
       '/ws/',
       '/mcp/',
       '/i18n/',
+      '/geoip/',
     ],
   );
   const links = linksOf(menuOf(page));

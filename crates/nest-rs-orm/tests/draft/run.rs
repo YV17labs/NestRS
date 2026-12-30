@@ -5,6 +5,7 @@
     reason = "an entity is declared for its table, and no test reads a row of one"
 )]
 
+use std::io::Read as _;
 use std::path::Path;
 
 use nest_rs_orm::__private::{draft, run_draft};
@@ -302,6 +303,49 @@ async fn the_input_that_ends_and_the_signal_write_nothing() {
          written\n"
     );
     assert_eq!(drafts.files(), []);
+}
+
+/// It did all it had to but write, and says it on a pipe that is full: the signal comes while it waits
+/// to be read.
+#[tokio::test]
+async fn a_signal_before_the_files_are_written_leaves_none() {
+    let kept: String = (0..1200)
+        .map(|nth| format!(", {}_{nth} text", "kept".repeat(14)))
+        .collect();
+    let old = POST.replace("slug text", &format!("slug text NOT NULL{kept}"));
+    let drafts = Drafts::over(&[("1_post", &old)]).await;
+    for words in ["add_slug", "--check"] {
+        let mut drafting = drafts.start(words);
+        let mut stdout = drafting.0.stdout.take().expect("its output");
+        let mut printed = Vec::new();
+        while !printed.ends_with(b"Post.slug") {
+            let mut byte = [0];
+            let read = stdout.read(&mut byte).expect("its output");
+            assert_ne!(read, 0, "{}", String::from_utf8_lossy(&printed));
+            printed.extend(byte);
+        }
+        drafting.signal("INT");
+        stdout.read_to_end(&mut printed).expect("the rest");
+        let code = drafting.0.wait().expect("its status").code();
+        let printed = String::from_utf8_lossy(&printed);
+        let last =
+            "ERROR draft stopped\n      signal     SIGINT\n      outcome    nothing was written\n";
+        assert!(printed.ends_with(last), "{words}: {code:?}");
+        assert_eq!(code, Some(130), "{words}");
+        assert_eq!(drafts.files(), [], "{words}");
+    }
+}
+
+#[tokio::test]
+async fn what_is_typed_before_a_question_is_shown_answers_none() {
+    let drafts = Drafts::over(&[("1_post", RENAMED)]).await;
+    let mut terminal = drafts.open("rename_two");
+    // The second line, and the one begun after it, wait on the terminal while the next one is drafted.
+    terminal.types("1 to 4: ", "1\n3\n3");
+    terminal.types("1 to 3: ", "2\n");
+    let printed = terminal.exits(0);
+    let kept = "--rename post.heading=title --keep post.short\n";
+    assert!(printed.ends_with(kept), "{printed}");
 }
 
 #[tokio::test]

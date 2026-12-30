@@ -332,6 +332,13 @@ pub fn stop_signal(command: &'static str) -> StopSignal {
     StopSignal(ASKED.subscribe())
 }
 
+/// [`stop_signal`], for work the command that holds it waits for: what the process says it abandons
+/// stays that command.
+#[must_use = "the first signal exits at once when nothing holds it"]
+pub fn joined_stop_signal() -> StopSignal {
+    StopSignal(ASKED.subscribe())
+}
+
 /// The process's first stop signal, held by the command [`stop_signal`] gave
 /// it to.
 #[derive(Clone, Debug)]
@@ -708,6 +715,13 @@ mod tests {
             written.load(Ordering::SeqCst),
             "the write it left behind was waited for"
         );
+    }
+
+    #[test]
+    fn work_that_joins_a_command_leaves_its_name() {
+        let _held = stop_signal("draft");
+        let _joined = joined_stop_signal();
+        assert!(matches!(*locked(&WAY_DOWN), Step::Command("draft")));
     }
 
     struct NothingToTearDown;

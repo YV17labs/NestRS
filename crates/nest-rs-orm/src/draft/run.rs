@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::ExitCode;
 
@@ -47,8 +47,8 @@ use crate::scratch_database::ScratchDatabase;
 /// `--check`, alone, prints what a draft with no answer would, asks nothing and writes nothing.
 ///
 /// Where its stdin and its stdout are both a terminal, it asks each question there, one after the
-/// other, and a number answers it; anywhere else it prints them all, each with its answers. Both
-/// write the same files.
+/// other, and a number typed after it answers it; anywhere else it prints them all, each with its
+/// answers. Both write the same files.
 ///
 /// `--squash` writes in the folder what one migration in place of the list is made of: `dump.sql`,
 /// the schema and the rows it makes as `pg_dump` says them, passwords included, `role.txt`, who dumped
@@ -130,11 +130,18 @@ pub async fn run_draft(draft: Draft, words: &[String]) -> u8 {
     code
 }
 
-/// The database of each round of a draft, dropped once its last line is said: dropping one waits for
-/// a checkpoint of the server.
+/// The database of each round of a draft. Dropping one waits for a checkpoint of the server.
 type Rounds = Vec<ScratchDatabase>;
 
-/// What `words` ask of `entities`, unless a signal comes before.
+/// What a command comes to, once it printed what it had to say.
+#[derive(Default)]
+struct Done {
+    code: u8,
+    /// Each file it is yet to write, and its text.
+    files: Vec<(PathBuf, String)>,
+}
+
+/// What `words` ask of `entities`, unless a signal comes before a file is written.
 async fn asked(
     draft: &Draft,
     words: &[String],
@@ -143,11 +150,24 @@ async fn asked(
     rounds: &mut Rounds,
     signal: StopSignal,
 ) -> Result<u8, Ended> {
-    tokio::select! {
+    let stopped = |signal| nothing(Ended::stopped("draft stopped", signal));
+    let done = tokio::select! {
         biased;
-        signal = signal.wait() => Err(nothing(Ended::stopped("draft stopped", signal))),
+        signal = signal.wait() => Err(stopped(signal)),
         done = whole(draft, words, process, entities, rounds) => done,
+    };
+    if done.is_ok() {
+        // It takes a moment, and a signal may come meanwhile.
+        rounds.clear();
     }
+    if let Some(signal) = signal.received() {
+        return Err(stopped(signal));
+    }
+    let Done { code, files } = done?;
+    let mut files = files.iter();
+    let written = files.try_for_each(|(path, text)| fs::write(path, text));
+    written.map_err(unwritten)?;
+    Ok(code)
 }
 
 async fn whole(
@@ -156,7 +176,7 @@ async fn whole(
     process: Environment,
     entities: Vec<&'static EntityInfo>,
     rounds: &mut Rounds,
-) -> Result<u8, Ended> {
+) -> Result<Done, Ended> {
     let command = Command::read(words).map_err(Ended::unwritten)?;
     if process.is_deployed() {
         let why = format!(
@@ -176,7 +196,12 @@ async fn whole(
     let config = config.map_err(|met| Ended::unwritten(error_message(&met)))?;
     let print = |said: &str| process::print(said).map_err(unwritten);
     match command {
-        Command::Squash { into } => print(&squashed(config, draft.list, &into).await?)?,
+        Command::Squash { into } => {
+            let (files, said) = squashed(config, draft.list).await?;
+            print(&said)?;
+            let files = files.map(|(name, text)| (into.join(name), text)).into();
+            Ok(Done { code: 0, files })
+        }
         Command::Check => {
             let name = "<name>";
             let outcome = drawn(&config, draft, &entities, name, &[], rounds).await?;
@@ -185,6 +210,7 @@ async fn whole(
                 let missing = Ended::failed("a migration is missing");
                 return Err(missing.with("to_write", format!("nestrs g migration {name}")));
             }
+            Ok(Done::default())
         }
         Command::Draft {
             name,
@@ -193,20 +219,24 @@ async fn whole(
         } => {
             let mut whole = answers.clone();
             let outcome = settled(&config, draft, &entities, &name, &mut whole, rounds).await?;
-            let is_asked = matches!(outcome, Outcome::Asked { .. });
-            if let Outcome::Drafted { files, .. } = &outcome {
-                write(files, &into).map_err(unwritten)?;
-            }
             let mut said = format!("{outcome}\n");
             if whole.len() > answers.len() {
                 said += "The same with no question: ";
                 said += &format!("nestrs g migration {name} {}\n", typed(&whole));
             }
             print(&said)?;
-            return Ok(is_asked.into());
+            Ok(match outcome {
+                Outcome::Asked { .. } => Done {
+                    code: 1,
+                    files: Vec::new(),
+                },
+                Outcome::Drafted { files, .. } => Done {
+                    code: 0,
+                    files: placed(files, &into),
+                },
+            })
         }
     }
-    Ok(0)
 }
 
 /// What a draft of `entities` comes to once the developer answered each question on their terminal,
@@ -261,13 +291,14 @@ pub(super) fn nothing(ended: Ended) -> Ended {
     ended.with("outcome", "nothing was written")
 }
 
-/// Write each of `files` in the folder `into`, its place first in its name.
-fn write(files: &[DraftFile], into: &Path) -> io::Result<()> {
-    let mut placed = files.iter().enumerate();
-    placed.try_for_each(|(place, file)| {
+/// Each of `files` in the folder `into`, its place first in its name.
+fn placed(files: Vec<DraftFile>, into: &Path) -> Vec<(PathBuf, String)> {
+    let placed = files.into_iter().enumerate();
+    let placed = placed.map(|(place, file)| {
         let name = format!("{place:06}_{}.sql", file.name);
-        fs::write(into.join(name), &file.sql)
-    })
+        (into.join(name), file.sql)
+    });
+    placed.collect()
 }
 
 #[cfg(test)]

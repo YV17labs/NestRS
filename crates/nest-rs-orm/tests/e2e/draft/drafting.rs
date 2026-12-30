@@ -209,8 +209,8 @@ async fn a_required_column_is_filled_by_the_developer_then_held_to_its_rows() {
              -- down\nALTER TABLE post ALTER COLUMN owner_id DROP NOT NULL;\n\n\
              ALTER TABLE post DROP COLUMN owner_id;\n",
             "-- to write: the owner_id of each row of post that stands. If one value is right \
-             for every row: write #[column(default = …)], delete these files and their lines in \
-             the list, then draft again\n\
+             for every row: take this draft back, from its first file (nestrs g migration <name> \
+             --remove), write #[column(default = …)], then draft again\n\
              -- UPDATE post SET owner_id = … WHERE owner_id IS NULL;\n\n\
              -- down\n-- nothing: the column leaves with the file that added it\n",
             "-- reads every row of post, which is read and written meanwhile\n\

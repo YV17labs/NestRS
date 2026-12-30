@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use nest_rs_config::{__private::boot_environment, Config as _, Environment};
-use nest_rs_core::__private::{StopSignal, stop_signal};
+use nest_rs_core::__private::{StopSignal, joined_stop_signal};
 use nest_rs_core::error_message;
 use nest_rs_core::operation_log::duration_ms;
 use nest_rs_database::__private::target::ORM;
@@ -143,7 +143,7 @@ pub(crate) async fn apply_all(
     dialer: DirectDialer,
 ) -> Result<(), Ended> {
     let up = Command::Change(Change::Up { to: None });
-    let signal = stop_signal("migrate");
+    let signal = joined_stop_signal();
     Run::whole(
         list,
         up,

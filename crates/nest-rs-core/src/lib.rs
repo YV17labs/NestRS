@@ -391,7 +391,9 @@ pub mod __private {
         carries, new_unit_context, pending_of, take_pending, withhold_from_reads,
     };
     pub use crate::uri::{is_uri_text, percent_decoded};
-    pub use crate::way_down::{MainCrate, Received, StopSignal, flush_console, main, stop_signal};
+    pub use crate::way_down::{
+        MainCrate, Received, StopSignal, flush_console, joined_stop_signal, main, stop_signal,
+    };
     pub use crate::wiring::BoundKey;
 
     pub use schemars;

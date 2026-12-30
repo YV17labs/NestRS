@@ -3795,6 +3795,7 @@ dependencies = [
  "nest-rs-orm",
  "nest-rs-orm-macros",
  "nest-rs-testing",
+ "rustix",
  "serde",
  "serde_json",
  "sqlx",

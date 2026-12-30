@@ -37,3 +37,9 @@ Refused:
 - **Renaming at export**, in a span processor, with `actor_id` kept on the
   `tracing` span: one name inside the process and another outside it, and a
   processor reading every span's attributes.
+
+## 2026-12-30 — the address leaves on the span too
+
+The third point above leans on nestrs refusing `client.address`, which the
+request's span records since this date (`access-line-names-its-client.md`). It
+stands without it: `enduser.id` is personal data, and the page says what leaves.

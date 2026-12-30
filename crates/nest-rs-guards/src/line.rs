@@ -16,7 +16,7 @@ use crate::Denial;
 use crate::denial::failure_chain;
 
 /// Every field a denial line carries, in the order its values are given.
-const FIELDS: [&str; 19] = [
+const FIELDS: [&str; 20] = [
     "message",
     "guard",
     "unit",
@@ -32,6 +32,7 @@ const FIELDS: [&str; 19] = [
     "resource",
     "address",
     "conn_id",
+    "client_ip",
     "status",
     "reason",
     "retry_after_ms",
@@ -112,9 +113,11 @@ fn line(target: &'static str, message: &'static str, level: Level) -> &'static L
 /// served, by the fields the unit's `mounted` line names it by
 /// ([`ServedAddress`](nest_rs_core::ServedAddress)) or the handler's `address`
 /// on a view stating none, the connection it arrived on (`conn_id`, as every
-/// WebSocket line names it), the status, the denial's reason, the wait its
-/// `Retry-After` says (`retry_after_ms`), and the chain behind a denial keeping a cause — never a denial's own text
-/// otherwise, which may name what no line carries.
+/// WebSocket line names it), the client its edge resolved (`client_ip`, as the
+/// access line names it), the status, the denial's reason, the wait its
+/// `Retry-After` says (`retry_after_ms`), and the chain behind a denial keeping a
+/// cause — never a denial's own text otherwise, which may name what no line
+/// carries.
 pub(crate) fn file_denial(
     message: &'static str,
     guard: &'static str,
@@ -149,6 +152,7 @@ pub(crate) fn file_denial(
             Some(resource),
             Some(address),
             Some(conn_id),
+            Some(client_ip),
             Some(status),
             Some(reason),
             Some(retry_after_ms),
@@ -177,7 +181,11 @@ pub(crate) fn file_denial(
         let served = cx.served_address();
         let declared = served.is_none().then(|| handler.address());
         let served = served.unwrap_or_default();
-        let arrived_on = cx.peer().and_then(|peer| peer.connection);
+        let peer = cx.peer();
+        let arrived_on = peer.and_then(|peer| peer.connection);
+        let client = peer
+            .and_then(|peer| peer.address)
+            .map(tracing_core::field::display);
         let code = denial.http_status();
         let why = denial.reason();
         let wait = denial.retry_after_secs().map(|secs| u64::from(secs) * 1000);
@@ -199,6 +207,7 @@ pub(crate) fn file_denial(
             (resource, Some(&served.resource)),
             (address, Some(&declared)),
             (conn_id, Some(&arrived_on)),
+            (client_ip, Some(&client)),
             (status, Some(&code)),
             (reason, Some(&why)),
             (retry_after_ms, Some(&wait)),
@@ -216,7 +225,7 @@ mod tests {
         HandlerDeclaration, MetaLevels, declare_handler, declare_unit, log_filter, new_unit_context,
     };
     use nest_rs_core::operation_log::Kind;
-    use nest_rs_core::{Handler, Posture, ServedAddress, UnitView};
+    use nest_rs_core::{Handler, Peer, Posture, ServedAddress, UnitView};
     use tracing_subscriber::Registry;
     use tracing_subscriber::layer::{Context, SubscriberExt as _};
 
@@ -337,6 +346,29 @@ mod tests {
         posture: Posture::Gated,
         meta: MetaLevels::default,
     });
+
+    /// A denial names the client its edge resolved, and none where it knows none.
+    #[test]
+    fn an_attack_is_traced_to_its_source_by_the_line_of_a_denial() {
+        let client = std::net::IpAddr::from([203, 0, 113, 7]);
+        for (address, said) in [(Some(client), Some("203.0.113.7")), (None, None)] {
+            let logs = nest_rs_testing::LogCapture::install();
+            let mut view = Socket;
+            let peer = Some(Peer::new(address, None));
+            let cx = new_unit_context(&MESSAGE, &mut view, peer, None);
+
+            file_denial(
+                "guard denied the message",
+                "Door",
+                "acme::door",
+                &cx,
+                &Denial::forbidden("closed"),
+            );
+
+            let line = logs.expect_one("acme::door", "guard denied the message");
+            assert_eq!(line.field("client_ip").as_deref(), said);
+        }
+    }
 
     /// A view stating its address has it said in place of the handler's, and a
     /// framework endpoint, which dispatches to no method, names none.

@@ -103,10 +103,11 @@ after the caller's; `X-Real-IP`, one hop, is read from its last line.
 
 <Aside type="caution">
 Treat the result as **observational** (geolocation hints, sampling keys),
-never as an authn or authz input — and as personal data: the framework writes it
-on no line and no span, and a line of yours holding it holds personal data. The peer is trustworthy; the hop behind
-it is only as trustworthy as the proxy that wrote it — list an ingress here only
-if it strips and rewrites the client's own forwarding headers.
+never as an authn or authz input — and as personal data, which the
+[access line](/opentelemetry/operation-log/#who-sent-the-request) keeps to trace an
+attack. The peer is trustworthy; the hop behind it is only as trustworthy as the
+proxy that wrote it — list an ingress here only if it strips and
+rewrites the client's own forwarding headers.
 
 The [throttler](/rate-limiting/) resolves the client through this same
 mechanism, from this same list, so a request is never rate-limited as one

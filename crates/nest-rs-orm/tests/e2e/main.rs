@@ -51,6 +51,7 @@ mod retry;
 mod sales;
 mod search_path;
 mod testing;
+mod waited_write;
 
 /// The blog of two orgs, as its entities declare it and filled alike for both.
 const BLOG: &[nest_rs_orm::__private::Migration] =

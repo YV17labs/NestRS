@@ -90,6 +90,7 @@ enum Voice {
 /// A text made of texts of the source and of `$n::type`, each value bound beside it: nothing
 /// here takes a text a caller built.
 pub(crate) struct Sql {
+    kind: Kind,
     collection: &'static str,
     text: String,
     bound: Binding,
@@ -103,7 +104,7 @@ pub(crate) struct Sql {
     voice: Voice,
     /// Where an insert gives what `.given()` reads, the columns that may be null it leaves unsaid.
     unsaid: Option<Vec<&'static ColumnInfo>>,
-    /// Whether the rows it reads are locked.
+    /// Whether the rows it finds are locked, as a write's are.
     locks: bool,
 }
 
@@ -112,13 +113,17 @@ const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives 
 
 impl Sql {
     /// The statement on `collection`, the table of `entity`, that `head` starts, which
-    /// `table.rs` alone writes.
+    /// `table.rs` alone writes. A row found by a write that changed while it was waited for is asked
+    /// again beside the row it was joined to, and never the one it points to since: nothing is joined
+    /// to it (`.claude/decisions/the-orm-walks-and-locks.md`).
     pub(crate) fn starting(
+        kind: Kind,
         entity: &'static EntityInfo,
         collection: &'static str,
         head: &'static str,
     ) -> Self {
         Self {
+            kind,
             collection,
             text: head.to_owned(),
             bound: Binding::of(entity),
@@ -127,14 +132,14 @@ impl Sql {
             reaches: live_alone,
             voice: Voice::Asked,
             unsaid: None,
-            locks: false,
+            locks: kind == Kind::Write,
         }
     }
 
     /// The statement it is, once written.
-    pub(crate) fn ended(self, kind: Kind, operation: &'static str) -> Statement {
+    pub(crate) fn ended(self, operation: &'static str) -> Statement {
         Statement {
-            kind,
+            kind: self.kind,
             operation,
             collection: Some(self.collection),
             text: Cow::Owned(self.text),
@@ -370,9 +375,7 @@ impl Sql {
         self.voice = around;
     }
 
-    /// Say whether it locks the rows it reads. One that changed while it was waited for is asked again
-    /// beside the row it was joined to, and never the one it points to since: nothing is joined to it
-    /// (`.claude/decisions/the-orm-walks-and-locks.md`).
+    /// Say whether it locks the rows it reads.
     pub(crate) fn locking(&mut self, locks: bool) {
         self.locks = locks;
     }

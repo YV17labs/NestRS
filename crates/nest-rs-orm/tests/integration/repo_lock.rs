@@ -58,7 +58,7 @@ async fn nothing_is_joined_to_a_row_that_is_locked() {
     assert!(!written.contains("LEFT JOIN"), "{written}");
     let (asked, fenced) = (
         written.matches("SELECT 1 FROM").count(),
-        written.matches(" OFFSET 0)").count(),
+        written.matches(") IS TRUE").count(),
     );
     assert_eq!((asked, fenced), (3, 3), "{written}");
 }

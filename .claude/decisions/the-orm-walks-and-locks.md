@@ -1,6 +1,7 @@
 # The ORM walks a table, holds rows and names, and runs a conflict again
 
-2026-12-30. `.chunks(500)` answers what `.all()` would, 500 rows at a time. `.for_update()` holds the
+2026-12-30. A write that waited for a row asks what a relation says of the row as it is (*A row that
+was waited for*). `.chunks(500)` answers what `.all()` would, 500 rows at a time. `.for_update()` holds the
 rows a select reads until its transaction ends, and `advisory_lock(name)` a name where no row stands
 for what is held, an import or a reindex. `retry_on_conflict(work)` runs again what met another
 transaction. Correctness decided what follows, then performance. No
@@ -55,13 +56,8 @@ of `RepoSelect::chunks`, `for_update` and `for_share`, of `advisory_lock` and of
 - Rows are locked in the order of the key where the select says none.
 - What becomes of a row another transaction holds is said once, after a lock alone: the types refuse
   `skip_locked` beside `no_wait`.
-- **Nothing is joined to a row that is locked.** One that changed while it was waited for is asked
-  again by PostgreSQL beside the row it was joined to before, and never beside the one it points to
-  since. Run on PostgreSQL 18.7, a post moved to a banned author meanwhile was answered and locked
-  under a rule that bars them, since `NOT EXISTS` is planned as a join; one moved between two
-  authors a rule allows was left out; and one read with its author was answered with none. So each
-  `EXISTS` of such a statement ends in `OFFSET 0`, which the planner joins to nothing and runs again
-  for the row as it now is, and what `with` adds is read by a statement of its own.
+- Nothing is joined to a row that is locked, as below, and what `with` adds is read by a statement of
+  its own: joined, one read with its author was answered with none.
 
 **Refused:**
 
@@ -72,13 +68,53 @@ of `RepoSelect::chunks`, `for_update` and `for_share`, of `advisory_lock` and of
 
 **Known limits, and what closes each:**
 
-- A row that another one came to point to since the statement began is not seen by what a rule asks
-  of it: `Author::posts.has(…)` reads the posts there were. Lock the row that decides.
-- A subquery written by hand in a `condition!` may be joined as above: bound it with `OFFSET 0`.
-- A write that waits for a row and asks something of a relation, `update_many(Post::author.has(…))`,
-  is asked again the same way, in the statement of the write, which this change does not touch.
 - A window beside a lock is the server's refusal.
 - The row of another entity is locked by its own `Repo`.
+
+## A row that was waited for
+
+**What it guarantees** (`sql.rs`, `table.rs`; `nest-rs-orm/src/repo_deletion.rs`): a lock or a write
+that waited for a row asks its caller's rules, and their own condition, of the row as the other
+transaction left it. So does an insert of the row a key it gives points to, which it locks.
+
+PostgreSQL asks a condition again of a row that changed while it was waited for, but beside the row it
+was *joined* to before, never beside the one it points to since. Run on PostgreSQL 18.7, a post of
+`ada`'s given to another author while each write waited for it, before this was held:
+
+| What asks of its author | `update`, `update_many` | `delete`, `soft_delete`, `restore`, and of many | `or_update` |
+|---|---|---|---|
+| a denial, given to one it bars | refused by their answer | **written** | refused |
+| a denial beside its org's grant, the same | nothing written | nothing written | refused |
+| `!Post::author.has(…)` of its caller's, the same | **written**, of many | **written**, of many | no condition |
+| a grant or `Post::author.has(…)`, given to one it allows | left out | left out | written |
+
+`NOT EXISTS` is planned as a join wherever it stands alone, and `EXISTS` too. So a statement says what it
+does before it is written, and each `EXISTS` of one that locks or writes ends in `IS TRUE`, which changes
+no answer and which the planner joins to nothing: one place in the crate, no verb to forget. An
+`or_update` asks its condition of the row it already holds.
+
+A rule on the row's own columns is written as it was. Through a relation, of a post by its key among
+200,000, whose author is one of 10,000, a delete goes from 60 to 39 microseconds under a grant and
+from 54 to 29 under a denial, the planner having one table to look at. Of 1,000 posts, 1.3 and 1.4
+milliseconds: it reads the authors once, hashed, as the join did.
+
+`soft_delete` answered that the post was deleted, and left it live: what it finds nothing of is now
+answered as deleted only where it stands deleted.
+
+**Refused:**
+
+- **`OFFSET 0` in the `EXISTS`**, which locks had first. It holds as much, and looks for each row alone:
+  508 milliseconds against 271 to update 30,000 rows of 300,000.
+- **`CASE WHEN true THEN EXISTS (…) END`.** The same plan at the same cost, in twice the words, and
+  another form than SeaORM's rules take (`field-grant-limits-a-write.md`, 2026-12-30).
+
+**Known limits, and what closes each:**
+
+- The other table is read as it was when the statement began: an author banned while the write waits
+  does not hold it, and `Author::posts.has(…)` reads the posts there were. Lock the row that decides.
+- A subquery written by hand in a `condition!` may be joined as above: end it in `IS TRUE`.
+- A deleted post moved, while a restore of both its authors waits for it, from one to the other: it
+  stays deleted. Restore it by its key.
 
 ## A name
 

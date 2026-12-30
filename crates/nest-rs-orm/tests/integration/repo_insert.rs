@@ -576,11 +576,12 @@ async fn what_fills_a_row_fits_too_and_a_right_is_told_before_a_size() {
     let refused = unserved(of("eu"), async {
         let elsewhere = insert("nine told").set(Pallet::region, "us");
         assert_eq!(forbidden(elsewhere.await), ["region"]);
-        let update = Repo::<Pallet>::update(9).set(Pallet::label, "nine told");
+        let update = || Repo::<Pallet>::update(9).set(Pallet::label, "nine told");
         assert_eq!(
-            forbidden(update.set(Pallet::region, "us").await),
+            forbidden(update().set(Pallet::region, "us").await),
             ["region"]
         );
+        assert_eq!(too_large(update().await, "nine told").1, "label");
         Ok(())
     });
     assert!(matches!(refused.await, Err(Failed::Unit(_))));

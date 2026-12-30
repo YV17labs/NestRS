@@ -323,6 +323,11 @@ pub(super) fn unfilled(entity: &EntityInfo, place: usize) -> Option<String> {
     }
 }
 
+/// Whether the database computes the column of `entity` at `place` from others.
+pub(super) fn is_computed(entity: &EntityInfo, place: usize) -> bool {
+    matches!(filling(entity, place), Filling::Computed)
+}
+
 /// What fills the column of `entity` at `place`, a plain one that stood, as the developer is to
 /// write it.
 pub(super) fn give(reading: &Reading, table: &Name, entity: &EntityInfo, place: usize) -> Piece {
@@ -453,8 +458,12 @@ pub(super) fn retype(
     let standing = reading.standing.column(table, &column);
     let from = standing.map_or(held, |column| &column.sql);
     let default = standing.and_then(|column| column.default.as_deref());
-    let renewed = default.filter(|_| Cast::renews_a_default(held, &said));
     let sequence = standing.and_then(|column| column.sequence.as_ref());
+    let does = Cast::between(held, &said);
+    let using = Cast::using(&written, held, &said, &to);
+    // Postgres casts a default as it does a value, by itself or not at all.
+    let by_itself = using.is_empty() && !matches!(does, Cast::Loses(_));
+    let renewed = default.filter(|_| !by_itself || Cast::renews_a_default(held, &said));
     let changed = |to: &str, using: &str, default: Option<&str>| {
         let mut clauses = vec![format!("ALTER COLUMN {written} TYPE {to}{using}")];
         if renewed.is_some() {
@@ -466,9 +475,11 @@ pub(super) fn retype(
         altered(&of, &clauses)
     };
     let own = entity.constant(place);
-    let set = renewed.map(|default| own.as_deref().unwrap_or_else(|| literal(default)));
-    let does = Cast::between(held, &said);
-    let using = Cast::using(&written, held, &said, &to);
+    let set = renewed.and_then(|default| match (&own, does) {
+        (Some(own), _) => Some(own.as_str()),
+        (None, Cast::Loses(_)) => None,
+        _ => Some(literal(default)),
+    });
     let whole =
         sequence.filter(|_| matches!(sql, SqlType::SmallInt | SqlType::Int | SqlType::BigInt));
     let counted = |to: &str| whole.map(|(name, _)| format!("ALTER SEQUENCE {name} AS {to};"));
@@ -477,8 +488,11 @@ pub(super) fn retype(
     let words = match does {
         Cast::Loses(why) => {
             let how = Cast::to_correct(&written, held, sql, &to);
+            let lost = renewed.filter(|_| own.is_none()).map(literal);
+            let lost = lost.map(|default| format!(". Its default was {default}: say it again"));
             up.push(note(&format!(
-                "to write: how each {from} becomes {to}. By itself, {why}"
+                "to write: how each {from} becomes {to}. By itself, {why}{}",
+                lost.unwrap_or_default()
             )));
             let nulls = format!(" USING NULL::{to}");
             rehearsed = Some(vec![changed(&to, &nulls, set)]);

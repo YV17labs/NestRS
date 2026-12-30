@@ -2,6 +2,7 @@
 
 use nest_rs_database::__private::{Leftover, leftovers};
 
+use super::columns::{is_computed, name};
 use super::drafting::Drafting;
 use super::names::Name;
 use super::object::Object;
@@ -12,7 +13,24 @@ impl Drafting {
     pub(super) fn unchecked(&self) -> Vec<String> {
         let standing = self.reading.standing.tables.iter();
         let stood = standing.filter(|table| !self.made.contains(&table.name));
-        stood.flat_map(|table| self.of_table(table)).collect()
+        let mut lines: Vec<_> = stood.flat_map(|table| self.of_table(table)).collect();
+        let mut met = self.differences();
+        // An answer said that a trigger fills one computed.
+        met.retain(|met| {
+            let computed = met.column.is_some_and(|place| is_computed(met.entity, place));
+            !computed && self.is_left_to_a_trigger(met)
+        });
+        for met in met {
+            let table = self.reading.table_of(met.entity);
+            let trigger = self.reading.trigger(&table).unwrap_or_default();
+            let name = met.column.map(|place| name(met.entity, place));
+            let column = Object::Column(table.clone(), name.unwrap_or_default());
+            lines.push(format!(
+                "{} has no default, and the trigger {trigger} may fill it",
+                column.said(&self.reading)
+            ));
+        }
+        lines
     }
 
     fn of_table(&self, table: &StandingTable) -> Vec<String> {

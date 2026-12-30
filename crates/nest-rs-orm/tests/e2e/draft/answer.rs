@@ -130,8 +130,11 @@ async fn a_table_and_a_type_move_to_another_schema_with_their_rows() {
     let entities = [Post::info()];
     let (_, printed) = bench.printed(&entities, "").await;
     let answers = "--rename post=billing.post --rename state=billing.state";
-    let suggested = format!("  nestrs g migration drafted {answers}");
-    assert_eq!(printed.lines().last(), Some(&*suggested), "{printed}");
+    for way in answers.split(" --") {
+        assert!(printed.contains(way), "{way}: {printed}");
+    }
+    let suggested = "  nestrs g migration drafted --keep post --keep state";
+    assert_eq!(printed.lines().last(), Some(suggested), "{printed}");
     let (files, _) = bench.printed(&entities, answers).await;
     let [file] = &files[..] else {
         panic!("{files:#?}");

@@ -19,7 +19,7 @@ pub(super) struct Standing {
     pub(super) words: BTreeSet<String>,
     /// Each table, view, index and sequence: one name is one of them in its schema.
     pub(super) taken: BTreeSet<Name>,
-    /// Each table but the framework's own, an extension's and a partition.
+    /// Each table but the framework's own, SeaORM's record, an extension's and a partition.
     pub(super) tables: Vec<StandingTable>,
     /// Each type of labels but an extension's.
     pub(super) types: Vec<StandingType>,
@@ -33,6 +33,8 @@ pub(super) struct StandingTable {
     pub(super) columns: Vec<StandingColumn>,
     pub(super) indexes: Vec<StandingIndex>,
     pub(super) foreign_keys: Vec<StandingKey>,
+    /// Each trigger that may fill any column of a row inserted.
+    pub(super) triggers: Vec<String>,
     /// The name of each of its constraints.
     pub(super) constraints: BTreeSet<String>,
 }
@@ -43,6 +45,8 @@ pub(super) struct StandingColumn {
     /// Its type whole: its length, its collation.
     pub(super) sql: String,
     pub(super) default: Option<String>,
+    /// Whether it is filled where a row is written without it, whatever a trigger does.
+    pub(super) filled: bool,
     /// What it is computed from, where it is.
     pub(super) computed: Option<String>,
     /// The sequence it owns and its type, where a `serial` made it.
@@ -170,6 +174,7 @@ WITH ours AS (
     SELECT c.oid, c.relname, n.nspname
     FROM pg_class c JOIN ours n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relname NOT LIKE 'nestrs\_%'
+        AND c.relname <> 'seaql_migrations'
         AND NOT EXISTS (
             SELECT FROM pg_depend
             WHERE classid = 'pg_class'::regclass AND objid = c.oid AND deptype = 'e')
@@ -194,6 +199,9 @@ THEN json_build_object(
                         || CASE WHEN a.attcollation <> t.typcollation
                             THEN ' COLLATE ' || a.attcollation::regcollation::text ELSE '' END,
                     'default', CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, c.oid) END,
+                    'filled', a.attidentity <> '' OR a.attgenerated <> ''
+                        OR coalesce(pg_get_expr(d.adbin, c.oid), t.typdefault, 'NULL::')
+                            NOT LIKE 'NULL::%',
                     'computed', CASE WHEN a.attgenerated <> '' THEN pg_get_expr(d.adbin, c.oid) END,
                     'sequence', (
                         SELECT ARRAY[s.seqrelid::regclass::text, format_type(s.seqtypid, NULL)]
@@ -281,6 +289,10 @@ THEN json_build_object(
                 FROM pg_constraint k
                 WHERE k.conrelid = c.oid AND k.contype = 'f' AND k.conenforced
                 ORDER BY k.conname),
+            'triggers', ARRAY(
+                SELECT tgname FROM pg_trigger
+                WHERE tgrelid = c.oid AND tgtype & 7 = 7 AND tgenabled IN ('O', 'A')
+                ORDER BY tgname),
             'constraints', ARRAY(SELECT conname FROM pg_constraint WHERE conrelid = c.oid))
         FROM tables c
         ORDER BY c.nspname, c.relname),

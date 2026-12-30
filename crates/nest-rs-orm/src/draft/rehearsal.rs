@@ -77,6 +77,27 @@ impl Reading {
         shapes.find(|shape| shape.name == whole)
     }
 
+    /// Say of each column whether the table fills it. The boot takes one a trigger may fill for
+    /// filled, and a draft asks.
+    fn fill(&mut self) {
+        let triggered = self.standing.tables.iter();
+        for table in triggered.filter(|table| !table.triggers.is_empty()) {
+            let whole = table.name.to_string();
+            let shapes = self.catalog.tables.iter_mut().flatten();
+            for shape in shapes.filter(|shape| shape.name == whole) {
+                for (column, held) in shape.columns.iter_mut().zip(&table.columns) {
+                    column.filled = held.filled;
+                }
+            }
+        }
+    }
+
+    /// The trigger that may fill a column of `table`, where there is one.
+    pub(super) fn trigger(&self, table: &Name) -> Option<&str> {
+        let triggers = &self.standing.table(table)?.triggers;
+        triggers.first().map(String::as_str)
+    }
+
     /// Whether a constraint of `table` is named `name`.
     pub(super) fn constrains(&self, table: &Name, name: &str) -> bool {
         let table = self.standing.table(table);
@@ -140,6 +161,7 @@ impl Rehearsal {
             let table = reading.table_of(entity);
             reading.of.entry(table).or_default().push(entity);
         }
+        reading.fill();
         Ok(reading)
     }
 

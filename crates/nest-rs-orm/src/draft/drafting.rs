@@ -448,6 +448,18 @@ impl Drafting {
         })
     }
 
+    /// Whether `met`, a column nothing fills but a trigger may, stays so: one computed is asked, for
+    /// its values.
+    pub(super) fn is_left_to_a_trigger(&self, met: &Difference) -> bool {
+        let table = self.reading.table_of(met.entity);
+        let (Differing::Unfilled, Some(place)) = (&met.what, met.column) else {
+            return false;
+        };
+        let column = Object::Column(table.clone(), columns::name(met.entity, place));
+        self.reading.trigger(&table).is_some()
+            && (!columns::is_computed(met.entity, place) || self.answers.keeps(&column))
+    }
+
     /// When `met` is settled among the others.
     fn stage(&self, met: &Difference) -> Stage {
         let entity = met.entity;
@@ -487,7 +499,9 @@ impl Drafting {
                     false => Stage::Null,
                 }
             }
-            Differing::Unfilled | Differing::Defaulted | Differing::Generated => Stage::Filled,
+            Differing::Unfilled if self.is_left_to_a_trigger(met) => Stage::Kept,
+            Differing::Defaulted => Stage::Default,
+            Differing::Unfilled | Differing::Generated => Stage::Filled,
             Differing::OnDelete(..) => Stage::ForeignKey,
             Differing::NoForeignKey(_) => {
                 let mut by = entity.relations.iter();
@@ -578,6 +592,8 @@ enum Stage {
     Column,
     /// Once what it is computed from stands.
     Computed,
+    /// A default that leaves, which the next type of its column may not take.
+    Default,
     Type,
     Null,
     Filled,

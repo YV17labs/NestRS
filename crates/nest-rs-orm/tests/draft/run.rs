@@ -127,8 +127,7 @@ async fn nothing_to_draft_is_said_and_writes_nothing() {
     let printed = drafts.run("again", 0);
     assert_eq!(
         printed,
-        "The entities and the migrations agree: nothing to draft. A migration written by hand: \
-         nestrs g migration <name> --empty\n"
+        "Nothing to draft. A migration written by hand: nestrs g migration <name> --empty\n"
     );
     assert_eq!(drafts.files(), []);
 }
@@ -142,7 +141,7 @@ async fn no_file_is_written_while_a_question_stands() {
         printed.starts_with("post.heading is read by no field, and \"title\" is missing"),
         "{printed}"
     );
-    let suggested = "nestrs g migration rename_title --rename post.heading=title\n";
+    let suggested = "nestrs g migration rename_title --keep post.heading\n";
     assert!(printed.ends_with(suggested), "{printed}");
     assert_eq!(drafts.files(), []);
 

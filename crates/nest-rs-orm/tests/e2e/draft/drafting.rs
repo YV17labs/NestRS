@@ -385,6 +385,52 @@ async fn a_default_no_field_leaves_to_its_table_goes() {
     );
 }
 
+/// No default of an integer is one of a boolean.
+#[tokio::test]
+async fn a_default_leaves_or_is_said_again_before_its_column_takes_another_type() {
+    #[entity(table = "note")]
+    struct Note {
+        id: Uuid,
+        seen: Option<bool>,
+        #[column(default = true)]
+        read: bool,
+    }
+    let files = Change {
+        said: &[
+            "Note.seen: the column has a default, and a `None` writes a null over it: mark the \
+             field `#[column(default)]` to leave it to the table; its default is dropped",
+            "Note.seen: the column is integer, and the field reads boolean; to write: by itself, a \
+             value may change",
+            "Note.read: the column is integer, and the field reads boolean; to write: by itself, a \
+             value may change",
+        ],
+        written: &[
+            ("-- ALTER TABLE note", "ALTER TABLE note"),
+            ("--     ALTER", "    ALTER"),
+        ],
+        undone: false,
+        ..Change::of::<Note>(
+            "CREATE TABLE note (id uuid PRIMARY KEY, seen integer DEFAULT 1, \
+             read integer NOT NULL DEFAULT 0);",
+            "INSERT INTO note VALUES (gen_random_uuid());",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(files.len(), 3, "{files:#?}");
+    assert!(
+        files[2].starts_with(
+            "-- to write: how each integer becomes boolean. By itself, a value may change\n\
+             -- ALTER TABLE note\n\
+             --     ALTER COLUMN read DROP DEFAULT,\n\
+             --     ALTER COLUMN read TYPE boolean USING read::boolean,\n\
+             --     ALTER COLUMN read SET DEFAULT true;\n"
+        ),
+        "{}",
+        files[2]
+    );
+}
+
 /// `kept` and `noted` have theirs already, printed by the server otherwise than the field says it.
 #[tokio::test]
 async fn the_default_of_a_column_that_stands_follows_its_constant() {

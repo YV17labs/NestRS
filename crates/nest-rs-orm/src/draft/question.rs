@@ -1,5 +1,6 @@
 //! [`Question`] — what the entities do not say and the draft does not guess.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -91,13 +92,14 @@ impl Asking<'_> {
             self.tables(),
             self.types(),
             self.columns(),
+            self.computed(),
             self.labels(),
             self.orders(),
         ];
         of.into_iter().flatten().collect()
     }
 
-    /// A table no entity says beside a missing one that has each of its columns.
+    /// A table no entity says beside each one that is missing.
     fn tables(&self) -> Vec<Asked> {
         let missing = self.differences.iter();
         let missing = missing.filter(|met| matches!(met.what, Differing::NoTable(_)));
@@ -107,41 +109,46 @@ impl Asking<'_> {
         missing.dedup_by(|one, before| one.0 == before.0);
         let standing = self.reading.standing.tables.iter();
         let unsaid = standing.filter(|table| self.reading.entities_of(&table.name).is_empty());
-        let asked = unsaid.filter_map(|table| {
-            let has = |(name, _): &&(Name, &'static str)| {
-                let of = self.reading.entities_of(name);
-                let mut columns = table.columns.iter();
-                columns.all(|held| {
-                    let mut read = of.iter().flat_map(|entity| entity.columns);
-                    read.any(|column| column.name.to_string() == held.name)
-                })
+        let unsaid = unsaid.filter(|_| !missing.is_empty());
+        let asked = unsaid.map(|table| {
+            let read = |name: &Name, column: &str| {
+                let of = self.reading.entities_of(name).iter();
+                let mut read = of.flat_map(|entity| entity.columns);
+                read.any(|read| read.name.to_string() == column)
             };
-            let new: Vec<_> = missing.iter().filter(has).collect();
+            let shared = |name: &Name| {
+                let columns = table.columns.iter();
+                columns.filter(|held| read(name, &held.name)).count()
+            };
             let of = Object::Table(table.name.clone());
             let old = of.said(self.reading);
-            let names: Vec<_> = new.iter().map(|(_, entity)| (*entity).to_owned()).collect();
-            let said = match &names[..] {
-                [] => return None,
-                [one] => format!("{one}, which has each of its columns, has no table"),
-                several => {
-                    let several = several.join(", ");
-                    format!("{several}, which have each of its columns, have no table")
-                }
-            };
-            let renames = new.iter().map(|(new, _)| {
-                let does = match new.schema == table.name.schema {
-                    true => "the same table, under its new name",
-                    false => "the same table, in its new schema",
+            let mut new: Vec<_> = missing
+                .iter()
+                .map(|(name, _)| (shared(name), name))
+                .collect();
+            new.sort_by_key(|(shared, _)| Reverse(*shared));
+            let renames = new.into_iter().map(|(shared, new)| {
+                let new_place = match new.schema == table.name.schema {
+                    true => "under its new name",
+                    false => "in its new schema",
                 };
-                Way::new(
-                    [Answer::Rename(old.clone(), beside(&table.name, new))],
-                    does,
-                )
+                let does = format!(
+                    "the same table, {new_place}: {shared} of its {} columns {} there",
+                    table.columns.len(),
+                    if shared == 1 { "is" } else { "are" }
+                );
+                let rename = Answer::Rename(old.clone(), beside(&table.name, new));
+                Way::new([rename], does)
             });
-            let said = format!("{old} is the table of no entity, and {said}");
+            let entities: Vec<_> = missing.iter().map(|(_, entity)| *entity).collect();
+            let has = if entities.len() == 1 { "has" } else { "have" };
+            let said = format!(
+                "{old} is the table of no entity, and {} {has} no table",
+                entities.join(", ")
+            );
             let keep = "it stays beside the new one, with its rows";
             let drop = "it leaves, with its rows";
-            Some((of, question(said, renames, &old, keep, drop)))
+            (of, question(said, renames, &old, keep, drop))
         });
         asked.collect()
     }
@@ -199,28 +206,43 @@ impl Asking<'_> {
         let whole = |name: &str| Object::Column(table.clone(), name.into()).said(self.reading);
         let met = self.differences.iter();
         let met = met.filter(|met| self.reading.table_of(met.entity) == *table);
-        // Each column of its type a field reads, and whether one stands under that name.
-        let mut new: Vec<(String, Option<&str>)> = Vec::new();
+        // Each missing column a rename may make it, and each that stands under a type a field no
+        // longer reads, where the field reads that of this one.
+        let (mut gone, mut taken) = (Vec::new(), None);
         for met in met {
             let Some(place) = met.column else { continue };
             let wanted = &met.entity.columns[place];
-            let stands = match &met.what {
-                Differing::NoColumn => None,
-                Differing::Type(stands) => Some(&**stands),
-                _ => continue,
-            };
-            let one = (columns::name(met.entity, place), stands);
-            if held.sql.contains(&wanted.sql.to_string()) && !new.contains(&one) {
-                new.push(one);
+            let name = columns::name(met.entity, place);
+            let sql = wanted.sql.to_string();
+            let same = held.sql.contains(&sql);
+            match &met.what {
+                Differing::NoColumn if !wanted.generated => gone.push((!same, name, sql)),
+                Differing::Type(stands) if same && taken.is_none() => taken = Some((name, stands)),
+                _ => {}
             }
         }
+        // Those of its type first.
+        gone.sort_by_key(|(other, ..)| *other);
+        gone.dedup();
+        let alike = gone.iter().filter(|(other, ..)| !other).count();
         let refuses = !held.nullable && !held.filled;
-        let gone: Vec<_> = new.iter().filter(|(_, stands)| stands.is_none()).collect();
-        let gone: Vec<_> = gone.into_iter().map(|(name, _)| name.clone()).collect();
-        if let Some(missing) = missing(&gone) {
-            let said = format!("{old} is read by no field, and {missing}, of the same type");
-            let renames = gone.into_iter().map(|new| {
-                let does = "the same column, under its new name";
+        let names: Vec<_> = gone.iter().map(|(_, name, _)| name.clone()).collect();
+        if let Some(missing) = missing(&names)
+            && (alike > 0 || taken.is_none())
+        {
+            let of_type = if alike == gone.len() {
+                ", of the same type"
+            } else {
+                ""
+            };
+            let said = format!("{old} is read by no field, and {missing}{of_type}");
+            let renames = gone.into_iter().map(|(other, new, sql)| {
+                let made = if other {
+                    format!(", made {sql}")
+                } else {
+                    String::new()
+                };
+                let does = format!("the same column, under its new name{made}");
                 Way::new([Answer::Rename(old.clone(), new)], does)
             });
             let keep = match refuses {
@@ -229,8 +251,8 @@ impl Asking<'_> {
             };
             return Some((of, question(said, renames, &old, keep, LEAVES)));
         }
-        if let Some((name, Some(stands))) = new.first() {
-            let (one, reads) = (whole(name), &held.sql[0]);
+        if let Some((name, stands)) = taken {
+            let (one, reads) = (whole(&name), &held.sql[0]);
             let said = format!(
                 "{old} is read by no field, and {one} is {stands} where its field reads {reads}, \
                  the type of {old}"
@@ -248,13 +270,48 @@ impl Asking<'_> {
             return Some((of, question(said, renames, &old, keep, drop)));
         }
         refuses.then(|| {
-            let said = format!(
-                "{old} is read by no field, is never null, and nothing fills it: an insert is \
-                 refused"
-            );
+            let said = match self.reading.trigger(table) {
+                None => format!(
+                    "{old} is read by no field, is never null, and nothing fills it: an insert is \
+                     refused"
+                ),
+                Some(trigger) => format!(
+                    "{old} is read by no field, is never null, and has no default: an insert is \
+                     refused, unless the trigger {trigger} fills it"
+                ),
+            };
             let keep = "it stays, and may be null";
             (of, question(said, [], &old, keep, LEAVES))
         })
+    }
+
+    /// A plain column whose field the database computes: Postgres makes no such one of it.
+    fn computed(&self) -> Vec<Asked> {
+        let mut asked: Vec<Asked> = Vec::new();
+        for met in self.differences {
+            let (Differing::Unfilled, Some(place)) = (&met.what, met.column) else {
+                continue;
+            };
+            let table = self.reading.table_of(met.entity);
+            let of = Object::Column(table.clone(), columns::name(met.entity, place));
+            if !columns::is_computed(met.entity, place) || asked.iter().any(|(one, _)| *one == of) {
+                continue;
+            }
+            let old = of.said(self.reading);
+            let said = format!(
+                "{old} is a plain column, and its field is computed by the database: none is made \
+                 of one that stands"
+            );
+            let keep = self.reading.trigger(&table).map(|trigger| {
+                let does = format!("it stays as it is: the trigger {trigger} fills it");
+                Way::new([Answer::Keep(old.clone())], does)
+            });
+            let does = format!("{LEAVES}, and is made again, computed");
+            let drop = Way::new([Answer::Drop(old)], does);
+            let ways = keep.into_iter().chain([drop]).collect();
+            asked.push((of, Question { said, ways }));
+        }
+        asked
     }
 
     /// A label no variant reads beside a missing one.

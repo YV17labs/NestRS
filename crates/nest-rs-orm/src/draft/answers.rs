@@ -1,6 +1,6 @@
 //! [`Answers`] — what the developer answered, each found among what stands, and what is done of it.
 
-use nest_rs_database::__private::{Differing, Leftover, leftovers, needed};
+use nest_rs_database::__private::{Difference, Differing, Leftover, leftovers, needed};
 
 use super::answer::Answer;
 use super::drafting::Drafting;
@@ -111,6 +111,9 @@ impl Drafting {
             }
             if let Some(of) = &self.answers.given[nth].of {
                 self.is_free(nth, of)?;
+                // It leaves as it is made again, computed, under the name it has.
+                self.answers.given[nth].done = self.is_recomputed(of)
+                    && matches!(self.answers.given[nth].answer, Answer::Drop(_));
             }
         }
         self.read().await
@@ -190,8 +193,10 @@ impl Drafting {
             for one in &left {
                 match one {
                     Leftover::Column(column) => {
-                        let note =
-                            (column == "deleted_at").then_some("the rows it marked are read again");
+                        let note = match column.as_str() {
+                            "deleted_at" => Some("the rows it marked are read again".to_owned()),
+                            _ => self.moved_to(&table.name, column),
+                        };
                         keep(Object::Column(name(), column.clone()), note);
                     }
                     Leftover::Index(index) => {
@@ -205,6 +210,7 @@ impl Drafting {
                         };
                         if !held.primary && !held.columns.iter().any(goes) {
                             let note = held.unique.then_some("it still refuses two equal rows");
+                            let note = note.map(str::to_owned);
                             keep(Object::Index(name(), index.clone()), note);
                         }
                     }
@@ -212,7 +218,7 @@ impl Drafting {
                         let held = self.reading.standing.foreign_key(&table.name, key);
                         if held.is_some_and(|held| !held.columns.iter().any(goes)) {
                             let note = "it still refuses a row that points at nothing";
-                            keep(Object::ForeignKey(name(), key.clone()), Some(note));
+                            keep(Object::ForeignKey(name(), key.clone()), Some(note.into()));
                         }
                     }
                 }
@@ -229,11 +235,26 @@ impl Drafting {
             };
             let unread = held.labels.iter();
             for label in unread.filter(|label| !said.labels.contains(&label.as_str())) {
-                let note = Some("a row that holds it is not read");
+                let note = Some("a row that holds it is not read".into());
                 keep(Object::Label(name(), label.clone()), note);
             }
         }
         kept
+    }
+
+    /// What is said of `column`, which stays on `table`, where this draft made one of its name on
+    /// another.
+    fn moved_to(&self, table: &Name, column: &str) -> Option<String> {
+        let made = self.made.iter().filter(|made| {
+            let entities = self.reading.entities_of(made).iter();
+            let mut read = entities.flat_map(|entity| entity.columns);
+            read.any(|read| read.name.to_string() == column)
+        });
+        let added = self.unfilled.iter();
+        let added = added.filter(|(of, name)| name == column && of != table);
+        let new = made.chain(added.map(|(of, _)| of)).next()?;
+        let new = Object::Column(new.clone(), column.to_owned()).said(&self.reading);
+        Some(format!("{new} is new and empty: copy the values first"))
     }
 
     /// The answers not done yet.
@@ -442,9 +463,14 @@ impl Drafting {
         let Some(entity) = self.says(of) else {
             return Ok(());
         };
-        if let Answer::Keep(_) = answer
-            && (self.is_loosened(of) || self.is_misordered(of))
-        {
+        let may = match answer {
+            Answer::Keep(_) => {
+                let filled = self.is_recomputed(of) && self.is_triggered(of);
+                filled || self.is_loosened(of) || self.is_misordered(of)
+            }
+            _ => self.is_recomputed(of),
+        };
+        if may {
             return Ok(());
         }
         Err(self.refused(nth, format!("{entity} still says it")))
@@ -463,11 +489,28 @@ impl Drafting {
 
     /// Whether `of` is a column never null, whose field may be.
     fn is_loosened(&self, of: &Object) -> bool {
+        self.differs(of, |met| matches!(met.what, Differing::Nullable(false)))
+    }
+
+    /// Whether `of` is a plain column whose field the database computes.
+    fn is_recomputed(&self, of: &Object) -> bool {
+        self.differs(of, |met| {
+            let place = met.column.unwrap_or_default();
+            met.what == Differing::Unfilled && columns::is_computed(met.entity, place)
+        })
+    }
+
+    fn is_triggered(&self, of: &Object) -> bool {
+        matches!(of, Object::Column(table, _) if self.reading.trigger(table).is_some())
+    }
+
+    /// Whether `of` is a column that differs as `how` says.
+    fn differs(&self, of: &Object, how: impl Fn(&Difference) -> bool) -> bool {
         self.differences().iter().any(|met| {
             let column = met.column.map(|place| columns::name(met.entity, place));
             let column =
                 column.map(|column| Object::Column(self.reading.table_of(met.entity), column));
-            matches!(met.what, Differing::Nullable(false)) && column.as_ref() == Some(of)
+            how(met) && column.as_ref() == Some(of)
         })
     }
 

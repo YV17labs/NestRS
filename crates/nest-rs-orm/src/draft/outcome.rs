@@ -45,7 +45,7 @@ pub struct Kept {
     /// The word that drops it.
     pub name: String,
     /// What it still does, where one may not expect it.
-    pub(super) note: Option<&'static str>,
+    pub(super) note: Option<String>,
 }
 
 impl fmt::Display for Outcome {
@@ -61,11 +61,12 @@ impl fmt::Display for Outcome {
                 }
                 let mut whole = answers.clone();
                 whole.extend(kept(questions));
+                let again = format!("nestrs g migration {name} {}", typed(&whole));
                 write!(
                     f,
                     "\nnothing was written: run it again with an answer to each. This keeps all \
-                     that may be kept:\n  nestrs g migration {name} {}",
-                    typed(&whole)
+                     that may be kept:\n  {}",
+                    again.trim_end()
                 )
             }
             Self::Drafted {

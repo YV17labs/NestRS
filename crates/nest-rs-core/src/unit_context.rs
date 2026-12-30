@@ -191,7 +191,8 @@ pub trait UnitView: Any + Send {
 #[non_exhaustive]
 pub struct Peer {
     /// The client's address, as the edge resolved it through its trusted
-    /// proxies; personal data, so no line or span carries it.
+    /// proxies, never a proxy's own; personal data, which a guard's denial says
+    /// as `client_ip`.
     pub address: Option<IpAddr>,
     /// The connection the unit arrived on, on an edge that holds one (a
     /// socket's id): a number the app gives this connection and no other, never

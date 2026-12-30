@@ -195,7 +195,7 @@ $ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3001/posts
 ```
 
 ```text frame="terminal"
-WARN nest_rs::authn: guard denied the request guard="AuthnGuard<JwtStrategy<Claims>>" unit="http.request" host="PostsController" method="list" verb="GET" path="/posts" status=401 reason="missing_credentials" error="missing credentials" trace_id=01a190f2f5e277bda79f735006bdcc6b span_id=0b5f30d871801957
+WARN nest_rs::authn: guard denied the request guard="AuthnGuard<JwtStrategy<Claims>>" unit="http.request" host="PostsController" method="list" verb="GET" path="/posts" client_ip=127.0.0.1 status=401 reason="missing_credentials" error="missing credentials" trace_id=01a190f2f5e277bda79f735006bdcc6b span_id=0b5f30d871801957
 ```
 
 One denial, one line, naming the route by its `mounted` line's fields, with the

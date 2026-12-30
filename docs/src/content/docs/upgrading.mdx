@@ -1403,10 +1403,9 @@ lists what the boot, a log or the wire shows when one is missed.
       both words too, and an MCP tool that answered `isError: true` files
       `outcome="error"`. The request line names its `path` template
       (`/posts/{id}`), not the path; a method outside RFC 9110's is `_OTHER`; a
-      WebSocket event no handler serves is `_OTHER`; `user_agent`,
-      `operation_name` and an MCP operation's name moved to the spans
-      (`user_agent.original`, `graphql.operation.name`, and the MCP
-      conventions' `gen_ai.tool.name`, `gen_ai.prompt.name` and
+      WebSocket event no handler serves is `_OTHER`; `operation_name` and an
+      MCP operation's name moved to the spans (`graphql.operation.name`, and the
+      MCP conventions' `gen_ai.tool.name`, `gen_ai.prompt.name` and
       `mcp.resource.uri`, which replace 6.x's `mcp.operation.name`). A
       root field files `graphql.field`, an operation `graphql.operation`, a
       lifecycle hook `lifecycle.hook`. A `5xx` is filed once, by the edge:
@@ -1647,6 +1646,12 @@ regenerate a committed SDL and the clients typed from it.
 work and read every row, as did work a job captured before the `with_ability` and ran inside
 it. Each now reads and writes under the rules given. Open a job that is system work outside the
 `with_ability`.
+
+**Your clients' addresses in your logs.** The access line names who sent each request again,
+`client_ip` and `user_agent`, and the request's span `client.address`: after the update your
+app writes personal data it did not. Bound how long you keep those lines and spans, and behind a
+proxy list it in `<PREFIX>_HTTP__TRUSTED_PROXIES`, or every line names the proxy
+([Who sent the request](/opentelemetry/operation-log/#who-sent-the-request)).
 
 **A `migrate` binary that empties a deployed database.** No upgrade rewrites yours: paste
 the two checks of [Run them](/database/migrations/#run-them).

@@ -592,6 +592,72 @@ fn a_policy_listing_null_fails_the_boot() {
     assert!(!said.contains("app.example.com"), "{said}");
 }
 
+/// A request the policy refuses reaches no access line: whoever sent it is on
+/// the refusal's own, or nowhere (`.claude/decisions/access-line-names-its-client.md`).
+mod an_attack_is_traced_to_its_source_by_the_line_of_a_cors_refusal {
+    use super::*;
+
+    use nest_rs_http::{TrustedProxy, trusted_proxy};
+    use nest_rs_testing::{CapturedEvent, TestApp, TestRequestBuilder};
+
+    /// The line of the refusal `asked` is answered, behind `trusted_proxies`.
+    async fn refused(
+        trusted_proxies: Vec<TrustedProxy>,
+        asked: impl FnOnce(TestRequestBuilder) -> TestRequestBuilder,
+    ) -> CapturedEvent {
+        let config = HttpConfig {
+            trusted_proxies,
+            ..policy(listed())
+        };
+        let app = TestApp::builder()
+            .module::<CorsModule>()
+            .provide(config)
+            .build()
+            .await
+            .expect("the module boots");
+        let logs = LogCapture::install();
+        let evil = app
+            .http()
+            .get("/cors")
+            .header(header::ORIGIN, "https://evil.example");
+        asked(evil)
+            .send()
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        logs.expect_one(
+            nest_rs_http::target::HTTP,
+            "cross-origin request refused by the CORS policy",
+        )
+    }
+
+    fn forwarded(request: TestRequestBuilder) -> TestRequestBuilder {
+        request
+            .peer_addr("10.0.0.1:40000".parse().expect("a socket address"))
+            .header("x-forwarded-for", "198.51.100.9, 203.0.113.7")
+    }
+
+    #[tokio::test]
+    async fn never_by_a_header_an_untrusted_peer_forged() {
+        for trusted in [Vec::new(), vec![trusted_proxy!("10.0.0.2")]] {
+            let line = refused(trusted, forwarded).await;
+            assert_eq!(line.field("client_ip").as_deref(), Some("10.0.0.1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn by_the_hop_a_trusted_proxy_recorded() {
+        let line = refused(vec![trusted_proxy!("10.0.0.1")], forwarded).await;
+        assert_eq!(line.field("client_ip").as_deref(), Some("203.0.113.7"));
+    }
+
+    #[tokio::test]
+    async fn which_names_neither_where_the_request_had_neither() {
+        let line = refused(Vec::new(), |request| request).await;
+        assert_eq!(line.field("client_ip"), None, "{:?}", line.fields);
+        assert_eq!(line.field("user_agent"), None, "{:?}", line.fields);
+    }
+}
+
 /// Each refusal files one `warn` on the transport's target, naming the check
 /// it failed and none of what the request sent.
 #[tokio::test]
@@ -624,6 +690,8 @@ async fn each_refusal_files_one_warn_naming_its_check_and_no_value() {
         let logs = LogCapture::install();
         let mut request = client
             .request(method, "/cors")
+            .peer_addr("203.0.113.7:40000".parse().expect("a socket address"))
+            .header(header::USER_AGENT, "browser/1")
             .header(header::ORIGIN, origin);
         if let Some(requested) = requested {
             request = request.header(header::ACCESS_CONTROL_REQUEST_METHOD, requested);
@@ -639,6 +707,13 @@ async fn each_refusal_files_one_warn_naming_its_check_and_no_value() {
         );
         assert_eq!(line.level, "warn", "{line:#?}");
         assert_eq!(line.field("reason").as_deref(), Some(reason), "{line:#?}");
+        // No access line follows: this one names the client itself.
+        logs.expect_none(
+            nest_rs_core::operation_log::TARGET,
+            nest_rs_http::unit::REQUEST.name(),
+        );
+        assert_eq!(line.field("client_ip").as_deref(), Some("203.0.113.7"));
+        assert_eq!(line.field("user_agent").as_deref(), Some("browser/1"));
         for event in logs.events() {
             let said = format!("{event:?}");
             assert!(!said.contains("evil"), "{said}");

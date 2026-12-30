@@ -2086,6 +2086,33 @@ mod tests {
         }
     }
 
+    /// What a request's header may hold — every byte but the ASCII controls,
+    /// tab aside — reads back as sent and forges nothing before it is parsed:
+    /// no next line, no ANSI introducer, no reordering, no field.
+    #[test]
+    fn a_header_s_text_forges_nothing_in_a_json_field() {
+        let captured = Captured::default();
+        let layer = tracing_subscriber::fmt::layer()
+            .json()
+            .event_format(JsonFormat::new(false))
+            .with_writer(captured.clone());
+        let hostile = "x\",\"status\":200,\"y\":\"\u{85}forged\u{2028}\u{9b}31m\u{202e}\t\\";
+        tracing::subscriber::with_default(Registry::default().with(layer), || {
+            tracing::info!(target: "fixture::lane", user_agent = hostile, "asked");
+        });
+        let line = captured.take();
+
+        let end = line.strip_suffix('\n').expect("a line ends");
+        assert!(!end.contains(char::is_control), "{line:?}");
+        assert!(!end.contains(['\u{2028}', '\u{202e}']), "{line:?}");
+        let parsed: serde_json::Value = serde_json::from_str(end).expect("one JSON object");
+        assert_eq!(
+            parsed["fields"],
+            serde_json::json!({ "message": "asked", "user_agent": hostile }),
+            "{line}"
+        );
+    }
+
     #[test]
     fn a_message_recorded_as_a_str_cannot_forge_a_second_line() {
         let captured = Captured::default();

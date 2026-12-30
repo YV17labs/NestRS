@@ -199,6 +199,38 @@ mod its_line {
         );
     }
 
+    /// A route in the open like any other: what asks it is on its line.
+    #[tokio::test]
+    async fn an_attack_is_traced_to_its_source_by_the_line_of_a_probe() {
+        for path in ["/health/live", "/health/ready"] {
+            let logs = LogCapture::install();
+            let app = TestApp::for_module::<UnreadyApp>()
+                .await
+                .expect("the probes boot");
+            let answered = app
+                .http()
+                .get(path)
+                .peer_addr("203.0.113.7:40000".parse().expect("a socket address"))
+                .header("user-agent", "kube-probe/1.33")
+                .send()
+                .await;
+            drop(answered.0.into_body().into_string().await);
+            let line = logs.expect_one(
+                nest_rs_core::operation_log::TARGET,
+                nest_rs_http::unit::REQUEST.name(),
+            );
+            assert_eq!(
+                (line.field("client_ip"), line.field("user_agent")),
+                (
+                    Some("203.0.113.7".to_owned()),
+                    Some("kube-probe/1.33".to_owned())
+                ),
+                "{path}: {:?}",
+                line.fields,
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_probe_answering_otherwise_files_its_line_at_info() {
         assert_eq!(

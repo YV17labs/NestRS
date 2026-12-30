@@ -142,7 +142,7 @@ async fn a_pooled_guard_reads_the_route_s_throttle_metadata() {
     denied.assert_status(StatusCode::TOO_MANY_REQUESTS);
     denied.assert_header_exist("retry-after");
 
-    // The route, never the composite store key, which holds the client's address.
+    // The route, never the composite store key.
     let event = the_denial(&logs, "limit_exceeded");
     assert_eq!(event.level, "warn");
     assert!(
@@ -150,16 +150,33 @@ async fn a_pooled_guard_reads_the_route_s_throttle_metadata() {
         "the event names the route on its own field, got {:?}",
         event.fields,
     );
-    assert_eq!(
-        event.field("client"),
-        None,
-        "the event names no client address, got {:?}",
-        event.fields,
-    );
     assert!(
         event.field("retry_after_ms").is_some(),
         "the event carries the wait it told the client about, got {:?}",
         event.fields,
+    );
+}
+
+/// The address a client is limited by is the one its refusal names, a header it
+/// forged believed by neither.
+#[tokio::test]
+async fn an_attack_is_traced_to_its_source_by_the_line_of_a_rate_limit() {
+    let logs = nest_rs_testing::LogCapture::install();
+    let app = app().await;
+    for _ in 0..3 {
+        app.http()
+            .get("/rated/strict")
+            .peer_addr("203.0.113.7:40000".parse().expect("a socket address"))
+            .header("x-forwarded-for", "198.51.100.9")
+            .send()
+            .await;
+    }
+    let event = the_denial(&logs, "limit_exceeded");
+    assert_eq!(
+        event.field("client_ip").as_deref(),
+        Some("203.0.113.7"),
+        "{:?}",
+        event.fields
     );
 }
 

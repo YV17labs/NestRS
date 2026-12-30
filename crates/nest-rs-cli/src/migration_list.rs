@@ -75,6 +75,18 @@ pub(crate) fn add_migrations(names: Vec<String>) -> Transform {
     })
 }
 
+/// Have the one list of a source hold `name` alone.
+pub(crate) fn replace_migrations(name: String) -> Transform {
+    Box::new(move |source: &str| {
+        let Some(list) = lists(source)?.pop() else {
+            return Ok(None);
+        };
+        let mut written = source.to_owned();
+        written.replace_range(list.inner, &format!("{name:?}"));
+        Ok(Some(written))
+    })
+}
+
 fn lists(source: &str) -> syn::Result<Vec<MigrationList>> {
     let mut lists = Vec::new();
     find(source.parse::<TokenStream>()?, &mut lists)?;
@@ -166,6 +178,19 @@ mod tests {
                 format!("//! é, `migrations![]`\npub const LIST: &[Migration] = orm::{list};\n")
             };
             assert_eq!(added(&whole(before), &["2_b"]), whole(after));
+        }
+    }
+
+    #[test]
+    fn one_name_takes_the_place_of_them_all() {
+        for list in [
+            "[]",
+            "[\"1_a\"]",
+            "[\n    // é\n    \"1_a\",\n    \"2_b\", // b\n]",
+        ] {
+            let whole = |list| format!("//! é\npub const LIST: &[M] = orm::migrations!{list};\n");
+            let replaced = replace_migrations("3_ab".into())(&whole(list)).expect("it is read");
+            assert_eq!(replaced.as_deref(), Some(&*whole("[\"3_ab\"]")));
         }
     }
 

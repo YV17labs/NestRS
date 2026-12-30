@@ -13,6 +13,7 @@ use sqlx::query::Query;
 use sqlx::{FromRow, Row as _};
 
 use super::migration::Migration;
+use crate::ended::Ended;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
@@ -69,6 +70,25 @@ pub(crate) const SEAORM_OWNER: (&str, &str) = ("seaql_migrations", owner!("seaql
 
 /// Each migration SeaORM applied.
 pub(crate) const SEAORM_READ: &str = "SELECT version::pg_catalog.text FROM seaql_migrations";
+
+/// That `table`, a record, is `owner`'s, and is not read: a view, a trigger or a policy of theirs
+/// would run as this role.
+pub(crate) fn another_role(
+    refused: impl FnOnce(String) -> Ended,
+    table: &str,
+    owner: &str,
+) -> Ended {
+    refused(format!(
+        "`{table}` belongs to the role `{owner}`, and what it holds would run as this one"
+    ))
+    .with(
+        "remedy",
+        format!(
+            "migrate as `{owner}` or as a role it was given to; if you do not know who made the \
+             table, drop it"
+        ),
+    )
+}
 
 /// In the order they were applied.
 pub(crate) const READ: &str = "\

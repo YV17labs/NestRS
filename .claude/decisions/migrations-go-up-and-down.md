@@ -120,3 +120,23 @@ it holds none, and refuses the run in between.
 | It is never written, nor dropped but by `fresh`: the release before may come back | correctness |
 | Such a file cannot be undone: the names it replaces would stay recorded, and the next `up` would record it over an emptied database (run) | correctness |
 | The names replaced stay in the record: what was applied stays told | correctness |
+
+`nestrs g migration <name> --squash` writes that file, from the list applied on a scratch database, or
+from the database SeaORM made where nothing is listed.
+
+| Decided | By |
+|---|---|
+| `pg_dump` writes the schema, never the draft: a draft says what entities say, and the triggers, checks and views a hand wrote would be lost in silence | correctness |
+| The dump is cut statement by statement: by line, a row holding one that starts with `SET ` lost it (run) | correctness |
+| Every row of a list's database is written, since a migration wrote it. None is of a database the command did not make: it may be someone's, and the file is committed. The command that adds them is printed | security |
+| A row's carriage return is spelled `\r`: a file's Windows line ends are made ours when it is read | correctness |
+| The materialized views an arriving database had filled are refreshed: a dump of a schema leaves each unfilled, and a query of it is refused | correctness |
+| `pg_dump` is as recent as the server, the minor included: 18.6 on an 18.7 writes as the app's own what that server came to keep beside each column (run) | correctness |
+| The password goes by the environment, never by a word of the process, and no `PG…` variable of the shell reaches the tool | security |
+
+**Known limits:**
+
+- The whole list or none is squashed, and a large table of rows makes a large file: load it by a job.
+- A SeaORM record of another name than `seaql_migrations` is not read: rename it in the old release first.
+- `ALTER DEFAULT PRIVILEGES` names the role that dumped. Grants are written as they stand.
+- The body of a function written with Windows line ends is given ours.

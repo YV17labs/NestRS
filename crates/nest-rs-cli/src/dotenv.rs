@@ -1,5 +1,5 @@
 //! A `.env` file's lines, as `nest_rs_config`'s loader reads them: the CLI
-//! links no framework crate, so each command that reads one goes through here.
+//! links no crate an app runs, so each command that reads one goes through here.
 
 /// Each `KEY=value` line of `contents`, in file order: key and value trimmed,
 /// the value still quoted, an `export ` prefix dropped, a comment skipped.

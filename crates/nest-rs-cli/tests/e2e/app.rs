@@ -1,0 +1,169 @@
+//! [`App`] — a workspace whose migrations are files of SQL, run as a developer runs it.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use nest_rs_config::var_name;
+use nest_rs_testing::EphemeralDatabase;
+use sea_orm_migration::{MigrationTrait, MigratorTrait};
+
+use crate::generated::{cargo, nestrs, repo, target_of};
+
+/// Lists nothing: the workspace under test migrates the database.
+struct NoMigrations;
+
+impl MigratorTrait for NoMigrations {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        Vec::new()
+    }
+}
+
+/// An empty database of the test's own.
+pub(crate) async fn database() -> EphemeralDatabase {
+    let database = EphemeralDatabase::create::<NoMigrations>().await;
+    database.expect("a database of the test's own")
+}
+
+/// Its version is its own: cargo tells no workspace's `migrations` crate from another's in the
+/// target directory they share.
+fn manifest(name: &str) -> String {
+    let crates = repo().join("crates");
+    let crates = crates.display();
+    format!(
+        r#"[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.1.0-{name}"
+edition = "2024"
+
+[workspace.dependencies]
+nest-rs-core = {{ path = "{crates}/nest-rs-core" }}
+nest-rs-database = {{ path = "{crates}/nest-rs-database", features = ["postgres"] }}
+nest-rs-orm = {{ path = "{crates}/nest-rs-orm" }}
+nest-rs-orm-macros = {{ path = "{crates}/nest-rs-orm-macros" }}
+"#
+    )
+}
+
+const MIGRATE: &str = "\
+#[nest_rs_core::main]
+async fn main() -> std::process::ExitCode {
+    nest_rs_orm::__private::migrate(migrations::MIGRATIONS).await
+}
+";
+
+const DRAFT: &str = "\
+use features as _;
+
+#[nest_rs_core::main]
+async fn main() -> std::process::ExitCode {
+    nest_rs_orm::__private::draft(migrations::MIGRATIONS).await
+}
+";
+
+pub(crate) struct App(tempfile::TempDir);
+
+impl App {
+    /// One declaring `entities` and listing `migrations`, built: a build ends before the test opens
+    /// a database, whose reaper drops one older than five minutes.
+    pub(crate) fn new(name: &str, entities: &str, migrations: &[(&str, &str)]) -> Self {
+        let package = |name: &str, dependencies: &str| {
+            format!(
+                "[package]\nname = \"{name}\"\nversion.workspace = true\nedition.workspace = true\n\
+                 default-run = \"{name}\"\n\n[dependencies]\nnest-rs-core.workspace = true\n\
+                 nest-rs-orm.workspace = true\n{dependencies}"
+            )
+        };
+        let macros = "nest-rs-database.workspace = true\nnest-rs-orm-macros.workspace = true\n";
+        let links =
+            "features = { path = \"../features\" }\nmigrations = { path = \"../migrations\" }\n";
+        let features = package("features", macros).replace("default-run = \"features\"\n", "");
+        let app = Self(tempfile::tempdir().expect("a temp dir"));
+        for (path, text) in [
+            ("Cargo.toml", manifest(name)),
+            ("apps/api/Cargo.toml", package("api", "")),
+            ("apps/api/src/main.rs", "fn main() {}\n".into()),
+            ("crates/features/Cargo.toml", features),
+            ("crates/features/src/lib.rs", entities.into()),
+            ("crates/migrations/Cargo.toml", package("migrations", "")),
+            ("crates/migrations/src/main.rs", MIGRATE.into()),
+            ("crates/seed/Cargo.toml", package("seed", links)),
+            ("crates/seed/src/main.rs", "fn main() {}\n".into()),
+            ("crates/seed/src/bin/draft.rs", DRAFT.into()),
+        ] {
+            app.write(path, &text);
+        }
+        for (name, sql) in migrations {
+            app.write(&format!("crates/migrations/sql/{name}.sql"), sql);
+        }
+        let names: Vec<_> = migrations.iter().map(|(name, _)| *name).collect();
+        app.write("crates/migrations/src/lib.rs", &lib(&names));
+        fs::copy(repo().join("Cargo.lock"), app.root().join("Cargo.lock"))
+            .expect("the same versions");
+        app.cargo(&["build", "--workspace"], &[]);
+        app
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        self.0.path()
+    }
+
+    pub(crate) fn write(&self, path: &str, text: &str) {
+        let path = self.root().join(path);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("it is made");
+        fs::write(path, text).expect("it is written");
+    }
+
+    /// What `nestrs g migration <words>` says, the environment naming the database at `url`.
+    pub(crate) fn g_migration(&self, words: &[&str], url: &str) -> String {
+        let (target, _lock) = target_of(self.root()).expect("the lock");
+        let target = target.to_str().expect("a path");
+        let env = [
+            (&*var_name("database", "URL"), url),
+            ("CARGO_TARGET_DIR", target),
+        ];
+        nestrs(self.root(), &[&["g", "migration"], words].concat(), &env)
+    }
+
+    /// What `migrate up` says on the database at `url`.
+    pub(crate) fn up(&self, url: &str) -> String {
+        let env = [(&*var_name("database", "URL"), url), ("RUST_LOG", "info")];
+        self.cargo(&["run", "-q", "-p", "migrations", "--", "up"], &env)
+    }
+
+    fn cargo(&self, words: &[&str], env: &[(&str, &str)]) -> String {
+        let output = cargo(self.root(), words, env).expect("cargo runs");
+        let said = String::from_utf8_lossy_owned(output.stderr);
+        assert!(output.status.success(), "{words:?}: {said}");
+        String::from_utf8_lossy_owned(output.stdout)
+    }
+}
+
+/// The source that lists `names`.
+pub(crate) fn lib(names: &[&str]) -> String {
+    let names: Vec<_> = names.iter().map(|name| format!("{name:?}")).collect();
+    let names = names.join(", ");
+    format!(
+        "use nest_rs_orm::__private::{{Migration, migrations}};\n\n\
+         pub const MIGRATIONS: &[Migration] = migrations![{names}];\n"
+    )
+}
+
+/// What the database at `url` holds but for the records, as `pg_dump <with>` says it.
+pub(crate) fn dump(url: &str, with: &str) -> String {
+    let output = Command::new("pg_dump")
+        .args(["--no-owner", "--restrict-key=nestrs", with])
+        .args([
+            "--exclude-table=nestrs_migrations",
+            "--exclude-table=seaql_migrations",
+        ])
+        .arg(url)
+        .output()
+        .expect("`pg_dump` runs");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    String::from_utf8(output.stdout).expect("UTF-8")
+}

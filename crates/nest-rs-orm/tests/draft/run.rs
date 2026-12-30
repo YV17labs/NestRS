@@ -39,15 +39,15 @@ async fn drafted(list: &'static [nest_rs_orm::__private::Migration], words: Vec<
 }
 
 /// `draft` over `migrations`, on the suite's server, writing in a folder of its own.
-struct Drafts {
-    lab: Lab,
+pub(crate) struct Drafts {
+    pub(crate) lab: Lab,
     _migrations: Folder,
-    process: Migrate,
+    pub(crate) process: Migrate,
     into: tempfile::TempDir,
 }
 
 impl Drafts {
-    async fn over(migrations: &[(&str, &str)]) -> Self {
+    pub(crate) async fn over(migrations: &[(&str, &str)]) -> Self {
         let lab = Lab::new().await;
         let folder = Folder::new(migrations);
         Self {
@@ -66,13 +66,13 @@ impl Drafts {
 
     /// What it printed, once it exited with `code`.
     #[track_caller]
-    fn run(&self, words: &str, code: i32) -> String {
+    pub(crate) fn run(&self, words: &str, code: i32) -> String {
         let started = self.process.clone().words(&self.words(words));
         started.start_test("run::the_draft").exits(code)
     }
 
     /// Each file it wrote, by its name.
-    fn files(&self) -> Vec<(String, String)> {
+    pub(crate) fn files(&self) -> Vec<(String, String)> {
         files(self.into.path())
     }
 }
@@ -163,15 +163,17 @@ async fn it_refuses_a_deployed_environment_before_it_dials() {
         .process
         .clone()
         .var(url, "postgres://nestrs@nowhere/app");
-    let process = nowhere
-        .within("production")
-        .words(&drafts.words("add_slug"));
-    let printed = process.start_test("run::the_draft").exits(1);
-    assert_eq!(
-        printed,
-        "ERROR nothing was written\n      why        a draft makes and drops a database on this \
-         server, and this process is in production\n"
-    );
+    for (words, environment) in [("add_slug", "production"), ("schema --squash", "staging")] {
+        let process = nowhere.within(environment).words(&drafts.words(words));
+        let printed = process.start_test("run::the_draft").exits(1);
+        assert_eq!(
+            printed,
+            format!(
+                "ERROR nothing was written\n      why        a draft makes and drops a database on \
+                 this server, and this process is in {environment}\n"
+            )
+        );
+    }
     assert_eq!(drafts.files(), []);
 }
 

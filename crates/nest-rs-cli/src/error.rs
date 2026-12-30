@@ -178,7 +178,7 @@ pub enum CliError {
 
     /// What only a list of SQL files takes, asked of a workspace whose migrations are not.
     #[error(
-        "`--rename`, `--keep`, `--drop` and `--empty` belong to a list of SQL files, \
+        "`--rename`, `--keep`, `--drop`, `--empty` and `--squash` belong to a list of SQL files, \
          `migrations![…]`, and `{}` holds none",
         path.display()
     )]
@@ -204,6 +204,10 @@ pub enum CliError {
         path.display()
     )]
     NoDraft { path: PathBuf },
+
+    /// A dump no migration can be made of.
+    #[error("nothing was written: what `pg_dump` says is no migration, which {0}")]
+    NoSquash(String),
 
     /// A draft asked for in a deployed environment.
     #[error(

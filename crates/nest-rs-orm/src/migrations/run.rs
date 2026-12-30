@@ -17,7 +17,8 @@ use super::environment::{FoundEnvironment, higher, highest};
 use super::migration::Migration;
 use super::plan::{self, Held, Step, Up};
 use super::record::{
-    CREATE, HELD, OTHER_RECORD, OWNER, READ, Record, SEAORM_OWNER, SEAORM_READ, begun, claimed,
+    CREATE, HELD, OTHER_RECORD, OWNER, READ, Record, SEAORM_OWNER, SEAORM_READ, another_role,
+    begun, claimed,
 };
 use super::session::{Halt, Session, Stop};
 use crate::ended::Ended;
@@ -409,8 +410,7 @@ impl Run {
         Ok(names)
     }
 
-    /// What `read` answers of the table `owned` names, `None` where there is none. One another role
-    /// made is not read: a view, a trigger or a policy of theirs would run as this one.
+    /// What `read` answers of `table`, `None` where there is none. `owned` asks whose it is.
     async fn kept<T>(
         &mut self,
         (table, owned): (&'static str, &'static str),
@@ -423,17 +423,7 @@ impl Run {
         match owner.into_iter().next() {
             None => Ok(None),
             Some((_, true)) => self.ask(sqlx::raw_sql(read)).await.map(Some),
-            Some((owner, false)) => Err(Ended::refused(format!(
-                "`{table}` belongs to the role `{owner}`, and what it holds would run \
-                 as this one"
-            ))
-            .with(
-                "remedy",
-                format!(
-                    "migrate as `{owner}` or as a role it was given to; if you do not know who \
-                     made the table, drop it"
-                ),
-            )),
+            Some((owner, false)) => Err(another_role(Ended::refused, table, &owner)),
         }
     }
 

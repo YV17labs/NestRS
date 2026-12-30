@@ -345,7 +345,7 @@ arbitrates between variables or tiers.
   aside, as `ConfigError::ForeignNamespace`. The report suggests only a name a
   reader of the environment asked for, and until a module registers a config it
   leaves a variable a linked marker's instance could read to that instance.
-- **`nestrs doctor` links no framework crate**, so its reading of a variable is a
+- **`nestrs doctor` links no crate an app runs**, so its reading of a variable is a
   second implementation of the loader's, held to it by a differential test in
   `nest-rs-cli`'s suite; it does not run the unclaimed report.
 - **A structured `#[config]` value is a payload**: decoded by

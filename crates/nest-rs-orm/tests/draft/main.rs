@@ -16,3 +16,4 @@ mod child;
 #[expect(dead_code, reason = "the suite of `migrate` asks more of a database")]
 mod lab;
 mod run;
+mod squash;

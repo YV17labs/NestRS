@@ -98,7 +98,7 @@ impl RelatedPredicate {
     /// widened past the join, as one operand, so an `OR` it holds widens nothing
     /// beside it.
     ///
-    /// `of_one_row`, the one an update wrote, as its `RETURNING` asks it, `IN` would read every
+    /// `of_one_row`, the one a write finds or stored, `IN` would read every
     /// parent the filter admits: `EXISTS` looks the row's own key up. A `NULL` key keeps `IN`'s
     /// answer, unknown where the filter admits a parent, so a denial bars the row and a grant
     /// does not admit it.
@@ -150,7 +150,14 @@ impl RelatedPredicate {
                 .and_where(id.eq(key.clone()))
                 .take()
         };
-        let found = Condition::any().add(Expr::exists(found));
+        // Postgres asks a write's condition again of a row it waited for, but a subquery planned as
+        // a join answers for the row as it was: `IS TRUE`, which an empty condition writes, keeps
+        // it from one (`.claude/decisions/field-grant-limits-a-write.md`, 2026-12-30).
+        let found = Condition::any().add(if of_one_row {
+            Expr::exists(found).is(Condition::all())
+        } else {
+            Expr::exists(found)
+        });
         if !is_parent {
             return found;
         }
@@ -182,7 +189,7 @@ impl<E: EntityTrait> Predicate<E> {
         self.lowered(false)
     }
 
-    /// [`to_condition`](Self::to_condition) of the one row an update wrote.
+    /// [`to_condition`](Self::to_condition) of the one row a write finds or stored.
     pub(crate) fn condition_of_written(&self) -> Condition {
         self.lowered(true)
     }
@@ -1578,7 +1585,7 @@ mod tests {
             });
         assert_eq!(
             asked(p.condition_of_written()),
-            r#"EXISTS(SELECT 1 FROM "parents" WHERE "parents"."org_id" = 7 AND "parents"."id" = "children"."parent_id") OR ("children"."parent_id" <> "children"."parent_id" AND EXISTS(SELECT "parents"."id" FROM "parents" WHERE "parents"."org_id" = 7))"#,
+            r#"EXISTS(SELECT 1 FROM "parents" WHERE "parents"."org_id" = 7 AND "parents"."id" = "children"."parent_id") IS TRUE OR ("children"."parent_id" <> "children"."parent_id" AND EXISTS(SELECT "parents"."id" FROM "parents" WHERE "parents"."org_id" = 7))"#,
         );
     }
 
@@ -1595,7 +1602,7 @@ mod tests {
         let rp = related_by(relation, filter.to_condition(), Some(Expr::val(true)));
         assert_eq!(
             asked(rp.lowered(true)),
-            r#"EXISTS(SELECT 1 FROM (SELECT "children"."id" AS "key") AS "own" WHERE "own"."key" IN (SELECT "children"."parent_id" FROM "children" WHERE ("children"."id" = 5 OR "children"."id" = 6) AND TRUE))"#,
+            r#"EXISTS(SELECT 1 FROM (SELECT "children"."id" AS "key") AS "own" WHERE "own"."key" IN (SELECT "children"."parent_id" FROM "children" WHERE ("children"."id" = 5 OR "children"."id" = 6) AND TRUE)) IS TRUE"#,
         );
     }
 

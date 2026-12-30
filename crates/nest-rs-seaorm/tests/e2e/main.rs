@@ -45,6 +45,7 @@ mod statements;
 mod system_store;
 mod unique_key;
 mod unit;
+mod waited_write;
 mod worker;
 mod ws;
 

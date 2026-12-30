@@ -497,8 +497,8 @@ pub trait Creatable: CrudService {
             );
             return Err(RepoError::outside_create_scope());
         }
-        let scope = write_scope(Action::Create, &active)?;
         let chosen = chosen_columns(Action::Create, &active);
+        let scope = write_scope::<Self::Entity>(Action::Create, &chosen)?;
         let active = match current_ability() {
             Some(ability) => fill_pinned::<Self::Entity>(active, &ability, entity),
             None => active,

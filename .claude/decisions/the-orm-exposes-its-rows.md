@@ -65,7 +65,8 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   loses GraphQL's `ID` under an alias.
 - **What is refused by a type is asked of the compiler** (`document_probe.rs`, `embedded_probe.rs`): a
   document of any shape, whatever list, map or `#[column_type]` keeps it, and two embedded relations
-  that add the same. Security: read by its spelling, an alias opened the whole document.
+  that add the same. Security: read by its spelling, an alias opened the whole document. One that a
+  struct of the app's, a group, a tuple or a set holds is not found: there, the line says so.
 - **Two texts are compared letter by letter**, as the database does: a column whose collation finds
   two texts equal is of another type, which the boot refuses
   (`the-boot-holds-entities-to-the-schema.md`). Correctness.

@@ -10,7 +10,7 @@ use crate::stored_as::StoredAs;
 /// The type of a column that goes out, for the compiler to be asked whether it says its shape.
 ///
 /// [`goes_out`](Self::goes_out) has an inherent arm, which method resolution prefers and which is
-/// there for an [`AnyDocument`] alone, and [`DocumentProbeFallback`]'s for any other type.
+/// there for an `AnyDocument` alone, and [`DocumentProbeFallback`]'s for any other type.
 pub struct DocumentProbe<T>(pub PhantomData<fn() -> T>);
 
 impl<T: AnyDocument> DocumentProbe<T> {
@@ -30,7 +30,7 @@ pub trait DocumentProbeFallback {
 
 impl<T> DocumentProbeFallback for DocumentProbe<T> {}
 
-/// What an [`AnyDocument`] that goes out must be, and none is.
+/// What an `AnyDocument` that goes out must be, and none is.
 #[diagnostic::on_unimplemented(
     message = "a document goes out by its type, and `{Self}` says none",
     label = "this goes out whole, whatever a later write puts there",
@@ -46,8 +46,8 @@ impl<T: AnyDocument> AnyDocument for Option<T> {}
 impl<T: AnyDocument> AnyDocument for Vec<T> {}
 impl<S: StoredAs<As: AnyDocument>> AnyDocument for S {}
 
-/// Any JSON, whatever holds it. A struct of the app's is none: a field of any shape is a line of its
-/// own there.
+/// Any JSON, whatever list or map holds it. A struct of the app's is none, nor a tuple, nor a set: one
+/// it holds is a line of its own there.
 pub trait AnyShape {}
 
 impl AnyShape for serde_json::Value {}

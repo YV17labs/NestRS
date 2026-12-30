@@ -1,13 +1,13 @@
 //! What `#[expose]` refuses by the type of a field, under an alias as written whole: a document of
 //! any shape, and a second relation adding what one before it does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use nest_rs::database::__private::{BelongsTo, HasMany, HasOne, Json};
 use nest_rs_orm_macros::{column_type, entity};
 use serde_json::Value;
+use serde_json::Value as Anything;
 
-type Anything = Value;
 type Received = Json<Anything>;
 type Perhaps<T> = Option<T>;
 
@@ -36,6 +36,8 @@ pub struct Event {
     pub listed: Json<Vec<Anything>>,
     #[expose]
     pub by_name: Json<BTreeMap<String, Value>>,
+    #[expose]
+    pub by_any_name: Json<HashMap<String, Value>>,
     #[expose]
     pub object: Json<serde_json::Map<String, Value>>,
     #[expose]

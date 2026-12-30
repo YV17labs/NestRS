@@ -108,13 +108,35 @@ note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::
    |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: a document goes out by its type, and `nest_rs::database::__private::Json<serde_json::Map<std::string::String, JsonValue>>` says none
-  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:40:17
+error[E0277]: a document goes out by its type, and `nest_rs::database::__private::Json<HashMap<std::string::String, JsonValue>>` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:40:22
    |
 23 | #[entity]
    | --------- in this attribute macro expansion
 ...
-40 |     pub object: Json<serde_json::Map<String, Value>>,
+40 |     pub by_any_name: Json<HashMap<String, Value>>,
+   |                      ^^^^ this goes out whole, whatever a later write puts there
+   |
+   = help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `nest_rs::database::__private::Json<HashMap<std::string::String, JsonValue>>`
+   = note: declare it `Json<Preferences>`, an `#[output]` of yours
+note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::goes_out`
+  --> $WORKSPACE/crates/nest-rs-database/src/document_probe.rs
+   |
+   | impl<T: AnyDocument> DocumentProbe<T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn goes_out(&self)
+   |     where
+   |         T: OfItsShape,
+   |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a document goes out by its type, and `nest_rs::database::__private::Json<serde_json::Map<std::string::String, JsonValue>>` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:42:17
+   |
+23 | #[entity]
+   | --------- in this attribute macro expansion
+...
+42 |     pub object: Json<serde_json::Map<String, Value>>,
    |                 ^^^^ this goes out whole, whatever a later write puts there
    |
    = help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `nest_rs::database::__private::Json<serde_json::Map<std::string::String, JsonValue>>`
@@ -131,12 +153,12 @@ note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: a document goes out by its type, and `Payload` says none
-  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:42:18
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:44:18
    |
 23 | #[entity]
    | --------- in this attribute macro expansion
 ...
-42 |     pub payload: Payload,
+44 |     pub payload: Payload,
    |                  ^^^^^^^ this goes out whole, whatever a later write puts there
    |
 help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `Payload`
@@ -157,12 +179,12 @@ note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: two embedded relations add a `std::option::Option<users::User>`, which a row read with them cannot tell apart
-  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:70:17
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:72:17
    |
-60 | #[entity]
+62 | #[entity]
    | --------- in this attribute macro expansion
 ...
-70 |     pub editor: BelongsTo<Reader>,
+72 |     pub editor: BelongsTo<Reader>,
    |                 ^^^^^^^^^ another relation above adds the same
    |
    = help: the trait `nest_rs_orm::embedded_probe::AddedOnce` is not implemented for `std::option::Option<users::User>`
@@ -179,12 +201,12 @@ note: required by a bound in `nest_rs_orm::__private::EmbeddedProbe::<T, T>::tol
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: two embedded relations add a `std::option::Option<users::User>`, which a row read with them cannot tell apart
-  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:72:23
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:74:23
    |
-60 | #[entity]
+62 | #[entity]
    | --------- in this attribute macro expansion
 ...
-72 |     pub first_reader: HasOne<Reader>,
+74 |     pub first_reader: HasOne<Reader>,
    |                       ^^^^^^ another relation above adds the same
    |
    = help: the trait `nest_rs_orm::embedded_probe::AddedOnce` is not implemented for `std::option::Option<users::User>`

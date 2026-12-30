@@ -610,8 +610,10 @@ may read: a new field of one does not compile until `asks` answers for it. A gro
 `Statement::groups` alone, which fences what a row can fail
 (`.claude/decisions/the-orm-selects-values.md`).
 What a delete takes with it is `RepoDeletion`'s alone. The types hold the filter; review holds that
-a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`. The one statement `nest-rs-orm`
-sends outside `Repo` and the migrations is that of an advisory lock, which reads no row.
+a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`. Outside `Repo` and the
+migrations, `nest-rs-orm` sends three things alone, and none answers a row of an entity: an advisory
+lock; what `seed` asks before it boots, whose the database is; and what moves its counted columns past
+the keys a seeder gave (`.claude/decisions/the-orm-seeds-its-database.md`).
 
 An entity belongs to the innermost module whose folder holds it, and the boot compares those of
 the modules an app imports with their tables, so a schema that is not theirs refuses it

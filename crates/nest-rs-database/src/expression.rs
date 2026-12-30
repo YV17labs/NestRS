@@ -27,6 +27,8 @@ pub enum Expr {
     /// Texts, and what stands between one and the next: the framework's own call `pg_catalog`
     /// alone, and write nothing.
     Written(&'static [&'static str], Vec<Expr>),
+    /// The same, which no row fails but by what stands between them.
+    Sure(&'static [&'static str], Vec<Expr>),
     /// What an app's source writes, which may call what writes.
     Literal(Box<Expr>),
     /// What the insert of an upsert gives a column, never sent where there is none.
@@ -46,7 +48,9 @@ impl Expr {
         match self {
             Self::Column(read) | Self::Generated(read) => read.column == group,
             Self::Caseless(held) | Self::Literal(held) => held.reads(group),
-            Self::Written(_, slots) => slots.iter().any(|slot| slot.reads(group)),
+            Self::Written(_, slots) | Self::Sure(_, slots) => {
+                slots.iter().any(|slot| slot.reads(group))
+            }
             _ => false,
         }
     }
@@ -58,6 +62,7 @@ impl Expr {
             Self::Value(_) | Self::Column(_) | Self::Given(_) => false,
             Self::Caseless(held) | Self::Literal(held) => held.can_fail(),
             Self::Position(list, held) => list.can_fail() || held.can_fail(),
+            Self::Sure(_, slots) => slots.iter().any(Self::can_fail),
             Self::Written(..) | Self::Generated(_) => true,
         }
     }
@@ -71,7 +76,9 @@ impl Expr {
                 list.columns(columns);
                 held.columns(columns);
             }
-            Self::Written(_, slots) => slots.iter().for_each(|slot| slot.columns(columns)),
+            Self::Written(_, slots) | Self::Sure(_, slots) => {
+                slots.iter().for_each(|slot| slot.columns(columns));
+            }
             Self::Value(_) | Self::Given(_) => {}
         }
     }
@@ -92,7 +99,9 @@ impl Expr {
                 list.asks(entity, columns);
                 held.asks(entity, columns);
             }
-            Self::Written(_, slots) => slots.iter().for_each(|slot| slot.asks(entity, columns)),
+            Self::Written(_, slots) | Self::Sure(_, slots) => {
+                slots.iter().for_each(|slot| slot.asks(entity, columns));
+            }
             Self::Value(_) | Self::Given(_) => {}
         }
     }
@@ -122,7 +131,7 @@ impl Expr {
                 held.write(sql);
                 sql.push(")");
             }
-            Self::Written(texts, slots) => written(texts, slots, sql),
+            Self::Written(texts, slots) | Self::Sure(texts, slots) => written(texts, slots, sql),
             Self::Literal(held) => {
                 sql.calls();
                 held.write(sql);

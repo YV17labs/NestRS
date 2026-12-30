@@ -98,11 +98,21 @@ async fn read<E: Entity, R: Send + 'static>(
     lab: &Lab,
     said: &'static str,
     select: RepoSelect<E, R>,
+    found: (usize, &'static [i64]),
+) -> Path {
+    stated(lab, said, || select.statement(), found).await
+}
+
+/// What `statement` answers.
+async fn stated(
+    lab: &Lab,
+    said: &'static str,
+    statement: impl FnOnce() -> Result<Statement, RepoError> + Send,
     (filters, answers): (usize, &'static [i64]),
 ) -> Path {
     Path {
         said,
-        cases: cases(lab, || Ok(vec![select.statement()?])).await,
+        cases: cases(lab, || Ok(vec![statement()?])).await,
         filters,
         answers,
     }
@@ -295,6 +305,29 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
                 .with(Post::author)
                 .with(expression!("count(*) OVER ()" as i64)),
             (4, POSTS),
+        )
+        .await,
+        stated(&lab, "a count", || posts().count().statement(), (2, &[6])).await,
+        stated(
+            &lab,
+            "a count of a page",
+            || posts().offset(3).limit(4).count().statement(),
+            (2, &[3]),
+        )
+        .await,
+        stated(
+            &lab,
+            "whether there is one",
+            // One is deleted, and the other of org 2.
+            || posts().filter(any_of([111, 210])).exists().statement(),
+            (2, &[]),
+        )
+        .await,
+        stated(
+            &lab,
+            "an aggregate",
+            || posts().aggregate(Post::id.sum()).statement(),
+            (2, &[750]),
         )
         .await,
         read(
@@ -1308,6 +1341,37 @@ const WAYS: &[Way] = &[
         "a value beside a row of a relation",
         |every| all_of(rows::<Author>(every).with(Author::posts.with(upper()))),
         SLUG,
+    ),
+    (
+        "what is counted",
+        |every| sent(rows(every).filter(by_slug()).count()),
+        SLUG,
+    ),
+    (
+        "whether there is one",
+        |every| sent(rows(every).filter(by_slug()).exists()),
+        SLUG,
+    ),
+    (
+        "an aggregate",
+        |every| sent(rows::<Post>(every).aggregate((Post::id.count(), Post::slug.max()))),
+        SLUG,
+    ),
+    (
+        "the order of the rows it is of",
+        |every| {
+            let last = rows(every).order_by(Post::slug.desc()).limit(3);
+            sent(last.aggregate(Post::id.sum()))
+        },
+        SLUG,
+    ),
+    (
+        "both",
+        |every| {
+            let drafts = rows(every).filter(Post::status.eq(PostStatus::Draft));
+            sent(drafts.aggregate(Post::slug.min()))
+        },
+        &["status", "slug"],
     ),
     (
         "a relation's filter",

@@ -4,6 +4,7 @@ use nest_rs_core::__private::short_type_name;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::aggregate::Extreme;
 use crate::comparison::Containing;
 use crate::condition::Condition;
 use crate::expression::Expr;
@@ -116,7 +117,7 @@ macro_rules! as_what_it_is_stored_as {
     )+};
 }
 
-as_what_it_is_stored_as!(Equal, Listed, Ordered, Ranked, Textual, Numeric);
+as_what_it_is_stored_as!(Equal, Listed, Ordered, Ranked, Textual, Numeric, Extreme);
 
 #[diagnostic::do_not_recommend]
 impl<S: StoredAs<As: Array>> Array for S {

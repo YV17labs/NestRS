@@ -165,12 +165,38 @@ impl Statement {
     }
 
     /// The one answering whether `filter` reaches a row of `entity` that `asked` asks for.
-    pub fn exists(entity: &'static EntityInfo, filter: RowFilter, asked: Criteria) -> Self {
+    pub fn exists(entity: &'static EntityInfo, filter: RowFilter, mut asked: Criteria) -> Self {
         let mut sql = Sql::starting(entity, entity.table.name, "SELECT EXISTS (SELECT 1");
         sql.answers(SqlType::Bool);
         sql.push(&texts(entity).from);
-        held(entity, &filter, asked.conditions, " WHERE ", &mut sql);
+        asked.any();
+        finding(entity, &filter, (Vec::new(), None), asked, &mut sql);
         sql.push(")");
+        sql.ended(Kind::Read, "SELECT")
+    }
+
+    /// The one answering what `groups` asks of the rows of `entity` that `filter` reaches and `asked`
+    /// asks for, all together.
+    pub fn groups(
+        entity: &'static EntityInfo,
+        filter: RowFilter,
+        mut asked: Criteria,
+        mut groups: Criteria,
+    ) -> Self {
+        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        selecting(entity, &filter, &mut groups, &mut sql);
+        let conditions = mem::take(&mut asked.conditions);
+        let meeting = |sql: &mut Sql| held(entity, &filter, conditions, " WHERE ", sql);
+        if asked.counts_off() {
+            // The bounds are of the rows, never of what they add up to.
+            let own = sql.row();
+            sql.push(" FROM ");
+            whole((entity, &filter), meeting, asked, &mut sql);
+            sql.called(")", own);
+        } else {
+            sql.push(&texts(entity).from);
+            meeting(&mut sql);
+        }
         sql.ended(Kind::Read, "SELECT")
     }
 
@@ -589,6 +615,24 @@ fn chosen(
     asked: Criteria,
     sql: &mut Sql,
 ) -> Row {
+    let meeting = |sql: &mut Sql| {
+        sql.push(" WHERE ");
+        holding(entity, filter, by, conditions, sql);
+    };
+    whole((entity, filter), meeting, asked, sql);
+    let chosen = sql.another();
+    sql.called(")", chosen);
+    chosen
+}
+
+/// Write, from its `(` on, a select of the rows of `entity` that `meeting` keeps to, held to
+/// `filter`, those of them `asked` chooses.
+fn whole(
+    (entity, filter): (&'static EntityInfo, &RowFilter),
+    meeting: impl FnOnce(&mut Sql),
+    asked: Criteria,
+    sql: &mut Sql,
+) {
     let (mut joint, row) = ("(SELECT ", sql.another());
     sql.off(row, |sql| {
         for column in entity.columns {
@@ -598,13 +642,9 @@ fn chosen(
         }
         sql.push(" FROM ");
         sql.called(&texts(entity).table, row);
-        sql.push(" WHERE ");
-        holding(entity, filter, by, conditions, sql);
+        meeting(sql);
         ordered(entity, filter, asked, sql);
     });
-    let chosen = sql.another();
-    sql.called(")", chosen);
-    chosen
 }
 
 /// Write whether a row of `entity` that `filter` reaches holds in a column what is written beside

@@ -704,7 +704,7 @@ async fn a_literal_is_read_by_the_server_and_reveals_no_deleted_row() {
         assert_eq!(posts.iter().map(|post| post.id).collect::<Vec<_>>(), live);
     }
     let rank = expression!("rank() OVER (PARTITION BY {Item::paid} ORDER BY {Item::id})" as i64);
-    let items = Repo::unscoped()
+    let items = Repo::<Item>::unscoped()
         .order_by(rank.desc())
         .all_on(&mut lease)
         .await;

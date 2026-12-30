@@ -29,14 +29,20 @@ pub(crate) enum RepoScope {
 
 impl RepoScope {
     /// The live rows of `entity` it reaches in the unit running here, of which its statement asks
-    /// what `asked` does.
-    pub(crate) fn filter(
+    /// what each of `asked` does.
+    pub(crate) fn filter<'a>(
         self,
         entity: &'static EntityInfo,
-        asked: &Criteria,
+        asked: impl IntoIterator<Item = &'a Criteria>,
     ) -> Result<RowFilter, RepoError> {
         match self {
-            Self::Caller(_) => self.reaching(entity, &AskedColumns::of(entity, asked)),
+            Self::Caller(_) => {
+                let every = AskedColumns::default();
+                let every = asked
+                    .into_iter()
+                    .fold(every, |all, one| all.asking(entity, one));
+                self.reaching(entity, &every)
+            }
             Self::Everyone => Ok(RowFilter::unscoped()),
         }
     }

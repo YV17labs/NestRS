@@ -80,7 +80,7 @@ impl RepoDeletion {
         let (write, entity) = (RepoWrite::begin().await?, E::info());
         let mut asked = Criteria::default();
         asked.filter(keyed::<E>(id));
-        let reached = scope.filter(entity, &asked)?;
+        let reached = scope.filter(entity, [&asked])?;
         if reached.is_never() {
             scope.barred(entity);
             return write.ended(Err(RepoError::NotFound));
@@ -315,7 +315,6 @@ impl Walk<'_> {
 
     /// Whether `asked` answers so.
     async fn holds(&mut self, asked: Statement) -> Result<bool, RepoError> {
-        let held = self.lease.answered(asked, |row| row.read::<bool>()).await?;
-        Ok(held.contains(&true))
+        Ok(self.lease.computed(asked, |row| row.read()).await?)
     }
 }

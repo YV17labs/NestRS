@@ -68,6 +68,8 @@
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
 #[cfg(feature = "postgres")]
+mod aggregate;
+#[cfg(feature = "postgres")]
 mod arithmetic;
 #[cfg(feature = "postgres")]
 mod asked_columns;
@@ -245,6 +247,7 @@ pub mod __private {
 
     #[cfg(feature = "postgres")]
     pub use crate::{
+        aggregate::{Extreme, Rows, Summed},
         asked_columns::AskedColumns,
         changeset::Changeset,
         column::Column,
@@ -298,7 +301,7 @@ pub mod __private {
         row_reader::RowReader,
         row_with::{Adds, Lengthens, RowWith},
         selectable::{Answered, Selectable},
-        settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},
+        settable::{Granted, InGroup, Inserting, Kept, OfRows, Settable, Whose},
         soft_deletable::{Erased, SoftDeletable},
         statement::Statement,
         stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},

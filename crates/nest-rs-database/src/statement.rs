@@ -109,7 +109,7 @@ impl Binding {
 }
 
 /// That a value a statement computes holds what nothing reads: never the value.
-fn incomputable(holds: impl fmt::Display) -> EngineError {
+pub(crate) fn incomputable(holds: impl fmt::Display) -> EngineError {
     let said = format!("what the statement computes holds {holds}");
     EngineError::met(ErrorClass::Unreadable, said)
 }

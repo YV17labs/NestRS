@@ -74,14 +74,14 @@ impl<E: Entity> RepoDeleteMany<E> {
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Statement, RepoError> {
         let (entity, asked) = (E::info(), self.asked.clone());
-        let reached = self.scope.filter(entity, &asked)?;
+        let reached = self.scope.filter(entity, [&asked])?;
         let at = Timestamp::now();
         Ok(self.deletion.statement(entity, reached, asked, at))
     }
 
     async fn run(self) -> Result<u64, RepoError> {
         let (write, entity) = (RepoWrite::begin().await?, E::info());
-        let reached = self.scope.filter(entity, &self.asked)?;
+        let reached = self.scope.filter(entity, [&self.asked])?;
         if reached.is_never() {
             return write.ended(Ok(0));
         }

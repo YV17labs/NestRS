@@ -6,7 +6,7 @@ error[E0277]: a `nest_rs::database::__private::Column<User, std::string::String>
    |             |
    |             required by a bound introduced by this call
    |
-   = note: `select` takes a column, an expression, or a tuple of up to eight of them
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
 help: the trait `Selectable<Post>` is not implemented for `nest_rs::database::__private::Column<User, std::string::String>`
       but trait `Selectable<User>` is implemented for it
   --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
@@ -28,7 +28,7 @@ error[E0277]: a `nest_rs::database::__private::Column<User, std::string::String>
 24 |     posts().select((Post::id, User::name));
    |             ^^^^^^ no value of `Post`
    |
-   = note: `select` takes a column, an expression, or a tuple of up to eight of them
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
 help: the trait `Selectable<Post>` is not implemented for `nest_rs::database::__private::Column<User, std::string::String>`
       but trait `Selectable<User>` is implemented for it
   --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
@@ -47,7 +47,7 @@ error[E0277]: a `nest_rs::database::__private::Relation<Post, nest_rs::database:
    |             required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Selectable<Post>` is not implemented for `nest_rs::database::__private::Relation<Post, nest_rs::database::__private::BelongsTo<User>, User>`
-   = note: `select` takes a column, an expression, or a tuple of up to eight of them
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
    = help: the following other types implement trait `nest_rs::database::__private::Selectable<E>`:
              (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8
 note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::select`
@@ -58,29 +58,22 @@ note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::select`
    |     pub fn select<V: Selectable<E>>(self, values: V) -> RepoSelect<E, V::Value> {
    |                      ^^^^^^^^^^^^^ required by this bound in `RepoSelect::<E>::select`
 
-error[E0277]: a `nest_rs::database::__private::Expression<User, std::string::String>` is no value of `Post`
+error[E0277]: `nest_rs::database::__private::Column<User, std::string::String>` is neither a column of `Post` nor a value a statement binds
   --> tests/integration/diagnostics/database/select_refused.rs:26:20
    |
 26 |     posts().select(expression!("lower({User::name})" as String));
-   |             ------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no value of `Post`
-   |             |
-   |             required by a bound introduced by this call
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
-   = note: `select` takes a column, an expression, or a tuple of up to eight of them
-help: the trait `Selectable<Post>` is not implemented for `nest_rs::database::__private::Expression<User, std::string::String>`
-      but trait `Selectable<User>` is implemented for it
-  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   = help: the trait `nest_rs::database::__private::Slot<Post, nest_rs::database::__private::Column<User, std::string::String>>` is not implemented for `nest_rs::database::__private::Column<User, std::string::String>`
+   = note: a slot holds a column, a value of a column's type, or a `Vec` or a slice of them
+note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`
+  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
    |
-   | impl<E, T: ColumnType> Selectable<E> for Expression<E, T> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: for that trait implementation, expected `User`, found `Post`
-note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::select`
-  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
-   |
-   | impl<E: Entity> RepoSelect<E> {
+   | impl<E> Literal<E> {
 ...
-   |     pub fn select<V: Selectable<E>>(self, values: V) -> RepoSelect<E, V::Value> {
-   |                      ^^^^^^^^^^^^^ required by this bound in `RepoSelect::<E>::select`
+   |     pub fn slot<T>(mut self, slot: impl Slot<E, T>) -> Self {
+   |                                         ^^^^^^^^^^ required by this bound in `Literal::<E>::slot`
+   = note: this error originates in the macro `expression` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: no method named `select` found for struct `nest_rs_orm::__private::RepoSelect<Post, (Post, std::option::Option<User>)>` in the current scope
   --> tests/integration/diagnostics/database/select_refused.rs:27:32
@@ -99,7 +92,7 @@ error[E0277]: a `(nest_rs::database::__private::Column<Post, nest_rs::database::
    |             required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Selectable<Post>` is not implemented for `(nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>)`
-   = note: `select` takes a column, an expression, or a tuple of up to eight of them
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
    = help: the following other types implement trait `nest_rs::database::__private::Selectable<E>`:
              (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8
 note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::select`

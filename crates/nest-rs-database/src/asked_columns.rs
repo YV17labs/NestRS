@@ -15,9 +15,13 @@ pub struct AskedColumns(Vec<(&'static EntityInfo, Vec<ColumnName>)>);
 impl AskedColumns {
     /// Those `asked` asks of the rows of `entity`, and of those its relations reach.
     pub fn of(entity: &'static EntityInfo, asked: &Criteria) -> Self {
-        let mut columns = Self::default();
-        asked.asks(entity, &mut columns);
-        columns
+        Self::default().asking(entity, asked)
+    }
+
+    /// And those `asked` asks of the rows of `entity`.
+    pub fn asking(mut self, entity: &'static EntityInfo, asked: &Criteria) -> Self {
+        asked.asks(entity, &mut self);
+        self
     }
 
     /// Those `relation` goes by, and what it asks of the rows it reaches.

@@ -112,6 +112,16 @@ impl Criteria {
         values.chosen(self)
     }
 
+    /// How many rows there are.
+    pub fn counting() -> Self {
+        let every = Expr::Sure(&["pg_catalog.count(*)"], Vec::new());
+        Self {
+            members: vec![Member::Value(every, SqlType::BigInt)],
+            chosen: true,
+            ..Self::new()
+        }
+    }
+
     /// The value `by` too, what a column of type `T` holds or may.
     pub(crate) fn answer<T: ColumnType>(&mut self, by: Expr) -> ReadAs<Answered<T>> {
         self.members.push(Member::Value(by, T::Scalar::SQL));
@@ -152,10 +162,18 @@ impl Criteria {
         self.chosen |= chosen;
     }
 
-    /// Whether there is one alone, whichever it is.
-    pub(crate) fn any(&mut self) {
+    /// The same rows, of which neither the order nor what is answered of each is asked: neither
+    /// changes how many they are.
+    pub fn bare(&mut self) {
         self.orders.clear();
         self.closing.clear();
+        self.members.clear();
+        self.chosen = false;
+    }
+
+    /// Whether there is one alone, whichever it is.
+    pub(crate) fn any(&mut self) {
+        self.bare();
         if self.limit != Some(0) {
             self.limit = None;
         }

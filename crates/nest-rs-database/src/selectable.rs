@@ -8,15 +8,17 @@ use crate::read_as::ReadAs;
 use crate::row_reader::RowReader;
 use crate::value::ColumnType;
 
-/// What a column of type `T`, or a value computed as one, answers of a row: an `Option` where it may
-/// hold a null.
-pub type Answered<T> = <<T as ColumnType>::Nulls as Nulls>::Of<<T as ColumnType>::Scalar>;
+/// What a column of type `T`, or a value computed as one, answers: an `Option` where it may hold a
+/// null, or where what is computed of the rows is of none.
+pub type Answered<T> = <<T as ColumnType>::OfNoRow as Nulls>::Of<<T as ColumnType>::Scalar>;
 
-/// What `select` takes of the rows of `E`.
+/// What `select` takes of the rows of `E`, and `aggregate` of them all, which are [`Rows`] of `E`.
+///
+/// [`Rows`]: crate::aggregate::Rows
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is no value of `{E}`",
     label = "no value of `{E}`",
-    note = "`select` takes a column, an expression, or a tuple of up to eight of them"
+    note = "`select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`"
 )]
 pub trait Selectable<E> {
     /// What it answers of each.

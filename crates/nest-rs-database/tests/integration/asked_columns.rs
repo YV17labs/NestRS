@@ -1,8 +1,8 @@
 //! Covers `src/asked_columns.rs`: what each word of a statement asks of a row, column by column.
 
 use nest_rs_database::__private::{
-    AskedColumns, BelongsTo, Changeset, ColumnName, Condition, Criteria, Entity, EntityInfo,
-    Expression, HasMany, HasOne, Json, Lengthens, ReadAs, Timestamp,
+    AskedColumns, BelongsTo, Changeset, ColumnName, Condition, Criteria, Decimal, Entity,
+    EntityInfo, Expression, HasMany, HasOne, Json, Lengthens, ReadAs, Rows, Timestamp,
 };
 use nest_rs_orm_macros::{column_group, condition, entity, expression};
 use serde::{Deserialize, Serialize};
@@ -154,7 +154,7 @@ fn a_text_asks_for_the_columns_it_names_by_hand() {
 fn an_order_asks_for_what_it_goes_by() {
     let rank = expression!("rank() OVER (PARTITION BY {Post::author_id} ORDER BY votes)" as i64);
     let asked = of::<Post>(|asked| {
-        asked.order_by(rank.desc());
+        asked.order_by::<Post, _>(rank.desc());
         asked.order_by(Post::pinned_by.asc().nulls_last());
         asked.order_by(Post::slug.in_order_of(["a", "b"]));
     });
@@ -179,6 +179,27 @@ fn a_select_asks_for_the_values_it_chooses_and_adds_and_for_no_row() {
         ["author.id", "post.author_id", "post.votes"]
     );
     assert_eq!(of::<Post>(|_| {}), [""; 0]);
+}
+
+#[test]
+fn what_rows_add_up_to_asks_for_the_columns_it_is_computed_of() {
+    let share = expression!("sum({Post::votes}) FILTER (WHERE slug = 'a')" as Option<Decimal>);
+    let values = (
+        Post::id.count(),
+        (Post::author_id + 1).sum(),
+        Post::pinned_by.max(),
+        share,
+    );
+    let added = of::<Post>(|asked| drop(asked.select::<Rows<Post>, _>(values)));
+    let asked = [
+        "post.id",
+        "post.author_id",
+        "post.pinned_by",
+        "post.slug",
+        "post.votes",
+    ];
+    assert_eq!(added, asked);
+    assert_eq!(of::<Post>(|asked| *asked = Criteria::counting()), [""; 0]);
 }
 
 #[test]

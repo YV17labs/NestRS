@@ -179,7 +179,7 @@ impl<E: Entity, W> RepoInsert<E, W> {
     pub(crate) fn meeting(&self, key: &[ColumnName], action: Action) -> Result<Meeting, RepoError> {
         let (allowed, row) = self.row()?;
         let held = Criteria::holding(&row, key);
-        let reached = self.scope.by(action).filter(E::info(), &held)?;
+        let reached = self.scope.by(action).filter(E::info(), [&held])?;
         Ok(Meeting {
             allowed,
             row,
@@ -256,8 +256,7 @@ pub(crate) async fn hides(
     lease: &mut Lease,
 ) -> Result<bool, RepoError> {
     let hidden = Statement::hidden(entity, reached, asked);
-    let hidden = lease.answered(hidden, |row| row.read::<bool>()).await?;
-    Ok(hidden.contains(&true))
+    Ok(lease.computed(hidden, |row| row.read()).await?)
 }
 
 impl<E: Entity, W: 'static> IntoFuture for RepoInsert<E, W> {

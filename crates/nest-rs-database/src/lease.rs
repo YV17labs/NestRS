@@ -24,7 +24,7 @@ use crate::loading::Loading;
 use crate::pool::Shared;
 use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
-use crate::statement::{Kind, Statement};
+use crate::statement::{Kind, Statement, incomputable};
 use crate::target::ORM;
 
 /// One connection of the pool, lent until it is dropped.
@@ -139,6 +139,16 @@ impl Lease {
             0 | 1 => Ok(rows.pop()),
             _ => Err(entity.several()),
         };
+        self.checked(statement, read, one).await
+    }
+
+    /// What `read` makes of the one row that `statement` answers, whatever the database holds.
+    pub async fn computed<T>(
+        &mut self,
+        statement: Statement,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        let one = |mut rows: Vec<T>| rows.pop().ok_or_else(|| incomputable("nothing"));
         self.checked(statement, read, one).await
     }
 

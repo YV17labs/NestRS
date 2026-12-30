@@ -83,10 +83,9 @@ impl RowFilter {
         }
     }
 
-    /// Of the same rows, those that meet `condition` too, whatever a write leaves of them. What
-    /// they are held to already is asked once.
+    /// Of the same rows, those that meet `condition` too, [`leaving`](Self::leaving) alone saying what
+    /// a write leaves of them. What they are held to already is asked once.
     pub fn also(mut self, condition: ErasedCondition) -> Self {
-        self.left.get_or_insert_with(|| vec![self.own.clone()]);
         let mut own = self.own.0.operands();
         for asked in condition.0.operands() {
             if !own.contains(&asked) {

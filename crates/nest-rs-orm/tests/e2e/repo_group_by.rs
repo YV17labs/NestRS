@@ -7,7 +7,7 @@ use nest_rs_orm_macros::{condition, expression};
 use crate::blog::{For, unit};
 use crate::lab::Lab;
 use crate::repo_aggregate::{PLANS, decimal, sales, seller, set, shopkeeper};
-use crate::sales::{SALES, Sale, Stage};
+use crate::sales::{SALES, Sale, Shop, Stage};
 
 fn date(text: &str) -> Date {
     text.parse().expect("a day")
@@ -123,9 +123,21 @@ async fn a_group_is_fenced_where_a_row_may_fail_it() {
         };
         // The order of the rows is none of a group's.
         let theirs = of(sales().order_by(Sale::id.asc()));
-        Ok((theirs, of(Repo::<Sale>::unscoped().limit(None))))
+        let every = || Repo::<Sale>::unscoped().order_by(Sale::id.asc());
+        let asked = of(every().filter(Sale::org_id.eq(1)));
+        // No shop is ever deleted.
+        let shops = || Repo::<Shop>::unscoped().limit(None);
+        let by_share = |shops: RepoSelect<Shop>| {
+            let shops = shops.group_by(expression!("100 / {Shop::id}" as i64));
+            shops.statement()
+        };
+        let of_shops = [
+            by_share(shops()),
+            by_share(shops().filter(Shop::org_id.eq(1))),
+        ];
+        Ok((theirs, of(every()), asked, of_shops))
     });
-    let (theirs, everyones) = read.await.expect("statements");
+    let (theirs, every, asked, of_shops) = read.await.expect("statements");
     let fenced = |sent: Result<Statement, RepoError>| {
         let sent = sent.expect("a statement");
         assert!(
@@ -135,8 +147,11 @@ async fn a_group_is_fenced_where_a_row_may_fail_it() {
         );
         sent.text().contains(" OFFSET 0")
     };
-    assert_eq!(theirs.map(fenced), [true, true, true, true, false]);
-    assert_eq!(everyones.map(fenced), [false; 5]);
+    // Whoever reads: a deleted row is out of reach, and so is one their own filter leaves out.
+    for sent in [theirs, every, asked] {
+        assert_eq!(sent.map(fenced), [true, true, true, true, false]);
+    }
+    assert_eq!(of_shops.map(fenced), [false, true]);
 }
 
 /// What a sale of 100 is of each gram: a sale of org 2 weighs nothing.
@@ -170,30 +185,53 @@ async fn a_row_out_of_reach_fails_no_group() {
             });
             read.await.expect(plan);
         }
+        // Everyone's, by a filter of theirs alone.
+        let read = unit(lab.pool(), For::Job, async {
+            let of_org = Sale::shop.has(Shop::org_id.eq(1));
+            let rows = Repo::<Sale>::unscoped().filter(of_org);
+            let rows = rows.group_by(Sale::weight);
+            let rows = rows.having(condition!("100 / {Sale::weight} > 40"));
+            Ok(rows.all().await?.len())
+        });
+        assert_eq!(read.await.expect(plan), 2);
     }
 }
+
+/// What is true of each: neither the column, nor a computed key, is a key as the order says it.
+const NO_KEY: &str = "an order of groups goes by one of their keys as `.group_by(…)` takes it, by \
+                      what is computed of columns that are keys, or by what they add up to";
 
 #[tokio::test]
 async fn an_order_of_groups_goes_by_a_key_of_theirs() {
     let mut lab = Lab::new().await;
     lab.execute(SALES).await;
+    let by_day = || sales().group_by((Sale::day, Sale::note));
+    let lower = || Sale::note.ignore_case();
+    let by_note = || sales().group_by(lower());
+    let upper = || -> Expression<Sale, String> { expression!("upper({Sale::note})" as String) };
     let read = unit(lab.pool(), seller(), async {
-        let by_day = || sales().group_by((Sale::day, Sale::note));
-        let note = Sale::note;
         // What is computed of the keys alone is one of the group's.
-        let lower = by_day().order_by(note.ignore_case().desc());
-        assert_eq!(lower.all().await?.len(), 4);
-        let text: Expression<Sale, String> = expression!("{Sale::note} || {Sale::big}" as String);
-        for refused in [
-            by_day().order_by(Sale::id.asc()),
-            by_day().order_by(text.asc()),
-        ] {
-            let refused = refused.all().await.expect_err("no key of theirs");
-            assert!(matches!(refused, RepoError::Other { .. }), "{refused:?}");
-            let said = "an order of groups goes by a key of theirs, or by what they add up to";
-            assert!(refused.to_string().contains(said), "{refused}");
-        }
+        let lowest = by_day().order_by(lower().desc());
+        assert_eq!(lowest.all().await?.len(), 4);
+        // A computed key is a value of its own, which an aggregate alone is computed of.
+        assert_eq!(by_note().order_by(lower().asc()).all().await?.len(), 4);
+        let most = by_note().order_by(upper().max().desc());
+        assert_eq!(most.all().await?.len(), 4);
         Ok(())
     });
     read.await.expect("their sales");
+    let refused = unit(lab.pool(), seller(), async {
+        let text: Expression<Sale, String> = expression!("{Sale::note} || {Sale::big}" as String);
+        for refused in [
+            by_day().order_by(Sale::id.asc()).all().await.map(drop),
+            by_day().order_by(text.asc()).all().await.map(drop),
+            by_note().order_by(upper().asc()).all().await.map(drop),
+        ] {
+            let refused = refused.expect_err("no key of theirs");
+            assert!(matches!(refused, RepoError::Other { .. }), "{refused:?}");
+            assert!(refused.to_string().contains(NO_KEY), "{refused}");
+        }
+        Ok(())
+    });
+    refused.await.expect("nothing was sent");
 }

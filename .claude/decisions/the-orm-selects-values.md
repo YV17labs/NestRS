@@ -27,20 +27,23 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
   refusal, and a `Decimal` past 28 digits an error, never a rounded number.
 - Its type says what may be missing. Of a whole select, which may hold no row, a sum, an average, a
   least and a greatest are an `Option`; of a group, which holds one at least, they are what the
-  column holds. A count is a number.
+  column holds. A count is a number. What is computed of two of them is missing where either is.
+- An aggregate that answers no row, or several, as a text that adds nothing up does, is an error:
+  none of them is picked.
 - A group is of the rows whose keys the database finds equal, a null being one. A column neither
   grouped nor added up is a compile error, and an order of groups by a column that is no key is
   refused before anything is sent.
 - The keys an order of groups leaves unnamed close it, so two reads answer one order.
-- A row out of reach fails no group. A key, an aggregate, a `having` or an order that a row can fail
-  is computed over the rows already found, in a subselect that `OFFSET 0` keeps apart.
+- A row left out fails no group, whether a rule, a soft delete or the select's own filter leaves it
+  out. A key, an aggregate, a `having` or an order that a row can fail is computed over the rows
+  already found, in a subselect that `OFFSET 0` keeps apart.
 
 **Refused:**
 
 - **A `CASE` around the arguments, in place of the fence.** It is faster under some grants, and holds
   neither a text written by hand nor a `having` with no aggregate, which PostgreSQL 18.6 asks of a
   hidden row; 19 adds up below a join, before the rule. The fence is one rule for them all, and is
-  written only where something can fail and a rule stands.
+  written only where something can fail and something leaves rows out.
 - **A fence where nothing is grouped.** An aggregate of a whole select and a value beside a row are
   computed past every condition, on both servers, under each join, in parallel and on partitions.
   A test holds it.
@@ -70,6 +73,10 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
   member by member.
 - A window in a `filter`, and a column that is no key named by hand in a text of a group, are the
   server's refusals: telling them before takes a parser of SQL.
+- A text is taken for what the call asks of it. One given to `select` that adds rows up, or answers
+  several of each, answers another number of rows than `.count()` says; one given to `aggregate`
+  that is of a row passes where the select finds one row alone. Telling them before takes a parser
+  of SQL.
 - A sum of part of a group is a text, `sum({Order::total}) FILTER (WHERE …)`.
 - An `expression!` in an order of groups says its type first, `let by: Expression<Rows<Order>, i64>`:
   it may be of a row, for a computed key, or of the group.

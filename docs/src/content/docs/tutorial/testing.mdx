@@ -29,7 +29,7 @@ database it boots on, created and dropped per test.
 That database needs a **reachable Postgres**, not a container runtime: the
 harness reads `<PREFIX>_SEAORM__URL` from the project's `.env` cascade — under
 `<PREFIX>_ENV=test`, the scaffold's `.env.test` names `compose.yml`'s — issues a
-`CREATE DATABASE nest_rs_e2e_…` against that server, migrates it, and drops it
+`CREATE DATABASE nestrs_ephemeral_…` against that server, migrates it, and drops it
 once the app is gone. Whatever provides that server — the devcontainer's
 `compose.yml`, a service container in CI, a local install — is your choice.
 When the suite cannot connect, `<PREFIX>_SEAORM__URL` is what to check.

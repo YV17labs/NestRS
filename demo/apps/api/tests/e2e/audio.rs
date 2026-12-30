@@ -138,6 +138,33 @@ async fn an_anonymous_caller_stays_refused_and_spends_no_one_s_rate_limit() {
 )]
 struct AudioWorkerHarness;
 
+async fn transcoded(app: &TestApp, bearer: &str, key: &str, route: &str) -> TestResponse {
+    app.http()
+        .post("/audio/transcode")
+        .header(header::AUTHORIZATION, bearer)
+        .body_json(&json!({ "file": key }))
+        .send()
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let served = async {
+        loop {
+            let answer = app
+                .http()
+                .get(format!("/audio/{route}?file={key}"))
+                .header(header::AUTHORIZATION, bearer)
+                .send()
+                .await;
+            if answer.0.status() == StatusCode::OK {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(HANGS, served)
+        .await
+        .expect("the worker produced the derived object and the api served it")
+}
+
 #[tokio::test]
 async fn audio_upload_transcode_and_result_round_trips_through_real_storage() {
     let app = boot_on(RedisDatabase::AudioUpload).await;
@@ -207,40 +234,15 @@ async fn audio_upload_transcode_and_result_round_trips_through_real_storage() {
         put.text().await.unwrap_or_default(),
     );
 
-    let mut result_url: Option<String> = None;
-    'outer: for _ in 0..5 {
-        app.http()
-            .post("/audio/transcode")
-            .header(header::AUTHORIZATION, &bearer)
-            .body_json(&json!({ "file": key }))
-            .send()
-            .await
-            .assert_status(StatusCode::ACCEPTED);
-
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let resp = app
-                .http()
-                .get(format!("/audio/results?file={key}"))
-                .header(header::AUTHORIZATION, &bearer)
-                .send()
-                .await;
-            if resp.0.status() == StatusCode::OK {
-                result_url = Some(
-                    resp.json()
-                        .await
-                        .value()
-                        .object()
-                        .get("url")
-                        .string()
-                        .to_owned(),
-                );
-                break 'outer;
-            }
-        }
-    }
-    let result_url =
-        result_url.expect("the worker produced the derived object and /audio/results served a URL");
+    let result = transcoded(&app, &bearer, &key, "results").await;
+    let result_url = result
+        .json()
+        .await
+        .value()
+        .object()
+        .get("url")
+        .string()
+        .to_owned();
 
     let got = http
         .get(&result_url)
@@ -323,32 +325,9 @@ async fn audio_multipart_upload_and_streamed_download_round_trip() {
         "the key is minted, never the part's filename: {key}"
     );
 
-    let mut downloaded: Option<Vec<u8>> = None;
-    'outer: for _ in 0..5 {
-        app.http()
-            .post("/audio/transcode")
-            .header(header::AUTHORIZATION, &bearer)
-            .body_json(&json!({ "file": key }))
-            .send()
-            .await
-            .assert_status(StatusCode::ACCEPTED);
-
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let resp = app
-                .http()
-                .get(format!("/audio/download?file={key}"))
-                .header(header::AUTHORIZATION, &bearer)
-                .send()
-                .await;
-            if resp.0.status() == StatusCode::OK {
-                let bytes = resp.0.into_body().into_bytes().await.expect("stream body");
-                downloaded = Some(bytes.to_vec());
-                break 'outer;
-            }
-        }
-    }
-    let downloaded = downloaded.expect("the streamed download served the derived object");
+    let downloaded = transcoded(&app, &bearer, &key, "download").await;
+    let downloaded = downloaded.0.into_body().into_bytes().await;
+    let downloaded = downloaded.expect("stream body").to_vec();
     assert_eq!(
         downloaded, payload,
         "the streamed bytes match the multipart upload",

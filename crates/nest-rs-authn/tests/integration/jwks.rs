@@ -343,13 +343,6 @@ fn verifier(issuer: &Issuer) -> JwtService {
     verifier_with(config(issuer.uri()))
 }
 
-/// A URI on loopback nothing listens on.
-fn unreachable() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = listener.local_addr().expect("its address").port();
-    format!("https://127.0.0.1:{port}/jwks")
-}
-
 /// Let `by` pass on tokio's clock, with no fetch in flight, so no I/O deadline
 /// moves with it.
 async fn elapse(by: Duration) {
@@ -1081,7 +1074,7 @@ async fn a_guarded_route_admits_a_token_the_issuers_set_verifies() {
 #[tokio::test]
 async fn an_unreachable_set_answers_503_on_a_guarded_and_a_public_route() {
     let logs = LogCapture::install();
-    let app = app(unreachable()).await;
+    let app = app("https://127.0.0.1:1/jwks".into()).await;
     let bearer = format!(
         "Bearer {}",
         token(&ED25519.key, Algorithm::EdDSA, Some("ed"))

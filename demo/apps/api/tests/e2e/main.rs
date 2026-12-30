@@ -19,6 +19,8 @@ mod scopes;
 mod subscription;
 mod users;
 
+use std::time::Duration;
+
 use api::ApiModule;
 use features::{Role, Subject};
 use nest_rs::http::{StatusCode, header};
@@ -29,6 +31,8 @@ use uuid::Uuid;
 pub(crate) use features::testing::{
     ORG_ID, RedisDatabase, claims, client, connection, delete_transcode,
 };
+
+pub(crate) const HANGS: Duration = Duration::from_secs(120);
 
 pub(crate) async fn boot() -> TestApp {
     boot_with(TestApp::builder()).await

@@ -2537,6 +2537,7 @@ name = "nest-rs-testing"
 version = "7.0.0"
 dependencies = [
  "anyhow",
+ "libc",
  "nest-rs-authz",
  "nest-rs-config",
  "nest-rs-core",

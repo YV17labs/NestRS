@@ -244,16 +244,18 @@ const SWALLOWS_ALL: &str = "DO $$ BEGIN\n    WHILE EXISTS (SELECT FROM gate) LOO
 
 #[tokio::test]
 async fn a_block_that_swallows_a_cancel_is_sent_another_then_cut() {
-    for (file, outcome) in [
-        (SWALLOWS_ONE, "rolled back"),
+    for (file, stop, outcome) in [
+        // Past any stall: only another cancel ends this one.
+        (SWALLOWS_ONE, WITHIN, "rolled back"),
         (
             SWALLOWS_ALL,
+            Duration::from_millis(1500),
             "rolled back; the server was not heard, and stops within a second",
         ),
     ] {
         let (mut lab, folder) = gated(file).await;
         let migrate = folder.on(lab.url()).json().waits(Waits {
-            stop: Duration::from_millis(1500),
+            stop,
             ..Waits::default()
         });
         let running = migrate.start("up");

@@ -115,8 +115,6 @@ async fn a_schema_is_drafted_applied_and_drafted_again_as_its_entities_change() 
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = dir.path();
     write(root);
-    // First, so the build ends before the database opens, whose reaper drops one older than five
-    // minutes.
     let built = cargo(root, &["build", "--workspace"], &[]).expect("cargo runs");
     let said = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{said}");

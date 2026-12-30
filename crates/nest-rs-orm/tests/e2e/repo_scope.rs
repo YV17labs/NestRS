@@ -24,6 +24,7 @@ use crate::blog::{
     Author, Comment, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unknown,
 };
 use crate::lab::Lab;
+use crate::repo_aggregate::{PLANS, set};
 
 /// What the people of an org may do: the posts of an author of theirs who is not banned are
 /// theirs to write too.
@@ -1749,6 +1750,152 @@ const WAYS: &[Way] = &[
         SLUG_AND_STATUS,
     ),
 ];
+
+/// What fails on the post 151, which is deleted, and is less than nothing of those before it.
+fn past_the_last() -> Expression<Post, i64> {
+    expression!("1000 / ({Post::id} - 151)" as i64)
+}
+
+fn before_the_last() -> Condition<Post> {
+    past_the_last().lt(0)
+}
+
+/// What is asked, by what it is said, of everyone's rows where it is told so.
+type Ask = (&'static str, fn(everyone: bool) -> Asking);
+
+/// Each way a statement asks for the rows that meet a condition some may fail.
+const ASKED_OF_LIVE_ROWS: &[Ask] = &[
+    ("a filter", |every| {
+        all_of(rows(every).filter(before_the_last()))
+    }),
+    ("a filter negated", |every| {
+        all_of(rows(every).filter(!(before_the_last() | Post::id.eq(110))))
+    }),
+    ("an order", |every| {
+        all_of(
+            rows(every)
+                .filter(before_the_last())
+                .order_by(past_the_last().asc()),
+        )
+    }),
+    ("a value", |every| {
+        all_of(
+            rows(every)
+                .filter(before_the_last())
+                .select(past_the_last()),
+        )
+    }),
+    ("a value beside a row", |every| {
+        all_of(rows(every).filter(before_the_last()).with(past_the_last()))
+    }),
+    ("how many", |every| {
+        sent(rows(every).filter(before_the_last()).count())
+    }),
+    ("whether there is one", |every| {
+        sent(rows(every).filter(before_the_last()).exists())
+    }),
+    ("an aggregate", |every| {
+        let rows = rows(every).filter(before_the_last());
+        sent(rows.aggregate(past_the_last().sum()))
+    }),
+    ("a group", |every| {
+        let rows = rows(every).filter(before_the_last());
+        groups(rows.group_by(past_the_last()))
+    }),
+    ("a piece of a walk", |every| {
+        let rows = rows(every).filter(before_the_last());
+        sent(async move { rows.chunks(2).next().await })
+    }),
+    ("the rows locked", |every| {
+        sent(rows(every).filter(before_the_last()).for_update().all())
+    }),
+    ("a relation there is", |every| {
+        all_of(rows::<Author>(every).filter(Author::posts.has(before_the_last())))
+    }),
+    ("a relation beside", |every| {
+        all_of(rows::<Author>(every).with(Author::posts.filter(before_the_last())))
+    }),
+    ("a relation from a row", |every| {
+        all_of(rows::<Post>(every).of(Author::posts.filter(before_the_last()), 5))
+    }),
+    ("an update of many", |every| {
+        asked!(
+            every,
+            Post,
+            update_many(before_the_last()).set(Post::title, "New")
+        )
+    }),
+    ("an update of the first", |every| {
+        let first = Post::id.asc();
+        asked!(
+            every,
+            Post,
+            update_many(before_the_last())
+                .set(Post::title, "New")
+                .order_by(first)
+                .limit(1)
+        )
+    }),
+    ("a soft delete of many", |every| {
+        asked!(every, Post, soft_delete_many(before_the_last()))
+    }),
+];
+
+/// The server asks an index's own expression of each row of a page it was too coarse to tell apart,
+/// before it asks whether the row is one the index is of (`.claude/upstream/postgresql.md`).
+#[tokio::test]
+async fn a_deleted_row_fails_nothing_asked_of_the_live_ones() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "DROP INDEX post_slug;
+         CREATE INDEX ON post USING brin ((1000 / (id - 151))) WHERE deleted_at IS NULL;
+         ANALYZE post",
+    )
+    .await;
+    for plan in ["enable_seqscan = off", "enable_indexscan = off"] {
+        set(&mut lab, plan).await;
+    }
+    let everything = || {
+        For::Caller(ability(|rules| {
+            rules.can(Manage, (Author, Post, Comment));
+        }))
+    };
+    // What a rule asks through a relation is asked of the live rows too, whosever they are.
+    let ruled = || {
+        For::Caller(ability(|rules| {
+            let posted = || Author::posts.has(before_the_last());
+            rules.can(Read, Author).when(posted());
+            rules.can(Update, Author).from(posted());
+        }))
+    };
+    let mut failed = Vec::new();
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for (said, asks) in ASKED_OF_LIVE_ROWS {
+            for (who, everyone) in [(everything(), false), (For::Job, true)] {
+                let asked = unit(lab.pool(), who, async move {
+                    asks(everyone).await?;
+                    // Nothing is kept: the next one asks for the same rows.
+                    Err::<(), _>(RepoError::NotFound)
+                });
+                match asked.await {
+                    Err(Failed::Repo(RepoError::NotFound)) => {}
+                    met => failed.push(format!("{plan}: {said}, everyone {everyone}: {met:?}")),
+                }
+            }
+        }
+        let ruled = unit(lab.pool(), ruled(), async {
+            let read = Repo::<Author>::scoped(Read).count().await?;
+            let every = Repo::<Author>::update_many(Author::id.gt(0));
+            Ok((read, every.set(Author::name, "New").await?))
+        });
+        match ruled.await {
+            Ok((read, wrote)) if read > 0 && wrote == read => {}
+            met => failed.push(format!("{plan}: a rule: {met:?}")),
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
 
 /// A port no server listens on: what is refused there was never sent.
 fn nowhere() -> DatabasePool {

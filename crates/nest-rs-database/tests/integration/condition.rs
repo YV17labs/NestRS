@@ -275,16 +275,19 @@ fn an_array_is_asked_what_it_holds_and_every_item_is_bound() {
 #[test]
 fn an_instant_falls_on_a_day_of_a_zone() {
     let date: Date = "2026-12-24".parse().expect("a date");
+    // A row may fail it, so a deleted one is not asked.
+    let shielded =
+        |asks: &str| format!(r#" AND CASE WHEN t1."deleted_at" IS NULL THEN {asks} END"#);
     let (text, values) = written([Comment::written_at.date_in("Europe/Paris").eq(date)]);
     assert_eq!(
         text,
-        r#" AND ((t1."written_at" AT TIME ZONE ($1::text))::date) = $2::date"#
+        shielded(r#"((t1."written_at" AT TIME ZONE ($1::text))::date) = $2::date"#)
     );
     assert_eq!(values, [self::text("Europe/Paris"), Value::Date(date)]);
     let (text, _) = written([Comment::deleted_at.date_in("UTC").is_null()]);
     assert_eq!(
         text,
-        r#" AND ((t1."deleted_at" AT TIME ZONE ($1::text))::date) IS NULL"#
+        shielded(r#"((t1."deleted_at" AT TIME ZONE ($1::text))::date) IS NULL"#)
     );
 }
 

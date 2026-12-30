@@ -576,17 +576,17 @@ fn reached(
 }
 
 /// What `write` writes, which a row can fail, computed of those `filter` reaches alone: the server
-/// asks what it likes first, and an error of a row its caller may not read would tell of it.
+/// asks what it likes first, and an error of a row its caller may not read would tell of it. So
+/// would one of a deleted row, whoever asks (`.claude/upstream/postgresql.md`).
 fn shielded(
     entity: &'static EntityInfo,
     filter: &RowFilter,
     sql: &mut Sql,
     write: impl FnOnce(&mut Sql),
 ) {
-    if filter.own.is_always() {
+    if !reached(entity, filter, "CASE WHEN ", sql) {
         return write(sql);
     }
-    reached(entity, filter, "CASE WHEN ", sql);
     sql.push(" THEN ");
     write(sql);
     sql.push(" END");
@@ -597,7 +597,8 @@ fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql
     let key = entity.key.iter();
     let key = key.map(|place| Expr::Column(entity.columns[*place].name));
     asked.write_order(key, sql, |by, sql| {
-        if by.can_fail() {
+        // A row is found live before it is put in an order, which an index of it may be read in.
+        if by.can_fail() && !filter.own.is_always() {
             shielded(entity, filter, sql, |sql| by.write(sql));
         } else {
             by.write(sql);

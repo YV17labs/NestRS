@@ -107,15 +107,20 @@ async fn each_file_is_written_whole_and_the_database_of_the_url_is_left_as_it_wa
         [
             "000000_add_slug.sql",
             "000001_fill_post_title.sql",
-            "000002_require_post_title.sql",
-            "000003_validate_post_title.sql",
+            "000002_validate_post_title.sql",
         ]
     );
     assert_eq!(
         files[0].1,
         "ALTER TABLE post ADD COLUMN title text;\n\n\
          ALTER TABLE post ADD COLUMN slug text;\n\n\
-         -- down\nALTER TABLE post DROP COLUMN slug;\n\n\
+         -- from the moment this is applied, a release still running that says nothing of title \
+         is refused its inserts, and its updates of a row whose title is null\n\
+         -- to have none refused, take two releases: in the first the field is an Option, which \
+         it writes, and the rows that stand are filled; in the second it is required\n\
+         ALTER TABLE post ADD CONSTRAINT post_title_not_null NOT NULL title NOT VALID;\n\n\
+         -- down\nALTER TABLE post ALTER COLUMN title DROP NOT NULL;\n\n\
+         ALTER TABLE post DROP COLUMN slug;\n\n\
          ALTER TABLE post DROP COLUMN title;\n"
     );
     assert_eq!(drafts.lab.schema().await, before);

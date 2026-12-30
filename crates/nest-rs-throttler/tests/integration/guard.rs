@@ -138,18 +138,12 @@ async fn a_pooled_guard_reads_the_route_s_throttle_metadata() {
     denied.assert_status(StatusCode::TOO_MANY_REQUESTS);
     denied.assert_header_exist("retry-after");
 
-    // The route, never the composite store key, which holds the client's address.
+    // The route, never the composite store key.
     let event = the_denial(&logs, "limit_exceeded");
     assert_eq!(event.level, "warn");
     assert!(
         event.field("path").is_some_and(|r| r.contains("/strict")),
         "the event names the route on its own field, got {:?}",
-        event.fields,
-    );
-    assert_eq!(
-        event.field("client"),
-        None,
-        "the event names no client address, got {:?}",
         event.fields,
     );
     assert!(
@@ -159,22 +153,71 @@ async fn a_pooled_guard_reads_the_route_s_throttle_metadata() {
     );
 }
 
+/// The address a client is limited by is the one its refusal names, a header it
+/// forged believed by neither.
+#[tokio::test]
+async fn an_attack_is_traced_to_its_source_by_the_line_of_a_rate_limit() {
+    let logs = nest_rs_testing::LogCapture::install();
+    let app = app().await;
+    for _ in 0..3 {
+        app.http()
+            .get("/rated/strict")
+            .peer_addr("203.0.113.7:40000".parse().expect("a socket address"))
+            .header("x-forwarded-for", "198.51.100.9")
+            .send()
+            .await;
+    }
+    let event = the_denial(&logs, "limit_exceeded");
+    assert_eq!(
+        event.field("client_ip").as_deref(),
+        Some("203.0.113.7"),
+        "{:?}",
+        event.fields
+    );
+}
+
+/// The rated routes behind one listed proxy, `10.0.0.1`.
+#[module(
+    imports = [
+        RatedModule,
+        HttpModule::for_root(HttpConfig {
+            trusted_proxies: vec!["10.0.0.1".parse().expect("an address")],
+            ..HttpConfig::default()
+        }),
+    ],
+    providers = [GlobalGuards<(ThrottlerGuard,)>],
+)]
+struct BehindAProxy;
+
+/// Behind a listed proxy that names no client, the proxy is all the evidence
+/// there is: a request's two lines read it alike, each naming the proxy.
+#[tokio::test]
+async fn a_denial_and_the_access_line_name_one_client_behind_a_proxy_that_names_none() {
+    let logs = nest_rs_testing::LogCapture::install();
+    let app = TestApp::for_module::<BehindAProxy>()
+        .await
+        .expect("the app boots");
+    for _ in 0..3 {
+        app.http()
+            .get("/rated/strict")
+            .peer_addr("10.0.0.1:40000".parse().expect("a socket address"))
+            .send()
+            .await;
+    }
+    let denial = the_denial(&logs, "limit_exceeded");
+    let request = logs
+        .find("nest_rs::operation", "http.request")
+        .into_iter()
+        .find(|line| line.trace_id == denial.trace_id)
+        .expect("the denied request has its line");
+    assert_eq!(request.field("client_ip").as_deref(), Some("10.0.0.1"));
+    assert_eq!(denial.field("client_ip"), request.field("client_ip"));
+}
+
 /// What five requests to a route allowing two answer from a listed proxy, each
 /// carrying a caller's own `X-Forwarded-For` line rotated and, after it, the
 /// header the proxy wrote.
 async fn a_caller_rotating_its_own_line_behind(proxy_writes: (&str, &str)) -> Vec<StatusCode> {
-    #[module(
-        imports = [
-            RatedModule,
-            HttpModule::for_root(HttpConfig {
-                trusted_proxies: vec!["10.0.0.1".parse().expect("an address")],
-                ..HttpConfig::default()
-            }),
-        ],
-        providers = [GlobalGuards<(ThrottlerGuard,)>],
-    )]
-    struct BehindAProxy;
-
     let app = TestApp::builder()
         .module::<BehindAProxy>()
         .build()

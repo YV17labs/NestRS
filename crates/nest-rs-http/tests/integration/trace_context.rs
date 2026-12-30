@@ -108,9 +108,55 @@ async fn the_span_reports_the_scheme_the_request_arrived_over() {
     );
 }
 
-/// The span names no client: an address is personal data.
+/// What the HTTP conventions recommend, and the access line says: the client
+/// behind a trusted proxy, and the user agent it sent.
 #[tokio::test]
-async fn the_span_carries_no_client_address() {
+async fn an_attack_is_traced_to_its_source_by_the_span_of_a_request() {
+    for (proxies, address) in [
+        (
+            vec![nest_rs_http::trusted_proxy!("10.0.0.1")],
+            "203.0.113.7",
+        ),
+        (Vec::new(), "10.0.0.1"),
+    ] {
+        let logs = LogCapture::install();
+        let app = nest_rs_testing::TestApp::builder()
+            .module::<OrgsModule>()
+            .provide(nest_rs_http::HttpConfig {
+                trusted_proxies: proxies,
+                ..nest_rs_http::HttpConfig::default()
+            })
+            .build()
+            .await
+            .expect("the module boots");
+
+        app.http()
+            .get("/orgs/acme/members/42")
+            .peer_addr("10.0.0.1:40000".parse().expect("a socket address"))
+            .header("x-forwarded-for", "203.0.113.7")
+            .header("user-agent", "sqlmap/1.8")
+            .send()
+            .await;
+
+        let span = logs.expect_span("nest_rs::http", "http.request");
+        assert_eq!(
+            span.field("client.address").as_deref(),
+            Some(address),
+            "{:?}",
+            span.fields
+        );
+        assert_eq!(
+            span.field("user_agent.original").as_deref(),
+            Some("sqlmap/1.8"),
+            "{:?}",
+            span.fields
+        );
+    }
+}
+
+/// An absent value is no attribute, never an empty one nor `0.0.0.0`.
+#[tokio::test]
+async fn the_span_names_neither_client_nor_user_agent_where_the_request_had_none() {
     let logs = LogCapture::install();
     let client = boot::<OrgsModule>().await;
 
@@ -118,6 +164,7 @@ async fn the_span_carries_no_client_address() {
 
     let span = logs.expect_span("nest_rs::http", "http.request");
     assert_eq!(span.field("client.address"), None, "{:?}", span.fields);
+    assert_eq!(span.field("user_agent.original"), None, "{:?}", span.fields);
 }
 
 /// `tracing` fixes a span's name to a literal; `otel.name` is the override an

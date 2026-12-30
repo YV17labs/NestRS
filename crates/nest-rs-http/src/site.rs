@@ -13,7 +13,7 @@ use nest_rs_core::__private::{
     new_unit_context,
 };
 use nest_rs_core::{
-    Failure, Handler, Outcome, Peer, Problem, ServedAddress, Settled, UnitContext, UnitView as _,
+    Failure, Handler, Outcome, Problem, ServedAddress, Settled, UnitContext, UnitView as _,
 };
 use nest_rs_database::{
     ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, run_unit,
@@ -240,7 +240,7 @@ impl<T: SiteTail> SiteEndpoint<T> {
         let peer = req
             .extensions()
             .get::<ClientOrigin>()
-            .map(|origin| Peer::new(origin.client(), None));
+            .map(|origin| origin.peer());
         let deadline = req
             .extensions()
             .get::<RequestDeadline>()

@@ -1092,7 +1092,7 @@ A tool call and the HTTP request that carried it share a trace:
 
 ```text frame="terminal"
 INFO nest_rs::operation: mcp.operation mcp_method="tools/call" path="/mcp" tool="hello" outcome="ok" duration_ms=25.252 trace_id=01a015e24b537fe2a2ae2d06832576a9 span_id=50514602c8481e19
-INFO nest_rs::operation: http.request verb=POST path="/mcp" status=200 bytes=211 duration_ms=25.927 trace_id=01a015e24b537fe2a2ae2d06832576a9 span_id=b3162e5d41cfe17e
+INFO nest_rs::operation: http.request verb=POST path="/mcp" status=200 bytes=211 client_ip=127.0.0.1 user_agent="mcp-client/1" duration_ms=25.927 trace_id=01a015e24b537fe2a2ae2d06832576a9 span_id=b3162e5d41cfe17e
 ```
 
 The two lines hold different `span_id`s, so what one call did is answerable on

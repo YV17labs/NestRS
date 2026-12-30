@@ -1756,6 +1756,9 @@ async fn what_a_write_asks_of_a_row_its_caller_reads() {
     let kept = unit(lab.pool(), writer_of_all(), async {
         let many = Repo::<Post>::update_many(titled()).set(Post::title, "New");
         assert_eq!(many.await?, 0);
+        // Nor is it told where the write points to a row, whose key is looked for.
+        let pointing = Repo::<Post>::update_many(titled()).set(Post::author_id, 1);
+        assert_eq!(pointing.await?, 0);
         assert_eq!(Repo::<Post>::soft_delete_many(titled()).await?, 0);
         assert_eq!(Repo::<Post>::delete_many(titled()).await?, 0);
         let computed = Repo::<Post>::update(130)

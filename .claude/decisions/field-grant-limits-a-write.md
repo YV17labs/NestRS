@@ -164,7 +164,8 @@ rule reads, never one the table alone moved, which the `warn` names.
 A `belongs_to` is asked of the row written by its own key, `EXISTS`, where the `WHERE` asks `IN`:
 `IN` in a `RETURNING` read every parent the rule admits for the one row, 15 ms over 200,000,
 and `EXISTS` in the `WHERE`, keeping `IN`'s answer for a `NULL` key, loses the semi-join, a
-count of 400,000 rows going from 50 to 187 ms.
+count of 400,000 rows going from 50 to 187 ms. A write's own `WHERE` asks `EXISTS` since
+2026-12-30, below.
 
 **A refusal undoes its unit**, by performance and elegance: a savepoint per update is two
 round trips on the hot path, paid by every update that is not refused, for a caller who
@@ -233,3 +234,55 @@ equal; and by a nondeterministic Hungarian one, which reads a doubled digraph as
 window beside it; answering every violation as a refusal, which would hide a caller's own taken
 slug from them; and reading the key's columns off the catalog to answer the ones a grant pins, which
 tells no better than the values and says nothing for a foreign key, whose row a write names alike.
+
+## 2026-12-30 — a write that waited asks a relation's rule of the row as it is
+
+At `READ COMMITTED`, a write that waited for a row asks its condition again of the version the
+other transaction left, but beside the rows the first version was *joined* to. A subquery the
+planner turned into a semi-join or an anti-join is thus answered for the parent the row had. Seen
+on two connections, the row moved to another parent while the write waited:
+
+| The rule, through a relation | PostgreSQL 18.7 | PostgreSQL 19.0 |
+|---|---|---|
+| a denial, `NOT key IN (…)`, a `belongs_to` | held | the row is written |
+| a denial, `NOT EXISTS (…)`, a `has_many` from another column than the key | the row is written | the row is written |
+| a grant, `IN` or `EXISTS`, both parents admitted | the row is left out | the row is left out |
+
+19 plans the first as an anti-join where the column holds no `NULL`. An update undid what a denial's
+`.when` bars, by the check of its `RETURNING`. A delete and a soft delete had none, and an update or
+an `update_many` none either for a denial's `.from`, decided where the update started: that one
+was written.
+
+**Every write of a stored row asks its rules by the one lowering a `RETURNING` had**, by security:
+a relation is `EXISTS (…) IS TRUE`, correlated to the row's own key. `EXISTS` is never null, so
+`IS TRUE` changes no answer, and the planner makes a join of none under it. `Repo::delete`,
+`soft_delete`, `update`, `update_many` and a create's re-check read it from `write_scope` alone. A
+query keeps the join, which reads many rows and waits for none. An on-conflict insert finds a row
+under no rule.
+
+What the caller of `update_many` asks of another table in a subquery of its own is no rule, and was
+answered as wrongly: a filter by `NOT EXISTS` wrote the row moved out of it, one by `IN` left out the
+row still in it. Each part of that filter holding a subquery stands in an `IS TRUE` too, the others
+left to their index.
+
+**It costs a write by key nothing**, by performance. A rule on plain columns is written as it was.
+Of a page by its key among 200,000, under a rule through 10,000 folders, a median in microseconds:
+
+| | 18.7 before | after | 19.0 before | after |
+|---|---|---|---|---|
+| delete, a `belongs_to` granting | 51 | 49 | 39 | 25 |
+| delete, a `belongs_to` denying | 236 | 27 | 46 | 38 |
+| delete, a `has_many` denying | 28 | 18 | 29 | 19 |
+
+An `update_many` over the 200,000 pays more where it had a join, and the subquery is still hashed:
+134 ms before and 204 after under a grant that admits 4,000, 2,542 and 3,573 under a denial that
+leaves nearly all, 2,138 and 2,212 under a `has_many` denial.
+
+**What stays**: the related table is read as it was when the statement began, so a parent barred
+while the write waits does not hold it. Only a lock on the parent does.
+
+**Refused:** `(<scope>) IS TRUE` over the whole condition. It closes as much, but it hides a plain
+column from the planner, so an index led by the tenant, or its partition, no longer serves,
+and a `belongs_to` kept as `IN` reads every parent the rule admits, 260 microseconds here in place
+of 50. `OFFSET 0` in the subquery, which does not hold an `IN`. And reading the row under a lock
+before writing it, a round trip per write.

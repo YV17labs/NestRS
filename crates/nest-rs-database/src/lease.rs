@@ -145,13 +145,18 @@ impl Lease {
         self.checked(statement, read, one).await
     }
 
-    /// What `read` makes of the one row that `statement` answers, whatever the database holds.
+    /// What `read` makes of the one row that `statement` answers, whatever the database holds: a
+    /// text that adds nothing up answers another number of them, and none is picked.
     pub async fn computed<T>(
         &mut self,
         statement: Statement,
         read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
-        let one = |mut rows: Vec<T>| rows.pop().ok_or_else(|| incomputable("nothing"));
+        let one = |rows: Vec<T>| match <[T; 1]>::try_from(rows) {
+            Ok([row]) => Ok(row),
+            Err(rows) if rows.is_empty() => Err(incomputable("nothing")),
+            Err(_) => Err(incomputable("several rows")),
+        };
         self.checked(statement, read, one).await
     }
 

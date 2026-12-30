@@ -2,7 +2,7 @@
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Criteria, EngineError, EntityInfo, RowFilter, RowReader, Statement, UnitTurn,
+    Criteria, EngineError, EntityInfo, RowReader, Statement, UnitTurn,
 };
 
 use crate::error::RepoError;
@@ -18,6 +18,16 @@ pub(crate) struct RepoRows {
     scope: RepoScope,
 }
 
+/// What is answered of them.
+pub(crate) enum Told {
+    /// Each.
+    Rows,
+    /// What these ask of them, group by group or all together.
+    Groups(Criteria),
+    /// Whether there is one.
+    Any,
+}
+
 impl RepoRows {
     pub(crate) fn new(entity: &'static EntityInfo, scope: RepoScope) -> Self {
         Self {
@@ -29,47 +39,38 @@ impl RepoRows {
         }
     }
 
-    /// Those it reaches in the unit running here, of which it asks what it was told to, and what
-    /// `groups` does of them all.
-    pub(crate) fn filtered(&self, groups: Option<&Criteria>) -> Result<RowFilter, RepoError> {
-        let asked = [&self.asked].into_iter().chain(groups);
-        let filter = self.scope.filter(self.entity, asked)?;
-        Ok(match self.deleted {
+    /// The statement answering `told` of those it reaches in the unit running here, and whether it
+    /// may reach one, whatever the table holds.
+    pub(crate) fn statement(self, told: Told) -> Result<(Statement, bool), RepoError> {
+        let Self { entity, asked, .. } = self;
+        let groups = match &told {
+            Told::Groups(groups) => Some(groups),
+            Told::Rows | Told::Any => None,
+        };
+        let filter = self
+            .scope
+            .filter(entity, [&asked].into_iter().chain(groups))?;
+        let filter = match self.deleted {
             true => filter.with_deleted(),
             false => filter,
-        })
-    }
-
-    /// The statement answering them, or what `groups` asks of them.
-    pub(crate) fn statement(self, groups: Option<Criteria>) -> Result<Statement, RepoError> {
-        let filter = self.filtered(groups.as_ref())?;
-        Ok(self.stated(filter, groups))
-    }
-
-    /// The same: none where no row answers it whatever the table holds.
-    pub(crate) fn answerable(
-        self,
-        groups: Option<Criteria>,
-    ) -> Result<Option<Statement>, RepoError> {
-        let filter = self.filtered(groups.as_ref())?;
-        Ok((!filter.is_never()).then(|| self.stated(filter, groups)))
-    }
-
-    fn stated(self, filter: RowFilter, groups: Option<Criteria>) -> Statement {
-        match groups {
-            Some(groups) => Statement::groups(self.entity, filter, self.asked, groups),
-            None => Statement::rows(self.entity, filter, self.asked),
-        }
+        };
+        let reaches = !filter.is_never();
+        let statement = match told {
+            Told::Rows => Statement::rows(entity, filter, asked),
+            Told::Groups(groups) => Statement::groups(entity, filter, asked, groups),
+            Told::Any => Statement::exists(entity, filter, asked),
+        };
+        Ok((statement, reaches))
     }
 
     /// Every row that statement answers, each as `read` reads it.
     pub(crate) async fn all<R>(
         self,
-        groups: Option<Criteria>,
+        told: Told,
         read: impl FnMut(&mut RowReader<'_>) -> Result<R, EngineError>,
     ) -> Result<Vec<R>, RepoError> {
         let mut turn = self.turn().await?;
-        let Some(statement) = self.answerable(groups)? else {
+        let (statement, true) = self.statement(told)? else {
             return Ok(Vec::new());
         };
         let lease = turn.lease().await?;

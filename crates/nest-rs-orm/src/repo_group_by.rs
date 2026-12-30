@@ -8,7 +8,7 @@ use nest_rs_database::__private::{
 };
 
 use crate::error::RepoError;
-use crate::repo_rows::RepoRows;
+use crate::repo_rows::{RepoRows, Told};
 
 /// A row for each group of those a select asks for, the ones holding the same keys: what stands
 /// before `group_by` says which rows, their bounds among them, and what stands after, which groups.
@@ -114,7 +114,7 @@ impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
-        self.rows.statement(Some(*self.groups))
+        Ok(self.rows.statement(Told::Groups(*self.groups))?.0)
     }
 
     /// Every group.
@@ -130,7 +130,7 @@ impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
 
     async fn run(self) -> Result<Vec<R>, RepoError> {
         let read = self.read;
-        let groups = self.rows.all(Some(*self.groups), |row| read.read(row));
-        groups.await
+        let groups = Told::Groups(*self.groups);
+        self.rows.all(groups, |row| read.read(row)).await
     }
 }

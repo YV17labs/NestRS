@@ -1,9 +1,10 @@
 //! Covers `src/repo_aggregate.rs`: how many rows a select finds, and what they add up to.
 
 use nest_rs_authz::Read;
-use nest_rs_database::__private::{DatabaseConfig, DatabasePool, Decimal, Entity};
+use nest_rs_database::__private::{DatabaseConfig, DatabasePool, Date, Decimal, Entity};
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
 use nest_rs_orm_macros::expression;
+use nest_rs_testing::printed;
 
 use crate::BLOG;
 use crate::blog::{Author, Failed, For, Post, PostStatus, ability, forbidden, unit};
@@ -115,6 +116,7 @@ async fn a_count_asks_for_no_order_and_for_nothing_beside_its_rows() {
         assert_eq!(forbidden(beside().all().await), ["slug", "author_id"]);
         let told = (posts().count().await?, beside().count().await?);
         assert_eq!(told, (6, 4));
+        assert!(posts().exists().await? && beside().exists().await?);
         let drafts = posts().filter(Post::status.eq(PostStatus::Draft));
         assert_eq!(forbidden(drafts.count().await), ["status"]);
         let sent = Repo::<Post>::unscoped().order_by(Post::slug.asc()).limit(4);
@@ -225,6 +227,67 @@ async fn a_sum_past_its_range_is_refused() {
         panic!("28 digits are held at most");
     };
     assert!(!format!("{met:?} {met}").contains("14000"), "{met:?}");
+}
+
+/// A text written by hand may add nothing up, and a sum of one is each row's.
+#[tokio::test]
+async fn what_rows_add_up_to_is_one_answer_or_none() {
+    let mut lab = Lab::new().await;
+    lab.execute(SALES).await;
+    let each = || expression!("{Sale::big}" as i64);
+    let several = || expression!("generate_series(1::int8, 3)" as i64);
+    let (some, none) = ("several rows", "nothing");
+    for (rows, asked, holds) in [
+        (sales(), each(), some),
+        (sales().filter(Sale::id.eq(0)), each(), none),
+        (sales(), several(), some),
+    ] {
+        let told = unit(lab.pool(), seller(), async { rows.aggregate(asked).await });
+        let Err(Failed::Repo(met)) = told.await else {
+            panic!("no one answer is of them all");
+        };
+        let said = printed(&met);
+        let holds = format!("what the statement computes holds {holds}");
+        assert!(said.contains(&holds), "{said}");
+        assert!(!said.contains("000"), "{said}");
+    }
+}
+
+/// A count of no row is 0, and what is computed of it and of a sum is as missing as the sum.
+#[tokio::test]
+async fn what_is_computed_of_an_aggregate_is_missing_where_it_is() {
+    let mut lab = Lab::new().await;
+    lab.execute(SALES).await;
+    let read = unit(lab.pool(), seller(), async {
+        let (count, sum) = (|| Sale::id.count(), || Sale::big.sum());
+        let after = (count() + sum(), count() - sum(), count() * sum());
+        let before = (sum() + count(), sum() - count(), sum() * count());
+        let none = || sales().filter(Sale::id.eq(0));
+        assert_eq!(none().aggregate(after.clone()).await?, (None, None, None));
+        assert_eq!(none().aggregate(before.clone()).await?, (None, None, None));
+        let told = sales().aggregate(after).await?;
+        assert_eq!(told, (Some(10_004), Some(-9996), Some(40_000)));
+        let told = sales().aggregate(before).await?;
+        assert_eq!(told, (Some(10_004), Some(9996), Some(40_000)));
+        // So is what a method computes of one.
+        let day = || Sale::sold_at.max().date_in("UTC");
+        assert_eq!(none().aggregate(day()).await?, None);
+        assert!(sales().aggregate(day()).await?.is_some());
+        let day_of_each = sales().group_by(Sale::org_id).with(day()).all().await?;
+        assert!(matches!(day_of_each[..], [(1, Date { .. })]));
+        // Of two counts, and of a group, which holds a row, nothing is missing.
+        assert_eq!(none().aggregate(count() + count()).await?, 0);
+        let by_org = sales().group_by(Sale::org_id).with(count() + sum());
+        let by_org: Vec<(i64, i64)> = by_org.all().await?;
+        assert_eq!(by_org, [(1, 10_004)]);
+        let refund = || Sale::refund.max();
+        let refunded = sales().filter(Sale::paid.eq(false)).group_by(Sale::org_id);
+        let refunded: Vec<(i64, Option<Decimal>)> =
+            refunded.with(Sale::price.sum() + refund()).all().await?;
+        assert_eq!(refunded, [(1, None)]);
+        Ok(())
+    });
+    read.await.expect("their sales");
 }
 
 /// What makes a server read a few rows by each of its plans, in parallel last.

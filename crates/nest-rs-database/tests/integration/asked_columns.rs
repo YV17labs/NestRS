@@ -18,6 +18,7 @@ struct Post {
     score: i64,
     home: Place,
     layout: Json<Layout>,
+    tags: Vec<String>,
     author_id: i64,
     author: BelongsTo<Author>,
     pinned_by: Option<i64>,
@@ -119,6 +120,12 @@ fn a_condition_asks_for_every_column_it_reads() {
             (Post::votes + Post::author_id).gt(1),
             &["post.votes", "post.author_id"],
         ),
+        (Post::layout.path("theme").eq("dark"), &["post.layout"]),
+        (Post::layout.path("theme").gt(1), &["post.layout"]),
+        (Post::layout.has_key("theme"), &["post.layout"]),
+        (Post::tags.contains("rust"), &["post.tags"]),
+        (Post::tags.contains_all(["rust"]), &["post.tags"]),
+        (Post::tags.overlaps(["rust"]), &["post.tags"]),
         (Condition::always(), &[]),
     ] {
         assert_eq!(filter(condition), asked);

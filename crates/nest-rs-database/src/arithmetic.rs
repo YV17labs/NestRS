@@ -6,7 +6,7 @@ use crate::column::Column;
 use crate::comparison::Compared;
 use crate::decimal::Decimal;
 use crate::expression::{Expr, Expression};
-use crate::order::Nulls;
+use crate::order::Computed;
 use crate::sql::operator;
 use crate::value::{ColumnType, Numeric};
 
@@ -26,13 +26,13 @@ macro_rules! from_a_number {
 
 macro_rules! arithmetic {
     ($($of:ident: $($op:ident $method:ident $sign:literal),+;)+) => {$($(
-        /// Null where either side is.
+        /// Null where either side is, and of no row where either is.
         impl<E, T, V> $op<V> for $of<E, T>
         where
             T: ColumnType<Scalar: Numeric>,
             V: Compared<E, T::Scalar>,
         {
-            type Output = Expression<E, <V::Nulls as Nulls>::Of<T>>;
+            type Output = Expression<E, Computed<T, V::Held>>;
 
             fn $method(self, other: V) -> Self::Output {
                 let sides = vec![self.into(), other.compared()];

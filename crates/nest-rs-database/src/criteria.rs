@@ -47,8 +47,9 @@ pub(crate) enum Member {
     Value(Expr, SqlType),
 }
 
-const NOT_OF_THE_KEYS: &str = "an order of groups goes by a key of theirs, or by what they add up \
-                               to: add it to `.group_by(…)`, or order by its `.max()`";
+const NOT_OF_THE_KEYS: &str = "an order of groups goes by one of their keys as `.group_by(…)` \
+                               takes it, by what is computed of columns that are keys, or by what \
+                               they add up to: make what it goes by a key, or take its `.max()`";
 
 const PASSED_OVER: &str = "a lock takes no `offset`: the rows it passes over would be locked too";
 

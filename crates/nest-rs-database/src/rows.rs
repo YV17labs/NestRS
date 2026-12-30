@@ -36,7 +36,8 @@ pub trait Summed: Numeric {
     type Average: Scalar;
     /// What is written around it for its sum.
     const SUM: &'static [&'static str];
-    /// Whether adding it to another may pass what it holds.
+    /// Whether adding it to another may pass what it holds, which fences it from the rows left out: a
+    /// server may add up below a join, before a condition on what it joins.
     const PASSES: bool;
 }
 

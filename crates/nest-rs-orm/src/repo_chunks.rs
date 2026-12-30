@@ -5,7 +5,7 @@ use std::mem;
 use nest_rs_database::__private::{Entity, RowReader, Statement, Value};
 
 use crate::error::RepoError;
-use crate::repo_rows::RepoRows;
+use crate::repo_rows::{RepoRows, Told};
 use crate::repo_select::RepoSelect;
 
 /// The rows of a select, some at a time, as [`RepoSelect::chunks`] says.
@@ -38,7 +38,7 @@ impl<E: Entity, R: Send + 'static> RepoChunks<E, R> {
     /// The statement `next` sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Statement, RepoError> {
-        self.piece(self.wanted())?.statement(None)
+        Ok(self.piece(self.wanted())?.statement(Told::Rows)?.0)
     }
 
     /// How many rows `next` asks for.
@@ -72,7 +72,7 @@ impl<E: Entity, R: Send + 'static> RepoChunks<E, R> {
             last.extend(row.key().cloned());
             self.rows.read.read(row)
         };
-        let rows = piece.all(None, read).await?;
+        let rows = piece.all(Told::Rows, read).await?;
         let full = u64::try_from(rows.len()).is_ok_and(|read| read == wanted);
         self.left = match full {
             true => self.left.map(|left| left - wanted),

@@ -196,8 +196,9 @@ impl Statement {
         let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, "SELECT ");
         let keys: Vec<_> = groups.keys().cloned().collect();
         // A server asks a `HAVING` of no aggregate among the conditions, and may add up below a join:
-        // of a row out of reach too.
-        let fenced = !keys.is_empty() && groups.can_fail() && !filter.own.is_always();
+        // of a row they leave out too.
+        let narrowed = is_narrowed(entity, &filter) || !asked.conditions.is_empty();
+        let fenced = !keys.is_empty() && groups.can_fail() && narrowed;
         selecting(entity, &filter, &mut groups, &mut sql);
         let conditions = mem::take(&mut asked.conditions);
         let meeting = |sql: &mut Sql| held(entity, &filter, conditions, " WHERE ", sql);
@@ -537,6 +538,17 @@ fn held(
     });
 }
 
+/// What `filter` asks of when a row of `entity` was deleted, where it asks something.
+fn stamp(entity: &EntityInfo, filter: &RowFilter) -> Option<(ColumnName, &'static str)> {
+    let (place, asked) = entity.deleted_at.zip(filter.deleted.asked())?;
+    Some((entity.columns[place].name, asked))
+}
+
+/// Whether `filter` asks something of the rows of `entity`.
+fn is_narrowed(entity: &EntityInfo, filter: &RowFilter) -> bool {
+    !filter.own.is_always() || stamp(entity, filter).is_some()
+}
+
 /// Keep to the rows `filter` reaches, `joint` standing before what it asks, and answer whether it
 /// asks something.
 fn reached(
@@ -545,19 +557,17 @@ fn reached(
     mut joint: &'static str,
     sql: &mut Sql,
 ) -> bool {
-    let stamped = entity.deleted_at.zip(filter.deleted.asked());
-    if let Some((place, stamped)) = stamped {
+    if let Some((deleted, asked)) = stamp(entity, filter) {
         sql.push(joint);
-        sql.column(entity.columns[place].name);
-        sql.push(stamped);
+        sql.column(deleted);
+        sql.push(asked);
         joint = " AND ";
     }
-    let own = !filter.own.is_always();
-    if own {
+    if !filter.own.is_always() {
         sql.push(joint);
         sql.ruled(|sql| filter.own.0.clone().write(sql));
     }
-    own || stamped.is_some()
+    is_narrowed(entity, filter)
 }
 
 /// What `write` writes, which a row can fail, computed of those `filter` reaches alone: the server

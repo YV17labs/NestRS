@@ -13,7 +13,7 @@ use crate::repo_aggregate::RepoAggregate;
 use crate::repo_chunks::RepoChunks;
 use crate::repo_group_by::RepoGroupBy;
 use crate::repo_lock::RepoLock;
-use crate::repo_rows::RepoRows;
+use crate::repo_rows::{RepoRows, Told};
 use crate::repo_scope::RepoScope;
 
 /// The rows of `E` that [`Repo`](crate::repo::Repo) lets through, narrowed, put in an order and
@@ -100,6 +100,9 @@ impl<E: Entity> RepoSelect<E> {
     /// What the rows it asks for add up to, those within its bounds alone: an aggregate of a column
     /// or of an expression, or a tuple of two to eight of them. What each is where there is no row,
     /// [`Rows`] says.
+    ///
+    /// They are one answer: a text that adds nothing up, and so answers each row or none, is an
+    /// error.
     ///
     /// ```
     /// use nest_rs_database::__private::Decimal;
@@ -432,7 +435,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
-        self.rows.statement(None)
+        Ok(self.rows.statement(Told::Rows)?.0)
     }
 
     /// Every row it reads.
@@ -453,7 +456,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
 
     async fn run(self) -> Result<Vec<R>, RepoError> {
         let read = self.read;
-        self.rows.all(None, |row| read.read(row)).await
+        self.rows.all(Told::Rows, |row| read.read(row)).await
     }
 
     async fn run_first(mut self) -> Result<Option<R>, RepoError> {
@@ -464,7 +467,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     async fn run_keyed(mut self, id: E::Key) -> Result<Option<R>, RepoError> {
         self.rows.asked.filter(keyed::<E>(id));
         let mut turn = self.rows.turn().await?;
-        let Some(statement) = self.rows.answerable(None)? else {
+        let (statement, true) = self.rows.statement(Told::Rows)? else {
             return Ok(None);
         };
         let lease = turn.lease().await?;

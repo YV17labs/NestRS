@@ -33,7 +33,7 @@ macro_rules! settable {
 }
 
 settable! {
-    R, T, Said: [R, T, V: Compared<R, T, Nulls = Said>];
+    R, T, Said: [R, T, V: Compared<R, T, Held: ColumnType<Nulls = Said>>];
     R, Option<T>, T: [R, T: Scalar, V: Compared<R, T>];
     R, Option<T>, Option<T>: [R, T: Scalar, V: Compared<R, Option<T>>];
 }

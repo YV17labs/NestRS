@@ -2,7 +2,8 @@
 //! ambient, so every net reaches it, a strategy injecting nothing included; and
 //! it runs every lifecycle hook as a unit of work of its own, so a hook reaches
 //! `Repo` through its service, its writes stand on its `Ok` alone, and a
-//! listener it emits to runs in a unit of its own.
+//! listener it emits to runs in a unit of its own; a binary's `system_unit` is
+//! one too.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -208,6 +209,37 @@ async fn an_init_hook_that_writes_then_answers_err_leaves_no_row() {
         0,
         "the hook's unit rolled back what it wrote"
     );
+}
+
+const COMMANDED: &str = "command-kept";
+const UNDONE: &str = "command-undone";
+const ON_THE_POOL: &str = "command-on-the-pool";
+
+#[module(imports = [SeaOrmDatabaseModule], providers = [RowsService])]
+struct RowsModule;
+
+#[tokio::test]
+async fn a_command_s_services_write_in_one_unit_kept_on_its_ok_alone() {
+    let conn = pool_without(&[COMMANDED, UNDONE, ON_THE_POOL]).await;
+    let app = booted::<RowsModule>(&conn).await;
+    let svc = app.container().get::<RowsService>();
+    let svc = svc.expect("the module lists it");
+    let refusing = async |label| {
+        svc.create(CreateRow(label)).await?;
+        anyhow::bail!("the rest found the data inconsistent") as anyhow::Result<()>
+    };
+
+    let kept = app.system_unit(|| svc.create(CreateRow(COMMANDED))).await;
+    assert_eq!(kept.expect("it is kept").label, COMMANDED);
+    let undone = app.system_unit(|| refusing(UNDONE)).await;
+    assert!(undone.is_err());
+    let on_the_pool = app.system_unit(|| refusing(ON_THE_POOL));
+    assert!(on_the_pool.transactional(false).await.is_err());
+
+    app.close().await;
+    assert_eq!(committed(&conn, COMMANDED).await, 1);
+    assert_eq!(committed(&conn, UNDONE).await, 0);
+    assert_eq!(committed(&conn, ON_THE_POOL).await, 1);
 }
 
 const COUNTED: &str = "hook-counted";

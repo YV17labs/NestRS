@@ -1,8 +1,8 @@
 //! `run_unit` against bindings written the way a driver writes one: the body
 //! runs inside the unit the binding opened, the binding settles on the edge's
 //! own outcome, and what it could not honour replaces a success. A binding
-//! provided through `provide_unit_of_work` runs every lifecycle hook as a unit
-//! of its own.
+//! provided through `provide_unit_of_work` runs every lifecycle hook, and what
+//! a binary runs through `App::system_unit`, as a unit of its own.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -812,15 +812,15 @@ impl Module for OtherDatabaseModule {
     }
 }
 
-/// What a hook reads of the unit it runs in.
+/// What a hook, or a command, reads of the unit it runs in.
 fn in_a_job_unit() -> nest_rs_core::anyhow::Result<()> {
     nest_rs_core::anyhow::ensure!(
         current_executor_scope() == Some(ExecutorScope::Job),
-        "a hook is system work, run under the Job scope"
+        "it is system work, run under the Job scope"
     );
     nest_rs_core::anyhow::ensure!(
         current_unit_of_work().is_some(),
-        "the binding is ambient for what the hook emits"
+        "the binding is ambient for what it emits"
     );
     Ok(())
 }
@@ -942,6 +942,44 @@ async fn a_commit_the_binding_could_not_honour_fails_the_boot_saying_why() {
         "{refused:#}"
     );
     assert_eq!(seen(&record).settled, [true]);
+}
+
+#[tokio::test]
+async fn a_command_runs_in_a_job_unit_of_the_binding_on_the_policy_it_says() {
+    let (binding, record) = Stub::answering(Settlement::Settled);
+    let app = booted::<StubDatabaseModule>(binding).await;
+    let whole = app.system_unit(async || in_a_job_unit());
+    whole.await.expect("it ran in its unit");
+    let on_the_pool = app.system_unit(async || in_a_job_unit());
+    let on_the_pool = on_the_pool.transactional(false).await;
+    on_the_pool.expect("it ran in its unit");
+
+    let seen = seen(&record);
+    let unit = |policy| {
+        let name = nest_rs_core::unit::SYSTEM_UNIT.name();
+        (name, ExecutorScope::Job, policy)
+    };
+    let policies = [TransactionPolicy::PerUnit, TransactionPolicy::Pool];
+    assert_eq!(seen.opened, policies.map(unit));
+    assert_eq!(seen.settled, [true, true]);
+    assert_eq!(seen.deadlines, [None, None], "nothing cuts it");
+}
+
+#[tokio::test]
+async fn a_command_whose_commit_nobody_answered_is_told_so() {
+    let logs = nest_rs_testing::LogCapture::install();
+    let (binding, record) = Stub::answering(Settlement::Unhonoured(UnhonouredError::IN_DOUBT));
+    let app = booted::<StubDatabaseModule>(binding).await;
+    let told = app.system_unit(async || in_a_job_unit()).await;
+
+    let told = told.expect_err("its writes may not have landed");
+    assert_eq!(told.downcast_ref(), Some(&UnhonouredError::IN_DOUBT));
+    assert_eq!(seen(&record).settled, [true]);
+    let line = logs.expect_one(
+        nest_rs_core::operation_log::TARGET,
+        nest_rs_core::unit::SYSTEM_UNIT.name(),
+    );
+    assert_eq!(line.field("outcome").as_deref(), Some("error"));
 }
 
 #[tokio::test]

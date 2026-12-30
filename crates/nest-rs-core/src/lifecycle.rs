@@ -123,19 +123,28 @@ pub(crate) mod __private {
 
     use super::LifecyclePhase;
     use crate::container::Container;
+    use crate::operation_log::Unit;
 
     /// One hook's run, as [`LifecycleHook::run`] starts it and a
     /// [`LifecycleUnitOfWork`] wraps it.
     pub type HookFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>>;
 
-    /// The unit of work every lifecycle hook runs in, bound by the data-layer
-    /// driver's binding through `nest_rs_database::provide_unit_of_work`; with
-    /// none bound, a hook runs bare.
+    /// The unit of work every lifecycle hook and every
+    /// [`App::system_unit`](crate::App::system_unit) runs in, bound by the
+    /// data-layer driver's binding through
+    /// `nest_rs_database::provide_unit_of_work`; with none bound, a hook runs
+    /// bare and a system unit is refused.
     pub trait LifecycleUnitOfWork: Send + Sync + 'static {
-        /// Run `hook` as one `lifecycle.hook` unit of system work, its deadline
-        /// the shutdown hooks' budget (`None` at init): committed on `Ok`,
-        /// rolled back otherwise, and a commit that fails is the hook's `Err`.
-        fn run<'a>(&'a self, deadline: Option<Instant>, hook: HookFuture<'a>) -> HookFuture<'a>;
+        /// Run `work` as one `unit` of system work, cut at `deadline`: in one
+        /// transaction when `transactional`, committed on `Ok` and rolled back
+        /// otherwise, a commit that fails being its `Err`; else on the pool.
+        fn run<'a>(
+            &'a self,
+            unit: Unit,
+            transactional: bool,
+            deadline: Option<Instant>,
+            work: HookFuture<'a>,
+        ) -> HookFuture<'a>;
     }
 
     /// One lifecycle hook submitted to the link-time registry by `#[hooks]`.
@@ -316,7 +325,7 @@ impl HookUnit {
         );
         let hook = (self.hook.run)(container);
         let body = match unit_of_work {
-            Some(unit_of_work) => unit_of_work.run(deadline, hook),
+            Some(unit_of_work) => unit_of_work.run(crate::unit::HOOK, true, deadline, hook),
             None => hook,
         };
         let ended = crate::with_request_scope(None, self.correlation.clone(), panic::contain(body))

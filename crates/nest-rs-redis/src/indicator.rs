@@ -3,8 +3,9 @@
 
 use std::borrow::Cow;
 
-use nest_rs_core::{Container, ContainerBuilder, Instance, Module};
-use nest_rs_health::{IndicatorEntry, IndicatorFuture, ProbeKind};
+use nest_rs_core::{
+    Container, ContainerBuilder, IndicatorEntry, IndicatorFuture, Instance, Module, ProbeKind,
+};
 
 use crate::RedisConnection;
 

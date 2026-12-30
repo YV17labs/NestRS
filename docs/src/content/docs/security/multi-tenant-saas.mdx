@@ -76,16 +76,11 @@ async fn find_by_email(email: &str) -> Result<Option<entity::Model>, RepoError> 
 ```
 
 An injected `Arc<DatabaseConnection>` goes one step further — it has no
-executor and no ability at all, the sanctioned bypass for a truly
-contextless path such as a one-shot command run outside every unit of work:
-
-```rust title="crates/features/src/sessions/reaper.rs"
-#[injectable]
-pub struct SessionReaper {
-    #[inject]
-    db: Arc<DatabaseConnection>, // no executor, no ability — fully unscoped
-}
-```
+executor and no ability at all, the sanctioned bypass for what asks the pool
+itself, such as [an indicator's check](/health/#checking-a-dependency). A
+one-shot command needs none: it runs its services in
+[a unit of its own](/fundamentals/lifecycle/#running-without-serving), which
+reads across every tenant too.
 
 Both are deliberate seams for system-level work, not the default path.
 Feature code that reaches for either owes a comment saying why the scope
@@ -194,12 +189,12 @@ read:
    under, and nothing public widens one — no function installs an executor of
    its own, and a unit opened or work re-entered inside a request runs as that
    request. A test runs a service through `TestApp::unit`.
-3. **Grep for `ExecutorScope::Job`** in feature code. A job unit is an
-   edge's — a queue attempt, a tick — and one a feature opens on a task of its
-   own reads unscoped.
+3. **Grep for `ExecutorScope::Job` and `system_unit`** in feature code. A job
+   unit is an edge's — a queue attempt, a tick — and a system unit a command's;
+   one a feature opens reads unscoped.
 4. **Grep for `Arc<DatabaseConnection>`** outside the framework crates.
-   Each injection should be a contextless path (a one-shot command), never
-   a request handler or a lifecycle hook, which runs in a unit of work.
+   Each injection should be a contextless path (an indicator's check), never
+   a request handler, a lifecycle hook or a command, which run in a unit of work.
 5. **Confirm every `#[processor]` re-scopes.** Trace the tenant —
    `current_tenant_id()`, or the id a tick puts in the payload — into the
    service's query. A load-by-id with no `org_id` predicate is the bug.

@@ -23,8 +23,8 @@ mod events;
 mod executor;
 #[cfg(feature = "graphql")]
 mod graphql;
-mod health;
 mod http;
+mod indicator;
 mod lazy;
 mod lifecycle_hooks;
 mod mcp;

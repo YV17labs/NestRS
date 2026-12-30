@@ -210,8 +210,8 @@ impl<E: Entity, A, K> RowRuleSpec<'_, E, A, K> {
 }
 
 impl<E: Entity, A> RowRuleSpec<'_, E, A> {
-    /// Of `columns` alone: what a reply says of a row, and what a write may set. Said more than
-    /// once, those each names.
+    /// Of `columns` alone: what a reply says of a row, what a write may set, and what a statement may
+    /// ask of a row, as `RepoError::Forbidden` says. Said more than once, those each names.
     pub fn fields(mut self, columns: impl ColumnList<E>) -> Self {
         let mut named = Vec::new();
         columns.name(&mut named);

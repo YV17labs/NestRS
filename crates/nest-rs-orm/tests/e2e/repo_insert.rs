@@ -620,7 +620,7 @@ async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update(
     let apart = || {
         For::Caller(ability(|rules| {
             let mut org = rules.tenant(1);
-            org.can(Read, Author);
+            org.can(Read, (Author, Post));
             org.can(Create, Post).when(Post::author_id.eq(1));
             org.can(Update, Post).when(Post::author_id.eq(3));
         }))
@@ -734,7 +734,7 @@ async fn a_column_an_insert_leaves_unsaid_stands_in_the_row_it_meets() {
     let titles = || {
         For::Caller(ability(|rules| {
             let mut org = rules.tenant(1);
-            org.can(Create, Badge);
+            org.can((Create, Read), Badge);
             org.can(Update, Badge).fields(Badge::title);
         }))
     };
@@ -814,6 +814,7 @@ async fn a_group_is_written_whole_or_left_whole() {
     let member = |of_home: bool| {
         For::Caller(ability(move |rules| {
             let mut org = rules.tenant(1);
+            org.can(Read, Shop);
             for action in [Action::Create, Action::Update] {
                 let grant = org.can(action, Shop);
                 match of_home {

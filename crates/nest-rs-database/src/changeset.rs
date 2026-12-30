@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::comparison::list;
@@ -347,6 +348,19 @@ impl Changeset {
                 said: true,
             }
         })
+    }
+
+    /// Say in `asked` those of a row of `entity` a value it sets is computed from.
+    pub(crate) fn asks(&self, entity: &'static EntityInfo, asked: &mut AskedColumns) {
+        for change in &self.changes {
+            let Change {
+                column: _,
+                keys: _,
+                to,
+                said: _,
+            } = change;
+            to.asks(entity, asked);
+        }
     }
 
     /// The columns it sets, each once.

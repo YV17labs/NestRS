@@ -170,11 +170,11 @@ mod dropped_at_the_end {
 /// resource, once per instance — beside one `#[indicators]` submits to the
 /// link-time registry: one probe runs both, and one name check covers both.
 mod attached_by_a_module {
-    use nest_rs_core::{App, Container, ContainerBuilder, Module, Registering, injectable, module};
-    use nest_rs_health::{
-        HealthModule, HealthService, IndicatorEntry, IndicatorFuture, IndicatorStatus, ProbeKind,
-        indicators,
+    use nest_rs_core::{
+        App, Container, ContainerBuilder, IndicatorEntry, IndicatorFuture, Module, ProbeKind,
+        Registering, injectable, module,
     };
+    use nest_rs_health::{HealthModule, HealthService, IndicatorStatus, indicators};
 
     fn answers(_: &Container) -> IndicatorFuture<'_> {
         Box::pin(async { Ok(()) })

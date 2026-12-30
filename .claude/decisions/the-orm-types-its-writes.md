@@ -208,3 +208,16 @@ validated by.
 
 **Known limits:** `.set(Product::price, …)` to what the database computes is rounded without a word. In a
 database that is not in UTF-8, a length may count bytes, and the server then refuses what passed here.
+
+## 2026-12-30 — a slug no live row holds
+
+`resolve_unique_slug` asks for a hundred candidates in one statement, where SeaORM's asks once for
+each. Performance decided that, and correctness the rest: it reads past the rules, since a row its
+caller may not read holds its slug all the same, and past the hundred it ends by chance, where
+SeaORM's answers an error no caller can do anything about.
+
+Correctness cuts it to what its column holds, less its ending's room, and performance to 255
+characters: a hundred candidates of an unbounded text cost seconds. A column of fewer than ten is
+refused, since one of its text, a dash and the eight digits of chance fit in no less.
+
+**Known limit:** two calls at once may answer one slug: the unique index refuses the second insert.

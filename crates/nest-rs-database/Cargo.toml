@@ -90,13 +90,19 @@ tokio = { workspace = true, features = ["test-util"] }
 # `printed`: a database's error kept as a source is held to what every reader
 # prints of it; `TestAuthority` and `Upstream` are the in-process Postgres's TLS,
 # `EphemeralDatabase` the live one's.
-nest-rs-testing = { path = "../nest-rs-testing", features = ["orm", "tls"] }
+nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "http", "orm", "tls"] }
 # The nets the pool's default waits sit under. Path-only, so publishing drags
 # neither.
 nest-rs-authn = { path = "../nest-rs-authn" }
 nest-rs-http = { path = "../nest-rs-http" }
-# The other pool an app may run beside this one. Path-only, as above.
+# The other binding of a unit of work, refused beside this one. Path-only, as above.
 nest-rs-seaorm = { path = "../nest-rs-seaorm" }
+# The probes the pool's indicator answers on, and the edges whose units run on it: a request's,
+# whose expansion names the guards, a tick's and a listener's. Path-only, as above.
+nest-rs-health = { path = "../nest-rs-health" }
+nest-rs-guards = { path = "../nest-rs-guards" }
+nest-rs-schedule = { path = "../nest-rs-schedule" }
+nest-rs-events = { path = "../nest-rs-events" }
 # The e2e suite's own database, created and migrated.
 sea-orm.workspace = true
 sea-orm-migration.workspace = true

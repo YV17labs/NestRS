@@ -1,10 +1,13 @@
 //! [`RowWith`] — a row and what a select adds to it, one member after the other.
 
-use crate::criteria::Criteria;
+use crate::criteria::{Criteria, Member};
 use crate::entity::Entity;
+use crate::expression::Expression;
 use crate::read_as::ReadAs;
-use crate::relation::{Related, Relation};
+use crate::relation::Relation;
 use crate::relation_kind::RelationKind;
+use crate::selectable::Answered;
+use crate::value::ColumnType;
 
 /// A row an `N` is added to: the tuple of both, or the tuple it was, one member longer.
 #[diagnostic::on_unimplemented(
@@ -38,44 +41,50 @@ lengthened!(
     (A B), (A B C), (A B C D), (A B C D E), (A B C D E F), (A B C D E F G), (A B C D E F G H)
 );
 
-/// What `with` takes.
-#[diagnostic::on_unimplemented(
-    message = "a `{Self}` adds nothing to a row",
-    label = "adds nothing here",
-    note = "`with` takes a relation, `User::posts`"
-)]
-pub trait Adds {
-    /// The entity whose rows it is added to.
-    type Of;
-    /// What it adds to each.
-    type Added: Send + 'static;
+#[diagnostic::do_not_recommend]
+impl<T: ColumnType, Next: Send + 'static> RowWith<Next> for T {
+    type Row = (T, Next);
 
-    /// What is asked for it, and how the answer is read.
-    fn added(self) -> Added<Self::Added>;
-}
-
-/// What a select asks to add a `T` to each of its rows, and how it reads it.
-pub struct Added<T> {
-    related: Related,
-    read: ReadAs<T>,
-}
-
-impl<E: Entity, K: RelationKind, R: Send + 'static> Adds for Relation<E, K, R> {
-    type Of = E;
-    type Added = K::Added<R>;
-
-    fn added(self) -> Added<Self::Added> {
-        let (related, read) = self.parted();
-        Added {
-            related,
-            read: K::added(read),
-        }
+    fn with(self, next: Next) -> Self::Row {
+        (self, next)
     }
 }
 
-/// What is added to an `R`. Said of what is added, or rustc would answer at the call that `with` has
-/// unsatisfied bounds.
-pub trait Lengthens<R>: Adds {
+/// What `with` takes, on rows of `E`.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` adds nothing to rows of `{E}`",
+    label = "adds nothing here",
+    note = "`with` takes a relation `{E}` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among"
+)]
+pub trait Adds<E> {
+    /// What it adds to each.
+    type Added: Send + 'static;
+
+    /// Ask for it in `asked`, and say how the answer is read.
+    fn added(self, asked: &mut Criteria) -> ReadAs<Self::Added>;
+}
+
+impl<E: Entity, K: RelationKind, R: Send + 'static> Adds<E> for Relation<E, K, R> {
+    type Added = K::Added<R>;
+
+    fn added(self, asked: &mut Criteria) -> ReadAs<Self::Added> {
+        let (related, read) = self.parted();
+        asked.members.push(Member::Related(Box::new(related)));
+        K::added(read)
+    }
+}
+
+impl<E, T: ColumnType> Adds<E> for Expression<E, T> {
+    type Added = Answered<T>;
+
+    fn added(self, asked: &mut Criteria) -> ReadAs<Self::Added> {
+        asked.answer(self.into())
+    }
+}
+
+/// What is added to an `R`, read of a row of `E`. Said of what is added, or rustc would answer at the
+/// call that `with` has unsatisfied bounds.
+pub trait Lengthens<E, R>: Adds<E> {
     /// An `R`, one member longer.
     type Row: Send + 'static;
 
@@ -83,25 +92,10 @@ pub trait Lengthens<R>: Adds {
     fn lengthen(self, read: ReadAs<R>, asked: &mut Criteria) -> ReadAs<Self::Row>;
 }
 
-impl<M: Adds, R: RowWith<M::Added> + 'static> Lengthens<R> for M {
+impl<E, M: Adds<E>, R: RowWith<M::Added> + 'static> Lengthens<E, R> for M {
     type Row = R::Row;
 
     fn lengthen(self, read: ReadAs<R>, asked: &mut Criteria) -> ReadAs<Self::Row> {
-        let Added {
-            related,
-            read: next,
-        } = self.added();
-        asked.with.push(related);
-        read.then(next)
+        read.then(self.added(asked))
     }
 }
-
-/// The entity the rows at hand are of.
-#[diagnostic::on_unimplemented(
-    message = "this belongs to `{Self}`, and the rows it is added to are `{E}`",
-    label = "declared by `{Self}`, not by `{E}`",
-    note = "a relation is added to rows of the entity that declares it: `User::posts` to users, `Post::tags` inside it, `User::posts.with(Post::tags)`"
-)]
-pub trait Is<E> {}
-
-impl<E> Is<E> for E {}

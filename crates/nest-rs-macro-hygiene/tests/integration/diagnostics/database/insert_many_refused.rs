@@ -42,7 +42,7 @@ fn of_another_type(tag: NewTag) {
 }
 
 fn computed(tag: NewTag) {
-    let _ = tag.set(Tag::position, Tag::position + 1);
+    let _ = Repo::<Tag>::insert_many([tag.set(Tag::position, Tag::position + 1)]);
 }
 
 fn read_already(tags: Vec<Tag>) {

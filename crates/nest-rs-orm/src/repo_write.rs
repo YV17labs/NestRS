@@ -58,9 +58,9 @@ pub(crate) async fn unfound(
     };
     let stands = Statement::exists(entity, every, asked);
     let id = named(stands.values());
-    match lease.answered(stands, |row| row.read::<bool>()).await {
-        Ok(stands) if stands.contains(&true) => scope.unreached(entity, id),
-        Ok(_) => {}
+    match lease.computed(stands, |row| row.read::<bool>()).await {
+        Ok(true) => scope.unreached(entity, id),
+        Ok(false) => {}
         Err(met) => return met.into(),
     }
     RepoError::NotFound

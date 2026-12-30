@@ -4,6 +4,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
+use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
@@ -14,7 +15,7 @@ use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
 use crate::relation_kind::{RelationKind, ToMany};
 use crate::row_count::RowCount;
-use crate::row_with::{Is, Lengthens};
+use crate::row_with::Lengthens;
 use crate::value::{ColumnType, Listed, Value};
 
 /// A key a column holding a `T` finds.
@@ -202,11 +203,9 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
         self
     }
 
-    /// Each of its rows, and beside it what `member` adds to it: a relation of theirs.
-    pub fn with<M: Lengthens<R>>(mut self, member: M) -> Relation<E, K, M::Row>
-    where
-        M::Of: Is<K::To>,
-    {
+    /// Each of its rows, and beside it what `member` adds to it: a relation of theirs, or a value
+    /// computed over those reached from one row of `E`.
+    pub fn with<M: Lengthens<K::To, R>>(mut self, member: M) -> Relation<E, K, M::Row> {
         let read = member.lengthen(self.read, &mut self.asked);
         Relation {
             near: self.near,
@@ -288,6 +287,24 @@ impl PartialEq for Origin {
 }
 
 impl Related {
+    /// Say in `columns` the two it goes by, that of a row of `entity` and that of the ones it
+    /// reaches, and all else it asks of these.
+    pub(crate) fn asks(&self, entity: &'static EntityInfo, columns: &mut AskedColumns) {
+        let Self {
+            near,
+            far,
+            target,
+            many: _,
+            asked,
+            test,
+        } = self;
+        let target = target();
+        columns.add(entity, *near);
+        columns.add(target, *far);
+        asked.asks(target, columns);
+        test.iter().for_each(|test| test.asks(target, columns));
+    }
+
     /// Whether asking them of a row may fail.
     pub(crate) fn can_fail(&self) -> bool {
         self.asked.can_fail() || self.test.as_ref().is_some_and(Node::can_fail)

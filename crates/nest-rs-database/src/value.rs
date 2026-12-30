@@ -389,6 +389,8 @@ pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
     const NULLABLE: bool;
     /// Whether an order of it needs to say where its nulls go.
     type Nulls: Nulls;
+    /// The same of one computed where there may be no row.
+    type OfNoRow: Nulls;
 
     /// The value a statement binds.
     fn into_value(self) -> Value;
@@ -493,6 +495,7 @@ impl<T: Scalar> ColumnType for T {
     type Scalar = T;
     const NULLABLE: bool = false;
     type Nulls = Said;
+    type OfNoRow = Said;
 
     fn into_value(self) -> Value {
         Scalar::into_value(self)
@@ -508,6 +511,7 @@ impl<T: Scalar> ColumnType for Option<T> {
     type Scalar = T;
     const NULLABLE: bool = true;
     type Nulls = Unsaid;
+    type OfNoRow = Unsaid;
 
     fn into_value(self) -> Value {
         self.map_or(Value::Null(T::SQL), Scalar::into_value)

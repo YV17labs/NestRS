@@ -849,6 +849,14 @@ otherwise.
 trusted proxy named nobody.
 ([Naming the country of an address](https://nestrs.dev/main/geoip/#naming-the-country-of-an-address))
 
+#### `App::system_unit` — a binary runs its services in one unit of work
+
+`app.system_unit(|| index.rebuild()).await` runs what a one-shot command does as one unit of
+system work: `Repo` answers there, and a run that fails undoes all it wrote, where a command
+injected the raw connection and kept half of it. `.transactional(false)` is for work that lasts.
+It files one `lifecycle.system_unit` line, in a trace of its own.
+([Running without serving](https://nestrs.dev/main/fundamentals/lifecycle/#running-without-serving))
+
 #### The benchmark contract reads a database
 
 `bench/` gains two tiers over Postgres: T6 answers the 50 newest chirps with their
@@ -1428,6 +1436,13 @@ A developer runs it on their own machine, like every other provider
   ([Answering errors](https://nestrs.dev/main/i18n/#answering-errors))
   **Breaking** for a caller keeping the reference, and for an alert reading a denial's message
   off its `error` field (upgrading, step 49).
+- **A resource's check is attached from the kernel.** `IndicatorEntry`, `IndicatorFuture` and
+  `IndicatorRun` are `nest_rs::core`'s, beside `ProbeKind`, so a package attaches one without the
+  `health` feature. `nest-rs-redis`, `nest-rs-seaorm` and `nest-rs-storage` attach theirs whatever
+  features are on.
+  ([Attaching a check from a module](https://nestrs.dev/main/health/#attaching-a-check-from-a-module))
+  **Breaking** for a module importing the three names from `nest_rs::health`, and for a manifest
+  naming the `health` feature of one of those crates, which is gone (upgrading, step 50).
 
 ### Security
 

@@ -2,15 +2,15 @@
 //! the dump of what a database holds.
 //!
 //! Drawn away, for a draft leaves them to the developer or never sees them: a cast that alters a
-//! value, a computed column, a default no constant says, a constant that changes on a column that
-//! stands, a primary key that changes, and two names that collide.
+//! value, a computed column, a default no constant says, a constant taken off a column that stays
+//! required, and two names that collide.
 
 use std::any::TypeId;
 use std::sync::Mutex;
 
 use nest_rs_database::__private::{
-    Changeset, ColumnInfo, ColumnName, EntityInfo, IndexInfo, OnDelete, RelationInfo, SqlType,
-    Table, Value,
+    Changeset, ColumnInfo, EntityInfo, FieldInfo, IndexInfo, MemberInfo, OnDelete, RelationInfo,
+    SqlType, Table, Value, columns,
 };
 use sqlx::postgres::PgConnectOptions;
 
@@ -82,11 +82,22 @@ const KEYS: [SqlType; 4] = [SqlType::BigInt, SqlType::Int, SqlType::Uuid, SqlTyp
 /// takes the place of another has the same.
 const IDLE: &str = "idle";
 
+/// The constant that fills a column of a type that has one, but a label's, which is [`IDLE`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Says {
+    One,
+    Another,
+    /// None, and it may be null.
+    Nothing,
+}
+
 #[derive(Clone, Debug)]
 struct Column {
     name: &'static str,
     kind: Kind,
     nullable: bool,
+    /// Which constant fills it.
+    says: Says,
     /// The place of the table it points to, whether by its second entity, and what deleting there
     /// does.
     points: Option<(usize, bool, OnDelete)>,
@@ -181,8 +192,21 @@ impl Drawn {
             name: self.name("c"),
             kind: self.kind(draws),
             nullable: draws.chance(50),
+            says: Says::One,
             points: None,
         }
+    }
+
+    /// The columns of a group, whose names open with its own.
+    fn group(&mut self, draws: &mut Draws) -> [Column; 2] {
+        let group = self.name("g");
+        ["a", "b"].map(|member| {
+            let member = self.name(&format!("{group}_{member}"));
+            Column {
+                name: member,
+                ..self.column(draws)
+            }
+        })
     }
 
     fn add_table(&mut self, draws: &mut Draws) {
@@ -190,6 +214,7 @@ impl Drawn {
             name,
             kind: Kind::Plain(kind),
             nullable: false,
+            says: Says::One,
             points: None,
         };
         let key = if draws.chance(75) { 1 } else { 2 };
@@ -202,6 +227,9 @@ impl Drawn {
         };
         for _ in 0..2 + draws.under(5) {
             columns.push(self.column(draws));
+        }
+        if draws.chance(30) {
+            columns.extend(self.group(draws));
         }
         // One of its own, which none of another table is taken for.
         columns.push(keyed(self.name("by"), KEYS[draws.under(4)]));
@@ -286,6 +314,7 @@ impl Drawn {
             name,
             kind,
             nullable,
+            says: Says::One,
             points: Some((to, by_second, on_delete)),
         });
     }
@@ -331,7 +360,7 @@ impl Drawn {
         let one = draws.of(&columns);
         let place = |name: &str| table.columns.iter().position(|column| column.name == name);
         let said = |what: &str, of: &str| Some(format!("{what} {}.{of}", table.name));
-        match draws.under(21) {
+        match draws.under(26) {
             0 => {
                 self.add_table(draws);
                 Some("add a table".into())
@@ -368,7 +397,13 @@ impl Drawn {
                 said("drop", name)
             }
             8 | 9 => {
-                let columns: Vec<_> = table.columns.iter().map(|column| column.name).collect();
+                let of_key = if draws.chance(30) {
+                    table.key
+                } else {
+                    table.columns.len()
+                };
+                let columns = table.columns[..of_key].iter();
+                let columns: Vec<_> = columns.map(|column| column.name).collect();
                 let old = draws.of(&columns).filter(|name| *name != "id")?;
                 let new = self.name(old.trim_end_matches(char::is_numeric));
                 self.renamed(at, old, new);
@@ -398,6 +433,7 @@ impl Drawn {
             13 => {
                 let name = one.filter(|name| table.second != Some(name))?;
                 let column = &mut self.tables[at].columns[place(name)?];
+                column.says = Says::One;
                 if column.nullable
                     && let Some((_, _, on_delete @ OnDelete::SetNull)) = &mut column.points
                 {
@@ -450,6 +486,28 @@ impl Drawn {
                 said("another entity or none of", "")
             }
             20 => Some(self.relabelled(draws)),
+            21 | 22 => {
+                let name = one?;
+                let column = &mut self.tables[at].columns[place(name)?];
+                column.says = match column.says {
+                    Says::One if column.nullable && draws.chance(50) => Says::Nothing,
+                    Says::One => Says::Another,
+                    _ => Says::One,
+                };
+                said("another constant or none of", name)
+            }
+            23 => {
+                let group = self.group(draws);
+                let name = group[0].name;
+                self.tables[at].columns.extend(group);
+                said("add a group with", name)
+            }
+            24 | 25 => {
+                let of = draws.under(self.types.len());
+                let (name, labels) = &mut self.types[of];
+                labels.rotate_left(1);
+                Some(format!("other order of {name}: {labels:?}"))
+            }
             _ => None,
         }
     }
@@ -460,10 +518,12 @@ impl Drawn {
         let of = self.types[at].1.len();
         let label = 1 + draws.under(of);
         let labels = &mut self.types[at].1;
+        // The default of its columns is one of its labels.
+        let may_go = label < of && labels[label] != IDLE;
         match draws.under(4) {
             0 => labels.insert(label, new),
-            1 if label < of => labels[label] = new,
-            2 if of > 2 && label < of => drop(labels.remove(label)),
+            1 if may_go => labels[label] = new,
+            2 if of > 2 && may_go => drop(labels.remove(label)),
             _ => {
                 self.types[at].0 = self.type_name(draws);
                 return format!("rename a type to {}", self.types[at].0);
@@ -573,9 +633,12 @@ impl Drawn {
             .iter()
             .map(|column| {
                 let sql = self.sql(column.kind);
+                let field = format!("{}{}", column.name, suffix(column.says));
+                let field = Box::leak(field.into_boxed_str());
                 ColumnInfo {
+                    field,
                     filled: column.name == "id" && sql != SqlType::Uuid,
-                    given: column.name != "id" && constant(column.name, sql).is_none(),
+                    given: column.name != "id" && constant(field, sql).is_none(),
                     ..info(column.name, sql, column.nullable)
                 }
             })
@@ -628,15 +691,22 @@ impl Drawn {
 }
 
 fn info(name: &'static str, sql: SqlType, nullable: bool) -> ColumnInfo {
-    ColumnInfo {
-        field: name,
-        name: ColumnName::new(name),
-        sql,
-        nullable,
+    let group = name.split_once('_').filter(|_| name.starts_with('g'));
+    let (column, name) = group.map_or((name, None), |(group, member)| (group, Some(member)));
+    let [info] = columns(&[FieldInfo {
+        field: column,
+        column,
+        members: leak(vec![MemberInfo::of::<bool>(name)]),
+        nullable: false,
         generated: false,
         granted: false,
         filled: false,
         given: false,
+    }]);
+    ColumnInfo {
+        sql,
+        nullable,
+        ..info
     }
 }
 
@@ -670,12 +740,25 @@ fn constants<const N: usize>(row: &mut Changeset) {
     }
 }
 
-/// What an insert leaves in the column `name`, where its field says so.
-fn constant(name: &str, sql: SqlType) -> Option<Value> {
+/// What the name of a field ends with, so that a slot, which holds nothing, tells its constant.
+fn suffix(says: Says) -> &'static str {
+    match says {
+        Says::One => "",
+        Says::Another => " another",
+        Says::Nothing => " nothing",
+    }
+}
+
+/// What an insert leaves in the column of `field`, where that says so.
+fn constant(field: &str, sql: SqlType) -> Option<Value> {
+    let another = field.ends_with(suffix(Says::Another));
     match sql {
-        SqlType::Text if name.starts_with(['c', 'r']) => Some(Value::Text(IDLE.into())),
+        _ if field.ends_with(suffix(Says::Nothing)) => None,
+        SqlType::Text if field.starts_with(['c', 'r']) => {
+            Some(Value::Text(if another { "another" } else { IDLE }.into()))
+        }
         SqlType::Enum(..) => Some(Value::Label(sql, IDLE)),
-        SqlType::Bool => Some(Value::Bool(false)),
+        SqlType::Bool => Some(Value::Bool(another)),
         _ => None,
     }
 }
@@ -719,12 +802,12 @@ impl Lab {
     }
 }
 
-/// A dump without what says how a schema came to be: the order of a table's columns and of a type's
-/// labels, the name of a `NOT NULL`, which keeps its first, and that of a sequence, which does too;
+/// A dump without what says how a schema came to be: the order of a table's columns, the name of a `NOT NULL`, which keeps its first, and that of a sequence, which does too;
 /// and a schema left with nothing in it.
 fn flat(lines: &[String]) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut listed: Option<Vec<String>> = None;
+    let mut ordered = false;
     for line in lines {
         let said = ["--", "\\", "CREATE SCHEMA", "    SEQUENCE NAME"];
         if line.is_empty() || said.iter().any(|start| line.starts_with(start)) {
@@ -732,10 +815,13 @@ fn flat(lines: &[String]) -> String {
         }
         if line.starts_with("CREATE TABLE") || line.starts_with("CREATE TYPE") {
             out.push(line.clone());
+            ordered = line.starts_with("CREATE TYPE");
             listed = Some(Vec::new());
         } else if line == ");" {
             let mut lines = listed.take().unwrap_or_default();
-            lines.sort();
+            if !ordered {
+                lines.sort();
+            }
             out.extend(lines);
             out.push(line.clone());
         } else if let Some(listed) = &mut listed {

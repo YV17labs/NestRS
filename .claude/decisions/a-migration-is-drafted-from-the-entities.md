@@ -11,31 +11,50 @@ names any of it until apps are handed the ORM.
 
 - It depends on the repository alone: the migrations listed, applied to a scratch database, and the
   entities linked in the app's `draft` binary. The developer's own database is neither read nor
-  changed, and a deployed environment is refused before anything is dialled.
+  changed. An environment that says staging or production, by whichever variable the prefix makes, is
+  refused by the command before it builds and by the binary before it dials.
+- Its database is its own and leaves with it: a list that changes at each draft has no use for a
+  template. On 100 migrations it is made in 0.2 s, where a template takes 0.7 s and 0.05 s a clone.
 - What differs is what the boot says differs, `differences`, and a new variant of `Differing` does not
   compile until the draft answers it. After the last statement it answers what the draft said it left,
   and nothing else: a second draft of the same entities writes nothing.
+- It never says that the two agree. What it compares and the boot does not is a default and the order
+  of an enum's labels; what no entity has the words for, on a table or a column at hand, is listed as
+  not compared: a length, a precision, an index's method, `NULLS NOT DISTINCT`, an expression.
 - No file is written while a question stands, an answer is refused, two entities disagree, the server
   is lost or a signal came. The command dates the files after the last listed, lists them and writes
   them at once, or none.
-- A column gone beside one missing of its type is a question, and so are a table, a type and a label;
-  a field that took the name of one that went; and a required column nothing fills any more. Each is
-  printed at once, with the flags that answer it.
+- A table no entity says beside an entity with no table is a question, whatever its columns, for one
+  renamed with a column of its own would be left aside with its rows; the way says how many of them
+  match. So are a column gone beside a missing one, of its type or not; a type and a label; a field
+  that took the name of one that went; a required column nothing fills any more; a plain column whose
+  field is computed now, whose values leave; and labels an enum orders otherwise, since following it
+  writes each table that stores them again. Each is printed at once, with the flags that answer it.
+- The command printed to be pasted keeps everything that may be kept: a rename or a drop in it would
+  be a guess one paste away.
 - What destroys is written where `--drop` names it, and nowhere else. What no entity says and no
-  answer drops stays, and is listed with what it still does. What no entity has the words for, a GIN
-  index, a check, a trigger, a view, is never mentioned.
+  answer drops stays, and is listed with what it still does. Neither SeaORM's record nor a check or a
+  view is ever mentioned; a trigger is, where it may fill a column the table does not.
 - What holds another leaves before it, in whatever order the drops are named: a key before the index
   and the columns it stands on, a column before its type. Where nothing says that it leaves, the
   refusal names it.
 - A constant said for a column is the default of its table. One said for a group stays Rust's: a group
   is one value, and a default on each of its columns would fill a part of one.
+- A default that is another than the constant is set to it, Postgres saying on the scratch database how
+  it prints the constant. The boot stays silent: an insert writes the constant itself, so the table's
+  own harms no write of the app.
 - A default an insert writes a null over is dropped, unless another entity of the table leaves the
   column to it. It holds no value of anyone's, and its way down puts it back.
 - Every statement of a file ran on the scratch database after those before it, and so did its way
   down, then its way up again. A way down Postgres refuses becomes a line to write that says so.
 - A change of type is written where every value is kept or the statement fails whole. Any other is a
-  line to write, with its reason. A column a sequence of its own fills takes the sequence along: the
+  line to write, with its reason. What foreign keys join changes in one file, the keys dropped and
+  added back `NOT VALID`, then validated in the next: Postgres would read each table whole for a key
+  that stands. A column a sequence of its own fills takes the sequence along: the
   sequence of a `serial` stops at 2,147,483,647 whatever its column became.
+- A file names each table it holds and for how long, and each function whose source holds a name it
+  takes away: Postgres reads that text when it runs, and no trigger fires on empty tables. A view, a
+  policy and a computed column it holds by itself.
 - Nobody waits for what reads a whole table. An index of a table that stood is built `CONCURRENTLY`,
   alone in its file, before the one it replaces leaves. A foreign key and a `NOT NULL` are added
   `NOT VALID`, which holds every new row, and validated in the next file, which reads the table under a
@@ -50,7 +69,7 @@ names any of it until apps are handed the ORM.
 **How it is held.** `tests/e2e/draft/` names each case. Beside it, two schemas are drawn at random, the
 second by one to eight edits of the first; each is drafted, answered at random, applied, undone and
 applied again, and `pg_dump` compares the result with a new database made whole. It found what no case
-named, each of them what stood in the way of a drop. No column group is drawn.
+named, each of them what stood in the way of a drop. Three hundred tables are drafted under a bound.
 
 **Refused:**
 
@@ -67,8 +86,12 @@ named, each of them what stood in the way of a drop. No column group is drawn.
 - **One `ALTER TABLE` for several differences**, where one refused takes the others, and **one file for
   add, fill and require**, where the table is held from the first line to the last.
 - **`uuidv7()` as a default**: the key is minted by the insert.
-- **Comparing a default, a length or a precision in the draft alone.** Each joins `TableShape` first,
-  so the boot reads it too.
+- **Comparing a length or a precision in the draft alone.** An entity has no word for one, so nothing
+  says which side is right. Each needs its word first, `#[column(length = 200)]` and
+  `#[column(precision = 10, scale = 2)]`, then its place in `TableShape`, so the boot warns of a write
+  Postgres will refuse, then its cast here: a longer one is quick, a shorter one fails whole.
+- **A default's text in the boot's reading.** This entry refused at first to compare a default in the
+  draft alone; the boot has nothing to say of it, and the draft is where the table is made to follow.
 
 **Known limits:**
 
@@ -76,8 +99,10 @@ named, each of them what stood in the way of a drop. No column group is drawn.
 - The migrations listed are not squashed, and a list of SeaORM's is not taken over.
 - A change of type rewrites the table under a lock: on a large one, add a column, fill it by a job
   and drop the old one, over two releases.
-- A changed primary key, and a key whose type changes with the keys pointing at it, are lines to write.
-- The order of an enum's labels, a changed default, a length and a precision are not compared.
+- A changed primary key is a line to write.
+- A key that changes type holds every table it joins while they are written again, and says which.
+- A function is searched for a word, not read: it may be named for a word that is another thing, and
+  one that makes a name out of pieces is not found.
 - A field that took the name of another of the same type is not seen: the column is the same to
   Postgres. The old name is listed as kept, and `--drop post.note --rename post.note_ref=note` says it.
 - A `--keep` is asked again at each draft until the column leaves.
@@ -85,6 +110,9 @@ named, each of them what stood in the way of a drop. No column group is drawn.
 - A `NOT NULL` and an identity's sequence keep their first name after a rename, and an emptied schema
   stays.
 - An entity declared in an app's crate is seen once `draft.rs` names that crate too.
-- The role needs `CREATEDB`, and a URL of production exported in a developer's shell makes the scratch
-  database there: it makes and drops only `nestrs_scratch_…`.
+- The role needs `CREATEDB`, and a URL of production in a shell whose environment says development
+  makes the scratch database there: it makes and drops only `nestrs_scratch_…`. One a signal stops
+  while it applies the list leaves that database to the next draft or test on the server.
+- A draft reads the catalog after each statement: 300 tables take 22 s, and twice as many four times
+  that. It is refused past ten minutes.
 - Not run: PgBouncer, a managed server, a `draft` binary linked on macOS.

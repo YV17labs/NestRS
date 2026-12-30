@@ -8,7 +8,7 @@
 )]
 
 use nest_rs_database::__private::{BelongsTo, Entity, EntityInfo, LocalDateTime, Timestamp};
-use nest_rs_orm::__private::{Answer, DraftFile, Outcome};
+use nest_rs_orm::__private::{Answer, DraftFile, Outcome, Question};
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
 
@@ -1185,6 +1185,11 @@ fn written(bench: &mut Bench, files: &[DraftFile]) -> bool {
         let line = line
             .replace("-- UPDATE", "UPDATE")
             .replace("= … ", "= NULL ");
+        // Another key, where nothing points at the one that stands.
+        let line = match line.contains(", ADD PRIMARY KEY (") {
+            true => line.replace("-- ALTER", "ALTER"),
+            false => line,
+        };
         (!line.starts_with("-- to write: ")).then_some(line)
     };
     for file in files {
@@ -1200,11 +1205,18 @@ fn written(bench: &mut Bench, files: &[DraftFile]) -> bool {
     files.iter().all(undone)
 }
 
-/// Whether `named` is a column a key is drawn with: the draft leaves a key that changes to write.
-fn is_of_a_key(named: &str) -> bool {
-    let column = named.rsplit('.').next().unwrap_or_default();
-    let number = column.strip_prefix('k').unwrap_or_default();
-    !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+/// Whether `question` says that `way` keeps each column of a table and the type of one: what
+/// another rename changes besides may be left to write.
+fn is_whole(question: &Question, way: &[Answer]) -> bool {
+    let way: Vec<_> = way.iter().map(ToString::to_string).collect();
+    let asked = question.to_string();
+    let mut lines = asked.lines().map(str::trim_start);
+    let does = lines.find_map(|line| line.strip_prefix(&*format!("{} ", way.join(" "))));
+    let does = does.unwrap_or_else(|| panic!("{way:?} is no way of {asked}"));
+    let counted = does.rsplit(": ").next().unwrap_or_default();
+    let counted = counted.split_once(" of its ");
+    counted.is_none_or(|(there, of)| of.split(' ').next() == Some(there))
+        && !does.contains(", made ")
 }
 
 /// The files of a draft each question of which is answered as `draws` says, but to keep: what no
@@ -1234,7 +1246,7 @@ async fn settled(
                 let ways = questions[0].ways();
                 let ways: Vec<_> = ways
                     .filter(|way| !matches!(way, [Answer::Keep(_)]))
-                    .filter(|way| !matches!(way, [Answer::Drop(gone)] if is_of_a_key(gone)))
+                    .filter(|way| is_whole(&questions[0], way))
                     .collect();
                 answers.extend_from_slice(ways[draws.under(ways.len())]);
             }

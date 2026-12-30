@@ -5,7 +5,8 @@ use std::fmt;
 use nest_rs_core::__private::LineSafe;
 
 use crate::entity::EntityInfo;
-use crate::relation::{OnDelete, RelationInfo};
+use crate::on_delete::OnDelete;
+use crate::relation_info::RelationInfo;
 use crate::sql::quoted;
 use crate::table;
 use crate::table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape};
@@ -63,6 +64,9 @@ pub enum Differing {
     /// it: the entity does not tell them from the others, or a relation's key is looked through for
     /// each row that points to one deleted.
     LiveIndex(IndexShape),
+    /// The column this one points to, after its table, is not one its entity says unique: `true`
+    /// where it is among live rows, a foreign key being held to every one.
+    NotAKey(String, bool),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
     /// The table has this foreign key, and no relation says its column's.
@@ -113,6 +117,7 @@ pub fn differences(
                 let other = others.next().map(|(_, by)| by.clone());
                 met.extend(other.map(|by| (None, Differing::UnknownTenant(by))));
                 met.extend(unlike(entity, &of_the_table(&held.name)));
+                met.extend(entity.relations.iter().filter_map(not_a_key));
                 let tenant = |column: &str| {
                     let mut tenants = tenants.iter();
                     tenants.any(|(of, by)| *of == held.name && by == column)
@@ -152,6 +157,17 @@ fn unlike(
         met.extend(unlike.map(|unlike| (Some(own.key), unlike)));
     }
     met
+}
+
+/// That `relation` points to a column by which several rows of its entity may be found.
+fn not_a_key(relation: &RelationInfo) -> Option<(Option<usize>, Differing)> {
+    let (target, to) = ((relation.target)(), relation.found_by().name);
+    if target.is_unique(&[to]) && (target.deleted_at.is_none() || target.is_key(to)) {
+        return None;
+    }
+    let column = format!("{}.\"{to}\"", quoted(&target.table.to_string()));
+    let live = target.is_unique(&[to]);
+    Some((Some(relation.key), Differing::NotAKey(column, live)))
 }
 
 /// Each foreign key of `held` by a column `entity` reads which no relation says of any of its columns,
@@ -402,6 +418,14 @@ impl fmt::Display for Difference {
             Differing::LiveIndex(index) => {
                 write!(f, "the {index} leaves the deleted rows out")
             }
+            Differing::NotAKey(to, false) => {
+                write!(f, "it points to {to}, which is not unique: mark it so")
+            }
+            Differing::NotAKey(to, true) => write!(
+                f,
+                "it points to {to}, unique among live rows alone, and a foreign key is held to \
+                 every row: point to the key, or to an entity of that table keyed by it"
+            ),
             Differing::NoForeignKey(key) => write!(f, "no {key}"),
             Differing::UnknownForeignKey(key) => write!(
                 f,

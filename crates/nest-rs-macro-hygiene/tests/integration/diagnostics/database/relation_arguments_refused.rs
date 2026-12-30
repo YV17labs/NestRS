@@ -33,6 +33,8 @@ pub struct Post {
     pub counsel: BelongsTo<User>,
     #[relation(key =)]
     pub notary: BelongsTo<User>,
+    #[relation(key = checked_by, to = User::code)]
+    pub surety: BelongsTo<User>,
 }
 
 #[entity]

@@ -72,8 +72,9 @@ mod relation;
 /// without being asked. Its key says that it may point to no row, by being an `Option`. Its
 /// `#[relation(…)]` takes:
 ///
-/// - `key = author_id` — the column, of the type of the key it points to, or an `Option` of
+/// - `key = author_id` — the column, of the type of the one it points to, or an `Option` of
 ///   it; the field's name and `_id` when unsaid.
+/// - `to = code` — the column of `User` it points to, which is `unique`; its key when unsaid.
 /// - `on_delete = cascade` — deleting the row pointed to deletes this one; `set_null`
 ///   empties the key instead, and `restrict`, when unsaid, refuses to delete it.
 ///

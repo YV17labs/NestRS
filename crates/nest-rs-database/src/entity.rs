@@ -9,7 +9,7 @@ use crate::condition::{Condition, Node, Op};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::expression::Expr;
 use crate::field::{FieldInfo, place};
-use crate::relation::RelationInfo;
+use crate::relation_info::RelationInfo;
 use crate::row_reader::RowReader;
 use crate::table::Table;
 use crate::timestamp::Timestamp;
@@ -114,6 +114,11 @@ impl EntityInfo {
         let ColumnInfo { field, name, .. } = &self.columns[place];
         let member = name.member.map(|member| format!(".{member}"));
         format!("{}.{field}{}", self.name, member.unwrap_or_default())
+    }
+
+    /// Whether its key is the column `name` alone.
+    pub(crate) fn is_key(&self, name: ColumnName) -> bool {
+        matches!(self.key, [place] if self.columns[*place].name == name)
     }
 
     /// Whether no two live rows hold the columns `names` alike, as the key or an index says.

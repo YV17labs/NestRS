@@ -20,6 +20,8 @@ mod accounts;
 mod blog;
 #[path = "../harness/child.rs"]
 mod child;
+#[path = "../harness/countries.rs"]
+mod countries;
 mod lab;
 mod migrations;
 mod relay;

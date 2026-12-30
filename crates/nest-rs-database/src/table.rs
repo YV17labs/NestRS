@@ -13,7 +13,8 @@ use crate::erased_condition::ErasedCondition;
 use crate::expression::Expr;
 use crate::inventory::{self, Over, Pointed, Pointer};
 use crate::reference::Reference;
-use crate::relation::{Related, RelationInfo};
+use crate::relation::Related;
+use crate::relation_info::RelationInfo;
 use crate::row_filter::RowFilter;
 use crate::sql::{ROW, Row, Sql, operator, quoted};
 use crate::statement::{Kind, Statement};
@@ -313,7 +314,8 @@ fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql
 /// a soft delete of that row would else lift the bar.
 pub(crate) fn related(related: Related, sql: &mut Sql) {
     let Related {
-        key,
+        near,
+        far,
         target,
         condition,
     } = related;
@@ -323,9 +325,8 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         true => filter.with_deleted(),
         false => filter,
     };
-    let found_by = entity.columns[entity.key[0]].name;
-    let to = |sql: &mut Sql| sql.off(points, |sql| sql.column(key));
-    stands(entity, &filter, (found_by, to), vec![condition], "", sql);
+    let to = |sql: &mut Sql| sql.off(points, |sql| sql.column(near));
+    stands(entity, &filter, (far, to), vec![condition], "", sql);
 }
 
 /// Write whether a row of `entity` that `filter` reaches holds in a column what is written beside

@@ -1,0 +1,60 @@
+//! [`RelationInfo`] — a relation, as its entity says it.
+
+use crate::column_name::ColumnName;
+use crate::engine_error::{EngineError, ErrorClass, Names};
+use crate::entity::{ColumnInfo, EntityInfo};
+use crate::on_delete::OnDelete;
+
+/// What an entity says of one relation.
+#[derive(Debug)]
+pub struct RelationInfo {
+    /// The place of its key among the entity's columns.
+    pub key: usize,
+    /// What it points to: asked for, since two entities may point to each other.
+    pub target: fn() -> &'static EntityInfo,
+    /// The column of it that its key finds, where that is not its key.
+    pub to: Option<ColumnName>,
+    /// What deleting the row it points to does.
+    pub on_delete: OnDelete,
+}
+
+impl RelationInfo {
+    /// The column of the row it points to that its key finds.
+    pub fn found_by(&self) -> &'static ColumnInfo {
+        let target = (self.target)();
+        let to = |to: ColumnName| target.columns.iter().find(|column| column.name == to);
+        let found = self.to.and_then(to);
+        found.unwrap_or(&target.columns[target.key[0]])
+    }
+
+    /// That a live row of `from`, the entity it is one of, points to one being deleted.
+    pub fn held(&self, from: &EntityInfo) -> EngineError {
+        let (table, key) = (&from.table, from.columns[self.key].name);
+        let said = format!("a row of `{table}` points to it by `{key}`: delete that one first");
+        self.broken(from, said)
+    }
+
+    /// That a row of `from` given back points to one that is deleted.
+    pub fn dangling(&self, from: &EntityInfo) -> EngineError {
+        let (table, key) = (&(self.target)().table, from.columns[self.key].name);
+        let said = format!(
+            "a row given back points by `{key}` to a deleted one of `{table}`: \
+                            restore that one first"
+        );
+        self.broken(from, said)
+    }
+
+    /// That a write gives a row of `from` a key no live one is found by.
+    pub fn missing(&self, from: &EntityInfo) -> EngineError {
+        let (table, key) = (&(self.target)().table, from.columns[self.key].name);
+        self.broken(from, format!("`{key}` points to no live row of `{table}`"))
+    }
+
+    fn broken(&self, from: &EntityInfo, said: String) -> EngineError {
+        EngineError::met(ErrorClass::ForeignKeyViolation, said).naming(Names {
+            constraint: None,
+            table: Some(from.table.to_string().into()),
+            column: Some(from.columns[self.key].name.to_string().into()),
+        })
+    }
+}

@@ -7,6 +7,8 @@ use nest_rs_orm_macros::entity;
 #[entity]
 pub struct User {
     pub id: i64,
+    #[column(unique)]
+    pub code: String,
 }
 
 pub struct Account;
@@ -18,6 +20,9 @@ pub struct Post {
     pub author: BelongsTo<User>,
     pub account_id: i64,
     pub account: BelongsTo<Account>,
+    pub editor_id: i64,
+    #[relation(to = code)]
+    pub editor: BelongsTo<User>,
 }
 
 fn main() {}

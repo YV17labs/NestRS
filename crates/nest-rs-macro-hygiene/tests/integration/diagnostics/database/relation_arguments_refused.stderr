@@ -28,7 +28,7 @@ error: unknown #[relation] on_delete `delete`; expected `cascade`, `set_null` or
 14 |     #[relation(on_delete = delete)]
    |                            ^^^^^^
 
-error: unknown #[relation] argument `on_destroy`; expected `key` or `on_delete`
+error: unknown #[relation] argument `on_destroy`; expected `key`, `to` or `on_delete`
   --> tests/integration/diagnostics/database/relation_arguments_refused.rs:18:16
    |
 18 |     #[relation(on_destroy = cascade)]
@@ -76,8 +76,20 @@ error: #[relation] `key` takes a column's name — write `key = author_id`
 34 |     #[relation(key =)]
    |                     ^
 
-error: relation `author` points through `user_id`, as `user` does — a key has one relation: take one off, or give it a key of its own
-  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:45:9
+error: #[relation] `to` takes a column's name — write `to = code`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:36:39
    |
-45 |     pub author: BelongsTo<User>,
+36 |     #[relation(key = checked_by, to = User::code)]
+   |                                       ^^^^^^^^^^
+
+error: relation `surety` points through `checked_by`, as `checker` does — a key has one relation: take one off, or give it a key of its own
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:37:9
+   |
+37 |     pub surety: BelongsTo<User>,
+   |         ^^^^^^
+
+error: relation `author` points through `user_id`, as `user` does — a key has one relation: take one off, or give it a key of its own
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:47:9
+   |
+47 |     pub author: BelongsTo<User>,
    |         ^^^^^^

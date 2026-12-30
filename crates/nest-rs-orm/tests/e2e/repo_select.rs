@@ -1,6 +1,6 @@
 //! Covers `src/repo_select.rs`: what a caller of each org is answered, and what they are not.
 
-use nest_rs_authz::{Delete, Read};
+use nest_rs_authz::{Create, Delete, Read};
 use nest_rs_database::after_commit;
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
 use nest_rs_orm_macros::{condition, entity};
@@ -8,7 +8,8 @@ use nest_rs_testing::printed;
 use tokio::sync::oneshot;
 
 use crate::BLOG;
-use crate::blog::{Author, Failed, For, Post, ability, unit};
+use crate::blog::{Author, Failed, For, Post, ability, unit, unknown};
+use crate::countries::{COUNTRIES, Country, Customer, NewCustomer};
 use crate::lab::Lab;
 
 /// One who reads and deletes the posts of `org`.
@@ -64,6 +65,59 @@ async fn a_row_its_caller_may_not_read_is_answered_as_one_that_is_not_there() {
     // 130 is a post of org 1 by `eve`, of org 2: its reader learns nothing of her.
     assert!(of_eve.is_none(), "{of_eve:?}");
     assert_eq!(all_but_eves.len(), 6);
+}
+
+/// A country's code is no key of it: what finds one, what a write asks for and what holds a delete
+/// back go by it all the same.
+#[tokio::test]
+async fn a_row_is_found_by_the_column_its_relation_points_to() {
+    let mut lab = Lab::new().await;
+    lab.execute(COUNTRIES).await;
+    let of = || {
+        For::Caller(ability(|rules| {
+            rules.can((Create, Read), Customer);
+            rules
+                .can((Read, Delete), Country)
+                .when(Country::code.ne("it"));
+        }))
+    };
+    let kept = unit(lab.pool(), of(), async {
+        let read = Repo::<Country>::scoped(Read).all().await?;
+        let read: Vec<_> = read
+            .iter()
+            .map(|it| (it.id, &*it.code, &*it.name))
+            .collect();
+        assert_eq!(read, [(1, "fr", "France")]);
+        let french = Repo::<Customer>::scoped(Read)
+            .filter(Customer::country.has(Country::name.eq("France")))
+            .all();
+        assert_eq!(ids_of(&french.await?), [10]);
+        assert_eq!(named("fr").await?.country_code.as_deref(), Some("fr"));
+        Ok(())
+    });
+    kept.await.expect("what stands");
+    for code in ["it", "zz"] {
+        let Err(Failed::Repo(met)) = unit(lab.pool(), of(), named(code)).await else {
+            panic!("a country its caller does not read: {code}");
+        };
+        assert_eq!(unknown::<()>(Err(met)), ["country_code"], "{code}");
+    }
+    let held = unit(lab.pool(), of(), Repo::<Country>::delete(1)).await;
+    assert!(
+        matches!(held, Err(Failed::Repo(RepoError::ForeignKeyViolation(_)))),
+        "{held:?}"
+    );
+}
+
+async fn named(code: &str) -> Result<Customer, RepoError> {
+    let customer = NewCustomer {
+        country_code: Some(code.into()),
+    };
+    Repo::insert(customer).await
+}
+
+fn ids_of(customers: &[Customer]) -> Vec<i64> {
+    customers.iter().map(|customer| customer.id).collect()
 }
 
 /// Its caller branches on the class, and an operator reads the server's own code, never its words,

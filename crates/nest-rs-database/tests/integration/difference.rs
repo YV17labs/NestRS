@@ -435,6 +435,62 @@ fn two_entities_of_a_table_say_one_thing_of_what_a_delete_does_to_it() {
 }
 
 /// A migration in two releases adds the key first, so it is said, and the app starts.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Desk {
+    id: Uuid,
+    #[column(unique)]
+    code: i64,
+    #[column(unique)]
+    label: i64,
+    room: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+/// The table of `Desk`, whose rows are never deleted.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(table = "desk")]
+struct CodedDesk {
+    id: Uuid,
+    #[column(unique)]
+    code: i64,
+    room: i64,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Lamp {
+    id: Uuid,
+    code: i64,
+    #[relation(key = code, to = code)]
+    desk: BelongsTo<CodedDesk>,
+    room: i64,
+    #[relation(key = room, to = room)]
+    beside: BelongsTo<CodedDesk>,
+    label: i64,
+    #[relation(key = label, to = label)]
+    labelled: BelongsTo<Desk>,
+}
+
+#[test]
+fn a_relation_points_to_a_column_that_finds_one_row() {
+    let held = TableShape::from(Lamp::info());
+    let said = [
+        (
+            "Lamp.room: it points to \"desk\".\"room\", which is not unique: mark it so",
+            true,
+        ),
+        (
+            "Lamp.label: it points to \"desk\".\"label\", unique among live rows alone, and a \
+             foreign key is held to every row: point to the key, or to an entity of that table \
+             keyed by it",
+            true,
+        ),
+    ];
+    let said = said.map(|(line, refuses)| (line.to_owned(), refuses));
+    assert_eq!(met(&[Lamp::info()], &[Some(held)]), said);
+}
+
 #[test]
 fn a_foreign_key_no_relation_says_is_told_but_the_tenants() {
     let key = |columns: &[&str]| ForeignKeyShape {

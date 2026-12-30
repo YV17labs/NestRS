@@ -1,0 +1,24 @@
+error[E0599]: no associated function or constant named `seat` found for struct `Vote` in the current scope
+  --> tests/integration/diagnostics/database/relation_key_not_held.rs:21:21
+   |
+ 8 | pub struct Vote {
+   | --------------- associated function or constant `seat` not found for this struct
+...
+21 |     #[relation(to = seat)]
+   |                     ^^^^ associated function or constant not found in `Vote`
+
+error[E0277]: this key holds a `i64`, and the row it points to is found by a `(i64, i64)`
+  --> tests/integration/diagnostics/database/relation_key_not_held.rs:19:15
+   |
+19 |     pub vote: BelongsTo<Vote>,
+   |               ^^^^^^^^^^^^^^^ a key of another type
+   |
+   = help: the trait `nest_rs::database::__private::FoundBy<i64>` is not implemented for `(i64, i64)`
+   = note: a relation's key has the type of the column it points to, or is an `Option` of it
+note: required by a bound in `nest_rs::database::__private::target`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | pub const fn target<R: Pointing, K: ColumnType>() -> fn() -> &'static EntityInfo
+   | where
+   |     <R::To as Entity>::Key: FoundBy<K::Scalar>,
+   |                             ^^^^^^^^^^^^^^^^^^ required by this bound in `target`

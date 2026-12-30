@@ -151,7 +151,7 @@ impl Node {
                 nodes.iter().for_each(|node| node.columns(columns));
             }
             Self::Not(node) => node.columns(columns),
-            Self::Related(related) => columns.push(related.key),
+            Self::Related(related) => columns.push(related.near),
             // Not the row they are asked of.
             Self::OfOld(_) => {}
         }

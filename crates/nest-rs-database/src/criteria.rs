@@ -6,7 +6,7 @@ use crate::condition::{Condition, Node, Op};
 use crate::entity::EntityInfo;
 use crate::expression::Expr;
 use crate::order::Order;
-use crate::relation::RelationInfo;
+use crate::relation_info::RelationInfo;
 use crate::sql::Sql;
 use crate::value::Value;
 

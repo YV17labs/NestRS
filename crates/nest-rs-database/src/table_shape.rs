@@ -97,13 +97,10 @@ impl From<&EntityInfo> for TableShape {
             defaulted: !column.given,
             readable: true,
         });
-        let foreign_keys = entity.relations.iter().map(|by| {
-            let to = (by.target)();
-            ForeignKeyShape {
-                columns: vec![(name(by.key), to.columns[to.key[0]].name.to_string())],
-                tables: vec![to.table.to_string()],
-                on_delete: by.on_delete.to_string(),
-            }
+        let foreign_keys = entity.relations.iter().map(|by| ForeignKeyShape {
+            columns: vec![(name(by.key), by.found_by().name.to_string())],
+            tables: vec![(by.target)().table.to_string()],
+            on_delete: by.on_delete.to_string(),
         });
         Self {
             name: entity.table.to_string(),

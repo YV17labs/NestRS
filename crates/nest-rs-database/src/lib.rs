@@ -140,6 +140,8 @@ mod minted;
 mod module;
 mod notice;
 #[cfg(feature = "postgres")]
+mod on_delete;
+#[cfg(feature = "postgres")]
 mod order;
 mod outbox;
 #[cfg(feature = "postgres")]
@@ -148,6 +150,8 @@ mod pool;
 mod reference;
 #[cfg(feature = "postgres")]
 mod relation;
+#[cfg(feature = "postgres")]
+mod relation_info;
 #[cfg(feature = "postgres")]
 mod row_filter;
 #[cfg(feature = "postgres")]
@@ -253,13 +257,12 @@ pub mod __private {
         local_date_time::LocalDateTime,
         minted::{Minted, counted},
         module::{DatabaseModule, DatabaseSetup},
+        on_delete::{Emptied, OnDelete, cascade, set_null},
         order::{Nullable, Nulls, NullsSaid, Order, OrderBy, Said, Unsaid},
         pool::DatabasePool,
         reference::Reference,
-        relation::{
-            BelongsTo, Emptied, FoundBy, OnDelete, Pointing, Relation, RelationInfo, cascade,
-            set_null, target,
-        },
+        relation::{BelongsTo, FoundBy, Pointing, Relation, pointed, pointing, target},
+        relation_info::RelationInfo,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_reader::RowReader,
         settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},

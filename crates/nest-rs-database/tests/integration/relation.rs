@@ -1,7 +1,9 @@
 //! What an entity says of its table past its columns: what is unique, what is indexed,
 //! which row each relation points to, and what deleting that row does.
 
-use nest_rs_database::__private::{BelongsTo, Entity, ErasedCondition, IndexInfo, OnDelete};
+use nest_rs_database::__private::{
+    BelongsTo, Entity, ErasedCondition, IndexInfo, OnDelete, TableShape,
+};
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
 
@@ -78,6 +80,30 @@ fn a_relation_says_its_key_its_target_and_what_a_delete_does() {
     let user = (post.relations[0].target)();
     assert_eq!(said(user), [(1, "Post", OnDelete::Restrict)]);
     assert!(std::ptr::eq((user.relations[0].target)(), post));
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Review {
+    id: i64,
+    of: Option<String>,
+    #[relation(key = of, to = slug)]
+    post: BelongsTo<Post>,
+}
+
+#[test]
+fn a_key_finds_the_column_its_relation_names_and_else_the_key() {
+    let found_by = |entity: &'static nest_rs_database::__private::EntityInfo| -> Vec<String> {
+        let relations = entity.relations.iter();
+        relations.map(|by| by.found_by().name.to_string()).collect()
+    };
+    assert_eq!(found_by(Review::info()), ["slug"]);
+    assert_eq!(found_by(User::info()), ["id"]);
+    let shape = TableShape::from(Review::info());
+    assert_eq!(
+        shape.foreign_keys[0].to_string(),
+        r#"foreign key to "post" (slug) on delete restrict"#
+    );
 }
 
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]

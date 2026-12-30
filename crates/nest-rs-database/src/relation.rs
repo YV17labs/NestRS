@@ -1,15 +1,12 @@
-//! [`BelongsTo`] — the row of another entity a column points to, what a condition asks of it,
-//! and what deleting it does.
+//! [`BelongsTo`] — the row of another entity a column points to, and what a condition asks of it.
 
-use std::fmt;
 use std::marker::PhantomData;
 
+use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
-use crate::engine_error::{EngineError, ErrorClass, Names};
-use crate::entity::{ColumnInfo, Entity, EntityInfo};
-use crate::soft_deletable::Erased;
-use crate::value::{ColumnType, Scalar};
+use crate::entity::{Entity, EntityInfo};
+use crate::value::ColumnType;
 
 /// The field of an entity that points to a row of `T`, through a column of its own.
 pub struct BelongsTo<T>(PhantomData<fn() -> T>);
@@ -32,7 +29,7 @@ impl<T: Entity> Pointing for BelongsTo<T> {
 #[diagnostic::on_unimplemented(
     message = "this key holds a `{T}`, and the row it points to is found by a `{Self}`",
     label = "a key of another type",
-    note = "a relation's key has the type of the key it points to, or is an `Option` of it"
+    note = "a relation's key has the type of the column it points to, or is an `Option` of it"
 )]
 pub trait FoundBy<T> {}
 
@@ -46,18 +43,35 @@ where
     <R::To as Entity>::info
 }
 
+/// The same, its key finding a column of its own, which [`pointed`] checks.
+pub const fn pointing<R: Pointing>() -> fn() -> &'static EntityInfo {
+    <R::To as Entity>::info
+}
+
+/// The column `to` of what `R` points to, once its key, a column of type `K`, is known to find it.
+pub const fn pointed<R: Pointing, K: ColumnType, T: ColumnType>(to: Column<R::To, T>) -> ColumnName
+where
+    T::Scalar: FoundBy<K::Scalar>,
+{
+    to.name
+}
+
 /// A relation of `E`, which a condition asks something of: `R` is what it points through.
 pub struct Relation<E, R> {
     key: ColumnName,
+    /// The column it finds, where that is not the key of what it points to.
+    to: Option<ColumnName>,
     of: PhantomData<fn() -> (E, R)>,
 }
 
 impl<E, R> Relation<E, R> {
-    /// The one through the column `key`, which `#[entity]` alone writes, having checked it.
+    /// The one through the column `key`, which finds the column `to`: `#[entity]` alone writes it,
+    /// having checked them.
     #[doc(hidden)]
-    pub const fn __nestrs_named(key: &'static str) -> Self {
+    pub const fn __nestrs_named(key: &'static str, to: Option<ColumnName>) -> Self {
         Self {
             key: ColumnName::new(key),
+            to,
             of: PhantomData,
         }
     }
@@ -78,8 +92,11 @@ impl<E, T: Entity> Relation<E, BelongsTo<T>> {
     /// A rule asks it of rows whosever they are, and, where it bars what it finds, under a denial
     /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it.
     pub fn has(self, condition: Condition<T>) -> Condition<E> {
+        let target = T::info();
+        let to = || target.columns[target.key[0]].name;
         Condition::new(Node::Related(Box::new(Related {
-            key: self.key,
+            near: self.key,
+            far: self.to.unwrap_or_else(to),
             target: T::info,
             condition: condition.node,
         })))
@@ -90,8 +107,9 @@ impl<E, T: Entity> Relation<E, BelongsTo<T>> {
 #[derive(Clone)]
 pub(crate) struct Related {
     /// The column pointing to it.
-    pub(crate) key: ColumnName,
-    /// Its entity, whose key is one column.
+    pub(crate) near: ColumnName,
+    /// The one of its own that holds the same.
+    pub(crate) far: ColumnName,
     pub(crate) target: fn() -> &'static EntityInfo,
     pub(crate) condition: Node,
 }
@@ -100,117 +118,12 @@ pub(crate) struct Related {
 impl PartialEq for Related {
     fn eq(&self, other: &Self) -> bool {
         let Self {
-            key,
+            near,
+            far,
             target,
             condition,
         } = other;
-        self.key == *key && (self.target)().id == target().id && self.condition == *condition
-    }
-}
-
-/// What deleting a row does to the rows that point to it, whether it is erased or a soft delete
-/// stamps it.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnDelete {
-    /// They are deleted as it is, and given back with it.
-    Cascade,
-    /// Their key is emptied, for good.
-    SetNull,
-    /// It is refused while a live one points to it, but one the same soft delete takes. Erased, it
-    /// is refused while any does, but one its server's cascades had reached as it asked: they may
-    /// have been about to reach another.
-    Restrict,
-}
-
-impl OnDelete {
-    /// As a relation says it.
-    pub(crate) fn said(self) -> &'static str {
-        match self {
-            Self::Cascade => "cascade",
-            Self::SetNull => "set_null",
-            Self::Restrict => "restrict",
-        }
-    }
-}
-
-/// The database's words for it.
-impl fmt::Display for OnDelete {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::SetNull => "set null",
-            Self::Cascade | Self::Restrict => self.said(),
-        })
-    }
-}
-
-/// [`OnDelete::Cascade`], from an entity whose deleted rows are gone, once those of the one it
-/// points to are known to be.
-pub const fn cascade<R: Pointing<To: Erased>>() -> OnDelete {
-    OnDelete::Cascade
-}
-
-/// [`OnDelete::SetNull`], once a key of type `K` is known to be one that may be null.
-pub const fn set_null<K: Emptied>() -> OnDelete {
-    OnDelete::SetNull
-}
-
-/// A key that may be null.
-#[diagnostic::on_unimplemented(
-    message = "a `{Self}` is never null, and `on_delete = set_null` empties it",
-    label = "a key that is never null",
-    note = "make the key an `Option`, or say `cascade` or `restrict`"
-)]
-pub trait Emptied {}
-
-impl<T: Scalar> Emptied for Option<T> {}
-
-/// What an entity says of one relation.
-#[derive(Debug)]
-pub struct RelationInfo {
-    /// The place of its key among the entity's columns.
-    pub key: usize,
-    /// What it points to: asked for, since two entities may point to each other.
-    pub target: fn() -> &'static EntityInfo,
-    /// What deleting the row it points to does.
-    pub on_delete: OnDelete,
-}
-
-impl RelationInfo {
-    /// The column of the row it points to that its key finds.
-    pub fn found_by(&self) -> &'static ColumnInfo {
-        let target = (self.target)();
-        &target.columns[target.key[0]]
-    }
-
-    /// That a live row of `from`, the entity it is one of, points to one being deleted.
-    pub fn held(&self, from: &EntityInfo) -> EngineError {
-        let (table, key) = (&from.table, from.columns[self.key].name);
-        let said = format!("a row of `{table}` points to it by `{key}`: delete that one first");
-        self.broken(from, said)
-    }
-
-    /// That a row of `from` given back points to one that is deleted.
-    pub fn dangling(&self, from: &EntityInfo) -> EngineError {
-        let (table, key) = (&(self.target)().table, from.columns[self.key].name);
-        let said = format!(
-            "a row given back points by `{key}` to a deleted one of `{table}`: \
-                            restore that one first"
-        );
-        self.broken(from, said)
-    }
-
-    /// That a write gives a row of `from` a key no live one is found by.
-    pub fn missing(&self, from: &EntityInfo) -> EngineError {
-        let (table, key) = (&(self.target)().table, from.columns[self.key].name);
-        self.broken(from, format!("`{key}` points to no live row of `{table}`"))
-    }
-
-    fn broken(&self, from: &EntityInfo, said: String) -> EngineError {
-        EngineError::met(ErrorClass::ForeignKeyViolation, said).naming(Names {
-            constraint: None,
-            table: Some(from.table.to_string().into()),
-            column: Some(from.columns[self.key].name.to_string().into()),
-        })
+        let by = self.near == *near && self.far == *far;
+        by && (self.target)().id == target().id && self.condition == *condition
     }
 }

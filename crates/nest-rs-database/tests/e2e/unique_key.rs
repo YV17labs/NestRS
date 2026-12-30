@@ -111,7 +111,8 @@ async fn a_row_a_trigger_keeps_out_is_none_it_met() {
         let kept_out = kept_out.expect_err("a trigger keeps it out");
         assert_eq!(
             kept_out.to_string(),
-            "a trigger of its table kept the row of `Post` out, so nothing it wrote is kept"
+            "a trigger of its table kept the row of `Post` out, or an expression it gives answers \
+             none: nothing it wrote is kept"
         );
     }
 }

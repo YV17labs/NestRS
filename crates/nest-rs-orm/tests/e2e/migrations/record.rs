@@ -209,9 +209,21 @@ async fn a_run_calls_the_servers_own_where_the_path_puts_another_schema_first() 
         (&migrate, "refresh", "applied=2"),
         (&deployed, "up", "claimed=2"),
         (&deployed, "status", "0 pending"),
-        (&deployed, "fresh --in production", "applied=2"),
     ] {
         let printed = migrate.run(words, 0);
         assert!(printed.contains(said), "{words}: {printed}");
     }
+    lab.execute(
+        "CREATE TABLE public.seaql_migrations (version varchar, applied_at int8);
+         INSERT INTO public.seaql_migrations VALUES ('m0_c', 1)",
+    )
+    .await;
+    folder.write(
+        "3_c",
+        "-- replaces m0_c\nSELECT 1;\n\n-- cannot be undone: it stands for another\n",
+    );
+    let printed = migrate.run("up", 0);
+    assert!(printed.contains("migration recorded"), "{printed}");
+    let printed = deployed.run("fresh --in production", 0);
+    assert!(printed.contains("applied=3"), "{printed}");
 }

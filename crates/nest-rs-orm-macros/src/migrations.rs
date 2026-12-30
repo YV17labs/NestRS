@@ -1,5 +1,6 @@
 //! `migrations![…]`: the list, each file read and refused as it compiles.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use nest_rs_codegen::__private::{MigrationDown, MigrationFile, MigrationPart};
@@ -22,6 +23,8 @@ fn read(input: TokenStream, folder: &Path) -> syn::Result<TokenStream> {
     let listed = Punctuated::<LitStr, Token![,]>::parse_terminated.parse2(input)?;
     let mut refusals = Refusals::default();
     let (mut files, mut migrations) = (Vec::new(), Vec::new());
+    let names: Vec<String> = listed.iter().map(LitStr::value).collect();
+    let mut replaced: HashMap<String, String> = HashMap::new();
     let mut before = String::new();
     for literal in &listed {
         let name = literal.value();
@@ -48,6 +51,15 @@ fn read(input: TokenStream, folder: &Path) -> syn::Result<TokenStream> {
         };
         match read {
             Ok(file) => {
+                for one in &file.replaces {
+                    if names.contains(one) {
+                        refuse(format!(
+                            "replaces `{one}`, which is listed: take it off the list"
+                        ));
+                    } else if let Some(by) = replaced.insert(one.clone(), name.clone()) {
+                        refuse(format!("replaces `{one}`, which `{by}` replaces already"));
+                    }
+                }
                 files.push(path.to_string_lossy().into_owned());
                 migrations.push(migration(&name, &file));
             }
@@ -70,6 +82,7 @@ fn read(input: TokenStream, folder: &Path) -> syn::Result<TokenStream> {
 
 fn migration(name: &str, file: &MigrationFile) -> TokenStream {
     let outside = file.outside;
+    let replaces = &file.replaces;
     let up = part(&file.up);
     let down = match &file.down {
         MigrationDown::Sql(down) => {
@@ -82,6 +95,7 @@ fn migration(name: &str, file: &MigrationFile) -> TokenStream {
         ::nest_rs_orm::__private::Migration {
             name: #name,
             outside: #outside,
+            replaces: &[#(#replaces),*],
             up: #up,
             down: ::nest_rs_orm::__private::Down::#down,
         }
@@ -156,6 +170,32 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_name_replaced_leaves_the_list_and_is_replaced_once() {
+        let folder = folder(&["a", "d"]);
+        let standing = |names: &[&str]| {
+            let names: String = names.iter().map(|n| format!("-- replaces {n}\n")).collect();
+            format!("{names}SELECT 1;\n-- cannot be undone: it stands for others\n")
+        };
+        write(&folder, "b", &standing(&["a", "x", "b"]));
+        write(&folder, "c", &standing(&["x", "y", "d"]));
+        let told =
+            |name: &str, why: &str| (format!("{name:?}"), format!("migration `{name}` {why}"));
+        assert_eq!(
+            refused(r#""a", "b", "c", "d""#, &folder),
+            [
+                told("b", "replaces `a`, which is listed: take it off the list"),
+                told("b", "replaces `b`, which is listed: take it off the list"),
+                told("c", "replaces `x`, which `b` replaces already"),
+                told("c", "replaces `d`, which is listed: take it off the list"),
+            ]
+        );
+        write(&folder, "c", &standing(&["y"]));
+        let expanded = read(r#""c""#.parse().expect("tokens"), folder.path());
+        let expanded = expanded.expect("a list").to_string();
+        assert!(expanded.contains(r#"replaces : & ["y"] ,"#), "{expanded}");
     }
 
     #[test]

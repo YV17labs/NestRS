@@ -328,6 +328,7 @@ mod tests {
     const POST: Migration = Migration {
         name: "1_post",
         outside: false,
+        replaces: &[],
         up: Part {
             sql: "CREATE TABLE post ()",
             line: 1,

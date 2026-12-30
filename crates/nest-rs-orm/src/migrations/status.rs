@@ -5,7 +5,8 @@ use nest_rs_core::__private::LineSafe;
 use nest_rs_core::error_message;
 
 use super::migration::{Migration, Part};
-use super::plan;
+use super::plan::{self, Held};
+use super::record::Record;
 use super::run::Run;
 use crate::ended::Ended;
 use crate::process;
@@ -13,10 +14,15 @@ use crate::process;
 impl Run {
     pub(crate) async fn status(&mut self) -> Result<(), Ended> {
         let records = self.records().await?;
+        let held = Held {
+            ours: &records,
+            seaorm: &self.seaorm(&records).await?,
+        };
         let mut files = plan::by_name(self.list);
         let mut lines = Vec::new();
         let mut pending = 0;
-        for record in &records {
+        let of_this_list = |record: &&Record| !plan::is_replaced(self.list, &record.name);
+        for record in records.iter().filter(of_this_list) {
             let file = files.remove(record.name.as_str());
             let state = match file {
                 None => "unknown",
@@ -28,18 +34,21 @@ impl Run {
                 pending += 1;
                 format!("began {}", record.at)
             } else {
-                format!("{}, {}", record.at, record.environment)
+                let stands_for = file.and_then(replaced).map(|said| format!(", {said}"));
+                let stands_for = stands_for.unwrap_or_default();
+                format!("{}, {}{stands_for}", record.at, record.environment)
             };
             lines.push((record.name.as_str(), state, more));
         }
         pending += files.len();
         lines.extend(files.into_iter().map(|(name, file)| {
-            let more = if file.outside {
-                "outside a transaction"
-            } else {
-                ""
+            let outside = file.outside.then(|| "outside a transaction".to_owned());
+            let more = match plan::stands_for_what_is_held(self.list, file, &held) {
+                Ok(true) => replaced(file).map(|said| format!("{said}, recorded alone")),
+                Ok(false) => replaced(file).or(outside),
+                Err(why) => Some(why),
             };
-            (name, "pending", more.to_owned())
+            (name, "pending", more.unwrap_or_default())
         }));
         lines.sort_unstable();
         let wide = lines.iter().map(|(name, ..)| name.len()).max().unwrap_or(0);
@@ -53,9 +62,18 @@ impl Run {
     }
 
     pub(crate) async fn dry_up(&mut self, to: Option<&str>) -> Result<(), Ended> {
-        let plan = plan::up(self.list, &self.records().await?, to).map_err(Ended::refused)?;
+        let records = self.records().await?;
+        let plan = self.plan_up(&records, to).await?;
         let mut text = String::new();
         for (migration, interrupted) in plan.to_apply {
+            if plan.alone.contains(&migration.name) {
+                text += &format!(
+                    "-- {}: recorded alone, the database holds the {} it replaces\n\n",
+                    migration.name,
+                    migration.replaces.len()
+                );
+                continue;
+            }
             if interrupted && let Some(part) = migration.undone_by() {
                 text += &as_it_runs(migration, part);
             }
@@ -71,6 +89,12 @@ impl Run {
             .filter_map(|(migration, _)| Some(as_it_runs(migration, migration.undone_by()?)));
         print(&undone.collect::<String>())
     }
+}
+
+/// How many `migration` stands for, where it does.
+fn replaced(migration: &'static Migration) -> Option<String> {
+    let count = migration.replaces.len();
+    (count > 0).then(|| format!("replaces {count}"))
 }
 
 /// All that `migration` runs at once: `part` as written, its last statement ended.
@@ -104,6 +128,7 @@ mod tests {
         let migration = |sql, outside| Migration {
             name: "1_a",
             outside,
+            replaces: &[],
             up: Part {
                 sql,
                 line: 1,

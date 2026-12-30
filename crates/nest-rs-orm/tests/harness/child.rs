@@ -195,6 +195,12 @@ pub(crate) fn compiled(folder: &Path) -> &'static [Migration] {
             Migration {
                 name: leaked(path.file_stem().expect("a name").to_string_lossy()),
                 outside: file.outside,
+                replaces: file
+                    .replaces
+                    .into_iter()
+                    .map(leaked)
+                    .collect::<Vec<_>>()
+                    .leak(),
                 up: part(file.up),
                 down: match file.down {
                     MigrationDown::Sql(down) => Down::Sql(part(down)),

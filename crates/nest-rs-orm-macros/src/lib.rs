@@ -231,6 +231,8 @@ pub fn expression(input: TokenStream) -> TokenStream {
 /// - `-- cannot be undone: <why>`, in its place: `down` refuses it, and says why.
 /// - `-- outside a transaction`, as the first line: neither part runs in a transaction, as
 ///   `CREATE INDEX CONCURRENTLY` asks, and each is one statement at most.
+/// - `-- replaces <name>`, above the first statement: the file stands for that migration, which
+///   leaves the list. It says why it cannot be undone.
 ///
 /// # Expands to
 ///

@@ -39,9 +39,12 @@ impl FromRow<'_, PgRow> for Record {
     }
 }
 
-/// Whose the record is, where there is one, and whether that is this role's, or one of a role it
-/// was given. The rights of a superuser are not asked, or it would trust anyone's.
-pub(crate) const OWNER: &str = "\
+/// Whose the record `$record` is, where there is one, and whether that is this role's, or one of a
+/// role it was given. The rights of a superuser are not asked, or it would trust anyone's.
+macro_rules! owner {
+    ($record:literal) => {
+        concat!(
+            "\
 WITH RECURSIVE mine (held) AS (
     SELECT oid FROM pg_catalog.pg_roles WHERE rolname OPERATOR(pg_catalog.=) CURRENT_USER
     UNION
@@ -51,7 +54,21 @@ WITH RECURSIVE mine (held) AS (
 SELECT pg_catalog.pg_get_userbyid(relowner)::pg_catalog.text,
        relowner OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT held FROM mine))
 FROM pg_catalog.pg_class
-WHERE oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('nestrs_migrations')::pg_catalog.oid";
+WHERE oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('",
+            $record,
+            "')::pg_catalog.oid"
+        )
+    };
+}
+
+/// The table the database's own record is, by the name it is found by.
+pub(crate) const OWNER: (&str, &str) = ("nestrs_migrations", owner!("nestrs_migrations"));
+
+/// The same of the one SeaORM keeps.
+pub(crate) const SEAORM_OWNER: (&str, &str) = ("seaql_migrations", owner!("seaql_migrations"));
+
+/// Each migration SeaORM applied.
+pub(crate) const SEAORM_READ: &str = "SELECT version::pg_catalog.text FROM seaql_migrations";
 
 /// In the order they were applied.
 pub(crate) const READ: &str = "\

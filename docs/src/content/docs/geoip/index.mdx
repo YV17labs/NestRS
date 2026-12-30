@@ -1,0 +1,291 @@
+---
+title: IP geolocation
+description: "Which country a client is in, read from a file of your own: no address sent to anyone, and no sign-in refused for the want of the file."
+sidebar:
+  order: 1
+---
+
+A sign-in shows its owner where it came from. `GeoIp` answers the country a client is in,
+to the handler that asks:
+
+```rust title="crates/features/src/sign_in/http/controller.rs"
+use std::sync::Arc;
+
+use nest_rs::geoip::GeoIp;
+use nest_rs::http::{ClientIp, Json, Result, controller, routes};
+
+use crate::sign_in::{LoginDto, SignInService, SignedInDto};
+
+#[controller(path = "/login")]
+pub struct SignInController {
+    #[inject]
+    svc: Arc<SignInService>,
+    #[inject]
+    geoip: Arc<GeoIp>,
+}
+
+#[routes]
+impl SignInController {
+    #[post("/")]
+    #[public]
+    async fn login(
+        &self,
+        client: ClientIp,
+        Json(input): Json<LoginDto>,
+    ) -> Result<Json<SignedInDto>> {
+        let country = self.geoip.country_of(client);
+        Ok(Json(self.svc.sign_in(input, country).await?))
+    }
+}
+```
+
+`country` is an `Option<CountryCode>`, two capital letters such as `FR`. The address is
+looked up in memory, in a file you name, and is sent to nobody. Behind a proxy it is the
+client's, and a proxy that names no client has no country rather than its own.
+
+## Install
+
+```bash
+cargo add nest-rs --features geoip
+```
+
+The file is read by [maxminddb](https://docs.rs/maxminddb), in the MMDB format most vendors
+publish. No data ships with NestRS: [Getting the file](#getting-the-file) says where to find
+one.
+
+## Wire it in
+
+Import the module where the country is asked for:
+
+```rust title="crates/features/src/sign_in/http/module.rs"
+use nest_rs::core::module;
+use nest_rs::geoip::GeoIpModule;
+
+use super::controller::SignInController;
+use crate::sign_in::SignInModule;
+
+#[module(imports = [SignInModule, GeoIpModule], providers = [SignInController])]
+pub struct SignInHttpModule;
+```
+
+Then name the file, relative to the working directory:
+
+```bash title=".env"
+NESTRS_GEOIP__DATABASE=country/GeoLite2-Country-Test.mmdb
+```
+
+It is read once, as the app boots. In development, fetch it in the script that sets a machine
+up, or leave it unset: a request from your own machine is in no country anyway.
+
+## Run it
+
+MaxMind publishes a small file for tests, whose countries are made up:
+
+```bash
+mkdir -p country
+curl -fsSL -o country/GeoLite2-Country-Test.mmdb \
+  https://raw.githubusercontent.com/maxmind/MaxMind-DB/main/test-data/GeoLite2-Country-Test.mmdb
+```
+
+Boot the app trusting your own machine as a proxy, so that a request may name its client:
+
+```bash
+NESTRS_HTTP__TRUSTED_PROXIES=127.0.0.1,::1 nestrs run dev auth
+```
+
+```text frame="terminal"
+ INFO nest_rs::geoip: country file open database=country/GeoLite2-Country-Test.mmdb database_type="GeoLite2-Country" built=2026-10-22 ip_version=6
+```
+
+```console
+$ curl -X POST http://localhost:3001/login -H 'X-Forwarded-For: 81.2.69.142' \
+>     -H 'Content-Type: application/json' -d '{"email":"ada@example.com","password":"longenough"}'
+{"token":"…","country":"GB"}
+```
+
+Without the header the client is your machine, and `country` is `null`.
+
+## Getting the file
+
+### Choosing one
+
+Two vendors publish a country file at no cost, each under a licence you accept yourself:
+
+| | [DB-IP Lite](https://db-ip.com/db/download/ip-to-country-lite) | [GeoLite](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/) |
+|---|---|---|
+| Account | none | a MaxMind account and licence key, 30 downloads a day |
+| Licence | CC BY 4.0 | CC BY-SA 4.0, and MaxMind's terms |
+| Renewal | a file a month | the old file destroyed within 30 days of a new one |
+| Size | 8 MB | 9 MB |
+
+Both ask for a credit. DB-IP's is a link on a page that shows the result:
+
+```html title="where a country is shown"
+<a href="https://db-ip.com">IP Geolocation by DB-IP</a>
+```
+
+GeoLite's is a sentence: "This product includes GeoLite Data created by MaxMind, available
+from https://www.maxmind.com."
+
+### Fetching it before the app starts
+
+On Kubernetes an init container writes the file to a volume the app reads:
+
+```yaml title="deployment.yaml"
+spec:
+  template:
+    spec:
+      volumes:
+        - name: geoip
+          emptyDir: {}
+      initContainers:
+        - name: country-file
+          image: curlimages/curl:8.24.0
+          volumeMounts:
+            - { name: geoip, mountPath: /geoip }
+          command: [sh, -c]
+          args:
+            - |
+              month=$(date -u -d "@$(($(date +%s) - 86400))" +%Y-%m)
+              curl -fsSL "https://download.db-ip.com/free/dbip-country-lite-$month.mmdb.gz" \
+                | gunzip > /geoip/country.mmdb || true
+      containers:
+        - name: auth
+          env:
+            - { name: NESTRS_GEOIP__DATABASE, value: /geoip/country.mmdb }
+          volumeMounts:
+            - { name: geoip, mountPath: /geoip, readOnly: true }
+```
+
+The month is yesterday's, since a month's file appears on the morning of its first day.
+`|| true` keeps a vendor's outage from holding the pod: the app then boots without a country,
+and says so. For GeoLite, `ghcr.io/maxmind/geoipupdate` takes that container's place, given
+`GEOIPUPDATE_ACCOUNT_ID`, `GEOIPUPDATE_LICENSE_KEY` and
+`GEOIPUPDATE_EDITION_IDS=GeoLite2-Country`, and writes under `/usr/share/GeoIP`.
+
+### Taking a newer file
+
+A running app keeps the file it opened. Restart it to read a newer one, as often as your
+licence asks:
+
+```bash
+kubectl rollout restart deployment/auth
+```
+
+## Using the country
+
+### Storing it
+
+A column is text, and `String::from` writes the two letters:
+
+```rust title="crates/features/src/users/service.rs"
+active.last_country = Set(country.map(String::from));
+```
+
+Kept beside a person, a country is personal data as the address is. In a DTO a `CountryCode`
+is a JSON string, and the OpenAPI document says its two letters.
+
+### Showing it
+
+A browser names a country in its reader's language:
+
+```ts title="web/src/country.ts"
+new Intl.DisplayNames(['fr'], { type: 'region' }).of('GB'); // Royaume-Uni
+```
+
+This is the page that owes the vendor its credit.
+
+### Looking up an address you kept
+
+`country_of` takes an `IpAddr` or an `Option<IpAddr>` as well, from any service:
+
+```rust title="crates/features/src/users/service.rs"
+let country = self.geoip.country_of(user.last_address);
+```
+
+## Testing
+
+### Naming the country of an address
+
+`countries` stands in for the file, and `peer_addr` says who asks:
+
+```rust title="apps/auth/tests/e2e/login.rs"
+use auth::AuthModule;
+use nest_rs::testing::TestApp;
+use serde_json::json;
+
+#[tokio::test]
+async fn a_sign_in_answers_the_country_it_came_from() {
+    let app = TestApp::builder()
+        .module::<AuthModule>()
+        .countries([("203.0.113.9", "FR")])
+        .build()
+        .await
+        .unwrap();
+
+    let signed_in = app
+        .http()
+        .post("/login")
+        .peer_addr("203.0.113.9:4711".parse().unwrap())
+        .body_json(&json!({ "email": "ada@example.com", "password": "longenough" }))
+        .send()
+        .await
+        .json()
+        .await;
+
+    signed_in.value().object().get("country").assert_string("FR");
+}
+```
+
+Any other address has no country. An address or a code that is none fails the test naming it.
+
+## Configuration
+
+A bare import reads the variable; `GeoIpModule::for_root(cfg)` pins a base the process's
+variable overlays, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)):
+
+```rust title="apps/auth/src/module.rs"
+GeoIpModule::for_root(GeoIpConfig {
+    database: Some("/geoip/country.mmdb".into()),
+})
+```
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_GEOIP__DATABASE` | none | the path of an MMDB country file, 512 MiB at most |
+
+## Limits
+
+- **A country is a guess, never an authorization input.** A VPN answers from its own, and a
+  file goes stale. Show it, or ask for a second factor on it; refuse nobody by it.
+- **It is where an address is used**, not where its owner registered it.
+- **The whole file sits in memory**, once per process.
+- **Only an HTTP handler is given its client's address.** A GraphQL, WebSocket or MCP one
+  asks the same question of an address it holds.
+- **A file of IPv4 addresses has no country for an IPv6 client.** The boot line says which it
+  holds, `ip_version`.
+
+## What fails if you get it wrong
+
+A file that cannot be used never stops the app. It says why once, and every address then has
+no country:
+
+```text frame="terminal"
+ WARN nest_rs::geoip: country file unusable; every address has no country database=country/GeoLite2-Country-Test.mmdb.gz error=the file is not in the MMDB format: still compressed, or damaged: invalid database: could not find MaxMind DB metadata in file
+```
+
+| What is wrong | What answers |
+|---|---|
+| no file is named | an `info` at boot, `no country file is set`, naming the variable |
+| the file is missing, unreadable or past 512 MiB, or a mount gives none within 10 s | the `warn` above, with that cause |
+| a file of another kind, such as an ASN one | the same `warn`: `the file holds no country` |
+| every client has no country, or all have the same one | nothing: the proxy in front is not in [`<PREFIX>_HTTP__TRUSTED_PROXIES`](/http/#trusting-a-proxy), so its own address is the one looked up |
+| `<PREFIX>_GEOIP__DATABASE_FILE` names the country file | the boot: that spelling names a file [holding the path](/configuration/#giving-a-value-as-a-file) |
+| `GeoIp` is injected and `GeoIpModule` not imported | the boot, naming the module |
+
+## Going further
+
+- [Trusting a proxy](/http/#trusting-a-proxy) — what decides whose address a request has.
+- [Internationalization](/i18n/) — a reader's language, which a country never tells.
+- [Encryption](/encryption/) — keeping an address you store unreadable.

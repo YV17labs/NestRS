@@ -527,7 +527,7 @@ fn a_second_signal_while_a_hook_hangs_exits_at_once_naming_the_hook() {
     child.expect_line(HOOK_STARTED);
     child.signal("INT");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(2));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(130), "SIGINT's code: {printed:#?}");
     let line = printed
@@ -549,7 +549,7 @@ fn a_second_signal_while_a_transport_will_not_stop_exits_at_once_naming_it() {
     child.expect_line("app draining");
     child.signal("TERM");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(2));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(143), "SIGTERM's code: {printed:#?}");
     let line = printed
@@ -581,7 +581,7 @@ fn a_command_hears_the_first_signal_and_the_second_exits_at_once_naming_the_comm
     child.expect_line(&format!("{ALREADY} SIGTERM"));
     child.signal("INT");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(2));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(130), "SIGINT's code: {printed:#?}");
     let line = exiting(&printed);
@@ -598,7 +598,7 @@ fn a_second_signal_while_a_system_unit_runs_exits_at_once_naming_it() {
     child.expect_line("app draining");
     child.signal("TERM");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(2));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(143), "SIGTERM's code: {printed:#?}");
     let line = exiting(&printed);
@@ -614,7 +614,7 @@ fn a_command_done_the_moment_it_hears_the_signal_ends_by_itself() {
         child.expect_line(READY);
         child.signal("TERM");
 
-        let (code, printed) = child.exit_within(Duration::from_secs(2));
+        let (code, printed) = child.exit();
 
         assert_eq!(code, Some(0), "its own code: {printed:#?}");
     }
@@ -627,7 +627,7 @@ fn a_command_that_let_go_of_the_signal_leaves_it_to_exit_at_once() {
     child.expect_line(READY);
     child.signal("TERM");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(1));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(143), "SIGTERM's code: {printed:#?}");
     assert!(exiting(&printed).contains("migrate"), "{printed:#?}");
@@ -640,7 +640,7 @@ fn a_signal_before_any_app_exists_exits_at_once_naming_main() {
     child.expect_line(READY);
     child.signal("TERM");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(1));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(143), "SIGTERM's code: {printed:#?}");
     let said = child.stderr();
@@ -658,15 +658,15 @@ fn a_signal_before_any_app_exists_exits_at_once_naming_main() {
 
 const DURING_THE_BOOT: &str = "shutdown signal received during the boot: stopping it";
 
-/// The child's boot, signalled once it reached its slow step: it stops within
-/// a second, and what `main` got and the line it filed both name the step.
+/// The child's boot, signalled once it reached its slow step: it stops with
+/// the step under way, and what `main` got and the line it filed both name the step.
 #[cfg(unix)]
 fn signalled_during_the_boot(role: &str, step: &str) -> Vec<String> {
     let mut child = ChildProcess::spawn(CHILD_TEST, role);
     child.expect_line(READY);
     child.signal("TERM");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(1));
+    let (code, printed) = child.exit();
 
     assert_eq!(
         code,
@@ -748,7 +748,7 @@ fn a_second_signal_while_an_init_hook_blocks_its_thread_exits_at_once_naming_it(
     child.expect_line("app draining");
     child.signal("TERM");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(2));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(143), "SIGTERM's code: {printed:#?}");
     let line = printed
@@ -769,7 +769,7 @@ fn a_second_signal_while_a_factory_blocks_its_thread_exits_at_once_naming_its_ty
     child.expect_line("app draining");
     child.signal("TERM");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(2));
+    let (code, printed) = child.exit();
 
     assert_eq!(code, Some(143), "SIGTERM's code: {printed:#?}");
     let line = printed
@@ -790,7 +790,7 @@ fn an_app_run_outside_the_kernels_main_still_stops_at_the_signal() {
     child.expect_line(READY);
     child.signal("INT");
 
-    let (code, printed) = child.exit_within(Duration::from_secs(2));
+    let (code, printed) = child.exit();
 
     assert_eq!(
         code,

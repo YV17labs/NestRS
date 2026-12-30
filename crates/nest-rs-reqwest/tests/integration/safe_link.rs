@@ -574,13 +574,9 @@ async fn a_proxy_refusing_the_tunnel_is_said_by_why_it_opened_none() {
 async fn a_tunnel_its_connection_failed_under_is_said_with_the_reason_the_os_gave() {
     use std::io::ErrorKind;
 
-    let closed = {
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-        closed.local_addr().expect("its address")
-    };
     for (proxy, why, kind) in [
         (
-            closed,
+            ([127, 0, 0, 1], 1).into(),
             "failed to create underlying connection",
             ErrorKind::ConnectionRefused,
         ),

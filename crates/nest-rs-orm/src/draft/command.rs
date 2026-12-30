@@ -10,23 +10,35 @@ pub(super) struct Command {
     pub(super) name: String,
     /// The folder the files are written in.
     pub(super) into: PathBuf,
-    pub(super) answers: Vec<Answer>,
+    pub(super) asks: Asks,
+}
+
+/// What it is to write.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Asks {
+    /// What the entities say and no migration makes, each question answered.
+    Draft(Vec<Answer>),
+    /// What one migration in place of them all is made of.
+    Squash,
 }
 
 /// What a word it does not take is answered: never quoted, since it may be a URL pasted with its
 /// password.
-pub(super) const TAKES: &str = "draft takes <name> --into <folder> [--rename <old>=<new>]… \
+pub(super) const TAKES: &str = "draft takes <name> --into <folder> [--squash | [--rename <old>=<new>]… \
                                 [--new <table>]… [--keep <what>]… [--drop <what>]… \
-                                [--reorder <what>]…";
+                                [--reorder <what>]…]";
 
 impl Command {
     pub(super) fn read(words: &[String]) -> Result<Self, &'static str> {
         let (name, flags) = words.split_first().ok_or(TAKES)?;
-        let (mut into, mut answers) = (None, Vec::new());
-        for flag in flags.chunks(2) {
-            let [flag, word] = flag else {
-                return Err(TAKES);
-            };
+        let (mut into, mut squash, mut answers) = (None, false, Vec::new());
+        let mut flags = flags.iter();
+        while let Some(flag) = flags.next() {
+            if flag == "--squash" {
+                squash = true;
+                continue;
+            }
+            let word = flags.next().ok_or(TAKES)?;
             match flag.as_str() {
                 "--into" if into.is_none() => into = Some(PathBuf::from(word)),
                 "--rename" => answers.push(Answer::rename(word).ok_or(TAKES)?),
@@ -42,10 +54,15 @@ impl Command {
         if name.is_empty() || name.starts_with('-') || !name.chars().all(plain) {
             return Err(TAKES);
         }
+        let asks = match (squash, answers.is_empty()) {
+            (false, _) => Asks::Draft(answers),
+            (true, true) => Asks::Squash,
+            (true, false) => return Err(TAKES),
+        };
         Ok(Self {
             name: name.clone(),
             into: into.ok_or(TAKES)?,
-            answers,
+            asks,
         })
     }
 }
@@ -86,9 +103,17 @@ mod tests {
         let command = Command {
             name: "add_slug".into(),
             into: "/tmp/a b".into(),
-            answers,
+            asks: Asks::Draft(answers),
         };
         assert_eq!(read, Ok(command));
+    }
+
+    #[test]
+    fn a_squash_is_answered_nothing() {
+        for words in [["--squash", "--into", "/a"], ["--into", "/a", "--squash"]] {
+            let command = read(&[&["schema"], &words[..]].concat()).expect("it is taken");
+            assert_eq!((command.into, command.asks), ("/a".into(), Asks::Squash));
+        }
     }
 
     #[test]
@@ -101,6 +126,7 @@ mod tests {
             &["add_slug", "--into"],
             &["add_slug", "--into", "/tmp", "--into", "/tmp"],
             &["add_slug", "--into", "/tmp", "--rename", "title"],
+            &["add_slug", "--into", "/tmp", "--squash", "--drop", "a"],
             &["add_slug", "--into", "/tmp", "postgres://user:secret@host"],
         ] {
             assert_eq!(read(words), Err(TAKES), "{words:?}");

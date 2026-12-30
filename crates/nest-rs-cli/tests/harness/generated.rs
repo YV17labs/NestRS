@@ -76,20 +76,30 @@ pub(crate) fn target_of(workspace: &Path) -> Result<(PathBuf, File), String> {
 }
 
 /// `cargo <args>` over the generated tree, with `env` on its process.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "CARGO is the cargo that runs the suite, set by cargo itself"
-)]
 pub(crate) fn cargo(
     workspace: &Path,
     args: &[&str],
     env: &[(&str, &str)],
 ) -> Result<Output, String> {
     let (target, _lock) = target_of(workspace)?;
+    cargo_in(&target, workspace, args, env)
+}
+
+/// The same, whose caller holds the lock of `target`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "CARGO is the cargo that runs the suite, set by cargo itself"
+)]
+pub(crate) fn cargo_in(
+    target: &Path,
+    workspace: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> Result<Output, String> {
     Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(args)
         .current_dir(workspace)
-        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_TARGET_DIR", target)
         .envs(env.iter().copied())
         .output()
         .map_err(|err| format!("cargo did not run: {err}"))

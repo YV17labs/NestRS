@@ -260,6 +260,13 @@ pub mod i18n {
     pub use nest_rs_i18n::*;
 }
 
+/// The country an address is in, read from a file of the deployment's own.
+#[cfg(feature = "geoip")]
+pub mod geoip {
+    #[doc(no_inline)]
+    pub use nest_rs_geoip::*;
+}
+
 // What codegen appends after an expansion reaching a feature an attribute
 // pulls in (`#[authorize]`, `#[crud]`): one chain per expansion, each link
 // adding its feature when this build lacks it, the last saying one sentence

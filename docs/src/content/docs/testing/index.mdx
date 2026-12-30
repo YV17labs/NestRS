@@ -297,9 +297,9 @@ pub(crate) async fn data_app() -> TestApp {
 
 The harness creates it under a unique name on the server `<PREFIX>_SEAORM__URL`
 names, over the app pool's own TLS options. It is migrated, seeded in place of the
-pool `SeaOrmModule` would open, and dropped after the app, even on a panic. A
-crashed run's databases are reaped by the next boot once they are five minutes
-old.
+pool `SeaOrmModule` would open, and dropped after the app, even on a panic. What a
+killed run leaves is dropped by the next boot once it is five minutes old, and a
+database whose test still runs never is, however long it takes.
 
 A test that seeds rows reads the connection back from the booted app's container:
 
@@ -573,7 +573,8 @@ app.http()
 ```
 
 This is how a suite proves what a proxy listed in
-`<PREFIX>_HTTP__TRUSTED_PROXIES` may forward.
+`<PREFIX>_HTTP__TRUSTED_PROXIES` may forward. `countries` says which country each address
+is in, in place of a country file ([IP geolocation](/geoip/#testing)).
 
 ### Driving a GraphQL subscription
 
@@ -943,6 +944,7 @@ at its `Testing`, and names the headings above its tests start from:
 | WebSockets | [WebSockets](/ws/#testing) | [Serving the app on a real port](#serving-the-app-on-a-real-port) |
 | MCP | [MCP](/mcp/#testing) | [Sending a request](#sending-a-request) |
 | Internationalization | [Internationalization](/i18n/#testing) | [Sending a request](#sending-a-request) |
+| IP geolocation | [IP geolocation](/geoip/#testing) | [Naming the peer address](#naming-the-peer-address) |
 | SeaORM | [SeaORM](/seaorm/#testing) | [Running a service in a unit](#running-a-service-in-a-unit), [Sending a request](#sending-a-request) |
 | Database | [Database](/database/#testing) | [Booting on a throwaway database](#booting-on-a-throwaway-database), [Running a service in a unit](#running-a-service-in-a-unit) |
 | Database drivers | [Writing a database driver](/database/writing-a-driver/#testing) | [Laying out a suite](#laying-out-a-suite) |

@@ -17,6 +17,6 @@ mod wipe;
 
 pub(crate) use failure::lost;
 pub use migration::{Down, Migration, Part};
-pub(crate) use record::CREATE;
+pub(crate) use record::{CREATE, SEAORM_OWNER, SEAORM_READ, another_role, seaorm_names};
 pub(crate) use run::apply_all;
 pub use run::{Waits, migrate, run_migrate};

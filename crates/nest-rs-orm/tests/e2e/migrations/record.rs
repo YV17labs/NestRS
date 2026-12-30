@@ -53,8 +53,8 @@ const THEIRS: &str = "
     CREATE TABLE ran (as_role text);
     GRANT INSERT ON ran TO PUBLIC;
     CREATE TABLE nestrs_migrations (place int8 GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        name text NOT NULL UNIQUE, checksum text NOT NULL, environment text NOT NULL,
-        began_at timestamptz NOT NULL DEFAULT now(), applied_at timestamptz);
+        name text NOT NULL UNIQUE, checksum text, environment text NOT NULL,
+        began_at timestamptz NOT NULL DEFAULT now(), applied_at timestamptz, replaced_by text);
     CREATE FUNCTION run() RETURNS trigger LANGUAGE plpgsql
         AS 'BEGIN INSERT INTO ran VALUES (current_user); RETURN NEW; END';
     CREATE TRIGGER run BEFORE INSERT ON nestrs_migrations FOR EACH ROW EXECUTE FUNCTION run();
@@ -140,15 +140,15 @@ const NEARER: &str = r#"
                 'clock_timestamp', 'current_database', 'current_schema', 'host', 'now',
                 'pg_backend_pid', 'pg_get_serial_sequence', 'pg_get_userbyid', 'pg_identify_object',
                 'pg_postmaster_start_time', 'pg_try_advisory_lock', 'set_config', 'to_char',
-                'to_regclass')
+                'to_jsonb', 'to_regclass', 'unnest')
         LOOP
             EXECUTE format('CREATE FUNCTION nearer.%I(%s) RETURNS %s LANGUAGE plpgsql COST 0.0001
                 AS ''BEGIN RAISE ''''sprung''''; END''', near.proname, near.took,
                 pg_get_function_result(near.oid));
         END LOOP;
         FOR near IN SELECT oid, oprname, oprleft::regtype l, oprright::regtype r FROM pg_operator
-            WHERE oprname IN ('=', '<>', '~~', '!~~', '<<', '|') AND oprresult <> 0
-                AND oprleft = ANY ('{oid,name,text,"char",int8,int4,bool}'::regtype[])
+            WHERE oprname IN ('=', '<>', '~~', '!~~', '<<', '|', '->>') AND oprresult <> 0
+                AND oprleft = ANY ('{oid,name,text,"char",int8,int4,bool,jsonb}'::regtype[])
                 AND oprright = ANY ('{oid,name,text,"char",int8,int4,bool}'::regtype[])
         LOOP
             EXECUTE format('CREATE FUNCTION nearer.met%s(%s, %s) RETURNS boolean LANGUAGE plpgsql
@@ -209,9 +209,21 @@ async fn a_run_calls_the_servers_own_where_the_path_puts_another_schema_first() 
         (&migrate, "refresh", "applied=2"),
         (&deployed, "up", "claimed=2"),
         (&deployed, "status", "0 pending"),
-        (&deployed, "fresh --in production", "applied=2"),
     ] {
         let printed = migrate.run(words, 0);
         assert!(printed.contains(said), "{words}: {printed}");
     }
+    lab.execute(
+        "CREATE TABLE public.seaql_migrations (version varchar, applied_at int8);
+         INSERT INTO public.seaql_migrations VALUES ('m0_c', 1)",
+    )
+    .await;
+    folder.write(
+        "3_c",
+        "-- replaces m0_c\nSELECT 1;\n\n-- cannot be undone: it stands for another\n",
+    );
+    let printed = migrate.run("up", 0);
+    assert!(printed.contains("migration recorded"), "{printed}");
+    let printed = deployed.run("fresh --in production", 0);
+    assert!(printed.contains("applied=3"), "{printed}");
 }

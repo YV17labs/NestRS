@@ -598,22 +598,17 @@ mod tests {
         std::fs::write(&watcher.cert_path, b"not a certificate").expect("write the cert half");
         std::fs::write(&watcher.key_path, b"not a key").expect("write the key half");
 
-        // `next_renewal` loops until something serves, so it must time out.
-        let published = tokio::time::timeout(Duration::from_millis(300), watcher.next_renewal())
-            .await
-            .ok();
-        assert!(
-            published.is_none(),
-            "material that cannot serve is never published",
-        );
-
-        let refusals = logs.find(
-            "nest_rs::http",
-            "renewed tls material was refused; keeping the certificate in use",
-        );
-        let event = refusals
-            .first()
-            .unwrap_or_else(|| panic!("the refusal is reported: {:#?}", logs.events()));
+        let refusals = || {
+            logs.find(
+                "nest_rs::http",
+                "renewed tls material was refused; keeping the certificate in use",
+            )
+        };
+        tokio::select! {
+            _ = watcher.next_renewal() => panic!("material that cannot serve is never published"),
+            () = nest_rs_testing::wait_until(Duration::from_secs(30), || !refusals().is_empty()) => {}
+        }
+        let event = &refusals()[0];
         assert_eq!(event.level, "warn");
         assert!(
             event.field("cert").is_some() && event.field("key").is_some(),

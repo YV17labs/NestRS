@@ -351,14 +351,8 @@ mod tests {
 
     /// What a request to a loopback port nothing listens on fails with.
     async fn refused() -> reqwest::Error {
-        let port = {
-            let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-            closed.local_addr().expect("its address").port()
-        };
         reqwest::Client::new()
-            .get(format!(
-                "https://127.0.0.1:{port}/parcels/{SENT}?token={SENT}"
-            ))
+            .get(format!("https://127.0.0.1:1/parcels/{SENT}?token={SENT}"))
             .send()
             .await
             .expect_err("nothing listens there")

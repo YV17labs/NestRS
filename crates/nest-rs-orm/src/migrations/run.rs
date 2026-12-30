@@ -15,8 +15,11 @@ use sqlx::{Execute, FromRow};
 use super::command::{Change, Command};
 use super::environment::{FoundEnvironment, higher, highest};
 use super::migration::Migration;
-use super::plan::{self, Step};
-use super::record::{CREATE, HELD, OTHER_RECORD, OWNER, READ, Record, claimed};
+use super::plan::{self, Held, Step, Up};
+use super::record::{
+    CREATE, HELD, OTHER_RECORD, OWNER, READ, Record, SEAORM_OWNER, SEAORM_READ, another_role,
+    begun, claimed, seaorm_names,
+};
 use super::session::{Halt, Session, Stop};
 use crate::ended::Ended;
 use crate::process;
@@ -84,6 +87,11 @@ impl Default for Waits {
 ///
 /// `up`, `fresh` and `refresh` create a database that is not there, in development and test.
 /// `--dry-run` prints the SQL `up` or `down` would run, and runs none of it.
+///
+/// A migration that stands for others is recorded, and not run, where the database holds them all,
+/// by its own record or by the `seaql_migrations` SeaORM left. One that holds some, or that SeaORM
+/// took further, is refused. Each is then recorded as replaced, so that a release before, rolled back
+/// to, runs none of them; one over SeaORM reads its own record alone, and does.
 ///
 /// `--in <environment>` names what there is to lose: the highest environment, staging or
 /// production, that the process runs in or the database holds migrations of. `fresh`,
@@ -223,7 +231,8 @@ impl Run {
             emptied: false,
             left: None,
         };
-        let ran = run.command(command).await;
+        // On the heap: what every command keeps leaves a thread's stack to the TLS of a second session.
+        let ran = Box::pin(run.command(command)).await;
         run.session.close().await;
         ran
     }
@@ -246,6 +255,7 @@ impl Run {
             None => FoundEnvironment::Nothing,
         };
         self.recorded = found.recorded_as(self.process);
+        let records = plan::undoable(records);
         match change {
             Change::Up { to } => self.up(to.as_deref()).await?,
             Change::Down { steps, named } => {
@@ -302,8 +312,8 @@ impl Run {
     async fn up(&mut self, to: Option<&str>) -> Result<(), Ended> {
         let records = self.recorded().await?;
         let made = records.is_some();
-        let plan = plan::up(self.list, &records.unwrap_or_default(), to);
-        let plan = plan.map_err(Ended::refused)?;
+        let records = records.unwrap_or_default();
+        let plan = self.plan_up(&records, to).await?;
         self.left = Some(plan.to_apply.len());
         // Nothing is written before it: what is refused or stopped by then ran nothing.
         self.go_on()?;
@@ -331,8 +341,39 @@ impl Run {
         }
         for step in plan.to_apply {
             self.go_on()?;
-            self.apply(step).await?;
+            if plan.alone.contains(&step.0.name) {
+                self.record_alone(step.0).await?;
+            } else {
+                self.apply(step).await?;
+            }
         }
+        Ok(())
+    }
+
+    /// What `up` will do of a database whose own record holds `records`.
+    pub(crate) async fn plan_up(
+        &mut self,
+        records: &[Record],
+        to: Option<&str>,
+    ) -> Result<Up, Ended> {
+        let held = Held {
+            ours: records,
+            seaorm: &self.seaorm(records).await?,
+        };
+        plan::up(self.list, &held, to).map_err(Ended::refused)
+    }
+
+    /// `migration`, all of which the database holds.
+    async fn record_alone(&mut self, migration: &'static Migration) -> Result<(), Ended> {
+        self.ask::<()>(begun(migration, self.recorded, true))
+            .await?;
+        self.one_more_done();
+        tracing::info!(
+            target: ORM,
+            migration = migration.name,
+            replaced = migration.replaces.len(),
+            "migration recorded: the database holds all it stands for",
+        );
         Ok(())
     }
 
@@ -351,24 +392,38 @@ impl Run {
         self.recorded().await.map(Option::unwrap_or_default)
     }
 
-    /// The same, `None` where there is none. One another role made is not read: a view, a trigger
-    /// or a policy of theirs would run as this one.
+    /// The same, `None` where there is none.
     async fn recorded(&mut self) -> Result<Option<Vec<Record>>, Ended> {
-        let owner: Vec<(String, bool)> = self.ask(sqlx::raw_sql(OWNER)).await?;
+        self.kept(OWNER, READ).await
+    }
+
+    /// What SeaORM's own record lists, read only where a migration that `records` does not hold
+    /// stands for others.
+    pub(crate) async fn seaorm(&mut self, records: &[Record]) -> Result<Vec<String>, Ended> {
+        let is_asked = |one: &Migration| {
+            !one.replaces.is_empty() && !records.iter().any(|record| record.name == one.name)
+        };
+        if !self.list.iter().any(is_asked) {
+            return Ok(Vec::new());
+        }
+        let rows = self.kept(SEAORM_OWNER, SEAORM_READ).await?;
+        seaorm_names(rows.unwrap_or_default()).map_err(Ended::refused)
+    }
+
+    /// What `read` answers of `table`, `None` where there is none. `owned` asks whose it is.
+    async fn kept<T>(
+        &mut self,
+        (table, owned): (&'static str, &'static str),
+        read: &'static str,
+    ) -> Result<Option<Vec<T>>, Ended>
+    where
+        T: for<'r> FromRow<'r, PgRow>,
+    {
+        let owner: Vec<(String, bool)> = self.ask(sqlx::raw_sql(owned)).await?;
         match owner.into_iter().next() {
             None => Ok(None),
-            Some((_, true)) => self.ask(sqlx::raw_sql(READ)).await.map(Some),
-            Some((owner, false)) => Err(Ended::refused(format!(
-                "`nestrs_migrations` belongs to the role `{owner}`, and what it holds would run \
-                 as this one"
-            ))
-            .with(
-                "remedy",
-                format!(
-                    "migrate as `{owner}` or as a role it was given to; if you do not know who \
-                     made the table, drop it"
-                ),
-            )),
+            Some((_, true)) => self.ask(sqlx::raw_sql(read)).await.map(Some),
+            Some((owner, false)) => Err(another_role(Ended::refused, table, &owner)),
         }
     }
 

@@ -153,6 +153,7 @@ pub mod __private {
     };
     pub use crate::environment::boot_environment;
     pub use crate::field::overlay_json;
+    pub use crate::material::read_bounded;
     pub use crate::module::{ConfigFeatureSetup, check_feature, feature, queue_feature};
     pub use crate::namespace::ConfigNamespace;
     #[cfg(feature = "tls")]

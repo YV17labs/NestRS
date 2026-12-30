@@ -14,9 +14,12 @@ ARG ACTIONLINT_VERSION
 ARG HELM_VERSION
 ARG YQ_VERSION
 
+# `pg_dump` is as recent as the server, which Debian's own is not: rebuild when the server's version moves.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      mold build-essential cmake clang perl pkg-config libssl-dev curl ca-certificates shellcheck postgresql-client \
+      mold build-essential cmake clang perl pkg-config libssl-dev curl ca-certificates shellcheck postgresql-common \
+ && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-client-18 \
  && rm -rf /var/lib/apt/lists/*
 
 RUN apt-get update \

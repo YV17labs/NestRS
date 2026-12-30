@@ -13,7 +13,7 @@ use nest_rs_testing::{HeadlessApp, TestAuthority, TestCertificate};
 use crate::sending;
 use crate::smtp_peer::SmtpPeer;
 
-/// A bound short enough to wait out, long enough for a loopback answer.
+/// A bound the clock of the test runs out.
 pub(crate) const SHORT: Duration = Duration::from_millis(400);
 
 pub(crate) fn certificate(authority: &TestAuthority) -> TestCertificate {
@@ -51,6 +51,12 @@ pub(crate) async fn booted(config: MailConfig) -> (HeadlessApp, Arc<Mailer>) {
         .unwrap_or_else(|refused| panic!("{refused:#}"));
     let mailer = app.container().get::<Mailer>().expect("provided");
     (app, mailer)
+}
+
+/// How many times `verb` was sent, over every session.
+pub(crate) fn heard(peer: &SmtpPeer, verb: &str) -> usize {
+    let verbs = verbs(peer).concat();
+    verbs.iter().filter(|said| *said == verb).count()
 }
 
 /// The verb of each command every session sent.

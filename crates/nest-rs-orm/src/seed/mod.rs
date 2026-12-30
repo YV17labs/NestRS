@@ -5,5 +5,7 @@ mod identities;
 mod run;
 mod seeder;
 
+#[cfg(feature = "test-support")]
+pub(crate) use run::seeded;
 pub use run::{run_seed, seed};
 pub use seeder::{LinkedSeeder, Seeder};

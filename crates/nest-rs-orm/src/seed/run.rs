@@ -93,18 +93,18 @@ const SEEDER: Unit = nest_rs_core::unit!("orm.seeder", target: ORM, kind: Intern
 /// | 130, 143 | `SIGINT` or `SIGTERM` stopped it. The seeder that ran is undone, unless its commit was already sent. |
 ///
 /// A second signal exits at once.
-pub async fn seed<M: Module + 'static>() -> ExitCode {
+pub async fn seed<M: Module>() -> ExitCode {
     ExitCode::from(run_seed::<M>(&process::words()).await)
 }
 
 /// [`seed`] on these `words`.
-pub async fn run_seed<M: Module + 'static>(words: &[String]) -> u8 {
+pub async fn run_seed<M: Module>(words: &[String]) -> u8 {
     let work = |signal| ran::<M>(words, signal);
     process::run("seed", Ended::refused, work).await
 }
 
 /// What `words` ask, on the database the environment names.
-async fn ran<M: Module + 'static>(words: &[String], signal: StopSignal) -> Result<u8, Ended> {
+async fn ran<M: Module>(words: &[String], signal: StopSignal) -> Result<u8, Ended> {
     let command = Command::read(words).map_err(Ended::refused)?;
     let config = DatabaseConfig::load().map_err(|met| Ended::refused(error_message(&met)))?;
     tokio::select! {
@@ -145,7 +145,7 @@ async fn allowed(config: &DatabaseConfig, command: &Command) -> Result<(), Ended
 
 /// Run the seeders `M` lists on the database of `config`, `until` the one named, and answer how many
 /// rows they wrote.
-pub(crate) async fn seeded<M: Module + 'static>(
+pub(crate) async fn seeded<M: Module>(
     config: DatabaseConfig,
     until: Option<&str>,
 ) -> Result<u64, Ended> {

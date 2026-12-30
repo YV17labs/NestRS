@@ -61,6 +61,22 @@ impl TestDatabase {
         made.map(Self).context("no database of the test's own")
     }
 
+    /// Run on it the seeders `M` lists, as [`seed`](crate::__private::seed) does, and answer how many
+    /// rows they wrote, or what failed. No environment is asked: it is the test's own. Run twice, it
+    /// says of an app's seeders that the second time writes nothing.
+    ///
+    /// ```
+    /// # use nest_rs_orm::__private::TestDatabase;
+    /// # async fn test<SeedModule: nest_rs_core::Module>(database: TestDatabase) -> anyhow::Result<()> {
+    /// database.seed::<SeedModule>().await?;
+    /// assert_eq!(database.seed::<SeedModule>().await?, 0);
+    /// # Ok(()) }
+    /// ```
+    #[cfg(feature = "seed")]
+    pub async fn seed<M: nest_rs_core::Module>(&self) -> Result<u64> {
+        Ok(crate::seed::seeded::<M>(self.0.config().clone(), None).await?)
+    }
+
     /// Its URL, the server's password included.
     pub fn url(&self) -> &str {
         self.0.config().url.expose_secret()

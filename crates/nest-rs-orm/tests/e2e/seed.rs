@@ -72,7 +72,7 @@ impl Seeder for FranceSeeder {
 struct ItalyModule;
 
 #[module(imports = [ItalyModule], providers = [FranceSeeder, CustomersSeeder])]
-struct ShopModule;
+pub(crate) struct ShopModule;
 
 /// Writes, then finds the country the one before it wrote.
 #[seeder]
@@ -88,7 +88,7 @@ impl Seeder for RepeatingSeeder {
 }
 
 #[module(imports = [ItalyModule, PortModule], providers = [FranceSeeder, RepeatingSeeder])]
-struct RepeatingModule;
+pub(crate) struct RepeatingModule;
 
 #[seeder]
 struct PanickingSeeder;

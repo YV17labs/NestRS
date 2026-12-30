@@ -280,12 +280,11 @@ impl App {
     pub fn system_unit<'a, T, E, F, Fut>(&self, body: F) -> SystemUnit<'a, T>
     where
         E: Into<anyhow::Error>,
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<T, E>> + Send + 'a,
+        F: FnOnce() -> Fut + Send + 'a,
+        Fut: Future<Output = Result<T, E>> + Send,
     {
-        let body = body();
         SystemUnit::new(self.container.get_dyn(), async move {
-            body.await.map_err(Into::into)
+            body().await.map_err(Into::into)
         })
     }
 

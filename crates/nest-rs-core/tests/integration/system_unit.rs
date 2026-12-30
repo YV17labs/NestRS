@@ -16,7 +16,7 @@ use crate::lifecycle::{Opened, UnitsOnRecord, opened};
 #[module]
 struct ReportModule;
 
-async fn bound_to(unit_of_work: impl LifecycleUnitOfWork) -> App {
+pub(crate) async fn bound_to(unit_of_work: impl LifecycleUnitOfWork) -> App {
     App::builder()
         .provide_dyn::<dyn LifecycleUnitOfWork>(Arc::new(unit_of_work))
         .module::<ReportModule>()
@@ -40,12 +40,12 @@ impl std::error::Error for Refused {}
 #[tokio::test]
 async fn a_command_s_work_is_one_unit_of_the_bound_unit_of_work() {
     let app = bound_to(UnitsOnRecord).await;
-    let ran = AtomicBool::new(false);
-    drop(app.system_unit(|| async {
-        ran.store(true, Ordering::Relaxed);
-        Ok::<_, Refused>(())
+    let called = AtomicBool::new(false);
+    drop(app.system_unit(|| {
+        called.store(true, Ordering::Relaxed);
+        async { Ok::<_, Refused>(()) }
     }));
-    assert!(!ran.load(Ordering::Relaxed), "nothing awaited it");
+    assert!(!called.load(Ordering::Relaxed), "nothing awaited it");
 
     let service = async || Ok::<_, Refused>((opened(), current_trace_id()));
     let (unit, trace) = app.system_unit(service).await.expect("it ran");
@@ -90,6 +90,18 @@ async fn with_none_bound_it_is_refused() {
     logs.expect_none(operation_log::TARGET, SYSTEM_UNIT.name());
 }
 
+#[tokio::test]
+async fn a_failed_unit_s_span_says_why() {
+    let logs = LogCapture::install();
+    let app = bound_to(UnitsOnRecord).await;
+    let failed = app.system_unit(|| async { Err::<(), _>(Refused) }).await;
+    assert!(failed.is_err());
+
+    let span = logs.expect_span(SYSTEM_UNIT.target(), SYSTEM_UNIT.name());
+    let why = span.field("otel.status_description");
+    assert_eq!(why.as_deref(), Some("the report has no rows"));
+}
+
 /// A unit of work whose every commit fails.
 struct Unkept;
 
@@ -122,6 +134,11 @@ async fn its_line_says_how_it_ended() {
             .await
     });
     assert!(panicked.await.is_err(), "a panic goes on to its caller");
+    let panicked = panic::contain(async {
+        app.system_unit(|| -> std::future::Ready<Result<(), Refused>> { panic!("before it") })
+            .await
+    });
+    assert!(panicked.await.is_err(), "as one met before its work begins");
     tokio::select! {
         biased;
         _ = app.system_unit(std::future::pending::<Result<(), Refused>>) => {
@@ -139,6 +156,7 @@ async fn its_line_says_how_it_ended() {
     let said = [
         operation_log::OK,
         operation_log::ERROR,
+        operation_log::PANIC,
         operation_log::PANIC,
         operation_log::CANCELLED,
         operation_log::ERROR,

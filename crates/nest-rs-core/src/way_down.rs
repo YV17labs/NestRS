@@ -44,7 +44,7 @@ static WAY_DOWN: Mutex<Step> = Mutex::new(Step::Main);
 enum Step {
     /// `main`, before any app began its boot.
     Main,
-    /// A command `main` runs in place of an app.
+    /// What `main` runs by itself: a command in place of an app, or a unit of an app's work.
     Command(&'static str),
     /// An app's boot, waiting on this step; `None` between two.
     Boot(Option<BootStep>),
@@ -75,6 +75,10 @@ fn set(step: Step) {
 /// Record the boot step an app waits on, `None` once it is done.
 pub(crate) fn boot_step(step: Option<&BootStep>) {
     set(Step::Boot(step.cloned()));
+}
+
+pub(crate) fn command(name: &'static str) {
+    set(Step::Command(name));
 }
 
 pub(crate) fn transports(running: Vec<Arc<str>>) {

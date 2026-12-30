@@ -62,6 +62,7 @@ impl<T: Send> SystemUnit<'_, T> {
         let Some(unit_of_work) = unit_of_work else {
             bail!("the app binds no unit of work: import the module that opens its database");
         };
+        crate::way_down::command(SYSTEM_UNIT.name());
         let correlation = Correlation::minted(None);
         let span = crate::operation_span!(SYSTEM_UNIT, &correlation);
         let line = FiledOnce::new(

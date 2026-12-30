@@ -1,11 +1,12 @@
 //! [`LoadedRows`] — the rows a statement answered, and what was read apart for them.
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
+use std::slice;
 use std::sync::Arc;
 
 use crate::engine_error::EngineError;
 use crate::entity::EntityInfo;
+use crate::key::Key;
 use crate::relation::Related;
 use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
@@ -110,11 +111,12 @@ impl Follow {
         apart: Vec<Following>,
     ) -> Result<Following, EngineError> {
         let (keys, statement) = (self.keys, self.statement);
-        let places: HashMap<_, _> = keys.each.iter().map(Key).zip(0..).collect();
+        let each = keys.each.iter().map(key);
+        let places: HashMap<_, _> = each.zip(0..).collect();
         let mut groups = vec![Vec::new(); keys.each.len()];
         for (row, values) in values.chunks(statement.width().max(1)).enumerate() {
             // The server found it equal to a key: one Rust does not is of no row rather than lost.
-            let place = places.get(&Key(&values[self.far]));
+            let place = places.get(&key(&values[self.far]));
             let place = place.ok_or_else(|| self.entity.unreadable(self.far, UNEQUAL))?;
             groups[*place].push(row);
         }
@@ -182,7 +184,7 @@ impl Keys {
                 continue;
             }
             let next = keys.each.len();
-            let place = *places.entry(Key(value)).or_insert(next);
+            let place = *places.entry(key(value)).or_insert(next);
             if place == next {
                 keys.each.push(value.clone());
                 keys.shared.push(false);
@@ -195,46 +197,7 @@ impl Keys {
     }
 }
 
-/// A key, equal to another where the database finds it so.
-struct Key<'v>(&'v Value);
-
-impl Key<'_> {
-    /// A label is read as a text.
-    fn text(&self) -> Option<&str> {
-        match self.0 {
-            Value::Text(held) => Some(held),
-            Value::Label(_, held) => Some(held),
-            _ => None,
-        }
-    }
-}
-
-impl PartialEq for Key<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        match (self.text(), other.text()) {
-            (Some(held), Some(other)) => held == other,
-            _ => self.0 == other.0,
-        }
-    }
-}
-
-/// None is a NaN, which no column is given.
-impl Eq for Key<'_> {}
-
-impl Hash for Key<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        match self.0 {
-            Value::SmallInt(held) => held.hash(state),
-            Value::Int(held) => held.hash(state),
-            Value::BigInt(held) => held.hash(state),
-            Value::Uuid(held) => held.hash(state),
-            Value::Numeric(held) => held.hash(state),
-            Value::Date(held) => held.hash(state),
-            Value::Timestamp(held) => held.hash(state),
-            Value::Bytes(held) => held.hash(state),
-            Value::Inet(held) => held.hash(state),
-            // Any other is told by comparing alone.
-            _ => self.text().hash(state),
-        }
-    }
+/// `value`, the one a row is reached by.
+fn key(value: &Value) -> Key<'_> {
+    Key(slice::from_ref(value))
 }

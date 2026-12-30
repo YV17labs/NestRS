@@ -5,7 +5,7 @@ use std::pin::Pin;
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
     Changeset, ColumnName, EngineError, Entity, EntityInfo, Granted, Lease, RowReader, Settable,
-    Statement, UniqueKey,
+    Statement, Timestamp, UniqueKey,
 };
 
 use crate::error::RepoError;
@@ -105,7 +105,7 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             ));
         }
         let met = self.updating().changing(entity, &changes)?;
-        changes.stamp(entity, entity.updated_at);
+        changes.stamp(entity, entity.updated_at, Timestamp::now());
         let met = met.unwrap_or_else(RepoScope::nothing);
         let upsert = Statement::insert_or_update(entity, allowed, row, &self.key, met, changes);
         Ok(upsert)

@@ -4,13 +4,15 @@ use std::marker::PhantomData;
 
 use nest_rs_authz::{Action, ActionMarker};
 use nest_rs_database::__private::{
-    Condition, Entity, Granted, Insertable, Loadable, Relation, RelationKind, SoftDeletable,
+    Condition, Entity, Granted, Insertable, IntoNewRow, Loadable, Relation, RelationKind,
+    SoftDeletable,
 };
 
 use crate::error::RepoError;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_insert::RepoInsert;
+use crate::repo_insert_many::RepoInsertMany;
 use crate::repo_load::RepoLoad;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
@@ -88,6 +90,41 @@ impl<E: Entity> Repo<E> {
     /// their org's among them, and the row meets their `Create` grants or is not kept.
     pub fn insert(new: impl Insertable<Entity = E>) -> RepoInsert<E, Granted> {
         RepoInsert::new(RepoScope::Caller(Action::Create), new)
+    }
+
+    /// `rows` become rows of its caller's, as a loop of [`insert`](Self::insert) in the order given
+    /// would make them, a thousand a statement at most: all of them stand, or none. Each is answered
+    /// as the database keeps it, at the place it was given.
+    ///
+    /// What one row alone says goes on its `New…`, and a column it leaves out takes the default its
+    /// entity or its table says; what every row says goes on the call.
+    ///
+    /// ```
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Line {
+    ///     id: i64,
+    ///     name: String,
+    ///     #[column(default)]
+    ///     position: i32,
+    /// }
+    ///
+    /// async fn copied(names: Vec<(String, Option<i32>)>) -> Result<Vec<Line>, RepoError> {
+    ///     let lines = names.into_iter().map(|(name, position)| {
+    ///         NewLine { name }.set_if_some(Line::position, position)
+    ///     });
+    ///     Repo::<Line>::insert_many(lines).await
+    /// }
+    /// ```
+    ///
+    /// A refusal names the row it is of, `rows[17]`, counted from 0, where it can: what the server
+    /// refuses of several rows at once, a unique key or a check, names none.
+    pub fn insert_many<N: IntoNewRow<E, Granted>>(
+        rows: impl IntoIterator<Item = N>,
+    ) -> RepoInsertMany<E, Granted> {
+        RepoInsertMany::new(RepoScope::Caller(Action::Create), rows)
     }
 
     /// The row whose key is `id`, for its caller to change where they may.

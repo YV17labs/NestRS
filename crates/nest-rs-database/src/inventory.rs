@@ -8,6 +8,7 @@ use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::relation_info::RelationInfo;
 use crate::sql::quoted;
+use crate::table;
 use crate::target::ORM;
 
 /// Link-time entry `#[entity]` submits: an app linking a module it does not import is not
@@ -90,6 +91,15 @@ pub(crate) fn keys(entity: &'static EntityInfo) -> Vec<(usize, Pointer)> {
         Some((place, others.iter().find_map(said)?))
     };
     entity.columns.iter().enumerate().filter_map(of).collect()
+}
+
+/// The columns by which a row of `entity` may point to another of its own table, each beside the one
+/// that other is found by.
+pub fn pointing_within(entity: &'static EntityInfo) -> Vec<(ColumnName, ColumnName)> {
+    let own = |(_, (_, by)): &&(usize, Pointer)| (by.target)().table == entity.table;
+    let own = table::keys(entity).iter().filter(own);
+    own.map(|(place, (_, by))| (entity.columns[*place].name, by.found_by().name))
+        .collect()
 }
 
 /// A column of a table, and the relations through which a row may point to one of it by that column.

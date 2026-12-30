@@ -53,6 +53,68 @@ impl Changeset {
         given
     }
 
+    /// What `said` says goes over what this does.
+    pub fn over(&mut self, said: &Self) {
+        for change in &said.changes {
+            self.put(change.column, change.to.clone());
+        }
+    }
+
+    /// Whether a list holds what it gives each column: a whole value, and one a column takes.
+    pub fn is_plain(&self) -> bool {
+        self.changes.iter().all(|change| {
+            let value = match &change.to {
+                Expr::Value(value) if change.keys.is_empty() => value,
+                _ => return false,
+            };
+            value.unwritable().is_none()
+        })
+    }
+
+    /// Each column it sets, and whether its caller said it.
+    pub fn outline(&self) -> impl Iterator<Item = (ColumnName, bool)> {
+        let changes = self.changes.iter();
+        changes.map(|change| (change.column, change.said))
+    }
+
+    /// The value it sets `column` to, where it is no null.
+    pub fn value(&self, column: ColumnName) -> Option<&Value> {
+        match self.whole(column)? {
+            Expr::Value(Value::Null(_)) => None,
+            Expr::Value(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// What `rows`, each plain and setting the same columns, set each of them to.
+    pub(crate) fn by_column(rows: &[&Self]) -> Vec<(ColumnName, Vec<Value>)> {
+        let of_first = rows.first().into_iter().flat_map(|row| &row.changes);
+        let mut lists: Vec<(ColumnName, Vec<Value>)> = of_first
+            .map(|change| (change.column, Vec::with_capacity(rows.len())))
+            .collect();
+        for row in rows {
+            for (at, change) in row.changes.iter().enumerate() {
+                let Expr::Value(value) = &change.to else {
+                    continue;
+                };
+                // Most often the rows say them in one order.
+                let here = lists
+                    .get(at)
+                    .is_some_and(|(column, _)| *column == change.column);
+                let list = match here {
+                    true => lists.get_mut(at),
+                    false => lists
+                        .iter_mut()
+                        .find(|(column, _)| *column == change.column),
+                };
+                if let Some((_, list)) = list {
+                    list.push(value.clone());
+                }
+            }
+        }
+        lists
+    }
+
     /// `column` becomes `to`, whatever was said of it before.
     pub(crate) fn put(&mut self, column: ColumnName, to: Expr) {
         self.changes.retain(|change| change.column != column);
@@ -128,9 +190,13 @@ impl Changeset {
         }
     }
 
-    /// The columns of `entity` at `places` become this instant.
-    pub fn stamp(&mut self, entity: &EntityInfo, places: impl IntoIterator<Item = usize>) {
-        let now = Timestamp::now();
+    /// The columns of `entity` at `places` become the instant `now`.
+    pub fn stamp(
+        &mut self,
+        entity: &EntityInfo,
+        places: impl IntoIterator<Item = usize>,
+        now: Timestamp,
+    ) {
         for place in places {
             self.put(
                 entity.columns[place].name,

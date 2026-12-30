@@ -26,6 +26,7 @@ help: the trait `nest_rs::database::__private::Insertable` is not implemented fo
 16 | pub struct Post {
    | ^^^^^^^^^^^^^^^
    = note: write `NewPost { title, body }`, the struct `#[entity]` makes beside `Post`; `NewPost::from(post)` copies a row
+   = note: what one row says goes after it: `Repo::<Post>::insert(new).set(Post::position, 1)`
 help: the following other types implement trait `nest_rs::database::__private::Insertable`
   --> tests/integration/diagnostics/database/insert_refused.rs:8:1
    |
@@ -35,7 +36,7 @@ help: the following other types implement trait `nest_rs::database::__private::I
 15 | #[entity]
    | ^^^^^^^^^ `NewPost`
 ...
-48 | #[entity]
+49 | #[entity]
    | ^^^^^^^^^ `NewCountry`
 note: required by a bound in `nest_rs_orm::__private::Repo::<E>::insert`
   --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
@@ -178,12 +179,12 @@ note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::or_exi
    |                                        ^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::or_existing`
 
 error[E0277]: `&str` names no columns of `Post`
-  --> tests/integration/diagnostics/database/insert_refused.rs:45:43
+  --> tests/integration/diagnostics/database/insert_refused.rs:45:51
    |
-45 |     let _ = Repo::insert(new).or_existing("title");
-   |                               ----------- ^^^^^^^ the trait `nest_rs::database::__private::UniqueKey<Post>` is not implemented for `&str`
-   |                               |
-   |                               required by a bound introduced by this call
+45 |     let _ = Repo::insert(new.clone()).or_existing("title");
+   |                                       ----------- ^^^^^^^ the trait `nest_rs::database::__private::UniqueKey<Post>` is not implemented for `&str`
+   |                                       |
+   |                                       required by a bound introduced by this call
    |
    = note: a row is met by a unique column, `User::email`, or by the columns one `unique(…)` names, `(Member::org_id, Member::user_id)`
    = note: no insert gives a column the database computes: name a unique one that `New…` gives
@@ -197,10 +198,46 @@ note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::or_exi
    |     pub fn or_existing(self, key: impl UniqueKey<E>) -> RepoInsertOrExisting<E, W> {
    |                                        ^^^^^^^^^^^^ required by this bound in `RepoInsert::<E, W>::or_existing`
 
-error[E0277]: `nest_rs::database::__private::Expression<Country, std::string::String>` names no columns of `Country`
-  --> tests/integration/diagnostics/database/insert_refused.rs:57:41
+error[E0277]: `nest_rs::database::__private::NewRow<Post, _>` is no row to insert
+  --> tests/integration/diagnostics/database/insert_refused.rs:46:34
    |
-57 |     let _ = Repo::insert(new).or_update(Country::folded);
+46 |     let _ = Repo::<Post>::insert(new.set(Post::views, 1));
+   |             -------------------- ^^^^^^^^^^^^^^^^^^^^^^^ a struct of the columns nobody else gives
+   |             |
+   |             required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Insertable` is not implemented for `nest_rs::database::__private::NewRow<Post, _>`
+   = note: write `NewPost { title, body }`, the struct `#[entity]` makes beside `Post`; `NewPost::from(post)` copies a row
+   = note: what one row says goes after it: `Repo::<Post>::insert(new).set(Post::position, 1)`
+help: the following other types implement trait `nest_rs::database::__private::Insertable`
+  --> tests/integration/diagnostics/database/insert_refused.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ `NewUser`
+...
+15 | #[entity]
+   | ^^^^^^^^^ `NewPost`
+...
+49 | #[entity]
+   | ^^^^^^^^^ `NewCountry`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::insert`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn insert(new: impl Insertable<Entity = E>) -> RepoInsert<E, Granted> {
+   |                             ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::insert`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider removing this method call, as the receiver has type `NewPost` and `NewPost: nest_rs::database::__private::Insertable` trivially holds
+   |
+46 -     let _ = Repo::<Post>::insert(new.set(Post::views, 1));
+46 +     let _ = Repo::<Post>::insert(new);
+   |
+
+error[E0277]: `nest_rs::database::__private::Expression<Country, std::string::String>` names no columns of `Country`
+  --> tests/integration/diagnostics/database/insert_refused.rs:58:41
+   |
+58 |     let _ = Repo::insert(new).or_update(Country::folded);
    |                               --------- ^^^^^^^^^^^^^^^ unsatisfied trait bound
    |                               |
    |                               required by a bound introduced by this call

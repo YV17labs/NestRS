@@ -129,6 +129,8 @@ mod json;
 #[cfg(feature = "postgres")]
 mod json_path;
 #[cfg(feature = "postgres")]
+mod key;
+#[cfg(feature = "postgres")]
 mod lease;
 #[cfg(feature = "postgres")]
 mod literal;
@@ -144,6 +146,8 @@ mod local_date_time;
 mod minted;
 #[cfg(feature = "postgres")]
 mod module;
+#[cfg(feature = "postgres")]
+mod new_row;
 mod notice;
 #[cfg(feature = "postgres")]
 mod on_delete;
@@ -264,9 +268,10 @@ pub mod __private {
             left_to_its_table, member, place,
         },
         insertable::Insertable,
-        inventory::{LinkedEntity, Over, Pointed, Pointer, over, pointing_to},
+        inventory::{LinkedEntity, Over, Pointed, Pointer, over, pointing_to, pointing_within},
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
+        key::Key,
         lease::Lease,
         literal::{Literal, Slot},
         loadable::{Loadable, RowOf},
@@ -274,6 +279,7 @@ pub mod __private {
         local_date_time::LocalDateTime,
         minted::{Minted, counted},
         module::{DatabaseModule, DatabaseSetup},
+        new_row::{IntoNewRow, NewRow},
         on_delete::{Emptied, OnDelete, cascade, set_null},
         order::{Nullable, Nulls, NullsSaid, Order, OrderBy, Said, Unsaid},
         pool::DatabasePool,

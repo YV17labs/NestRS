@@ -1,0 +1,207 @@
+//! Covers `src/repo_insert_many.rs`: the statements many rows are sent in, and what is refused of
+//! them before any is.
+
+use nest_rs_authz::__private::RowRules;
+use nest_rs_authz::{Create, Read};
+use nest_rs_database::__private::{Statement, Value};
+use nest_rs_orm::__private::{Repo, RepoError, unqualified};
+use nest_rs_orm_macros::entity;
+
+use crate::blog::{Author, Comment, Failed, For, NewComment, NewPost, Post, PostStatus, ability};
+use crate::unserved;
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Label {
+    id: i64,
+    name: String,
+    words: Option<Vec<String>>,
+    #[column(default)]
+    position: i32,
+}
+
+/// `count` labels, every second of which says nothing of its words.
+fn labels(count: usize) -> impl Iterator<Item = NewLabel> {
+    (0..count).map(|place| NewLabel {
+        name: place.to_string(),
+        words: (place % 2 == 0).then(|| vec!["a".into(), "b".into()]),
+    })
+}
+
+/// One of org 7, who reads its authors and writes the posts of 3.
+fn author(rules: &mut RowRules<'_>) {
+    let mut org = rules.tenant(7);
+    org.can(Read, Author);
+    org.can(Create, Post).when(Post::author_id.is_in([3, 4]));
+}
+
+fn new(slug: &str) -> NewPost {
+    NewPost {
+        slug: slug.into(),
+        title: "A".into(),
+    }
+}
+
+/// The lists `statement` binds, the numbers of each.
+fn numbers(statement: &Statement) -> Vec<Vec<i64>> {
+    let number = |value: &Value| match value {
+        Value::BigInt(held) => Some(*held),
+        Value::Int(held) => Some((*held).into()),
+        Value::Null(_) => Some(0),
+        _ => None,
+    };
+    let numbers = |value: &Value| match value {
+        Value::List(_, held) => held.iter().map(number).collect(),
+        _ => None,
+    };
+    statement.values().iter().filter_map(numbers).collect()
+}
+
+#[tokio::test]
+async fn each_column_is_one_list_whatever_the_number_of_rows() {
+    let sent = |count| Repo::<Label>::unscoped().insert_many(labels(count));
+    let two = sent(2).statements().expect("a statement").remove(0);
+    assert_eq!(
+        unqualified(two.text()),
+        concat!(
+            r#"MERGE INTO "label" AS t1 USING ROWS FROM (unnest($1::int8[]), unnest($2::text[]), "#,
+            "unnest($3::int4[]), unnest($4::int4[])) AS nestrs_new (place, c1, f2, l2) ON false ",
+            r#"WHEN NOT MATCHED THEN INSERT ("name", "words") VALUES (nestrs_new.c1, "#,
+            "($5::text[])[nestrs_new.f2:nestrs_new.l2]) RETURNING t1.\"id\", t1.\"name\", ",
+            "t1.\"words\", t1.\"position\", nestrs_new.place"
+        )
+    );
+    // The places, then where the words of each start and end, none being nowhere.
+    assert_eq!(numbers(&two), [[0, 1], [1, 0], [2, 0]]);
+    let many = sent(900).statements().expect("a statement");
+    assert_eq!(many.len(), 1);
+    assert_eq!(many[0].text(), two.text());
+    let many = sent(2_500).statements().expect("statements");
+    let held: Vec<usize> = many.iter().map(|sent| numbers(sent)[0].len()).collect();
+    assert_eq!(held, [1_000, 1_000, 500]);
+    // One alone goes as `insert` sends it.
+    let one = sent(1_001).statements().expect("statements").remove(1);
+    assert!(one.text().starts_with("INSERT INTO "), "{}", one.text());
+}
+
+#[tokio::test]
+async fn the_keys_of_all_of_them_are_asked_for_once_each() {
+    let sent = unserved(For::Caller(ability(author)), async {
+        let rows = [("a", 3), ("b", 4), ("c", 3)];
+        let rows = rows.map(|(slug, author)| new(slug).set(Post::author_id, author));
+        Repo::<Post>::insert_many(rows).statements()
+    });
+    let sent = sent.await.expect("statements");
+    let [sent] = &sent[..] else {
+        panic!("one statement");
+    };
+    let text = unqualified(sent.text());
+    let (source, rest) = text
+        .split_once(") AS nestrs_new ON false")
+        .expect("a source");
+    assert_eq!(
+        source,
+        concat!(
+            r#"MERGE INTO "post" AS t1 USING (SELECT * FROM ROWS FROM (unnest($1::int8[]), "#,
+            "unnest($2::int8[]), unnest($3::int8[]), unnest($4::text[]), unnest($5::text[]), ",
+            "unnest($6::timestamptz[]), unnest($7::timestamptz[])) ",
+            "AS nestrs_new (place, c1, c2, c3, c4, c6, c7) WHERE NOT EXISTS (SELECT 1 FROM ",
+            "ROWS FROM (unnest($8::int8[])) AS nestrs_from (key) WHERE NOT EXISTS ",
+            r#"(SELECT 1 FROM "author" AS t2 WHERE t2."id" = nestrs_from.key "#,
+            r#"AND t2."deleted_at" IS NULL AND t2."org_id" = $9::int8 FOR KEY SHARE))"#
+        )
+    );
+    assert!(
+        rest.contains("nestrs_new.place, ((t1.\"org_id\" = $10"),
+        "{rest}"
+    );
+    assert_eq!(
+        numbers(sent),
+        [
+            vec![0, 1, 2],
+            vec![7; 3],
+            vec![3, 4, 3],
+            vec![3, 4],
+            vec![3, 4]
+        ]
+    );
+}
+
+#[tokio::test]
+async fn rows_go_apart_where_they_say_other_columns_and_not_where_one_is_null() {
+    let caller = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(7);
+            org.can(Create, (Post, Comment));
+            org.can(Read, (Post, Author));
+        }))
+    };
+    let comment = |place: i64| NewComment {
+        post_id: 1,
+        reply_to: None,
+        pinned_by: (place % 2 == 0).then_some(1),
+        body: "said".into(),
+    };
+    let sent = unserved(caller(), async {
+        let sent = Repo::<Comment>::insert_many((0..10).map(comment)).statements()?;
+        assert_eq!(sent.len(), 1);
+        let rows = (0..10).map(|place| {
+            let status = (place % 3 == 0).then_some(PostStatus::Draft);
+            let post = new(&place.to_string()).set(Post::author_id, 3);
+            post.set_if_some(Post::status, status)
+        });
+        Repo::<Post>::insert_many(rows).statements()
+    });
+    let sent = sent.await.expect("statements");
+    // In the order of the first of each.
+    let held: Vec<usize> = sent.iter().map(|sent| numbers(sent)[0].len()).collect();
+    assert_eq!(held, [4, 6]);
+}
+
+#[tokio::test]
+async fn a_row_its_callers_grants_refuse_is_told_by_its_place_and_nothing_is_sent() {
+    // No server listens: what is sent fails otherwise.
+    let sent = |rows: Vec<(i64, i64)>| {
+        unserved(For::Caller(ability(author)), async {
+            let rows = rows
+                .into_iter()
+                .map(|(org, author)| new("a").set(Post::org_id, org).set(Post::author_id, author));
+            Repo::<Post>::insert_many(rows).await.map(drop)
+        })
+    };
+    for (rows, place, refused) in [
+        (
+            vec![(7, 3), (7, 4), (8, 3)],
+            2,
+            &["org_id", "author_id"][..],
+        ),
+        (vec![(7, 3), (8, 5), (8, 3)], 1, &["org_id", "author_id"]),
+    ] {
+        let Err(Failed::Repo(met)) = sent(rows).await else {
+            panic!("a refusal");
+        };
+        let said = format!(
+            "rows[{place}]: the caller may not write {}",
+            refused.join(", ")
+        );
+        assert_eq!(met.to_string(), said);
+        let RepoError::Forbidden { columns, row, .. } = met else {
+            panic!("a refusal: {met:?}");
+        };
+        assert_eq!((columns.len(), row), (refused.len(), Some(place)));
+    }
+}
+
+#[tokio::test]
+async fn a_list_of_no_row_sends_nothing() {
+    for of in [For::Job, For::Caller(ability(author)), For::Nobody] {
+        let none = unserved(of, async {
+            let scoped = Repo::<Post>::insert_many(Vec::<NewPost>::new()).await?;
+            assert!(scoped.is_empty());
+            Repo::<Label>::unscoped()
+                .insert_many([] as [NewLabel; 0])
+                .await
+        });
+        assert!(none.await.expect("no row").is_empty());
+    }
+}

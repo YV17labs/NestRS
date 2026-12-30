@@ -6,10 +6,11 @@ use std::pin::Pin;
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
     Changeset, ColumnName, Criteria, Entity, Granted, Insertable, Lease, RowFilter, Settable,
-    Statement, UniqueKey, Value,
+    Statement, UniqueKey,
 };
 
 use crate::error::RepoError;
+use crate::fresh_rows::FreshRows;
 use crate::insertion::Insertion;
 use crate::repo_insert_or_existing::RepoInsertOrExisting;
 use crate::repo_insert_or_update::RepoInsertOrUpdate;
@@ -58,14 +59,20 @@ pub struct RepoInsert<E, W = Granted> {
     of: PhantomData<fn() -> (E, W)>,
 }
 
-const UNSAID: &str = "what its caller is granted fills it, and an insert of \
-                      `Repo::<Post>::unscoped()` has none: say it with `.set`";
-
 impl<E: Entity, W> RepoInsert<E, W> {
     pub(crate) fn new(scope: RepoScope, new: impl Insertable<Entity = E>) -> Self {
         Self {
             scope,
             given: Changeset::of(new),
+            of: PhantomData,
+        }
+    }
+
+    /// One of `row`, filled already: given again, it makes the same.
+    pub(crate) fn filled(scope: RepoScope, row: Changeset) -> Self {
+        Self {
+            scope,
+            given: row,
             of: PhantomData,
         }
     }
@@ -96,45 +103,9 @@ impl<E: Entity, W> RepoInsert<E, W> {
     /// What its caller may insert, and the whole row: what fills a column by itself, then what
     /// their grants hold it to, then what they give.
     pub(crate) fn row(&self) -> Result<(RowFilter, Changeset), RepoError> {
-        let entity = E::info();
-        let chosen = self.given.chosen(entity);
-        let allowed = self.scope.writing(entity, &chosen)?;
-        let Some(allowed) = allowed else {
-            self.scope.barred(entity);
-            return Err(RepoError::Forbidden {
-                columns: Vec::new(),
-            });
-        };
-        let mut row = Changeset::default();
-        let dates = entity.created_at.into_iter().chain(entity.updated_at);
-        row.stamp(entity, dates);
-        E::fill(&mut row);
-        for (column, value) in self.scope.pinned(entity) {
-            row.fill(column, value);
-        }
-        row.put_given(entity, self.given.clone());
-        let said = row.columns();
-        let unsaid = entity.columns.iter().filter(|column| column.granted);
-        let unsaid: Vec<_> = unsaid
-            .filter(|column| !said.contains(&column.name))
-            .collect();
-        match self.scope {
-            RepoScope::Everyone => {
-                for column in unsaid {
-                    row.fill(column.name, Value::Refused(column.sql, UNSAID));
-                }
-            }
-            RepoScope::Caller(_) if unsaid.is_empty() => {}
-            RepoScope::Caller(_) => {
-                let unsaid: Vec<ColumnName> = unsaid.iter().map(|column| column.name).collect();
-                return Err(self.scope.undecided(entity, &unsaid));
-            }
-        }
-        // Sent, it would meet the unique keys first, and tell of one held out of its caller's reach.
-        if allowed.excludes(&row) {
-            return Err(self.scope.outside(entity, &chosen));
-        }
-        Ok((allowed, row))
+        let mut fresh = FreshRows::of(self.scope, E::info());
+        let (alike, row) = fresh.row::<E>(self.given.clone())?;
+        Ok((fresh.alike.swap_remove(alike).allowed, row))
     }
 
     /// The statement it sends from the unit running here, for a test to read.

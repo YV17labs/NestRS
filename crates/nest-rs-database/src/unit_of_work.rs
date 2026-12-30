@@ -79,16 +79,12 @@ impl OpenUnit for OnPool {
     }
 
     fn settle(self: Box<Self>, ok: bool) -> BoxFuture<'static, Settlement> {
-        if ok || !self.pool.commits_unseen() {
-            return Box::pin(ready(Settlement::Settled));
-        }
-        tracing::error!(
-            target: ORM,
-            transport = self.transport,
-            outcome = "in_doubt",
-            "the unit failed over a commit it saw no answer to; its writes may have landed",
-        );
-        Box::pin(ready(Settlement::Unhonoured(UnhonouredError::IN_DOUBT)))
+        let doubt = match ok {
+            true => None,
+            false => self.pool.unseen().doubt(self.transport),
+        };
+        let settled = doubt.map_or(Settlement::Settled, Settlement::Unhonoured);
+        Box::pin(ready(settled))
     }
 }
 
@@ -110,7 +106,7 @@ impl OpenUnit for InTransaction {
             return Box::pin(ready(Settlement::Settled));
         }
         let (deadline, transport) = (self.deadline, transaction.transport());
-        let (ended, task) = transaction.settling(ok, escaped);
+        let (ended, task) = transaction.settling(ok, escaped, |_| {});
         Box::pin(async move {
             let ended = ended.await;
             if !ended.kept() {

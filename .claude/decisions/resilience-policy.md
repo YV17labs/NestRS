@@ -3041,3 +3041,41 @@ and core's `a_marked_problem_is_read_and_said_as_the_problem_it_holds`,
 error.rs's `beneath_a_middlewares_failure_only_a_refusal_is_answered`, an I/O
 error holding the middleware's failure included, and
 `a_problem_an_io_error_holds_is_read_as_cores_chain_search_reads_it`.
+
+## 2026-12-30 — a commit in doubt is never sent again
+
+A `#[resilient]` method whose atomic block, a transaction of its own on the pool,
+ended on a commit in doubt was sent again: its `Err` says a `500`, or no class,
+so a policy with retries made the block's writes twice, and the unit then
+answered `Ok`. Correctness decided it: what may have landed is never replayed
+(`deadline-order.md`, `data-layer.md`).
+
+- **It is read off the chain, by the one reader the queue uses**
+  (`nest_rs_database::__private::is_in_doubt`), before any status: an app mapping
+  every failure of its own to one `503` hid nothing by it.
+- **`retry_if` written sends it no more than one left out.** The one exception to
+  *a key written decides its axis alone*: a predicate over an error's own variants
+  cannot see it, as the queue gives up a job whose `JobError::retry` holds one.
+- **It reads beneath what hides a cause from an answer**: a `ServiceError`'s
+  internal cause, `.opaque()`'s on HTTP and WebSocket, a `ReqwestError`'s and what a
+  client's middleware failed on (`nest_rs_core::__private::kept_links`). A search for
+  what to answer stops there so that no client reads it; who decides another run
+  answers nobody. A holder that hides one submits a `KeptCause` beside it. An rmcp
+  `ErrorData` and an async-graphql `Error` have no place to keep one.
+- **`ResilienceMiddleware` asks it too**: a request whose middleware below ended a
+  write of its own in doubt is not sent again.
+- The breaker and an unfiltered fallback read the class as before: the database
+  that lost the answer did fail.
+
+**Refused:** a class of its own beside `Unsent`. A class says what the dependency
+did, for three readers; this is one reader's, and a written key reads no class.
+
+**Limit, named:** an attempt the policy's own timeout cuts has no `Err` to read, so an
+`idempotent` method is sent again over what its block may have committed, or did: the
+timeout covers the block until its listeners have run, not only while it commits. A
+`Repo` write on the pool in a transaction of its own is the same while it commits.
+
+Held by `a_commit_in_doubt_ends_the_run_whatever_a_key_says`,
+`a_commit_in_doubt_below_is_a_failure_never_sent_again` for the middleware,
+`a_call_whose_commit_is_in_doubt_is_never_sent_again` over our own ORM and
+`a_call_whose_blocks_commit_is_in_doubt_is_never_sent_again` over SeaORM.

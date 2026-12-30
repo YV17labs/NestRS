@@ -188,6 +188,12 @@ impl UnitTransaction {
             && self.held().as_ref().is_none_or(Vec::is_empty)
     }
 
+    /// Whether a statement opened it, or may be opening it.
+    pub(crate) fn is_begun(&self) -> bool {
+        let stands = self.stands.try_lock();
+        stands.map_or(true, |stands| matches!(*stands, Stands::Begun(_)))
+    }
+
     /// Keep `work` until this ends, under what its unit carries into its commit.
     fn hold(&self, work: Deferred) {
         let on_pool = with_executor(Arc::new(self.pool().anew()), work);
@@ -232,11 +238,13 @@ impl UnitTransaction {
     }
 
     /// Settle it on a task no caller cuts, which then runs what it held: how it ended, said at once
-    /// where a handle on it `escaped`, and that task.
+    /// where a handle on it `escaped`, and that task. `heard` reads how it ended there, before
+    /// what it held runs, whether or not its caller still waits.
     pub(crate) fn settling(
         self: Arc<Self>,
         ok: bool,
         escaped: bool,
+        heard: impl FnOnce(&Ended) + Send + 'static,
     ) -> (impl Future<Output = Ended> + Send + 'static, JoinHandle<()>) {
         let settles = self.pool().pool().settles().clone();
         let (answer, answered) = oneshot::channel();
@@ -245,6 +253,7 @@ impl UnitTransaction {
             let transport = self.transport;
             let settled = panic::contain(async move {
                 let (ended, held) = self.settle(ok, escaped).await;
+                heard(&ended);
                 // Its caller may have stopped listening, and the settle goes on.
                 let _unheard = answer.send(ended);
                 held.run().await;

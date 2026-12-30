@@ -34,7 +34,7 @@ const INSERT: Statement =
 const ASKED: Statement = Statement::read("SELECT", None, "SELECT 1");
 
 /// What a unit on `pool` answers, `body` saying whether it succeeds.
-async fn unit(
+pub(crate) async fn unit(
     pool: DatabasePool,
     policy: TransactionPolicy,
     body: impl Future<Output = bool> + Send,
@@ -53,7 +53,7 @@ async fn run(
     run_unit(Some(&binding), spec, body, |ok| matches!(ok, Ok(true)), Err).await
 }
 
-async fn write() {
+pub(crate) async fn write() {
     let mut turn = UnitTurn::to_write().await.expect("a unit runs here");
     let lease = turn.lease().await.expect("a server that answers");
     lease.run(&INSERT).await.expect("a server that answers");
@@ -61,7 +61,7 @@ async fn write() {
 }
 
 /// A write in a transaction of its own, where its unit has none.
-async fn write_alone() -> Result<(), EngineError> {
+pub(crate) async fn write_alone() -> Result<(), EngineError> {
     let mut turn = UnitTurn::to_write().await?;
     let work = async |lease: &mut Lease| lease.run(&INSERT).await.map(drop);
     turn.lease().await?.in_transaction(work).await?;
@@ -796,6 +796,9 @@ async fn a_blocks_own_commit_nothing_answers_is_in_doubt_and_said_once() {
         };
         let said = logs.expect_one(ORM, said).field("transport");
         assert_eq!(said.as_deref(), Some("atomic"));
+        let lines = logs.events_at(tracing::Level::ERROR);
+        let lines = lines.iter().filter(|line| line.target == ORM);
+        assert_eq!(lines.count(), 1, "its unit says it no second time");
     }
 }
 
@@ -823,8 +826,7 @@ async fn a_lone_writes_commit_nothing_answers_is_in_doubt_and_said_once() {
         let lines = logs.events_at(tracing::Level::ERROR);
         let lines = lines.iter().filter(|line| line.target == ORM);
         let transports: Vec<_> = lines.map(|line| line.field("transport")).collect();
-        // The commit's own line, then what its unit makes of it.
-        let said = ["write", "ws"].map(|transport| Some(transport.to_owned()));
+        let said = [Some("write".to_owned())];
         assert_eq!(transports, if in_doubt { &said[..] } else { &[] });
     }
 }
@@ -895,6 +897,48 @@ async fn a_unit_on_the_pool_cut_as_a_block_of_its_commits_is_in_doubt() {
         logs.expect_one(
             ORM,
             "the unit failed over a commit it saw no answer to; its writes may have landed",
+        );
+    }
+}
+
+/// Its caller given up on once its `COMMIT` was answered, or where it had none to send, it left
+/// nothing in doubt.
+#[tokio::test]
+async fn a_unit_cut_while_what_its_block_held_runs_is_in_no_doubt() {
+    // Cut as what it held runs, or before the task that runs it was scheduled.
+    for (writes, at_once) in [(true, false), (false, false), (false, true)] {
+        let peer = PostgresPeer::start().await;
+        let told = unit(peer.pool(), TransactionPolicy::Pool, async move {
+            let started = Arc::new(Notify::new());
+            let running = Arc::clone(&started);
+            let block = atomic(async {
+                if writes {
+                    write().await;
+                }
+                let held = async move {
+                    running.notify_one();
+                    std::future::pending::<()>().await;
+                };
+                after_commit(held).await;
+                Ok::<_, AtomicError>(())
+            });
+            let mut block = pin!(block);
+            if at_once {
+                assert!(poll!(block.as_mut()).is_pending());
+            } else {
+                tokio::select! {
+                    // Before the block hears its answer, as a deadline may be.
+                    biased;
+                    () = started.notified() => {}
+                    settled = block => panic!("what it held never ends: {settled:?}"),
+                }
+            }
+            false
+        });
+        assert_eq!(
+            told.await,
+            Ok(false),
+            "writes: {writes}, at once: {at_once}"
         );
     }
 }

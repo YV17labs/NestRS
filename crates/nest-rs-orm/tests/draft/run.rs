@@ -428,7 +428,7 @@ async fn a_signal_ends_it_and_nothing_is_written() {
     let running = process.start_test("run::the_draft");
     // Its own, which leaves with it: a template would stay.
     let making = "EXISTS (SELECT FROM pg_stat_activity \
-                  WHERE datname ~ '^nestrs_scratch_[0-9]{8}(_[0-9a-f]{16}){2}$' \
+                  WHERE datname ~ '^nestrs_scratch_[0-9a-f]{16}_[0-9]{8}_[0-9a-f]{16}$' \
                   AND query LIKE '%/* a_signal_ends_it */%' AND pid <> pg_backend_pid())";
     drafts.lab.until_true(making).await;
     running.signal("INT");

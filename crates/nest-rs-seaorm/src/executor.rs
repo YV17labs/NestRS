@@ -2,11 +2,12 @@
 //! so it is not object-safe.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use nest_rs_core::{Continuation, RequestContinuation};
+use nest_rs_database::__private::UnseenCommits;
 use nest_rs_database::{
     AtomicBlock, Deferred, HeldPool, HeldTransaction, Holds, Outbox, OutboxKept,
 };
@@ -79,6 +80,8 @@ pub struct LazyTransaction {
     after_commit: Mutex<Option<Vec<Deferred>>>,
     /// Held by an open atomic block from its `SAVEPOINT` until it settles.
     turn: Turn,
+    /// Where the binding that opened it settles, handed on with its pool.
+    settles: Option<Settles>,
     /// The outbox a push inside this transaction writes its jobs into, when
     /// the binding that opened it keeps one.
     #[cfg(feature = "queue")]
@@ -110,9 +113,16 @@ impl LazyTransaction {
             statements: std::sync::OnceLock::new(),
             after_commit: Mutex::new(Some(Vec::new())),
             turn: Turn::new(),
+            settles: None,
             #[cfg(feature = "queue")]
             outbox: None,
         }
+    }
+
+    /// The same boundary, its pool's blocks committing on `settles`.
+    pub(crate) fn settling_on(mut self, settles: Settles) -> Self {
+        self.settles = Some(settles);
+        self
     }
 
     /// The same boundary, writing a push's jobs into `outbox` once a relay
@@ -135,10 +145,14 @@ impl LazyTransaction {
         &self.pool
     }
 
-    /// The pool handle this boundary's after-commit work runs on, keeping the
-    /// binding's outbox for a block of its own and a cancel.
+    /// The pool handle this boundary's after-commit work runs on: its blocks
+    /// commit where the binding settles, keeping its outbox, as a cancel reads it.
     pub(crate) fn pool_handle(&self) -> Arc<dyn nest_rs_database::Executor> {
         let pool = InstalledPool::new(self.pool.clone());
+        let pool = match &self.settles {
+            Some(settles) => pool.settling_on(settles.clone()),
+            None => pool,
+        };
         #[cfg(feature = "queue")]
         let pool = pool.keeping(self.outbox.clone());
         Arc::new(pool)
@@ -242,6 +256,12 @@ impl LazyTransaction {
         record_failure(&self.poisoned, result)
     }
 
+    /// What a failed statement left this transaction, for a block whose own
+    /// settle failed on it.
+    pub(crate) fn poisoned(&self) -> &AtomicU8 {
+        &self.poisoned
+    }
+
     /// Leave the boundary unable to commit, whatever a statement says next: an
     /// atomic block left its savepoint in a state nothing can vouch for, or an
     /// update wrote a row its caller's grants refuse, or that nobody judged.
@@ -277,12 +297,17 @@ impl LazyTransaction {
             armed: self.is_opened(),
         };
         self.settled.store(true, Ordering::Relaxed);
-        let work = self.take_after_commit();
-        let outcome = Self::settle(self, success).await;
+        let mut work = self.take_after_commit();
+        let outcome = Self::settle(self, success, work.len()).await;
         abandoned.armed = false;
         let committed = match outcome {
             FinalizeOutcome::Committed => true,
             FinalizeOutcome::NoTransaction => success,
+            // Nothing vouches for the fact it would announce: said with the doubt.
+            FinalizeOutcome::InDoubt => {
+                work.clear();
+                false
+            }
             _ => false,
         };
         (
@@ -304,7 +329,8 @@ impl LazyTransaction {
             .is_some_and(|held| !held.is_empty())
     }
 
-    async fn settle(self: Arc<Self>, success: bool) -> FinalizeOutcome {
+    /// Settle the transaction, `held` works waiting for its commit.
+    async fn settle(self: Arc<Self>, success: bool, held: usize) -> FinalizeOutcome {
         let transport = self.transport;
         let escaped_outcome = if success {
             "rollback_and_fail"
@@ -378,7 +404,20 @@ impl LazyTransaction {
         if success {
             match statements.sent("COMMIT", txn.commit()).await {
                 Ok(()) => FinalizeOutcome::Committed,
-                Err(err) => FinalizeOutcome::CommitFailed(err),
+                Err(err) if crate::error::is_refused_commit(&err) => {
+                    FinalizeOutcome::CommitFailed(err)
+                }
+                Err(err) => {
+                    tracing::error!(
+                        target: crate::target::ORM,
+                        transport,
+                        outcome = "in_doubt",
+                        discarded = held,
+                        error = %nest_rs_core::error_message(&err),
+                        "the transaction's commit was not confirmed; its writes may have landed",
+                    );
+                    FinalizeOutcome::InDoubt
+                }
             }
         } else {
             if let Err(err) = statements.sent("ROLLBACK", txn.rollback()).await {
@@ -622,8 +661,12 @@ pub enum FinalizeOutcome {
     /// No "nothing opened" flag: the escaped handle is still live, and can open
     /// a transaction and write later.
     Escaped,
-    /// The commit itself failed — the caller classifies and logs it.
+    /// The database refused the commit, and nothing it wrote stands — the
+    /// caller classifies and logs it.
     CommitFailed(DbErr),
+    /// Nothing says whether the commit was made, so what it wrote may stand:
+    /// never run again. Already logged at `error`.
+    InDoubt,
     /// A statement failed inside the transaction, was refused or was dropped, yet the
     /// boundary reported success: nothing was committed. The caller fails the outcome
     /// loudly, like [`CommitFailed`](Self::CommitFailed). Already logged at `error`.
@@ -754,9 +797,9 @@ struct NoPublicHandle;
 pub(crate) struct InstalledPool {
     pool: DatabaseConnection,
     /// On a framework pool unit, where a block of its own commits — the
-    /// binding's settle task — and the commits of such blocks whose answer the
-    /// body has not seen, allocated by the first block.
-    commits: Option<(Settles, OnceLock<Arc<AtomicUsize>>)>,
+    /// binding's settle task — and the commits of such blocks the body has not
+    /// seen answered, or that nothing confirmed, allocated by the first block.
+    commits: Option<(Settles, OnceLock<Arc<UnseenCommits>>)>,
     /// The outbox a block of its own writes a push's jobs into, and a cancel
     /// here deletes a kept record from; a push on the pool itself is filed at
     /// once.
@@ -789,16 +832,10 @@ impl InstalledPool {
         self
     }
 
-    /// Whether the unit's body ended before seeing a block's commit answer.
-    pub(crate) fn cut_mid_commit(&self) -> bool {
-        self.unseen()
-            .is_some_and(|unseen| unseen.load(Ordering::Relaxed) > 0)
-    }
-
-    /// The count of block commits the body has not seen answered, once a
-    /// block counted one.
-    pub(crate) fn unseen(&self) -> Option<&Arc<AtomicUsize>> {
-        self.commits.as_ref().and_then(|(_, unseen)| unseen.get())
+    /// The commits of the body's blocks it has not seen answered, once it opened one.
+    pub(crate) fn unseen(&self) -> Option<&UnseenCommits> {
+        let (_, unseen) = self.commits.as_ref()?;
+        unseen.get().map(|unseen| &**unseen)
     }
 }
 
@@ -811,6 +848,10 @@ impl nest_rs_database::Executor for InstalledPool {
 impl HeldPool for InstalledPool {
     fn transaction(&self) -> Arc<dyn AtomicBlock> {
         let own = LazyTransaction::new(self.pool.clone(), ATOMIC);
+        let own = match &self.commits {
+            Some((settles, _)) => own.settling_on(settles.clone()),
+            None => own,
+        };
         #[cfg(feature = "queue")]
         let own = own.keeping(self.outbox.clone());
         let own = Arc::new(own);

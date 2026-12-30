@@ -5,17 +5,46 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+mod error;
+mod insertion;
 mod migrations;
+mod repo;
+mod repo_delete_many;
+mod repo_deletion;
+mod repo_insert;
+mod repo_insert_or_existing;
+mod repo_insert_or_update;
+mod repo_scope;
+mod repo_select;
+mod repo_unscoped;
+mod repo_update;
+mod repo_update_many;
+mod repo_write;
+mod row_count;
 #[cfg(feature = "test-support")]
 mod testing;
+mod upsertion;
 
 #[doc(hidden)]
 pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::error::{Diagnostics, RepoError};
+    pub use crate::insertion::Insertion;
     pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run};
+    pub use crate::repo::Repo;
+    pub use crate::repo_delete_many::RepoDeleteMany;
+    pub use crate::repo_insert::RepoInsert;
+    pub use crate::repo_insert_or_existing::RepoInsertOrExisting;
+    pub use crate::repo_insert_or_update::RepoInsertOrUpdate;
+    pub use crate::repo_select::RepoSelect;
+    pub use crate::repo_unscoped::RepoUnscoped;
+    pub use crate::repo_update::{RepoUpdate, Set, Unset};
+    pub use crate::repo_update_many::RepoUpdateMany;
+    pub use crate::row_count::RowCount;
     #[cfg(feature = "test-support")]
-    pub use crate::testing::{TestAppBuilderExt, TestDatabase};
+    pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
+    pub use crate::upsertion::Upsertion;
     pub use nest_rs_orm_macros::migrations;
 }

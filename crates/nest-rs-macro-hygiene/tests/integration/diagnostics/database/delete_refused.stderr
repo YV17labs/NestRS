@@ -1,0 +1,139 @@
+error[E0277]: a deleted `Post` stays, and what `on_delete = cascade` deletes with it would be gone
+  --> tests/integration/diagnostics/database/delete_refused.rs:20:15
+   |
+20 |     pub post: BelongsTo<Post>,
+   |               ^^^^^^^^^^^^^^^ its deleted rows stay
+   |
+help: the trait `nest_rs_database::__private::Erased` is not implemented for `Post`
+  --> tests/integration/diagnostics/database/delete_refused.rs:10:1
+   |
+10 | pub struct Post {
+   | ^^^^^^^^^^^^^^^
+   = note: keep the ones that point to it too, by a `deleted_at: Option<Timestamp>` of their own, or say `restrict` or `set_null`
+help: the trait `nest_rs_database::__private::Erased` is implemented for `Tag`
+  --> tests/integration/diagnostics/database/delete_refused.rs:15:1
+   |
+15 | #[entity]
+   | ^^^^^^^^^
+note: required by a bound in `nest_rs_database::__private::cascade`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | pub const fn cascade<R: Pointing<To: Erased>>() -> OnDelete {
+   |                                      ^^^^^^ required by this bound in `cascade`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Tag` has no `deleted_at`: a deleted row of it is gone
+  --> tests/integration/diagnostics/database/delete_refused.rs:24:13
+   |
+24 |     let _ = Repo::<Tag>::soft_delete(1);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing stays of a row deleted
+   |
+help: the trait `nest_rs_database::__private::SoftDeletable` is not implemented for `Tag`
+  --> tests/integration/diagnostics/database/delete_refused.rs:16:1
+   |
+16 | pub struct Tag {
+   | ^^^^^^^^^^^^^^
+   = note: write `deleted_at: Option<Timestamp>` in it to keep its deleted rows, or erase one with `delete`
+help: the trait `nest_rs_database::__private::SoftDeletable` is implemented for `Post`
+  --> tests/integration/diagnostics/database/delete_refused.rs:9:1
+   |
+ 9 | #[entity]
+   | ^^^^^^^^^
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::soft_delete`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub async fn soft_delete(id: E::Key) -> Result<(), RepoError>
+   |     where
+   |         E: SoftDeletable,
+   |            ^^^^^^^^^^^^^ required by this bound in `Repo::<E>::soft_delete`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Tag` has no `deleted_at`: a deleted row of it is gone
+  --> tests/integration/diagnostics/database/delete_refused.rs:25:13
+   |
+25 |     let _ = Repo::<Tag>::restore(1);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^ nothing stays of a row deleted
+   |
+help: the trait `nest_rs_database::__private::SoftDeletable` is not implemented for `Tag`
+  --> tests/integration/diagnostics/database/delete_refused.rs:16:1
+   |
+16 | pub struct Tag {
+   | ^^^^^^^^^^^^^^
+   = note: write `deleted_at: Option<Timestamp>` in it to keep its deleted rows, or erase one with `delete`
+help: the trait `nest_rs_database::__private::SoftDeletable` is implemented for `Post`
+  --> tests/integration/diagnostics/database/delete_refused.rs:9:1
+   |
+ 9 | #[entity]
+   | ^^^^^^^^^
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::restore`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub async fn restore(id: E::Key) -> Result<E, RepoError>
+   |     where
+   |         E: SoftDeletable,
+   |            ^^^^^^^^^^^^^ required by this bound in `Repo::<E>::restore`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Tag` has no `deleted_at`: a deleted row of it is gone
+  --> tests/integration/diagnostics/database/delete_refused.rs:26:13
+   |
+26 |     let _ = Repo::<Tag>::with_tombstones(Read);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing stays of a row deleted
+   |
+help: the trait `nest_rs_database::__private::SoftDeletable` is not implemented for `Tag`
+  --> tests/integration/diagnostics/database/delete_refused.rs:16:1
+   |
+16 | pub struct Tag {
+   | ^^^^^^^^^^^^^^
+   = note: write `deleted_at: Option<Timestamp>` in it to keep its deleted rows, or erase one with `delete`
+help: the trait `nest_rs_database::__private::SoftDeletable` is implemented for `Post`
+  --> tests/integration/diagnostics/database/delete_refused.rs:9:1
+   |
+ 9 | #[entity]
+   | ^^^^^^^^^
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::with_tombstones`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn with_tombstones<A: ActionMarker>(action: A) -> RepoSelect<E>
+   |     where
+   |         E: SoftDeletable,
+   |            ^^^^^^^^^^^^^ required by this bound in `Repo::<E>::with_tombstones`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0061]: this function takes 1 argument but 0 arguments were supplied
+  --> tests/integration/diagnostics/database/delete_refused.rs:27:13
+   |
+27 |     let _ = Repo::<Post>::delete_many();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^-- argument #1 of type `nest_rs_database::__private::Condition<Post>` is missing
+   |
+note: associated function defined here
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   |     pub fn delete_many(condition: Condition<E>) -> RepoDeleteMany<E> {
+   |            ^^^^^^^^^^^
+help: provide the argument
+   |
+27 |     let _ = Repo::<Post>::delete_many(/* Condition<Post> */);
+   |                                       +++++++++++++++++++++
+
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/database/delete_refused.rs:28:44
+   |
+28 |     let _ = Repo::<Post>::soft_delete_many(Tag::id.eq(1));
+   |             ------------------------------ ^^^^^^^^^^^^^ expected `Condition<Post>`, found `Condition<Tag>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected struct `Condition<Post>`
+              found struct `Condition<Tag>`
+note: associated function defined here
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   |     pub fn soft_delete_many(condition: Condition<E>) -> RepoDeleteMany<E>
+   |            ^^^^^^^^^^^^^^^^

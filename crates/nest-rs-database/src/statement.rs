@@ -3,11 +3,12 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::engine_error::{At, EngineError};
+use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
-use crate::sql::Sql;
+use crate::inventory;
+use crate::sql::quoted;
 use crate::table;
-use crate::value::Value;
+use crate::value::{SqlType, Value};
 
 /// One statement: its text, and the operation and the table its line and its metrics
 /// name it by.
@@ -48,8 +49,30 @@ pub(crate) struct Binding {
     pub(crate) values: Vec<Value>,
     /// Where the text and the values of each column it writes start, in their order.
     pub(crate) written: Vec<Mark>,
-    /// Where the columns it reads start.
-    pub(crate) read: usize,
+    /// Where the entity's columns start, where each row it answers holds them.
+    pub(crate) read: Option<usize>,
+    /// What each row it answers holds after them.
+    pub(crate) beside: Vec<SqlType>,
+    /// Whether it holds SQL written out, which may call what writes.
+    pub(crate) calls: bool,
+}
+
+impl Binding {
+    /// What each value of a row it answers is, in their order.
+    pub(crate) fn answers(&self) -> impl Iterator<Item = SqlType> {
+        let columns = self.read.map_or(&[][..], |_| self.entity.columns);
+        let columns = columns.iter().map(|column| column.sql);
+        columns.chain(self.beside.iter().copied())
+    }
+
+    /// That the value at `place` of a row it answers holds what nothing reads: never the value.
+    pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
+        if self.read.is_some() && place < self.entity.columns.len() {
+            return self.entity.unreadable(place, holds);
+        }
+        let said = format!("what the statement computes beside a row holds {holds}");
+        EngineError::met(ErrorClass::Unreadable, said)
+    }
 }
 
 /// That what follows, in a text and in its values, is written into the column at `place`, or
@@ -61,6 +84,9 @@ pub(crate) struct Mark {
     pub(crate) values: usize,
 }
 
+/// What the savepoint of an atomic block is named, its depth after it.
+const LEVEL: &str = "nestrs_atomic_";
+
 /// What a statement does to the transaction it runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -69,6 +95,10 @@ pub(crate) enum Kind {
     Begin,
     Commit,
     Rollback,
+    /// Opening, keeping and undoing one level of a transaction.
+    Savepoint,
+    Release,
+    Undo,
 }
 
 impl Statement {
@@ -88,23 +118,22 @@ impl Statement {
         }
     }
 
-    /// The select `sql` holds.
-    pub(crate) fn select(sql: Sql) -> Self {
-        Self::of(Kind::Read, "SELECT", sql)
-    }
-
-    /// The one `sql` holds.
-    pub(crate) fn of(kind: Kind, operation: &'static str, sql: Sql) -> Self {
-        Self {
-            kind,
-            operation,
-            collection: Some(sql.collection),
-            text: Cow::Owned(sql.text),
-            bound: Some(sql.bound),
+    /// Whether it may change what the database holds: a read may, by a function its SQL calls.
+    pub(crate) fn may_write(&self) -> bool {
+        match self.kind {
+            Kind::Write => true,
+            Kind::Read => self.bound.as_ref().is_some_and(|bound| bound.calls),
+            _ => false,
         }
     }
 
-    /// `met`, naming the field of the column it points at.
+    /// Where its `character`th character starts, the first being 1.
+    fn byte(&self, character: usize) -> usize {
+        let byte = self.text.char_indices().nth(character.saturating_sub(1));
+        byte.map_or(self.text.len(), |(byte, _)| byte)
+    }
+
+    /// `met`, naming the field of the column it points at, or the entity of the table.
     pub(crate) fn located(&self, met: EngineError) -> EngineError {
         let Some((bound, at)) = self.bound.as_ref().zip(met.at) else {
             return met;
@@ -118,10 +147,17 @@ impl Statement {
                 }
                 None => met,
             },
+            At::Table(at) => match inventory::standing_in(&self.text[self.byte(at)..]) {
+                Some(entity) => {
+                    let (name, table) = (entity.name, quoted(&entity.table.to_string()));
+                    let said = format!("the entity `{name}` has no table {table} in the database");
+                    EngineError::met(met.class(), said).under(met)
+                }
+                None => met,
+            },
             At::Text(at) => {
-                let byte = self.text.char_indices().nth(at.saturating_sub(1));
-                let at = byte.map_or(self.text.len(), |(byte, _)| byte);
-                let place = match at.checked_sub(bound.read) {
+                let at = self.byte(at);
+                let place = match bound.read.and_then(|read| at.checked_sub(read)) {
                     Some(at) => table::column_at(bound.entity, at),
                     None => written(&|mark| mark.text <= at),
                 };
@@ -154,26 +190,63 @@ impl Statement {
 
     /// The one opening a transaction.
     pub const fn begin() -> Self {
-        Self::transaction(Kind::Begin, "BEGIN")
+        Self::transaction(Kind::Begin, "BEGIN", "BEGIN")
     }
 
-    /// The one keeping what the transaction wrote.
+    /// The one keeping what the transaction wrote, or refused.
     pub const fn commit() -> Self {
-        Self::transaction(Kind::Commit, "COMMIT")
+        // A server answers the `COMMIT` of a transaction that failed by undoing it, with no error,
+        // and sqlx does not hand on its answer: a savepoint it refuses there, and where no
+        // transaction stands.
+        let text = "SAVEPOINT nestrs_commit; COMMIT";
+        Self::transaction(Kind::Commit, "COMMIT", text)
     }
 
     /// The one undoing what the transaction wrote.
     pub const fn rollback() -> Self {
-        Self::transaction(Kind::Rollback, "ROLLBACK")
+        Self::transaction(Kind::Rollback, "ROLLBACK", "ROLLBACK")
     }
 
-    const fn transaction(kind: Kind, text: &'static str) -> Self {
+    const fn transaction(kind: Kind, operation: &'static str, text: &'static str) -> Self {
         Self {
             kind,
-            operation: text,
+            operation,
             collection: None,
             text: Cow::Borrowed(text),
             bound: None,
+        }
+    }
+
+    /// The one opening the level `depth` of a transaction. Each depth has a name of its own:
+    /// MariaDB forgets the savepoint an equal name was given before.
+    pub(crate) fn savepoint(depth: usize) -> Self {
+        Self::level(
+            Kind::Savepoint,
+            "SAVEPOINT",
+            format!("SAVEPOINT {LEVEL}{depth}"),
+        )
+    }
+
+    /// The one keeping what the level `depth` wrote, as far as its transaction does.
+    pub(crate) fn release(depth: usize) -> Self {
+        Self::level(
+            Kind::Release,
+            "RELEASE",
+            format!("RELEASE SAVEPOINT {LEVEL}{depth}"),
+        )
+    }
+
+    /// The one undoing what the level `depth` wrote, and ending it.
+    pub(crate) fn undo(depth: usize) -> Self {
+        let name = format!("{LEVEL}{depth}");
+        let text = format!("ROLLBACK TO SAVEPOINT {name}; RELEASE SAVEPOINT {name}");
+        Self::level(Kind::Undo, "ROLLBACK TO", text)
+    }
+
+    fn level(kind: Kind, operation: &'static str, text: String) -> Self {
+        Self {
+            text: Cow::Owned(text),
+            ..Self::transaction(kind, operation, "")
         }
     }
 
@@ -183,10 +256,11 @@ impl Statement {
         &self.text
     }
 
-    /// Whether a value of it is one never sent.
-    pub(crate) fn is_refused(&self) -> bool {
-        let mut values = self.values().iter();
-        values.any(|value| matches!(value, Value::Refused(..)))
+    /// Whether it answers how many rows it wrote and how many of them are not kept, and none of
+    /// the rows.
+    pub(crate) fn tallies(&self) -> bool {
+        let tally = |bound: &Binding| bound.read.is_none() && !bound.beside.is_empty();
+        self.bound.as_ref().is_some_and(tally)
     }
 
     /// The values bound, in the order of the text.

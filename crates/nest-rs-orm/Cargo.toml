@@ -21,12 +21,15 @@ nest-rs-orm-macros.workspace = true
 # `migrate` installs the console, hears the stop signal and prints beside it.
 nest-rs-core = { workspace = true, features = ["logging"] }
 nest-rs-config.workspace = true
+# What a caller may do, read off the ability their unit holds.
+nest-rs-authz = { workspace = true, features = ["orm"] }
 # The session `migrate` holds, opened as the pool's connections are.
 nest-rs-database = { workspace = true, features = ["postgres"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
 tokio.workspace = true
 futures-util.workspace = true
 tracing.workspace = true
+thiserror.workspace = true
 # The checksum of what a migration applied.
 aws-lc-rs.workspace = true
 # Behind `test-support`: the boot a test's database is made in.

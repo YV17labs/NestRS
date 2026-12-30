@@ -91,7 +91,11 @@ app's `search_path` (CVE-2018-1058), so each argument is cast to the very type
 the server's own takes, and a function taking any type says `pg_catalog.`; the
 path stays as the app set it, for its own triggers. A new statement joins
 `nest-rs-seaorm`'s e2e `search_path`, with a trap for each function and operator it
-calls.
+calls. The framework's own ORM names the schema of each instead, since a column's
+type is the app's and casting the value closes nothing on its side: an operator is
+written by `operator!`, what takes no schema (`LIKE`, `IN (SELECT`,
+`IS DISTINCT FROM`, `nullif`) by what it stands for, and a new one joins
+`nest-rs-orm`'s e2e `search_path`, with its trap.
 
 **No public function widens the unit it runs in.**
 `nest_rs::authz::with_ability` only narrows — the intersection with the
@@ -566,6 +570,13 @@ nothing. A command that needs a session to itself opens it with `DirectDialer`, 
 the pool and never through a pooler
 (`.claude/decisions/migrations-go-up-and-down.md`).
 
+A unit of work runs on it through `DatabaseUnitOfWork`. A change to it keeps: a statement takes
+its unit's turn from `UnitTurn` alone, and a write condemns its unit until `keep` vouches for it; a
+transaction ends on a task of the pool's, a block's own as a unit's; every wait is bounded, and
+`settle_net` stands past their sum; and a `COMMIT` is judged by the commands the server completed,
+never by a code alone, one nothing answered being in doubt wherever it was sent, with its marker in
+the error's chain.
+
 Its entities, conditions, reads and writes
 (`.claude/decisions/the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`) keep
 these: a table is written with the filter of its live rows, and a write with the reading of
@@ -575,8 +586,17 @@ implementation of `Settable`, for an insert and an update alike, kept in one `Ch
 type the database compares otherwise than Rust does is read by no field; a column's type is
 one implementation of `Scalar` and of the capabilities it has, never a branch elsewhere, and
 an operator asks for one, so a `Secret` is never ordered and a document never compared whole;
-one holding a `Secret` is never sent. `Select::unscoped`, `Insert::unscoped` and
-`Update::unscoped` are for the crate and its tests, until `Repo` filters.
+one holding a `Secret` is never sent.
+
+**Every path to a row takes its caller's filter**
+(`.claude/decisions/the-orm-holds-every-row-to-its-caller.md`). A statement that finds rows takes a
+`RowFilter`, which `held` alone writes, with what a row can fail behind its `CASE`; whose rows
+they are comes from `RepoScope`, read off the unit, every rule set of its ability asked; a verb
+is a builder of `nest-rs-orm` whose constructor stays in the crate. A write is judged by its own
+statement, and its reader asks for the answer, through `judged` or beside a count; a refusal
+names columns, never a value. What a delete takes with it is `RepoDeletion`'s alone. The types
+hold the filter; review holds that a new path joins its table in
+`nest-rs-orm/tests/e2e/repo_scope.rs`.
 
 An entity belongs to the innermost module whose folder holds it, and the boot compares those of
 the modules an app imports with their tables, so a schema that is not theirs refuses it

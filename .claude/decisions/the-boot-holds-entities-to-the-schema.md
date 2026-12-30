@@ -28,8 +28,10 @@ names any of it until apps are handed the ORM.
   column an insert will lack, a `deleted_at` no entity reads; one an insert may leave out
   passes in silence. A migration in two releases ends on a column never null, which the pods
   still serving read behind an `Option`. An operator may withhold a write: `INSERT` is asked of
-  each column the entity names, since an insert names them all, and `UPDATE` of any. And a plain
-  index missing is slow, not wrong.
+  each column the entity names, since an insert names them all, and `UPDATE` of any. A default the
+  field does not say, `#[column(default)]`, may be the next release's, and until then a field left
+  `None` is a null, or is refused in a column that takes none, `NOT VALID` or not. `DEFAULT NULL` is no default, whatever
+  the type. And a plain index missing is slow, not wrong.
 - An app that worked starts again after a rollback, a restart or a scale-up. So two more are said
   and pass: a `unique` whose only index holds the live rows, where the entity knows no
   `deleted_at`, and a foreign key that deletes otherwise than the relation says. A missing
@@ -112,3 +114,15 @@ names any of it until apps are handed the ORM.
   `NOT NULL` said by the inner one alone is not seen: the column reads as one that may be null.
 - It was not run behind PgBouncer. The statements go in one message, prepare nothing and set
   nothing past their own transaction, so one connection of the server runs both.
+
+## 2026-12-25 — what `Repo` asks of the entities of one table
+
+Two disagreements more refuse the boot, each naming both entities, since a row would answer to one
+and escape the other: an entity that marks no tenant on a table where another marks one, and two
+that say a different `on_delete` for one key. One thing more is said at `warn`: a relation's key
+whose only index holds the live rows alone, since emptying it, erasing and restoring look among the
+deleted ones.
+
+The limit on the app's search path narrows to what the app writes itself, its own texts and its
+triggers: a statement of the ORM names the schema of each operator and function it calls
+(`the-orm-holds-every-row-to-its-caller.md`).

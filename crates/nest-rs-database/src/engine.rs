@@ -1,6 +1,7 @@
 //! [`Engine`] and [`Session`] — what the pool asks of a kind of database
 //! server, and of one session with it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -41,8 +42,10 @@ pub(crate) trait Session: Send {
     /// Ask the server whether it still answers.
     fn ask(&mut self) -> BoxFuture<'_, Result<(), EngineError>>;
 
-    /// Run `statement`, its answer read to its end.
-    fn run(&mut self, statement: &Statement) -> BoxFuture<'_, Result<Answer, EngineError>>;
+    /// Run `statement`, its answer read to its end, and give the session back with it: a caller
+    /// may give up on a statement its transaction goes on past. A `COMMIT` answers whether it was
+    /// made, whatever the server says after it.
+    fn run(self: Box<Self>, statement: Arc<Statement>) -> BoxFuture<'static, Ran>;
 
     /// What the database holds under the table of each of `entities`, whatever the role may
     /// read of it.
@@ -55,12 +58,25 @@ pub(crate) trait Session: Send {
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>>;
 }
 
+/// A session once a statement ran on it, where another may, and what the server answered that
+/// statement.
+pub(crate) type Ran = (Option<Box<dyn Session>>, Result<Answer, EngineError>);
+
 /// What the server answered a statement.
 pub(crate) struct Answer {
     /// How many rows it read or wrote.
     pub(crate) rows: u64,
     /// The values read, row by row, or the first no field reads.
     pub(crate) values: Result<Vec<Value>, EngineError>,
+}
+
+impl Default for Answer {
+    fn default() -> Self {
+        Self {
+            rows: 0,
+            values: Ok(Vec::new()),
+        }
+    }
 }
 
 /// What a database holds of the tables asked for.

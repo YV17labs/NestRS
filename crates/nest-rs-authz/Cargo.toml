@@ -56,6 +56,9 @@ ws = [
     # The root guard's `check_http` entry is what runs on the upgrade.
     "dep:nest-rs-http",
 ]
+# Rules on the entities the framework's own ORM reads, reached through `__private` alone
+# until that ORM is handed to apps.
+orm = ["nest-rs-database/postgres"]
 # Enable every transport binding at once — useful for
 # `cargo test -p nest-rs-authz --features full`.
 full = ["http", "graphql", "ws", "mcp"]
@@ -102,7 +105,9 @@ nest-rs-ws = { workspace = true, optional = true }
 # edge test in `tests/integration/` compiles away — the http / graphql / mcp
 # suites would exist but never run. Dev-deps do not propagate, so no consumer
 # gains a feature from this.
-nest-rs-authz = { path = ".", features = ["full"] }
+nest-rs-authz = { path = ".", features = ["full", "orm"] }
+# The entities the rules on the framework's own ORM are written on.
+nest-rs-orm-macros = { path = "../nest-rs-orm-macros" }
 # Engine-only tests: `tests/ability.rs` builds a throwaway SeaORM entity and
 # renders `condition_for` to SQL; the edge tests serialize their handlers' bodies.
 sea-orm.workspace = true

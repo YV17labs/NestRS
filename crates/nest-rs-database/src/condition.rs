@@ -3,8 +3,10 @@
 use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr, Not};
 
-use crate::expression::Expr;
-use crate::sql::Sql;
+use crate::expression::{Expr, written};
+use crate::relation::Related;
+use crate::sql::{Row, Sql, operator};
+use crate::table;
 
 /// What a row of `E` meets: comparisons of its columns, joined with `&`, `|` and `!`. Rust
 /// keeps `&&` and `||` for a `bool`, which this is not.
@@ -13,7 +15,7 @@ use crate::sql::Sql;
 /// nothing beside it, a row's filter among them, can be left out by it.
 ///
 /// ```
-/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::entity;
 ///
 /// #[entity]
@@ -24,15 +26,16 @@ use crate::sql::Sql;
 /// }
 ///
 /// let read = Post::title.starts_with("Rust") | Post::votes.gte(10);
-/// let posts = Select::<Post>::unscoped().filter(read).statement();
-/// assert!(posts.text().ends_with(r#" WHERE (t1."title" LIKE $1::text OR t1."votes" >= $2::bigint)"#));
+/// let posts = Repo::<Post>::unscoped().filter(read).statement().unwrap();
+/// let (title, votes) = (r#"t1."title" OPERATOR(pg_catalog.~~) $1::text"#, r#"t1."votes" OPERATOR(pg_catalog.>=) $2::bigint"#);
+/// assert!(posts.text().ends_with(&format!(" WHERE ({title} OR {votes})")));
 /// ```
 ///
 /// What no comparison says is written in SQL by `condition!`, which refuses at compile
 /// time a text that would read a table or leave its parentheses:
 ///
 /// ```
-/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::{condition, entity};
 ///
 /// #[entity]
@@ -45,7 +48,7 @@ use crate::sql::Sql;
 /// let found = condition!(
 ///     "to_tsvector('simple', {Post::body}) @@ plainto_tsquery('simple', {words})"
 /// );
-/// let posts = Select::<Post>::unscoped().filter(found).statement();
+/// let posts = Repo::<Post>::unscoped().filter(found).statement().unwrap();
 /// assert!(posts.text().ends_with("@@ plainto_tsquery('simple', ($1::text)))"));
 /// ```
 pub struct Condition<E> {
@@ -63,19 +66,27 @@ pub trait Unequal<E> {
     fn unequal(self) -> Condition<E>;
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum Node {
     Compare(Expr, Op, Expr),
+    /// That its two sides are two values, a null being one.
+    Distinct(Expr, Expr),
     /// Whether it is null, or is not.
     Null(Expr, bool),
     /// One that is true by itself.
     Holds(Expr),
+    /// The same, of texts of this crate no row can fail.
+    Sure(&'static [&'static str], Vec<Expr>),
     All(Vec<Node>),
     Any(Vec<Node>),
     Not(Box<Node>),
+    /// That the row it points to is there, and meets a condition of its own.
+    Related(Box<Related>),
+    /// The same condition, asked of the row a write found, as it stood.
+    OfOld(Box<Node>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Op {
     Eq,
     Ne,
@@ -83,7 +94,6 @@ pub(crate) enum Op {
     Lte,
     Gt,
     Gte,
-    DistinctFrom,
     In,
     NotIn,
     Like,
@@ -94,17 +104,16 @@ impl Op {
     /// What stands between its two sides, and after them.
     fn texts(self) -> (&'static str, &'static str) {
         match self {
-            Self::Eq => (" = ", ""),
-            Self::Ne => (" <> ", ""),
-            Self::Lt => (" < ", ""),
-            Self::Lte => (" <= ", ""),
-            Self::Gt => (" > ", ""),
-            Self::Gte => (" >= ", ""),
-            Self::DistinctFrom => (" IS DISTINCT FROM ", ""),
-            Self::In => (" = ANY(", ")"),
-            Self::NotIn => (" <> ALL(", ")"),
-            Self::Like => (" LIKE ", ""),
-            Self::ILike => (" ILIKE ", ""),
+            Self::Eq => (operator!("="), ""),
+            Self::Ne => (operator!("<>"), ""),
+            Self::Lt => (operator!("<"), ""),
+            Self::Lte => (operator!("<="), ""),
+            Self::Gt => (operator!(">"), ""),
+            Self::Gte => (operator!(">="), ""),
+            Self::In => (concat!(operator!("="), "ANY("), ")"),
+            Self::NotIn => (concat!(operator!("<>"), "ALL("), ")"),
+            Self::Like => (operator!("~~"), ""),
+            Self::ILike => (operator!("~~*"), ""),
         }
     }
 }
@@ -115,11 +124,6 @@ impl<E> Condition<E> {
             node,
             of: PhantomData,
         }
-    }
-
-    /// The one `texts` write, one of `slots` standing between each and the next.
-    pub(crate) fn written(texts: &'static [&'static str], slots: Vec<Expr>) -> Self {
-        Self::new(Node::Holds(Expr::Written(texts, slots)))
     }
 
     /// The same, and false where `held` is null, of which SQL answers nothing: `!` before it
@@ -152,13 +156,7 @@ impl<E> BitAnd for Condition<E> {
     type Output = Self;
 
     fn bitand(self, other: Self) -> Self {
-        let of = |node| match node {
-            Node::All(nodes) => nodes,
-            node => vec![node],
-        };
-        let mut nodes = of(self.node);
-        nodes.extend(of(other.node));
-        Self::new(Node::All(nodes))
+        Self::new(Node::all([self.node, other.node]))
     }
 }
 
@@ -166,13 +164,7 @@ impl<E> BitOr for Condition<E> {
     type Output = Self;
 
     fn bitor(self, other: Self) -> Self {
-        let of = |node| match node {
-            Node::Any(nodes) => nodes,
-            node => vec![node],
-        };
-        let mut nodes = of(self.node);
-        nodes.extend(of(other.node));
-        Self::new(Node::Any(nodes))
+        Self::new(Node::any([self.node, other.node]))
     }
 }
 
@@ -196,6 +188,60 @@ impl Node {
         Self::Compare(left, op, right)
     }
 
+    /// What meets each of `nodes`, a group of them counting for those it holds: how many calls
+    /// said them changes nothing.
+    pub(crate) fn all(nodes: impl IntoIterator<Item = Self>) -> Self {
+        Self::group(nodes, Self::operands, Self::All)
+    }
+
+    /// The same, of what meets any of them.
+    pub(crate) fn any(nodes: impl IntoIterator<Item = Self>) -> Self {
+        let held = |node| match node {
+            Self::Any(nodes) => nodes,
+            node => vec![node],
+        };
+        Self::group(nodes, held, Self::Any)
+    }
+
+    /// `nodes` in one `group`, each giving what it `held`. The first one's list is kept and grows: a
+    /// condition said in thousands of calls would otherwise be moved whole by each.
+    fn group(
+        nodes: impl IntoIterator<Item = Self>,
+        held: impl Fn(Self) -> Vec<Self>,
+        group: fn(Vec<Self>) -> Self,
+    ) -> Self {
+        let mut nodes = nodes.into_iter();
+        let mut all = nodes.next().map(&held).unwrap_or_default();
+        nodes.for_each(|node| all.extend(held(node)));
+        match all.len() {
+            1 => all.remove(0),
+            _ => group(all),
+        }
+    }
+
+    /// Those a row meets it by meeting each of.
+    pub(crate) fn operands(self) -> Vec<Self> {
+        match self {
+            Self::All(nodes) => nodes,
+            node if node.is_always() => Vec::new(),
+            node => vec![node],
+        }
+    }
+
+    /// Whether asking it of a row may fail, which would tell of one its caller may not read.
+    pub(crate) fn can_fail(&self) -> bool {
+        match self {
+            Self::Compare(left, _, right) | Self::Distinct(left, right) => {
+                left.can_fail() || right.can_fail()
+            }
+            Self::Null(held, _) | Self::Holds(held) => held.can_fail(),
+            Self::Sure(_, slots) => slots.iter().any(Expr::can_fail),
+            Self::All(nodes) | Self::Any(nodes) => nodes.iter().any(Self::can_fail),
+            Self::Not(node) | Self::OfOld(node) => node.can_fail(),
+            Self::Related(related) => related.condition.can_fail(),
+        }
+    }
+
     /// One operand: a comparison, `TRUE`, `FALSE`, `NOT (…)` or a parenthesised group.
     pub(crate) fn write(self, sql: &mut Sql) {
         match self {
@@ -206,18 +252,31 @@ impl Node {
                 right.write(sql);
                 sql.push(after);
             }
+            // `IS DISTINCT FROM` takes no schema for the `=` it looks for.
+            Self::Distinct(left, right) => {
+                sql.push("(");
+                Self::compare(left.clone(), Op::Eq, right.clone()).write(sql);
+                sql.push(" OR (");
+                left.write(sql);
+                sql.push(" IS NULL AND ");
+                right.write(sql);
+                sql.push(" IS NULL)) IS NOT TRUE");
+            }
             Self::Null(held, null) => {
                 held.write(sql);
                 sql.push(if null { " IS NULL" } else { " IS NOT NULL" });
             }
             Self::Holds(held) => held.write(sql),
+            Self::Sure(texts, slots) => written(texts, slots, sql),
             Self::All(nodes) => group(nodes, " AND ", "TRUE", sql),
             Self::Any(nodes) => group(nodes, " OR ", "FALSE", sql),
             Self::Not(node) => {
                 sql.push("NOT (");
-                node.write(sql);
+                sql.negated(|sql| node.write(sql));
                 sql.push(")");
             }
+            Self::Related(related) => table::related(*related, sql),
+            Self::OfOld(node) => sql.off(Row::Old, |sql| node.write(sql)),
         }
     }
 }

@@ -1,0 +1,5 @@
+error: #[column] `tenant`: `Post` belongs to the tenant of `org_id` already, and a row has one — take it off
+  --> tests/integration/diagnostics/database/entity_tenant_twice.rs:10:14
+   |
+10 |     #[column(tenant)]
+   |              ^^^^^^

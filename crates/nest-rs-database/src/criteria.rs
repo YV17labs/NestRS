@@ -1,0 +1,110 @@
+//! [`Criteria`] — what a caller asks of the rows a statement finds.
+
+use crate::changeset::Changeset;
+use crate::column_name::ColumnName;
+use crate::condition::{Condition, Node, Op};
+use crate::entity::EntityInfo;
+use crate::expression::Expr;
+use crate::order::Order;
+use crate::relation::RelationInfo;
+use crate::sql::Sql;
+use crate::value::Value;
+
+/// What a caller asks of the rows a statement finds, beside what filters them for it: what each
+/// meets, their order and how many.
+#[derive(Clone, Default)]
+pub struct Criteria {
+    pub(crate) conditions: Vec<Node>,
+    orders: Vec<Order>,
+    limit: Option<u64>,
+    offset: Option<u64>,
+}
+
+impl Criteria {
+    /// The rows that meet `condition` too.
+    pub fn filter<E>(&mut self, condition: Condition<E>) {
+        self.conditions.push(condition.node);
+    }
+
+    /// The rows holding what `row` gives each of `key` too.
+    pub fn holding(&mut self, row: &Changeset, key: &[ColumnName]) {
+        let held = |(column, to)| Node::compare(Expr::Column(column), Op::Eq, to);
+        self.conditions.extend(row.given(key).map(held));
+    }
+
+    /// The rows of `entity` whose `relation` points to a row of one of `keys` too.
+    pub fn pointing(
+        &mut self,
+        entity: &'static EntityInfo,
+        relation: &RelationInfo,
+        keys: Vec<Value>,
+    ) {
+        let column = &entity.columns[relation.key];
+        let keys = Expr::Value(Value::List(&column.sql, keys));
+        let held = Node::compare(Expr::Column(column.name), Op::In, keys);
+        self.conditions.push(held);
+    }
+
+    /// The rows in `order`, those it leaves equal in the orders after it, then by the key.
+    pub fn order_by(&mut self, order: impl Into<Order>) {
+        self.orders.push(order.into());
+    }
+
+    /// At most `limit` rows; `None` for all of them.
+    pub fn limit(&mut self, limit: Option<u64>) {
+        self.limit = limit;
+    }
+
+    /// One row at most.
+    pub fn one(&mut self) {
+        self.limit = Some(self.limit.map_or(1, |limit| limit.min(1)));
+    }
+
+    /// Past the first `offset` rows; `None` for none skipped.
+    pub fn offset(&mut self, offset: Option<u64>) {
+        self.offset = offset;
+    }
+
+    /// Whether the rows it asks for are put in an order, or counted off.
+    pub(crate) fn is_ordered(&self) -> bool {
+        !self.orders.is_empty() || self.limit.is_some() || self.offset.is_some()
+    }
+
+    /// Write its order, which the columns of the key none of its orders names close, in the last
+    /// one's direction, then how many: nothing where neither was asked. `write` writes what it goes
+    /// by.
+    pub(crate) fn write_order(
+        mut self,
+        entity: &EntityInfo,
+        sql: &mut Sql,
+        write: impl Fn(Expr, &mut Sql),
+    ) {
+        if let Some(descending) = self.orders.last().map(|last| last.descending) {
+            for place in entity.key {
+                let key = entity.columns[*place].name;
+                let named = |order: &Order| matches!(order.by, Expr::Column(name) if name == key);
+                if !self.orders.iter().any(named) {
+                    self.orders.push(Order {
+                        by: Expr::Column(key),
+                        descending,
+                        nulls: "",
+                    });
+                }
+            }
+        }
+        let mut joint = " ORDER BY ";
+        for order in self.orders {
+            sql.push(joint);
+            write(order.by, sql);
+            sql.push(if order.descending { " DESC" } else { " ASC" });
+            sql.push(order.nulls);
+            joint = ", ";
+        }
+        for (word, rows) in [(" LIMIT ", self.limit), (" OFFSET ", self.offset)] {
+            if let Some(rows) = rows {
+                sql.push(word);
+                sql.bind(Value::BigInt(i64::try_from(rows).unwrap_or(i64::MAX)));
+            }
+        }
+    }
+}

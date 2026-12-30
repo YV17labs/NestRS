@@ -10,9 +10,9 @@ use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::ParseStream;
 use syn::spanned::Spanned as _;
-use syn::{Expr, Field, Fields, ItemStruct, Token, Type};
+use syn::{Expr, Field, Fields, ItemStruct, Token, Type, Visibility};
 
-use crate::entity::{Column, place, taken};
+use crate::entity::{Column, place, quiet, stays, taken};
 
 /// Every key `#[relation]` takes.
 const RELATION: Grammar = Grammar::new("relation", &["key", "on_delete"]);
@@ -56,6 +56,8 @@ fn column_name(input: ParseStream<'_>) -> syn::Result<Ident> {
 
 pub(crate) struct Relation {
     pub(crate) name: Ident,
+    vis: Visibility,
+    ty: Type,
     /// The place of its key among the entity's columns.
     pub(crate) key: usize,
     pub(crate) info: TokenStream,
@@ -149,7 +151,8 @@ impl Relation {
         let at = Span::call_site().located_at(ty.span());
         let target = quote_spanned!(at=> ::nest_rs_database::__private::target::<#ty, #key_ty>());
         let on_delete = match on_delete {
-            "cascade" => quote!(OnDelete::Cascade),
+            "cascade" if stays(columns) => quote!(OnDelete::Cascade),
+            "cascade" => quote_spanned!(at=> cascade::<#ty>()),
             "set_null" => quote!(set_null::<#key_ty>()),
             _ => quote!(OnDelete::Restrict),
         };
@@ -160,8 +163,23 @@ impl Relation {
         });
         Some(Self {
             name: ident,
+            vis: field.vis,
+            ty: field.ty,
             key,
             info,
         })
+    }
+
+    /// The constant naming it, which a condition asks something of.
+    pub(crate) fn constant(&self, entity: &Ident, columns: &[Column]) -> TokenStream {
+        let (vis, ty, name) = (&self.vis, &self.ty, quiet(&self.name));
+        let doc = format!("The `{}` relation.", self.name.unraw());
+        let key = &columns[self.key].name;
+        let at = Span::call_site().located_at(ty.span());
+        quote_spanned! {at=>
+            #[doc = #doc]
+            #vis const #name: ::nest_rs_database::__private::Relation<#entity, #ty> =
+                ::nest_rs_database::__private::Relation::__nestrs_named(#key);
+        }
     }
 }

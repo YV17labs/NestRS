@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use nest_rs_config::{ConfigService, Environment};
 use nest_rs_core::EnvPrefix;
-use nest_rs_database::__private::{DatabaseConfig, DirectDialer};
-use nest_rs_orm::__private::{TestDatabase, Waits};
+use nest_rs_database::__private::{DatabaseConfig, DatabasePool, DirectDialer};
+use nest_rs_orm::__private::{Migration, TestDatabase, Waits};
 use nest_rs_testing::{load_project_env, url_as, wait_for};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow};
-use sqlx::{AssertSqlSafe, Executor as _, FromRow};
+use sqlx::{AssertSqlSafe, Executor as _, FromRow, Row as _};
 
 use crate::child::{Folder, Migrate, WAITS};
 
@@ -50,10 +50,20 @@ SELECT line FROM (
 
 impl Lab {
     pub(crate) async fn new() -> Self {
-        let database = TestDatabase::create_with(server(), &[]).await;
+        Self::holding(&[]).await
+    }
+
+    /// One holding what `list` makes.
+    pub(crate) async fn holding(list: &'static [Migration]) -> Self {
+        let database = TestDatabase::create_with(server(), list).await;
         let database = database.expect("a database of the test's own");
         let session = session(database.url()).await;
         Self { session, database }
+    }
+
+    /// The pool of an app on it.
+    pub(crate) fn pool(&self) -> DatabasePool {
+        DatabasePool::new(&at(self.url())).expect("a URL it takes")
     }
 
     pub(crate) fn url(&self) -> &str {
@@ -87,6 +97,27 @@ impl Lab {
         let rows = rows.await.expect(query);
         let rows: Result<Vec<T>, _> = rows.iter().map(T::from_row).collect();
         rows.expect(query)
+    }
+
+    /// What `statement` answers, each value of a row in the server's words, or its refusal: it is
+    /// undone either way.
+    pub(crate) async fn tried(&mut self, statement: &str) -> Result<Vec<Vec<String>>, String> {
+        self.execute("BEGIN").await;
+        let text = format!("{statement}; SET CONSTRAINTS ALL IMMEDIATE");
+        let answer = self
+            .session
+            .fetch_all(sqlx::raw_sql(AssertSqlSafe(text)))
+            .await;
+        self.execute("ROLLBACK").await;
+        let told = |row: &PgRow| -> Vec<String> {
+            let one = |place| {
+                let value = row.try_get_raw(place).expect("a column");
+                value.as_str().unwrap_or("NULL").to_owned()
+            };
+            (0..row.len()).map(one).collect()
+        };
+        let rows = answer.map_err(|refused| refused.to_string())?;
+        Ok(rows.iter().map(told).collect())
     }
 
     /// Hold the migration lock, as another run does.
@@ -167,6 +198,12 @@ pub(crate) async fn session(url: &str) -> PgConnection {
     let dialer = DirectDialer::new(&at(url), "nestrs test").expect("a URL it takes");
     let (session, _id) = dialer.open().await.expect("it opens");
     session
+}
+
+/// Run `statements` on `session`.
+pub(crate) async fn run(session: &mut PgConnection, statements: &str) {
+    let ran = session.execute(sqlx::raw_sql(AssertSqlSafe(statements)));
+    ran.await.expect(statements);
 }
 
 /// Whether there is a database of this name, as [`Lab::is`] asks.

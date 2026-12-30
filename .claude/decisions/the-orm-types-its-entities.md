@@ -163,3 +163,10 @@ It closes what the limits above leave to it: an app does not start on a column o
 one whose collation is not deterministic, a domain over a native enum or a type lacking a
 variant's label, and its refusal names the field (`the-boot-holds-entities-to-the-schema.md`).
 What changes once it runs is still met by the statement that meets it.
+
+## 2026-12-25 — `Repo` reads the rows
+
+`Select` is gone, and `Repo` stands in its place (`the-orm-holds-every-row-to-its-caller.md`). The
+one function that finds rows writes its caller's filter beside that of the live ones, and a deleted
+row is read where the code says `with_tombstones` or `scoped(Delete)`. A grant is a condition on an
+entity. `on_delete` holds of a row kept with a `deleted_at` as of one erased.

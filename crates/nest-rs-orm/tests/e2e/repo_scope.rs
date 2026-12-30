@@ -1,0 +1,835 @@
+//! Covers `src/repo_scope.rs`: every path to a row under two tenants, each filter it holds taken
+//! away in turn.
+
+use std::fmt::Write as _;
+use std::ops::Range;
+
+use nest_rs_authz::__private::RowRules;
+use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
+use nest_rs_database::__private::{BelongsTo, Condition, Entity, Statement, Timestamp, Value};
+use nest_rs_orm::__private::{
+    Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
+    unqualified,
+};
+use nest_rs_orm_macros::{condition, entity, expression};
+
+use crate::BLOG;
+use crate::blog::{
+    Author, Comment, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit,
+};
+use crate::lab::Lab;
+
+/// What the people of an org may do: the posts of an author of theirs who is not banned are
+/// theirs to write too.
+fn rules(rules: &mut RowRules<'_>, org: i64) {
+    let mut org = rules.tenant(org);
+    org.can(Read, (Author, Post, Comment));
+    org.can((Create, Update, Delete), Post)
+        .when(Post::author.has(Author::banned.eq(false)));
+}
+
+/// `statement` with each value it binds written in it.
+fn told(statement: &Statement) -> String {
+    let mut text = unqualified(statement.text());
+    for (place, value) in statement.values().iter().enumerate().rev() {
+        let value = match value {
+            Value::BigInt(number) => number.to_string(),
+            Value::Bool(held) => held.to_string(),
+            Value::Text(text) => format!("'{text}'"),
+            Value::Label(_, label) => format!("'{label}'"),
+            Value::Timestamp(at) => format!("'{at}'"),
+            Value::Null(_) => "NULL".to_owned(),
+            other => panic!("no path binds {other:?}"),
+        };
+        text = text.replace(&format!("${}::", place + 1), &format!("{value}::"));
+    }
+    text
+}
+
+/// Where `text` holds a row to its tenant, or to being live, or deleted.
+fn filters(text: &str) -> Vec<Range<usize>> {
+    let ends = [
+        r#"."deleted_at" IS NULL"#,
+        r#"."deleted_at" IS NOT NULL"#,
+        r#"."org_id" = 1::bigint"#,
+    ];
+    let mut found: Vec<_> = ends
+        .iter()
+        .flat_map(|end| text.match_indices(end))
+        .map(|(at, end)| text[..at].rfind('t').expect("its row's name")..at + end.len())
+        .collect();
+    found.sort_by_key(|place| place.start);
+    found
+}
+
+/// One path to a row, for a caller of org 1: what it sends in each of its cases, how many filters
+/// that holds, and the rows the first of them answers, where they are said.
+struct Path {
+    said: &'static str,
+    cases: Vec<String>,
+    filters: usize,
+    answers: &'static [i64],
+}
+
+/// Those `sends` answers in a unit of that caller's.
+async fn cases(
+    lab: &Lab,
+    sends: impl FnOnce() -> Result<Vec<Statement>, RepoError> + Send,
+) -> Vec<String> {
+    let caller = For::Caller(ability(|of| rules(of, 1)));
+    let sent = unit(lab.pool(), caller, async { sends() }).await;
+    sent.expect("statements").iter().map(told).collect()
+}
+
+async fn read<E: Entity>(
+    lab: &Lab,
+    said: &'static str,
+    select: RepoSelect<E>,
+    (filters, answers): (usize, &'static [i64]),
+) -> Path {
+    Path {
+        said,
+        cases: cases(lab, || Ok(vec![select.statement()?])).await,
+        filters,
+        answers,
+    }
+}
+
+/// What `text` answers, each row whole, or that the server refuses it: nothing of it is kept.
+async fn answered(lab: &mut Lab, text: &str) -> Vec<Vec<String>> {
+    let rows = lab.tried(text).await;
+    let mut rows = rows.unwrap_or_else(|refused| vec![vec![refused]]);
+    rows.sort_unstable();
+    rows
+}
+
+/// Each filter `path` holds that none of its cases misses when it is taken away.
+async fn unmissed(lab: &mut Lab, path: Path, report: &mut String) {
+    let first = &path.cases[0];
+    let found = filters(first);
+    assert_eq!(found.len(), path.filters, "{}: {first}", path.said);
+    if !path.answers.is_empty() {
+        let rows = answered(lab, first).await;
+        let ids: Vec<i64> = rows
+            .iter()
+            .map(|row| row[0].parse().expect("an id"))
+            .collect();
+        assert_eq!(ids, path.answers, "{}: {first}", path.said);
+    }
+    // One that moves by itself, as a sequence does through an undo, would miss every filter.
+    for case in &path.cases {
+        let again = answered(lab, case).await;
+        assert_eq!(answered(lab, case).await, again, "{}: {case}", path.said);
+    }
+    for (place, filter) in found.into_iter().enumerate() {
+        let mut missed = false;
+        for case in &path.cases {
+            let at = filters(case).swap_remove(place);
+            let without = format!("{}true{}", &case[..at.start], &case[at.end..]);
+            missed |= answered(lab, &without).await != answered(lab, case).await;
+        }
+        if !missed {
+            let _ = writeln!(report, "{}: `{}` {place}", path.said, &first[filter]);
+        }
+    }
+}
+
+fn unbanned() -> Condition<Post> {
+    Post::author.has(Author::banned.eq(false))
+}
+
+fn by_others() -> Condition<Post> {
+    Post::author.has(Author::id.ne(1) & Author::id.ne(5))
+}
+
+fn any_of<const N: usize>(ids: [i64; N]) -> Condition<Post> {
+    let ids = ids.map(|id| Post::id.eq(id)).into_iter();
+    ids.reduce(|a, b| a | b).expect("a condition")
+}
+
+const POSTS: &[i64] = &[100, 110, 120, 130, 140, 150];
+
+#[tokio::test]
+async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
+    let mut lab = Lab::holding(BLOG).await;
+    let (posts, every) = (
+        || Repo::<Post>::scoped(Read),
+        || Repo::<Post>::unscoped().limit(None),
+    );
+    let last = posts().order_by(Post::id.desc()).limit(1);
+    let comments = Repo::<Comment>::scoped(Read).filter(Comment::post.has(unbanned()));
+    let paths = [
+        read(&lab, "all", posts(), (2, POSTS)).await,
+        read(&lab, "one", last, (2, &[150])).await,
+        read(
+            &lab,
+            "any of",
+            posts().filter(any_of([110, 111, 210])),
+            (2, &[110]),
+        )
+        .await,
+        read(&lab, "a relation", posts().filter(unbanned()), (4, &[110])).await,
+        // An author of another org, or deleted, is no author to its reader.
+        read(
+            &lab,
+            "none related",
+            posts().filter(!by_others()),
+            (4, POSTS),
+        )
+        .await,
+        read(&lab, "a relation of a relation", comments, (6, &[1100])).await,
+        read(
+            &lab,
+            "with the deleted",
+            Repo::<Post>::with_tombstones(Read),
+            (1, &[]),
+        )
+        .await,
+        // The relation is the grant's own, held to live rows alone.
+        read(
+            &lab,
+            "to delete",
+            Repo::<Post>::scoped(Delete),
+            (2, &[110, 111, 130, 131]),
+        )
+        .await,
+        read(&lab, "unscoped", every(), (1, &[])).await,
+        read(
+            &lab,
+            "unscoped, a relation",
+            every().filter(!by_others()),
+            (2, &[]),
+        )
+        .await,
+    ];
+    let mut report = String::new();
+    for path in paths {
+        unmissed(&mut lab, path, &mut report).await;
+    }
+    assert!(report.is_empty(), "nothing misses:\n{report}");
+}
+
+/// A post of `org` by `author`, inserted by one of org 1.
+fn inserted(slug: &str, org: i64, author: i64) -> RepoInsert<Post> {
+    let new = new(slug).set(Post::org_id, org);
+    new.set(Post::author_id, author)
+}
+
+/// A draft, whose org and author its caller's grants give.
+fn new(slug: &str) -> RepoInsert<Post> {
+    let new = NewPost {
+        slug: slug.into(),
+        title: "New".into(),
+    };
+    Repo::insert(new).set(Post::status, PostStatus::Draft)
+}
+
+/// A trigger that gives org 2 each post inserted.
+const GIVEN_AWAY: &str = "\
+    CREATE FUNCTION given() RETURNS trigger LANGUAGE plpgsql AS \
+        'BEGIN NEW.org_id := 2; RETURN NEW; END'; \
+    CREATE TRIGGER given BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION given(); ";
+
+/// The rows a write finds, in each of its cases; what it leaves of them; and, in an upsert, what
+/// it would insert.
+#[tokio::test]
+async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
+    let mut lab = Lab::holding(BLOG).await;
+    // 110 is by `ada`, 120 by `bob`, deleted, 130 by `eve`, of org 2, 111 deleted, 210 org 2's.
+    let change = |id| Repo::<Post>::update(id).set(Post::title, "New");
+    let update = cases(&lab, || {
+        let found = [110, 111, 120, 210].map(|id| change(id).statement());
+        // An org a grant refuses of itself is sent only where the database computes it.
+        let left = [
+            change(110)
+                .set(Post::org_id, expression!("{2_i64}" as i64))
+                .statement(),
+            change(110).set(Post::author_id, 2).statement(),
+        ];
+        let sent = found
+            .into_iter()
+            .chain(left)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(sent.into_iter().flatten().collect())
+    });
+    let update = update.await;
+    let many = cases(&lab, || {
+        // 130 would be given to org 2, and 110 to `bob`.
+        let moved = |rows: RepoUpdateMany<Post>| {
+            let org =
+                expression!("CASE WHEN {Post::id} = 130 THEN 2 ELSE {Post::org_id} END" as i64);
+            let by = expression!(
+                "CASE WHEN {Post::id} = 110 THEN 2 ELSE {Post::author_id} END" as Option<i64>
+            );
+            let moved = rows.set(Post::org_id, org).set(Post::author_id, by);
+            moved.statement()
+        };
+        let every = || Repo::<Post>::update_many(any_of([110, 111, 120, 130, 210]));
+        let first = every().order_by(Post::id.asc()).limit(9);
+        let sent = [moved(every())?, moved(first)?];
+        Ok(sent.into_iter().flatten().collect())
+    });
+    let mut many = many.await;
+    let bounded = many.pop().expect("two of them");
+    let insert = cases(&lab, || {
+        [1, 2]
+            .map(|by| inserted("new", 1, by).statement())
+            .into_iter()
+            .collect()
+    });
+    let mut insert = insert.await;
+    let upsert = cases(&lab, || {
+        let met = |slug, org, by| inserted(slug, org, by).or_update(Post::slug);
+        let told = [("new", 1, 1), ("new", 1, 2), ("p110", 1, 1)];
+        let told = told.map(|(slug, org, by)| met(slug, org, by).statement());
+        // The post of another org's, of a deleted author's, and given away.
+        let own = || met("p110", 1, 1).set(Post::title, "New");
+        let others = ["p210", "p120"].map(|slug| met(slug, 1, 1).statement());
+        let given = [
+            own()
+                .set(Post::org_id, expression!("{2_i64}" as i64))
+                .statement(),
+            own().set(Post::author_id, 2).statement(),
+        ];
+        let deleted = met("p111", 1, 1).statement();
+        let sent = told.into_iter().chain(others).chain(given);
+        sent.chain([deleted]).collect()
+    });
+    let mut upsert = upsert.await;
+    // 111 is met where an index of every row stands beside the one of the live ones.
+    let deleted = upsert.pop().expect("the last of them");
+    upsert.push(format!("CREATE UNIQUE INDEX ON post (slug); {deleted}"));
+    for new in [&mut insert, &mut upsert] {
+        // One of org 1's as it is sent, and org 2's as it is kept.
+        new.push(format!("{GIVEN_AWAY}{}", new[0]));
+        // An undo gives a sequence nothing back, but where the sequence itself was altered.
+        for case in new {
+            case.insert_str(0, "ALTER TABLE post ALTER id RESTART WITH 500; ");
+        }
+    }
+    let path = |said, cases, filters| Path {
+        said,
+        cases,
+        filters,
+        answers: &[],
+    };
+    let paths = [
+        // What it finds: three filters. What it leaves: two.
+        path("update", update, 5),
+        path("update many", many, 5),
+        path("update the first", vec![bounded], 5),
+        path("insert", insert, 2),
+        // Its key's index, what it finds, what it inserts, what it leaves.
+        path("upsert", upsert, 8),
+    ];
+    let mut report = String::new();
+    for path in paths {
+        unmissed(&mut lab, path, &mut report).await;
+    }
+    assert!(report.is_empty(), "nothing misses:\n{report}");
+}
+
+/// The rows a delete finds, and those what undoes one does.
+#[tokio::test]
+async fn every_table_a_delete_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
+    let mut lab = Lab::holding(BLOG).await;
+    type Way = fn(Condition<Post>) -> RepoDeleteMany<Post>;
+    let ways: [(_, Way, _, &'static [i64]); 3] = [
+        // One deleted already is erased too.
+        ("delete", Repo::<Post>::delete_many, 2, &[110, 111]),
+        ("soft delete", Repo::<Post>::soft_delete_many, 3, &[110]),
+        ("restore", Repo::<Post>::restore_many, 3, &[111]),
+    ];
+    let mut report = String::new();
+    for (said, way, filters, answers) in ways {
+        let sent = cases(&lab, || {
+            let every = || way(any_of([110, 111, 120, 121, 210, 211]));
+            let first = every().order_by(Post::id.asc()).limit(9);
+            Ok(vec![every().statement()?, first.statement()?])
+        });
+        for text in sent.await {
+            let found = text.split(" RETURNING ").next().expect("a statement");
+            let cases = vec![format!(r#"{found} RETURNING t1."id""#)];
+            let path = Path {
+                said,
+                cases,
+                filters,
+                answers,
+            };
+            unmissed(&mut lab, path, &mut report).await;
+        }
+    }
+    assert!(report.is_empty(), "nothing misses:\n{report}");
+}
+
+/// Rules on a post by its author, and on a comment by its post's: `ada`, 1, is not banned, and
+/// `mal`, 5, is.
+fn by_the_author(asks: usize) -> For {
+    let by = |banned: bool| Post::author.has(Author::banned.eq(banned));
+    For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        if asks == 1 {
+            org.can(Manage, Post).when(!by(true));
+            org.can(Manage, Comment).when(!Comment::post.has(by(true)));
+            return;
+        }
+        org.can(Manage, (Post, Comment));
+        // Barred where the author is banned, then where none who is not stands.
+        let barred = match asks {
+            0 => by(true),
+            2 => !!by(true),
+            _ => !by(false),
+        };
+        org.cannot(Manage, Post).when(barred.clone());
+        org.cannot(Manage, Comment).when(Comment::post.has(barred));
+    }))
+}
+
+/// A related row a soft delete stamped opens nothing: a denial still finds it, and a grant no more.
+#[tokio::test]
+async fn deleting_what_a_rule_asks_of_lifts_no_denial_and_opens_no_grant() {
+    for asks in 0..4 {
+        let mut lab = Lab::holding(BLOG).await;
+        let read = async |lab: &Lab| {
+            let posts = unit(lab.pool(), by_the_author(asks), async {
+                let of =
+                    || Post::id.eq(110) | Post::id.eq(111) | Post::id.eq(150) | Post::id.eq(151);
+                let posts = Repo::<Post>::with_tombstones(Read)
+                    .filter(of())
+                    .all()
+                    .await?;
+                let on = Comment::post_id.eq(110) | Comment::post_id.eq(150);
+                let comments = Repo::<Comment>::scoped(Read).filter(on).all().await?;
+                let comments = comments.iter().map(|comment| comment.post_id);
+                Ok((ids(&posts), comments.collect::<Vec<_>>()))
+            });
+            posts.await.expect("answers")
+        };
+        assert_eq!(read(&lab).await, (vec![110, 111], vec![110]), "{asks}");
+        lab.execute("UPDATE author SET deleted_at = now()").await;
+        // The last asks for an author who stands: with none, it bars them all.
+        let left = match asks {
+            3 => (vec![], vec![]),
+            _ => (vec![110, 111], vec![110]),
+        };
+        assert_eq!(read(&lab).await, left, "{asks}");
+        let kept = unit(lab.pool(), by_the_author(asks), async {
+            for id in [150, 151] {
+                let erased = Repo::<Post>::delete(id).await;
+                assert!(
+                    matches!(erased, Err(RepoError::NotFound)),
+                    "{asks}: {erased:?}"
+                );
+            }
+            let updated = Repo::<Post>::update(150).set(Post::title, "Over").await;
+            assert!(matches!(updated, Err(RepoError::NotFound)), "{asks}");
+            assert_eq!(
+                forbidden(new("his").set(Post::author_id, 5).await),
+                ["author_id"]
+            );
+            Ok(())
+        });
+        assert!(matches!(kept.await, Err(Failed::Unit(_))), "{asks}");
+    }
+}
+
+/// What a caller asks is of the live rows they read, a `!` before it or not: it opens nothing.
+#[tokio::test]
+async fn a_callers_own_filter_reaches_no_deleted_row_through_a_relation() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("UPDATE author SET deleted_at = now() WHERE id = 5")
+        .await;
+    let caller = For::Caller(ability(|of| rules(of, 1)));
+    let found = unit(lab.pool(), caller, async {
+        let banned = || Post::author.has(Author::banned.eq(true));
+        let his = Repo::<Post>::scoped(Read).filter(banned()).all().await?;
+        let others = Repo::<Post>::scoped(Read).filter(!banned()).all().await?;
+        Ok((ids(&his), ids(&others)))
+    });
+    let all = vec![100, 110, 120, 130, 140, 150];
+    assert_eq!(found.await.expect("answers"), (vec![], all));
+}
+
+/// The posts of org 1's authors, whom the server joins to them: it asks first what a caller does of
+/// each post.
+fn of_its_authors(rules: &mut RowRules<'_>) {
+    rules.can(Read, (Author, Comment));
+    let own = Post::author.has(Author::org_id.eq(1));
+    rules.can((Read, Update, Delete), Post).when(own);
+}
+
+/// What fails on the posts 130 and 131, by `eve`, of org 2.
+fn failing() -> Condition<Post> {
+    condition!("1 / (({Post::id} - 130) * ({Post::id} - 131)) = 0")
+}
+
+#[tokio::test]
+async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
+    let lab = Lab::holding(BLOG).await;
+    let own = || For::Caller(ability(of_its_authors));
+    let read = unit(lab.pool(), own(), async {
+        let posts = Repo::<Post>::scoped(Read).filter(failing()).all().await?;
+        let comments = Repo::<Comment>::scoped(Read).filter(Comment::post.has(failing()));
+        Ok((posts.len(), comments.all().await?.len()))
+    });
+    assert_eq!(read.await.expect("answers"), (4, 8));
+    let write = unit(lab.pool(), own(), async {
+        let changed = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
+        let first = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
+        Ok([
+            changed.await?,
+            first.order_by(Post::id.asc()).limit(1).await?,
+            Repo::<Post>::soft_delete_many(failing()).await?,
+            Repo::<Post>::restore_many(failing()).await?,
+            Repo::<Post>::delete_many(failing()).await?,
+        ])
+    });
+    assert_eq!(write.await.expect("writes"), [4, 1, 4, 8, 8]);
+}
+
+/// Another reading of `post`, with what the server computes as it reads a row.
+#[expect(dead_code, reason = "a few of its fields are asked of")]
+#[entity(table = "post")]
+struct Weighed {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    author_id: Option<i64>,
+    author: BelongsTo<Author>,
+    title: String,
+    #[column(generated)]
+    weight: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+#[tokio::test]
+async fn a_generated_column_that_fails_on_a_row_its_caller_may_not_reach_fails_nothing() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "ALTER TABLE post ADD weight bigint
+             GENERATED ALWAYS AS (1 / ((id - 130) * (id - 131))) VIRTUAL",
+    )
+    .await;
+    let own = For::Caller(ability(|rules| {
+        rules.can(Read, Author);
+        let own = Weighed::author.has(Author::org_id.eq(1));
+        rules.can((Read, Update), Weighed).when(own);
+    }));
+    let asked = unit(lab.pool(), own, async {
+        let light = || Weighed::weight.eq(0);
+        let posts = Repo::<Weighed>::scoped(Read).filter(light()).all().await?;
+        let changed = Repo::<Weighed>::update_many(light()).set(Weighed::title, "Own");
+        Ok((posts.len(), changed.limit(1).await?))
+    });
+    assert_eq!(asked.await.expect("answers"), (4, 1));
+}
+
+/// The server puts the rows of a table in an order before it joins them, where it finds that cheap.
+#[tokio::test]
+async fn a_row_its_caller_may_not_reach_fails_no_order_they_ask() {
+    let mut lab = Lab::holding(BLOG).await;
+    let name: Vec<(String,)> = lab.rows("SELECT current_database()::text").await;
+    for cheap in [
+        "parallel_setup_cost = 0",
+        "parallel_tuple_cost = 0",
+        "min_parallel_table_scan_size = 0",
+    ] {
+        let database = &name[0].0;
+        lab.execute(&format!("ALTER DATABASE \"{database}\" SET {cheap}"))
+            .await;
+    }
+    lab.execute("ANALYZE").await;
+    let own = For::Caller(ability(of_its_authors));
+    let first = unit(lab.pool(), own, async {
+        let by = expression!("1 / ({Post::id} - 130)" as i64);
+        Repo::<Post>::scoped(Read).order_by(by.asc()).one().await
+    });
+    assert_eq!(first.await.expect("rows").map(|post| post.id), Some(110));
+}
+
+/// A comparison of a column finds its rows by the column's index, and what can fail beside it, or
+/// alone, by the tenant's.
+#[tokio::test]
+async fn what_a_caller_asks_leaves_a_statement_its_indexes() {
+    let mut lab = Lab::holding(BLOG).await;
+    let posts = Repo::<Post>::scoped;
+    let read = cases(&lab, || {
+        let by_slug = posts(Read).filter(Post::slug.eq("p110") & failing());
+        Ok(vec![
+            posts(Read).filter(failing()).statement()?,
+            by_slug.statement()?,
+        ])
+    });
+    let read = read.await;
+    lab.execute("SET enable_seqscan = off").await;
+    for (index, column, text) in [
+        ("the_tenants", "org_id", &read[0]),
+        ("the_columns", "slug", &read[1]),
+    ] {
+        lab.execute(&format!("CREATE INDEX {index} ON post ({column})"))
+            .await;
+        let plan = lab.tried(&format!("EXPLAIN {text}")).await.expect("a plan");
+        assert!(plan.concat().concat().contains(index), "{plan:#?}");
+    }
+}
+
+/// What `body` answers for a caller whom two policies hold, whichever was asked first.
+async fn held_to_both<T: Send>(
+    lab: &Lab,
+    policies: fn() -> [Ability; 2],
+    first: usize,
+    body: impl Future<Output = Result<T, RepoError>> + Send,
+) -> Result<T, Failed> {
+    let mut policies = policies();
+    policies.rotate_left(first);
+    let [one, other] = policies;
+    let both = with_ability(other.into(), body);
+    unit(lab.pool(), For::Caller(one), both).await
+}
+
+/// The posts of org 1, and those of author 1. Both hold 110 and the deleted 111 alone: 100 and 101
+/// are of nobody, which the second compares with a null, and 210 of org 2.
+fn org_and_author() -> [Ability; 2] {
+    [
+        ability(|rules| rules.tenant(1).can(Manage, (Author, Post, Comment))),
+        ability(|rules| {
+            rules.can(Read, Author).when(Author::name.ne("ada"));
+            rules
+                .can((Create, Read, Update, Delete), Post)
+                .when(Post::author_id.eq(1));
+        }),
+    ]
+}
+
+fn ids(posts: &[Post]) -> Vec<i64> {
+    posts.iter().map(|post| post.id).collect()
+}
+
+/// That `write` is refused naming `columns`, and its unit with it.
+async fn refuses<T: Send>(
+    lab: &Lab,
+    policies: fn() -> [Ability; 2],
+    first: usize,
+    write: impl IntoFuture<Output = Result<T, RepoError>, IntoFuture: Send> + Send,
+    columns: &[&str],
+) {
+    let kept = held_to_both(lab, policies, first, async {
+        assert_eq!(forbidden(write.await), columns);
+        Ok(())
+    });
+    assert!(matches!(kept.await, Err(Failed::Unit(_))));
+}
+
+#[tokio::test]
+async fn a_row_two_policies_hold_is_read_where_each_reads_it() {
+    let lab = Lab::holding(BLOG).await;
+    for first in 0..2 {
+        let read = held_to_both(&lab, org_and_author, first, async {
+            let posts = Repo::<Post>::all().await?;
+            let mut deleted = Repo::<Post>::with_tombstones(Read).all().await?;
+            deleted.extend(Repo::<Post>::scoped(Delete).all().await?);
+            let mut found = Vec::new();
+            for id in [100, 110, 130, 210] {
+                found.extend(Repo::<Post>::find_by_id(id).await?);
+            }
+            // The second reads no comment, and not the author by whom the first finds 110.
+            let comments = Repo::<Comment>::all().await?;
+            let by_ada = Repo::<Post>::scoped(Read).filter(Post::author.has(Author::id.eq(1)));
+            assert_eq!((comments.len(), by_ada.all().await?.len()), (0, 0));
+            Ok([ids(&posts), ids(&deleted), ids(&found)])
+        });
+        let read = read.await.expect("answers");
+        assert_eq!(read, [vec![110], vec![110, 111, 110, 111], vec![110]]);
+    }
+}
+
+#[tokio::test]
+async fn a_row_two_policies_hold_is_written_where_each_writes_it_and_would_still() {
+    for first in 0..2 {
+        let lab = Lab::holding(BLOG).await;
+        // Left as one policy would have it, and not as the other: a null is no author of theirs.
+        let own = || Repo::<Post>::update(110);
+        let every = || Repo::<Post>::update_many(Post::id.gt(0));
+        refuses(
+            &lab,
+            org_and_author,
+            first,
+            own().set(Post::org_id, 2),
+            &["org_id"],
+        )
+        .await;
+        // Whichever policy holds it elsewhere, no slug held there is told.
+        let held = || new("p210").set(Post::org_id, 2);
+        refuses(&lab, org_and_author, first, held(), &["org_id"]).await;
+        for by in [Some(3), None] {
+            let theirs = own().set(Post::slug, "p210").set(Post::author_id, by);
+            refuses(&lab, org_and_author, first, theirs, &["author_id"]).await;
+            let given = own().set(Post::author_id, by);
+            refuses(&lab, org_and_author, first, given, &["author_id"]).await;
+            let given = every().set(Post::author_id, by);
+            refuses(&lab, org_and_author, first, given, &["author_id"]).await;
+        }
+
+        let write = held_to_both(&lab, org_and_author, first, async {
+            for id in [100, 130, 210] {
+                let updated = Repo::<Post>::update(id).set(Post::title, "Over").await;
+                let deleted = Repo::<Post>::delete(id).await;
+                let stamped = Repo::<Post>::soft_delete(id).await;
+                let restored = Repo::<Post>::restore(id + 1).await;
+                for none in [updated.map(drop), deleted, stamped, restored.map(drop)] {
+                    assert!(matches!(none, Err(RepoError::NotFound)), "{id}: {none:?}");
+                }
+            }
+            let own = Repo::<Post>::update(110).set(Post::title, "Own").await?;
+            assert_eq!(own.title, "Own");
+            let every = || Post::id.gt(0);
+            Ok([
+                Repo::<Post>::update_many(every())
+                    .set(Post::title, "Own")
+                    .await?,
+                Repo::<Post>::soft_delete_many(every()).await?,
+                Repo::<Post>::restore_many(Post::id.eq(110) | Post::id.gt(111)).await?,
+                Repo::<Post>::delete_many(every()).await?,
+            ])
+        });
+        assert_eq!(write.await.expect("counts"), [1, 1, 1, 2]);
+    }
+}
+
+#[tokio::test]
+async fn a_row_two_policies_hold_is_inserted_as_each_fills_it_and_met_where_each_reaches_it() {
+    for first in 0..2 {
+        let lab = Lab::holding(BLOG).await;
+        let kept = held_to_both(&lab, org_and_author, first, async {
+            // The one gives the org, the other the author.
+            let own = new("own").await?;
+            assert_eq!((own.org_id, own.author_id), (1, Some(1)));
+            let met = new("p110").or_existing(Post::slug).await?;
+            assert!(
+                matches!(met, Insertion::Existing(Post { id: 110, .. })),
+                "{met:?}"
+            );
+            let changed = new("p110").or_update(Post::slug).await?;
+            assert!(
+                matches!(changed, Upsertion::Updated(Post { id: 110, .. })),
+                "{changed:?}"
+            );
+            Ok(())
+        });
+        kept.await.expect("their own");
+        for (insert, column) in [
+            (new("a").set(Post::org_id, 2), "org_id"),
+            (new("b").set(Post::author_id, 3), "author_id"),
+            (new("c").set(Post::author_id, None), "author_id"),
+        ] {
+            refuses(&lab, org_and_author, first, insert, &[column]).await;
+        }
+        let met = || new("p110").or_update(Post::slug);
+        let (org, author) = (met().set(Post::org_id, 2), met().set(Post::author_id, 3));
+        refuses(&lab, org_and_author, first, org, &["org_id"]).await;
+        refuses(&lab, org_and_author, first, author, &["author_id"]).await;
+        // Out of the reach of the one, then of the other.
+        for slug in ["p130", "p210"] {
+            let met = [
+                held_to_both(&lab, org_and_author, first, async {
+                    new(slug).or_existing(Post::slug).await.map(drop)
+                })
+                .await,
+                held_to_both(&lab, org_and_author, first, async {
+                    new(slug).or_update(Post::slug).await.map(drop)
+                })
+                .await,
+            ];
+            for held in met {
+                assert!(
+                    matches!(held, Err(Failed::Repo(RepoError::UniqueViolation(_)))),
+                    "{slug}: {held:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Drafts to leave as they like, under a policy that names two columns, and under one that names two
+/// others and bars the posts of author 5.
+fn editor_and_columns() -> [Ability; 2] {
+    [
+        ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, Post);
+            org.can(Update, Post)
+                .from(Post::status.eq(PostStatus::Draft))
+                .fields((Post::status, Post::title));
+        }),
+        ability(|rules| {
+            rules.can(Read, Post);
+            rules
+                .can(Update, Post)
+                .fields((Post::status, Post::slug, Post::author_id));
+            rules
+                .cannot((Read, Update), Post)
+                .when(Post::author_id.eq(5));
+        }),
+    ]
+}
+
+#[tokio::test]
+async fn a_column_two_policies_name_is_set_where_each_permits_it_and_a_denial_of_either_holds() {
+    let lab = Lab::holding(BLOG).await;
+    for first in 0..2 {
+        // Each column one of them withholds, in the order the caller set them.
+        let set = Repo::<Post>::update(110).set(Post::slug, "own");
+        let set = set
+            .set(Post::status, PostStatus::Published)
+            .set(Post::title, "Own");
+        refuses(&lab, editor_and_columns, first, set, &["slug", "title"]).await;
+
+        let read = held_to_both(&lab, editor_and_columns, first, async {
+            // 150 is by the author denied, and 100 by none, which the denial compares with a null.
+            let posts = ids(&Repo::<Post>::all().await?);
+            let publish = |id| Repo::<Post>::update(id).set(Post::status, PostStatus::Published);
+            for id in [100, 150, 210] {
+                let none = publish(id).await;
+                assert!(matches!(none, Err(RepoError::NotFound)), "{id}: {none:?}");
+            }
+            let id = [110, 130][first];
+            assert_eq!(publish(id).await?.id, id);
+            // It is a draft no more.
+            let again = publish(id).await;
+            assert!(matches!(again, Err(RepoError::NotFound)), "{again:?}");
+            Ok(posts)
+        });
+        assert_eq!(read.await.expect("answers"), [110, 120, 130, 140]);
+    }
+}
+
+#[tokio::test]
+async fn a_write_one_policy_grants_nothing_of_leaves_every_row_as_it_was() {
+    fn writer_and_reader() -> [Ability; 2] {
+        [
+            ability(|rules| drop(rules.tenant(1).can(Manage, Post))),
+            ability(|rules| drop(rules.can(Read, Post))),
+        ]
+    }
+    let lab = Lab::holding(BLOG).await;
+    for first in 0..2 {
+        refuses(&lab, writer_and_reader, first, new("own"), &[]).await;
+        let written = held_to_both(&lab, writer_and_reader, first, async {
+            assert!(Repo::<Post>::find_by_id(110).await?.is_some());
+            let own = Repo::<Post>::update(110).set(Post::title, "Own").await;
+            let stamped = Repo::<Post>::soft_delete(110).await;
+            for none in [own.map(drop), stamped, Repo::<Post>::delete(110).await] {
+                assert!(matches!(none, Err(RepoError::NotFound)), "{none:?}");
+            }
+            let every = || Post::id.gt(0);
+            Ok([
+                Repo::<Post>::update_many(every())
+                    .set(Post::title, "Own")
+                    .await?,
+                Repo::<Post>::soft_delete_many(every()).await?,
+                Repo::<Post>::delete_many(every()).await?,
+            ])
+        });
+        assert_eq!(written.await.expect("counts"), [0, 0, 0]);
+    }
+}

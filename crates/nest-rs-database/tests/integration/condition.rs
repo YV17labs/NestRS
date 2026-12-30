@@ -1,7 +1,8 @@
 //! What each condition writes, always one operand, and the values bound beside it.
 
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Condition, Date, Entity, Select, SqlType, Timestamp, Value};
+use nest_rs_database::__private::{Condition, Date, Entity, SqlType, Timestamp, Value};
+use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -41,13 +42,30 @@ fn texts(values: &[&str]) -> Value {
 
 /// What a select filtered by each of `conditions` writes past its live rows.
 fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (String, Vec<Value>) {
-    let all = Select::<E>::unscoped();
-    let select = conditions.into_iter().fold(all, Select::filter);
-    let statement = select.statement();
-    let head = Select::<E>::unscoped().statement();
+    let all = Repo::<E>::unscoped().limit(None);
+    let select = conditions.into_iter().fold(all, RepoSelect::filter);
+    let statement = select.statement().unwrap();
+    let head = Repo::<E>::unscoped().limit(None).statement().unwrap();
     let past = statement.text().strip_prefix(head.text());
     let past = past.expect("the select of its live rows");
-    (past.to_owned(), statement.values().to_vec())
+    (unqualified(past), statement.values().to_vec())
+}
+
+/// The server would fail on the texts it follows up to there, and on them alone.
+#[test]
+fn a_pattern_ending_with_an_escape_of_nothing_is_refused() {
+    for (pattern, taken) in [
+        (r"a\\", true),
+        (r"a\", false),
+        (r"\\\", false),
+        ("a%", true),
+    ] {
+        for asked in [Post::title.like(pattern), Post::title.ilike(pattern)] {
+            let (_, values) = written([asked]);
+            let refused = matches!(values[0], Value::Refused(SqlType::Text, _));
+            assert_eq!(refused, !taken, "{pattern}");
+        }
+    }
 }
 
 #[test]
@@ -88,8 +106,8 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::likes.is_distinct_from(1),
-            r#"t1."likes" IS DISTINCT FROM $1::bigint"#,
-            vec![one.clone()],
+            r#"(t1."likes" = $1::bigint OR (t1."likes" IS NULL AND $2::bigint IS NULL)) IS NOT TRUE"#,
+            vec![one.clone(), one.clone()],
         ),
         (
             Post::title.eq("a"),
@@ -145,27 +163,27 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::title.contains("100%_\\"),
-            r#"t1."title" LIKE $1::text"#,
+            r#"t1."title" ~~ $1::text"#,
             vec![text(r"%100\%\_\\%")],
         ),
         (
             Post::slug.starts_with("a_"),
-            r#"t1."slug" LIKE $1::text"#,
+            r#"t1."slug" ~~ $1::text"#,
             vec![text(r"a\_%")],
         ),
         (
             Post::title.ends_with("a"),
-            r#"t1."title" LIKE $1::text"#,
+            r#"t1."title" ~~ $1::text"#,
             vec![text("%a")],
         ),
         (
             Post::title.like("a_%"),
-            r#"t1."title" LIKE $1::text"#,
+            r#"t1."title" ~~ $1::text"#,
             vec![text("a_%")],
         ),
         (
             Post::title.ilike("a%"),
-            r#"t1."title" ILIKE $1::text"#,
+            r#"t1."title" ~~* $1::text"#,
             vec![text("a%")],
         ),
         (
@@ -247,7 +265,7 @@ fn an_array_is_asked_what_it_holds_and_every_item_is_bound() {
         (Post::labels.eq(&owned[..]), equal, one()),
         (
             Post::notes.is_distinct_from(Post::labels),
-            r#"t1."notes" IS DISTINCT FROM t1."labels""#,
+            r#"(t1."notes" = t1."labels" OR (t1."notes" IS NULL AND t1."labels" IS NULL)) IS NOT TRUE"#,
             vec![],
         ),
     ] {
@@ -371,4 +389,15 @@ fn a_value_is_given_owned_or_borrowed() {
     ] {
         assert_eq!(written([borrowed]), written([owned]));
     }
+}
+
+#[test]
+fn a_condition_said_in_thousands_of_calls_costs_no_more_for_each() {
+    let each = || (0..65_536).map(|id| Post::id.eq(id));
+    let began = std::time::Instant::now();
+    let any = each().fold(Condition::never(), |held, one| held | one);
+    let all = each().fold(Condition::always(), |held, one| held & one);
+    let took = began.elapsed();
+    drop((any, all));
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
 }

@@ -8,13 +8,13 @@ use crate::order::{Said, Unsaid};
 use crate::value::{ColumnType, Scalar, Value};
 
 /// What a write of `E` sets to a `V`: a column, a group whole, or a place in a document. `R` is
-/// the entity of the row it finds, or `()` for an insert, which finds none; `S` is the
-/// compiler's to find.
+/// the entity of the row it finds, or `()` for an insert, which finds none, and [`Granted`] for one
+/// held to its caller's grants; `S` is the compiler's to find.
 #[diagnostic::on_unimplemented(
     message = "a write of `{E}` does not set a `{Self}` to a `{V}`",
     label = "no such write",
     note = "a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand",
-    note = "an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes"
+    note = "the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes"
 )]
 pub trait Settable<E, R, V, S> {
     /// Say so in `changes`.
@@ -75,6 +75,27 @@ where
     }
 }
 
+/// That an insert is held to its caller's grants, who then says neither its dates nor its key, but
+/// for what of it says whose the row is.
+pub struct Granted;
+
+/// An insert, whoever's.
+pub trait Inserting {}
+
+impl Inserting for () {}
+
+impl Inserting for Granted {}
+
+#[diagnostic::do_not_recommend]
+impl<E, R: Inserting, T, V, S> Settable<E, R, V, Whose<S>> for Column<E, Whose<T>>
+where
+    Column<E, T>: Settable<E, R, V, S>,
+{
+    fn set(self, value: V, changes: &mut Changeset) {
+        Column::<E, T>::of(self.name).set(value, changes);
+    }
+}
+
 macro_rules! told_apart {
     ($($(#[$doc:meta])* $name:ident: $nullable:expr, $nulls:ty;)+) => {$(
         $(#[$doc])*
@@ -100,6 +121,9 @@ macro_rules! told_apart {
 told_apart! {
     /// The type of a column an insert alone sets: the key, and the three dates.
     Kept: T::NULLABLE, T::Nulls;
+    /// The type of a column of the key that says whose a row is, `tenant` or `granted`: an insert
+    /// alone sets it, its caller's own among them, whose grants may leave it open.
+    Whose: T::NULLABLE, T::Nulls;
     /// The type of a member of a group under an `Option`: its column is null where the group is
     /// missing, and it is set to what a `T` is, since no read answers a group in part.
     InGroup: true, Unsaid;

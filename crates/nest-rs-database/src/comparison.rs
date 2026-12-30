@@ -8,6 +8,7 @@ use crate::date::Date;
 use crate::day;
 use crate::expression::{Expr, Expression};
 use crate::order::{Nullable, Nulls, Said};
+use crate::sql::operator;
 use crate::text::TextError;
 use crate::timestamp::Timestamp;
 use crate::value::{
@@ -55,7 +56,7 @@ impl Given<String> for &&str {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not compare with a `{T}`",
     label = "the column holds a `{T}`",
-    note = "a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`"
+    note = "a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`"
 )]
 pub trait Compared<E, T> {
     /// Whether it may be null.
@@ -217,6 +218,18 @@ fn escaped(text: String) -> String {
     escaped
 }
 
+const NOTHING_ESCAPED: &str = "a pattern ends with a `\\`, which escapes the letter after it";
+
+/// `pattern`, refused where the server would fail on the rows it follows up to its end.
+fn as_written(pattern: String) -> Expr {
+    let escapes = pattern.len() - pattern.trim_end_matches('\\').len();
+    Expr::Value(if escapes.is_multiple_of(2) {
+        Value::Text(pattern)
+    } else {
+        Value::Refused(SqlType::Text, NOTHING_ESCAPED)
+    })
+}
+
 /// A value a `P` may stand in: a part in a text, an item in an array.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is neither a text nor an array, which `contains` looks in",
@@ -242,7 +255,7 @@ impl<T: Listed, P: Given<T>> Containing<P> for Vec<T> {
 
 /// That the array `held` holds every item of `items`.
 fn holds_all<E>(held: Expr, items: Expr) -> Condition<E> {
-    Condition::written(&["", " @> ", ""], vec![held, items])
+    Condition::new(Node::Sure(&["", operator!("@>"), ""], vec![held, items]))
 }
 
 macro_rules! comparisons {
@@ -301,7 +314,7 @@ macro_rules! comparisons {
             where
                 T::Scalar: Equal,
             {
-                compare(self, Op::DistinctFrom, value.compared())
+                Condition::new(Node::Distinct(self.into(), value.compared()))
             }
 
             /// It is one of `values`; an empty list matches nothing.
@@ -371,12 +384,13 @@ macro_rules! comparisons {
                 self,
                 values: impl IntoIterator<Item: Given<<T::Scalar as Array>::Item>>,
             ) -> Condition<E> {
-                Condition::written(&["", " && ", ""], vec![self.into(), list(values)])
+                let slots = vec![self.into(), list(values)];
+                Condition::new(Node::Sure(&["", operator!("&&"), ""], slots))
             }
 
             /// How many items it holds; null where it is null.
             pub fn len(self) -> Expression<E, <T::Nulls as Nulls>::Of<i32>> {
-                Expression::new(Expr::Written(&["cardinality(", ")"], vec![self.into()]))
+                Expression::new(Expr::Written(&["pg_catalog.cardinality(", ")"], vec![self.into()]))
             }
 
             /// It with `item` past its last one, a null array being an empty one.
@@ -385,7 +399,7 @@ macro_rules! comparisons {
                 item: impl Given<<T::Scalar as Array>::Item>,
             ) -> Expression<E, T> {
                 let slots = vec![self.into(), value(item)];
-                Expression::new(Expr::Written(&["array_append(", ", ", ")"], slots))
+                Expression::new(Expr::Written(&["pg_catalog.array_append(", ", ", ")"], slots))
             }
         }
 
@@ -440,12 +454,12 @@ macro_rules! comparisons {
 
             /// It follows `pattern`, taken as written.
             pub fn like(self, pattern: impl Given<String>) -> Condition<E> {
-                compare(self, Op::Like, value(pattern))
+                compare(self, Op::Like, as_written(pattern.given()))
             }
 
             /// It follows `pattern`, taken as written, whatever the case.
             pub fn ilike(self, pattern: impl Given<String>) -> Condition<E> {
-                compare(self, Op::ILike, value(pattern))
+                compare(self, Op::ILike, as_written(pattern.given()))
             }
 
             /// It in lower case, as is whatever it is compared with.

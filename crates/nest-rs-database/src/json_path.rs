@@ -7,10 +7,11 @@ use serde::Serialize;
 use crate::changeset::Changeset;
 use crate::column::Column;
 use crate::comparison::Given;
-use crate::condition::{Condition, Unequal};
+use crate::condition::{Condition, Node, Unequal};
 use crate::expression::{Expr, Expression};
 use crate::json::{self, Document};
 use crate::settable::Settable;
+use crate::sql::operator;
 use crate::value::{ColumnType, Scalar, Value};
 
 /// The keys leading to a place in a document, each written in the source.
@@ -74,7 +75,8 @@ in_document!(NumberInDocument: i8, i16, i32, i64, f32, f64);
 /// type, but the row the update leaves is: one that no longer reads is not kept.
 ///
 /// ```
-/// use nest_rs_database::__private::{Json, Update};
+/// use nest_rs_database::__private::Json;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::entity;
 /// use serde::{Deserialize, Serialize};
 ///
@@ -89,7 +91,7 @@ in_document!(NumberInDocument: i8, i16, i32, i64, f32, f64);
 ///     preferences: Json<Preferences>,
 /// }
 ///
-/// let dark = Update::<Reader>::unscoped(7).set(Reader::preferences.path("theme"), "dark");
+/// let dark = Repo::<Reader>::unscoped().update(7).set(Reader::preferences.path("theme"), "dark");
 /// ```
 pub struct JsonPath<E, D> {
     document: D,
@@ -155,7 +157,7 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         let path = Value::Text(format!("strict $.{}.size()", self.joined()));
         Expression::new(Expr::Written(
             &[
-                "jsonb_path_query_first(",
+                "pg_catalog.jsonb_path_query_first(",
                 ", ",
                 "::jsonpath, '{}', true)::integer",
             ],
@@ -177,7 +179,7 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         });
         let document: Expr = self.document.into();
         let slots = vec![document.clone(), Expr::Value(held)];
-        let holds = Condition::written(&["", " @> ", ""], slots);
+        let holds = Condition::new(Node::Sure(&["", operator!("@>"), ""], slots));
         holds.false_of_a_null(document, self.nullable)
     }
 
@@ -186,14 +188,14 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         let path = format!("strict $ ? (@.{} {op} $v)", self.joined());
         let vars = json::document(value, |value| format!(r#"{{"v":{value}}}"#));
         let document: Expr = self.document.into();
-        let past = Condition::written(
-            &["jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
+        let past = Condition::new(Node::Sure(
+            &["pg_catalog.jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
             vec![
                 document.clone(),
                 Expr::Value(Value::Text(path)),
                 Expr::Value(vars),
             ],
-        );
+        ));
         past.false_of_a_null(document, self.nullable)
     }
 }
@@ -218,9 +220,14 @@ macro_rules! documents {
                 let key = Expr::Value(Scalar::into_value(key.given()));
                 let document: Expr = self.into();
                 // `?` is true too of an array holding the text, and of a document that is it.
-                let texts = &["", " ? ", " AND jsonb_typeof(", ") = 'object'"];
+                let texts = &[
+                    "",
+                    operator!("?"),
+                    " AND pg_catalog.jsonb_typeof(",
+                    concat!(")", operator!("="), "'object'"),
+                ];
                 let slots = vec![document.clone(), key, document.clone()];
-                let has = Condition::written(texts, slots);
+                let has = Condition::new(Node::Sure(texts, slots));
                 has.false_of_a_null(document, T::NULLABLE)
             }
         }

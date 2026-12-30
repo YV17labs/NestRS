@@ -5,23 +5,29 @@ use std::marker::PhantomData;
 
 use crate::column::Column;
 use crate::column_name::ColumnName;
+use crate::order::Nulls;
 use crate::sql::Sql;
 use crate::value::{ColumnType, Value};
 
 /// A value of one row, as a statement writes it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum Expr {
     /// One a caller holds, bound.
     Value(Value),
     /// A column of the row read.
     Column(ColumnName),
+    /// One the server computes as it reads it, unless its table stores it.
+    Generated(ColumnName),
     /// A text, or a list of them, in lower case.
     Caseless(Box<Expr>),
     /// The place in a list of what a row holds, null where it is not there.
     Position(Box<Expr>, Box<Expr>),
-    /// Texts written in the source, and what stands between one and the next.
+    /// Texts, and what stands between one and the next: the framework's own call `pg_catalog`
+    /// alone, and write nothing.
     Written(&'static [&'static str], Vec<Expr>),
-    /// What the insert an update stands for gives a column, never sent where none does.
+    /// What an app's source writes, which may call what writes.
+    Literal(Box<Expr>),
+    /// What the insert of an upsert gives a column, never sent where there is none.
     Given(ColumnName),
 }
 
@@ -36,66 +42,98 @@ impl Expr {
     /// Whether it is computed from the column `group`, or from a member of that group.
     pub(crate) fn reads(&self, group: &str) -> bool {
         match self {
-            Self::Column(read) => read.column == group,
-            Self::Caseless(held) => held.reads(group),
+            Self::Column(read) | Self::Generated(read) => read.column == group,
+            Self::Caseless(held) | Self::Literal(held) => held.reads(group),
             Self::Written(_, slots) => slots.iter().any(|slot| slot.reads(group)),
             _ => false,
+        }
+    }
+
+    /// Whether computing it of a row may fail: what a source writes may, what it adds up, and what
+    /// its table does.
+    pub(crate) fn can_fail(&self) -> bool {
+        match self {
+            Self::Value(_) | Self::Column(_) | Self::Given(_) => false,
+            Self::Caseless(held) | Self::Literal(held) => held.can_fail(),
+            Self::Position(list, held) => list.can_fail() || held.can_fail(),
+            Self::Written(..) | Self::Generated(_) => true,
+        }
+    }
+
+    /// Say in `columns` each one it is computed from.
+    pub(crate) fn columns(&self, columns: &mut Vec<ColumnName>) {
+        match self {
+            Self::Column(read) | Self::Generated(read) => columns.push(*read),
+            Self::Caseless(held) | Self::Literal(held) => held.columns(columns),
+            Self::Position(list, held) => {
+                list.columns(columns);
+                held.columns(columns);
+            }
+            Self::Written(_, slots) => slots.iter().for_each(|slot| slot.columns(columns)),
+            Self::Value(_) | Self::Given(_) => {}
         }
     }
 
     pub(crate) fn write(self, sql: &mut Sql) {
         match self {
             Self::Value(value) => sql.bind(value),
-            Self::Column(name) => sql.column(name),
+            Self::Column(name) | Self::Generated(name) => sql.column(name),
             Self::Caseless(held) => {
                 let (before, after) = if matches!(*held, Self::Value(Value::List(..))) {
                     (
-                        "ARRAY(SELECT lower(v) FROM unnest(",
+                        "ARRAY(SELECT pg_catalog.lower(v) FROM pg_catalog.unnest(",
                         ") WITH ORDINALITY AS u(v, n) ORDER BY n)",
                     )
                 } else {
-                    ("lower(", ")")
+                    ("pg_catalog.lower(", ")")
                 };
                 sql.push(before);
                 held.write(sql);
                 sql.push(after);
             }
-            Self::Given(name) => sql.given.given(name).write(sql),
+            Self::Given(name) => sql.given(name),
             Self::Position(list, held) => {
-                sql.push("array_position(");
+                sql.push("pg_catalog.array_position(");
                 list.write(sql);
                 sql.push(", ");
                 held.write(sql);
                 sql.push(")");
             }
-            // The one writer of a literal, always between parentheses of its own.
-            Self::Written(texts, slots) => {
-                let mut slots = slots.into_iter();
-                sql.push("(");
-                for text in texts {
-                    sql.push(text);
-                    match slots.next() {
-                        // A `[1]` written past it would otherwise be read as part of its type.
-                        Some(bound @ (Self::Value(_) | Self::Given(_))) => {
-                            sql.push("(");
-                            bound.write(sql);
-                            sql.push(")");
-                        }
-                        Some(slot) => slot.write(sql),
-                        None => {}
-                    }
-                }
-                sql.push(")");
+            Self::Written(texts, slots) => written(texts, slots, sql),
+            Self::Literal(held) => {
+                sql.calls();
+                held.write(sql);
             }
         }
     }
+}
+
+/// Write `texts`, each slot between two of them: the one writer of a literal, always between
+/// parentheses of its own.
+pub(crate) fn written(texts: &'static [&'static str], slots: Vec<Expr>, sql: &mut Sql) {
+    let mut slots = slots.into_iter();
+    sql.push("(");
+    for text in texts {
+        sql.push(text);
+        match slots.next() {
+            // A `[1]` written past it would otherwise be read as part of its type.
+            Some(bound @ (Expr::Value(_) | Expr::Given(_))) => {
+                sql.push("(");
+                bound.write(sql);
+                sql.push(")");
+            }
+            Some(slot) => slot.write(sql),
+            None => {}
+        }
+    }
+    sql.push(")");
 }
 
 /// A value of type `T` the database computes for each row of `E`: a generated column,
 /// or what `expression!` writes in SQL, which goes wherever a column does.
 ///
 /// ```
-/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::{entity, expression};
 ///
 /// #[entity]
@@ -108,7 +146,7 @@ impl Expr {
 /// let rank = expression!(
 ///     "rank() OVER (PARTITION BY {Post::author_id} ORDER BY {Post::votes} DESC)" as i64
 /// );
-/// let posts = Select::<Post>::unscoped().order_by(rank.asc()).statement();
+/// let posts = Repo::<Post>::unscoped().order_by(rank.asc()).statement().unwrap();
 /// assert!(posts.text().contains(r#"(PARTITION BY t1."author_id" ORDER BY t1."votes" DESC)"#));
 /// ```
 pub struct Expression<E, T> {
@@ -126,10 +164,14 @@ impl<E, T> Expression<E, T> {
 }
 
 /// The column `name` the database computes, which `#[entity]` alone writes, having
-/// checked it.
-pub const fn generated<E, T: ColumnType>(name: &'static str) -> Expression<E, T> {
+/// checked it. Every table stores a `key`, which so never fails.
+pub const fn generated<E, T: ColumnType>(name: &'static str, key: bool) -> Expression<E, T> {
+    let name = ColumnName::new(name);
     Expression {
-        expr: Expr::Column(ColumnName::new(name)),
+        expr: match key {
+            true => Expr::Column(name),
+            false => Expr::Generated(name),
+        },
         of: PhantomData,
     }
 }
@@ -137,6 +179,14 @@ pub const fn generated<E, T: ColumnType>(name: &'static str) -> Expression<E, T>
 impl<E, T> Clone for Expression<E, T> {
     fn clone(&self) -> Self {
         Self::new(self.expr.clone())
+    }
+}
+
+impl<E, T: ColumnType> Column<E, T> {
+    /// What the insert gives it, in what an `.or_update` sets: a null where it may be one and the
+    /// insert leaves it unsaid.
+    pub fn given(self) -> Expression<E, <T::Nulls as Nulls>::Of<T>> {
+        Expression::new(Expr::Given(self.name))
     }
 }
 

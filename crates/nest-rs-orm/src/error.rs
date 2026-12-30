@@ -1,0 +1,178 @@
+//! [`RepoError`] — why `Repo` did not do what it was asked.
+
+use std::error::Error;
+use std::fmt;
+use std::sync::Arc;
+
+use nest_rs_core::__private::find_in_chain;
+use nest_rs_core::error_message;
+use nest_rs_database::__private::{EngineError, ErrorClass};
+use nest_rs_database::{AtomicError, UnhonouredError};
+
+/// What a caller of `Repo` branches on: the class of a failure, said by the server's code and
+/// the names it gave, never by a value a row holds.
+#[derive(Clone, Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RepoError {
+    /// The row a write addressed is gone, or outside the caller's scope: which of the two, its
+    /// caller is never told. A line at `warn` says it of one that stands.
+    #[error("the row is gone, or outside the caller's scope")]
+    NotFound,
+    /// The write is not its caller's to do: it sets a column no grant of theirs permits, leaves one
+    /// they grant undecided, or would leave a row where their rules let none be. Nothing of it is
+    /// kept, and its unit commits nothing after it.
+    #[error("{}", not_theirs(.columns))]
+    #[non_exhaustive]
+    Forbidden {
+        /// The columns that say so, as their table names them: of those the write sets, the ones no
+        /// grant permits or a rule reads, else those an insert leaves undecided. A rule reading
+        /// others is said to the operator alone, so none is named where it reads none of those set,
+        /// nor where no grant opens the entity.
+        columns: Vec<String>,
+    },
+    /// A unique key refused the write.
+    #[error("{0}")]
+    UniqueViolation(Diagnostics),
+    /// A foreign key refused the write.
+    #[error("{0}")]
+    ForeignKeyViolation(Diagnostics),
+    /// The transaction lost to a concurrent one, by a serialization failure or a deadlock: run
+    /// again, it may succeed.
+    #[error("{0}")]
+    SerializationFailure(Diagnostics),
+    /// The server gave up on the statement, past its bound most often.
+    #[error("{0}")]
+    QueryCanceled(Diagnostics),
+    /// The server refused a value: one its column does not hold, a null, or a check of its table.
+    #[error("{0}")]
+    Rejected(Diagnostics),
+    /// Any other failure, said by its kind.
+    #[error("{}", .__said)]
+    #[non_exhaustive]
+    Other {
+        /// What it is, as every reader prints it.
+        #[doc(hidden)]
+        __said: Arc<str>,
+        /// That what it wrote may stand all the same, where nothing answered its `COMMIT`.
+        #[doc(hidden)]
+        #[source]
+        __in_doubt: Option<UnhonouredError>,
+    },
+}
+
+fn not_theirs(columns: &[String]) -> String {
+    match columns {
+        [] => "the caller may not write the row".to_owned(),
+        columns => format!("the caller may not write {}", columns.join(", ")),
+    }
+}
+
+impl RepoError {
+    /// A failure no variant names.
+    pub(crate) fn other(said: impl Into<Arc<str>>) -> Self {
+        Self::Other {
+            __said: said.into(),
+            __in_doubt: None,
+        }
+    }
+
+    /// The same, `met` saying what it is: an edge looks its chain for a `COMMIT` in doubt.
+    fn unnamed(met: &(dyn Error + 'static)) -> Self {
+        match find_in_chain::<UnhonouredError>(met) {
+            Some(why) => Self::Other {
+                __said: met.to_string().into(),
+                __in_doubt: Some(*why),
+            },
+            None => Self::other(error_message(met)),
+        }
+    }
+}
+
+impl From<EngineError> for RepoError {
+    fn from(met: EngineError) -> Self {
+        let said = Diagnostics;
+        match met.class() {
+            ErrorClass::UniqueViolation => Self::UniqueViolation(said(met)),
+            ErrorClass::ForeignKeyViolation => Self::ForeignKeyViolation(said(met)),
+            ErrorClass::Conflict => Self::SerializationFailure(said(met)),
+            ErrorClass::Cancelled => Self::QueryCanceled(said(met)),
+            ErrorClass::Rejected => Self::Rejected(said(met)),
+            _ => Self::unnamed(&met),
+        }
+    }
+}
+
+/// An atomic block whose body speaks `RepoError`: what the database met settling it by its
+/// class, anything else said as the block's failure.
+impl From<AtomicError> for RepoError {
+    fn from(met: AtomicError) -> Self {
+        let met = match met {
+            AtomicError::Database(source) => match source.downcast::<EngineError>() {
+                Ok(engine) => return Self::from(*engine),
+                Err(other) => AtomicError::Database(other),
+            },
+            other => other,
+        };
+        Self::unnamed(&met)
+    }
+}
+
+/// What a server reported of a failure beside its message: its code, and the names it gave.
+#[derive(Clone, Debug)]
+pub struct Diagnostics(EngineError);
+
+impl Diagnostics {
+    /// The five-character SQLSTATE the server answered (`23505`), empty where it answered none.
+    pub fn sqlstate(&self) -> &str {
+        self.0.code().unwrap_or_default()
+    }
+
+    /// The constraint the server named: a unique key's, a foreign key's.
+    pub fn constraint(&self) -> Option<&str> {
+        self.0.constraint()
+    }
+
+    /// The table the server named.
+    pub fn table(&self) -> Option<&str> {
+        self.0.table()
+    }
+
+    /// The column the server named.
+    pub fn column(&self) -> Option<&str> {
+        self.0.column()
+    }
+}
+
+impl fmt::Display for Diagnostics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl Error for Diagnostics {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_in_doubt_is_found_in_the_chain_and_said_once() {
+        let met = AtomicError::Database(Box::new(UnhonouredError::IN_DOUBT));
+        let met = RepoError::from(met);
+        assert_eq!(
+            find_in_chain::<UnhonouredError>(&met),
+            Some(&UnhonouredError::IN_DOUBT)
+        );
+        assert_eq!(
+            error_message(&met),
+            "the atomic block could not be settled: the unit's commit did not answer within its \
+             bound; its writes may have landed",
+        );
+        let met = RepoError::from(AtomicError::Escaped);
+        assert!(find_in_chain::<UnhonouredError>(&met).is_none());
+        assert_eq!(
+            error_message(&met),
+            "the atomic block's executor outlived it"
+        );
+    }
+}

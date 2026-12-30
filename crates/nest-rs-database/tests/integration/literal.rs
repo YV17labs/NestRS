@@ -2,7 +2,8 @@
 //! parentheses of their own, a column written and a value bound in each slot.
 
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Expression, Select, SqlType, Value};
+use nest_rs_database::__private::{Expression, SqlType, Value};
+use nest_rs_orm::__private::{Repo, unqualified};
 use nest_rs_orm_macros::{condition, entity, expression};
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -22,7 +23,7 @@ struct Typed {
 
 #[test]
 fn a_literal_stands_between_its_parentheses_and_binds_every_value() {
-    let posts = Select::<Post>::unscoped;
+    let posts = || Repo::<Post>::unscoped().limit(None);
     let typed = Typed {
         title: "Rust".into(),
     };
@@ -132,8 +133,8 @@ fn a_literal_stands_between_its_parentheses_and_binds_every_value() {
             vec![Value::Text("a".into())],
         ),
     ] {
-        let statement = select.statement();
-        assert_eq!(statement.text(), format!("{HEAD}{past}"));
+        let statement = select.statement().unwrap();
+        assert_eq!(unqualified(statement.text()), format!("{HEAD}{past}"));
         assert_eq!(statement.values(), values);
     }
     // What a slot held is still the caller's.

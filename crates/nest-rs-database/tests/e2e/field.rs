@@ -1,9 +1,10 @@
 //! What a row holds of a group, all of it, some of it or none.
 
-use nest_rs_database::__private::{Condition, Select};
+use nest_rs_database::__private::Condition;
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::{column_group, entity};
 
-use crate::harness::{empty, execute, pool};
+use crate::harness::{OnLease as _, empty, execute, pool};
 
 #[column_group]
 #[derive(PartialEq)]
@@ -41,11 +42,11 @@ async fn a_group_is_read_whole_or_absent() {
     };
     let readable = || Customer::id.ne(4);
     let select = |condition: Condition<Customer>| {
-        let select = Select::unscoped().filter(readable() & condition);
+        let select = Repo::unscoped().filter(readable() & condition);
         select.order_by(Customer::id.asc())
     };
 
-    let rows = select(Condition::always()).all(&mut lease).await;
+    let rows = select(Condition::always()).all_on(&mut lease).await;
     let held: Vec<_> = rows
         .expect("it reads")
         .into_iter()
@@ -57,7 +58,10 @@ async fn a_group_is_read_whole_or_absent() {
     };
     assert_eq!(held, [None, Some(address()), Some(above)]);
 
-    let refused = Select::unscoped().filter(!readable()).all(&mut lease).await;
+    let refused = Repo::unscoped()
+        .filter(!readable())
+        .all_on(&mut lease)
+        .await;
     assert_eq!(
         refused.expect_err("a part of a group").to_string(),
         "`Customer.billing.street` reads text, and its column holds null"
@@ -70,7 +74,10 @@ async fn a_group_is_read_whole_or_absent() {
         (Customer::billing.is_not_null(), &[2, 3]),
     ];
     for (place, (condition, ids)) in conditions.into_iter().enumerate() {
-        let rows = select(condition).all(&mut lease).await.expect("it reads");
+        let rows = select(condition)
+            .all_on(&mut lease)
+            .await
+            .expect("it reads");
         let kept: Vec<i64> = rows.iter().map(|row| row.id).collect();
         assert_eq!(kept, ids, "condition {place}");
     }

@@ -233,6 +233,29 @@ async fn a_boot_is_refused_at_once_with_what_to_change() {
     }
 }
 
+/// A server that knows no `RETURNING old` would refuse one write after the other.
+#[tokio::test]
+async fn a_server_older_than_the_oldest_is_refused_as_it_opens() {
+    for (version, refusal) in [
+        (
+            "17.9 (Debian 17.9-1.pgdg13+1)",
+            Some("is PostgreSQL 17, and 18"),
+        ),
+        ("18.0", None),
+        // It says none, and refuses the first statement asking for `old`.
+        ("unnumbered", None),
+    ] {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.version = version);
+        let proved = peer.pool().prove().await.map_err(|met| format!("{met:#}"));
+        match refusal {
+            Some(said) => assert!(proved.expect_err(version).contains(said)),
+            None => proved.expect(version),
+        }
+        assert_eq!(peer.accepted(), 1, "no other attempt would clear it");
+    }
+}
+
 #[tokio::test]
 async fn what_may_clear_is_tried_again_within_the_connect_timeout() {
     for (login, said) in [

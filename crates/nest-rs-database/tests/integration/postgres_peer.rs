@@ -4,6 +4,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use nest_rs_database::__private::{DatabaseConfig, DatabasePool};
 use nest_rs_testing::{TestAuthority, Upstream};
@@ -30,11 +31,13 @@ pub(crate) fn pool_on(config: DatabaseConfig) -> DatabasePool {
 }
 
 /// An `ErrorResponse`: its severity, code and message, `MARKED` as its detail and its hint.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Refusal {
     severity: &'static str,
     code: &'static str,
     message: &'static str,
+    /// How many commands of its query are done before it: all but the last where nothing says.
+    past: Option<usize>,
 }
 
 impl Refusal {
@@ -44,6 +47,7 @@ impl Refusal {
             severity: "ERROR",
             code,
             message: MARKED,
+            past: None,
         }
     }
 
@@ -53,6 +57,23 @@ impl Refusal {
             severity: "FATAL",
             code,
             message,
+            past: None,
+        }
+    }
+
+    /// One its whole server goes down with.
+    pub(crate) const fn panic(code: &'static str) -> Self {
+        Self {
+            severity: "PANIC",
+            ..Self::fatal(code, MARKED)
+        }
+    }
+
+    /// The same, met once `done` commands of its query are.
+    pub(crate) const fn past(self, done: usize) -> Self {
+        Self {
+            past: Some(done),
+            ..self
         }
     }
 
@@ -88,11 +109,15 @@ pub(crate) enum Login {
 }
 
 /// What a statement meets.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum Reply {
     /// It is done, under this command tag.
     Done(&'static str),
-    /// Refused, the session going on, or ended where the refusal is fatal.
+    /// This many commands of it are done, and nothing is said of the others.
+    Short(usize),
+    /// It is done this long after it was read.
+    Late(Duration),
+    /// Refused, the session going on, or ended where the refusal is worse than an error.
     Refused(Refusal),
     /// It is read, and the connection answers nothing from then on.
     Silent,
@@ -108,6 +133,8 @@ pub(crate) struct Script {
     /// Whether it answers `S` to a client asking for TLS.
     pub(crate) encrypts: bool,
     pub(crate) login: Login,
+    /// The version it says it is, as a client is let in.
+    pub(crate) version: &'static str,
     /// What it says its `statement_timeout` is, in milliseconds.
     pub(crate) bound: &'static str,
     /// Whether it answers a `Sync`, which asks whether it still answers.
@@ -174,6 +201,7 @@ impl PostgresPeer {
             script: Mutex::new(Script {
                 encrypts: true,
                 login: Login::Taken,
+                version: "18.6",
                 bound: "15000",
                 answers_sync: true,
                 replies: Vec::new(),
@@ -286,6 +314,11 @@ fn complete(tag: &str) -> Vec<u8> {
     message(b'C', &[tag.as_bytes(), &[0]].concat())
 }
 
+/// The commands of `query` that stand before its last.
+fn before(query: &str) -> usize {
+    query.matches("; ").count()
+}
+
 /// One row of one `int8` column.
 fn row(value: &str) -> Vec<u8> {
     const INT8: u32 = 20;
@@ -356,16 +389,25 @@ impl Shared {
                             silent = true;
                             continue;
                         }
-                        Reply::Refused(refusal) if refusal.severity == "FATAL" => {
-                            client.write_all(&refusal.encoded()).await?;
-                            return client.shutdown().await;
+                        Reply::Refused(refusal) => {
+                            let done = refusal.past.unwrap_or_else(|| before(&query));
+                            let answer = [complete("DONE").repeat(done), refusal.encoded()];
+                            if refusal.severity != "ERROR" {
+                                client.write_all(&answer.concat()).await?;
+                                return client.shutdown().await;
+                            }
+                            answer.concat()
                         }
-                        Reply::Refused(refusal) => refusal.encoded(),
                         Reply::Done(_) if query.contains("pg_settings") => {
                             let bound = locked(&self.script).bound;
                             [row(bound), complete("SELECT 1")].concat()
                         }
-                        Reply::Done(tag) => complete(tag),
+                        Reply::Short(done) => complete("DONE").repeat(done),
+                        Reply::Done(tag) => complete(tag).repeat(before(&query) + 1),
+                        Reply::Late(by) => {
+                            tokio::time::sleep(by).await;
+                            complete("LATE").repeat(before(&query) + 1)
+                        }
                     };
                     client.write_all(&[answer, ready()].concat()).await?;
                 }
@@ -407,7 +449,12 @@ impl Shared {
         };
         let answer = match &refusal {
             Some(refusal) => refusal.encoded(),
-            None => [message(b'R', &0_u32.to_be_bytes()), ready()].concat(),
+            None => {
+                let version = locked(&self.script).version;
+                let version = ["server_version\0", version, "\0"].concat();
+                let version = message(b'S', version.as_bytes());
+                [message(b'R', &0_u32.to_be_bytes()), version, ready()].concat()
+            }
         };
         client.write_all(&answer).await?;
         client.flush().await?;

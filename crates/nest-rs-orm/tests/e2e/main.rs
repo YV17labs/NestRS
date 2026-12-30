@@ -1,5 +1,5 @@
-//! `migrate` as a process against the suite's Postgres, each test on a database of its
-//! own.
+//! `migrate` as a process and `Repo` in a unit of work, against the suite's Postgres, each test
+//! on a database of its own.
 
 #![allow(
     clippy::expect_used,
@@ -9,9 +9,28 @@
     reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
 )]
 
+#[path = "../harness/accounts.rs"]
+#[expect(dead_code, reason = "no test reads a row of it")]
+mod accounts;
+#[path = "../harness/blog.rs"]
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+mod blog;
 #[path = "../harness/child.rs"]
 mod child;
 mod lab;
 mod migrations;
 mod relay;
+mod repo_deletion;
+mod repo_insert;
+mod repo_scope;
+mod repo_select;
+mod repo_update;
+mod search_path;
 mod testing;
+
+/// The blog of two orgs, as its entities declare it and filled alike for both.
+const BLOG: &[nest_rs_orm::__private::Migration] =
+    nest_rs_orm_macros::migrations!["20260103_000000_create_blog", "20260104_000000_fill_blog"];

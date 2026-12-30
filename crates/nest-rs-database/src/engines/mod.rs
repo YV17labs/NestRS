@@ -4,5 +4,5 @@ mod postgres;
 mod postgres_catalog;
 mod postgres_value;
 
-pub(crate) use postgres::{PostgresEngine, refused, refused_at_opening, signed_in};
+pub(crate) use postgres::{PostgresEngine, connected, refused, signed_in};
 pub use postgres_catalog::MIGRATION_LOCK;

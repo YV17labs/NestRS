@@ -1,0 +1,254 @@
+# The ORM holds every row to its caller
+
+2026-12-25. `Repo` is how the framework's own ORM reads and writes a row, and nothing else of it
+does. It reaches the rows its caller's rules let through and leaves rows they let stand, held by
+the statement itself. Security decided what follows, then correctness. No app is handed any of it
+yet.
+
+It stands on `the-orm-types-its-entities.md` (conditions, reads), `the-orm-types-its-writes.md`
+(what a write says) and `the-orm-opens-its-own-pool.md` (the unit of work). The rustdoc of `Repo`,
+of its builders and of `RowRules` says how each is written.
+
+## Which rows are reached
+
+**What it guarantees** (`nest-rs-orm/src/repo_scope.rs`, `nest-rs-authz/src/row_rule.rs`,
+`nest-rs-database/src/table.rs`):
+
+- A statement reaches the live rows that a grant of its caller's admits for its action and that
+  no denial bars. `scoped(Delete)`, `with_tombstones`, `delete` and `delete_many` reach the deleted
+  ones too, and `restore` them alone.
+- No function that finds rows does so without a `RowFilter`, which the compiler asks for. Three
+  statements take none and go on from keys a filtered one answered: `dangling`,
+  `restore_pointing` and `held_back`.
+- Whose rows they are is read off the unit running when the statement is sent. No argument says
+  it, so none is wrong or forgotten.
+- With no unit it is an error. A job with no ability is refused each verb that does not say
+  `unscoped()`. Anyone else with no ability, or whom no grant opens the entity to, reaches no row,
+  and nothing is sent: a line says why, once for an entity and an action.
+- `Repo::<Post>::unscoped()`, in front of any verb, is the one way out of the rules. It lifts
+  nothing else: the unit still, and the live rows still.
+- A relation asked for in a condition reaches the live rows its caller may read, under a `!` as
+  without one: `!Post::author.has(..)` finds the posts of a deleted author, or of one they may not
+  read, among the posts they reach. One a rule writes reaches the rows whosever they are: it is the
+  policy's word, and a policy needing a second grant to mean what it says would open and close by
+  accident.
+- A rule's relation finds live rows alone where finding one opens, and deleted ones too where
+  finding one bars: in a `cannot`, or under a `!`, two of which undo each other, through every
+  relation nested in it. Read alike in both, a denial was lifted by a soft delete of the row it
+  names, which the one it bars may be allowed to do.
+- A row out of reach fails nothing its caller asks. The server asks the conditions of a `WHERE` in
+  the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
+  row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition
+  and in an order; what cannot is a closed list, `Node::can_fail`, whose `match` a new kind of
+  condition must enter. A generated column can, since PostgreSQL 18 computes it as it reads it
+  unless its table stores it; a key cannot, being stored always. An unscoped statement has no
+  `CASE`.
+- How many calls say a rule changes nothing of what it grants, nor of what it fills.
+
+## What a write leaves
+
+**What it guarantees** (`repo_insert.rs`, `repo_update.rs`, `repo_update_many.rs`):
+
+- A write finds its rows under its action's grant, and the same statement judges each row it
+  leaves, on the values the database keeps: a default, a rounding and a trigger run before it are
+  judged too, where what was sent did not already put the row out. An unknown is a no. One row of an
+  `update_many` left outside refuses them all.
+- A rule's `from` is asked of the row found alone, read by `RETURNING old`: a row another session
+  moved meanwhile is judged as it stood when it was locked. A denial saying `from` and `when`
+  bars an update where the first holds of the row found and the second of the row found or left.
+- An insert fills its row in this order, the later winning: its dates, what the entity fills, what
+  its caller's `Create` grants hold to one value, what the insert says. A grant fills only a
+  column marked `granted` or `tenant`; what it asks of any other is judged and never written.
+- A marked column that neither the insert nor a grant decides is refused by its name before
+  anything is sent, and an unscoped insert says each of them itself.
+- Each column set needs a grant that reaches the row and permits it. One that none permits is
+  refused by its name, unsent. A null given by `.set` is a column set; a `None` in `NewPost` is one
+  left unsaid: a null in a new row, and nothing said of a row met. A default is the database's to
+  give only where the entity says so, `#[column(default)]`, which takes the column out of `NewPost`.
+- What an insert leaves unsaid, an `.or_update` leaves as it stands in the row it meets, and asks no
+  grant for. Its `.given()` is a null, whatever fills a new row there, but in a column that holds
+  none.
+- A group is one value: an insert saying one member says them all, those it leaves out being null,
+  whatever the entity would have filled it with. In a group marked `granted` they stay a grant's to
+  decide, and one that none decides is refused by its name, as any marked column is. No default of
+  its table's speaks for a group, so its entity writes it whole,
+  `#[column(default = Address { … })]`, and a bare `default` there does not compile. A grant on it
+  names it whole, `Shop::home`: one leaving a member of a required group out refuses every insert.
+  The restrictive reading, security decides.
+- A value that alone puts the row out of its caller's scope is refused unsent
+  (`RowFilter::excludes`): the database looks its unique keys up before it judges the row, and the
+  violation would tell of a key held there. One policy putting it out is enough. It reads what the
+  caller sent alone, so a value under an equality or a list is sent as the column will hold it:
+  `ADA` is refused where the rule says `ada`, though a trigger would lower it. Security decides.
+- A column of the key marked `granted` or `tenant` is set by a caller's insert as any other one
+  marked so, and judged; the rest of the key is an unscoped insert's to say.
+- `.or_existing` answers the live row met where its caller reads it, `.or_update` changes it
+  where they may update it. Met out of reach, both answer the unique violation of a plain insert.
+- `NotFound` says the same words of a row that is gone and of one out of reach. The operator alone
+  is told of the second, by its id where that is a `Uuid` or a number.
+- A refusal names to its caller the columns they set, and to the operator every column the rules
+  read, never a value.
+- A write that answers anything but its result or `NotFound` leaves its unit able only to roll
+  back, sent or not. A caller going on past a refusal says so with `atomic`. One refused for want
+  of its unit's turn undoes nothing, since it never ran.
+- A write is one statement. More are sent where an insert meets a row, to read it or to say what
+  keeps it out; where a key finds no row, for the operator's line; and by a soft delete and a
+  restore, which go on as the next section says.
+
+## What a delete takes with it
+
+A relation's `on_delete` is one word, and it means the same whether the row it points to is erased
+or keeps a `deleted_at`. `restrict` stands where none is written.
+
+| Word | The row is erased | The row is stamped |
+|---|---|---|
+| `restrict` | the foreign key refuses while a row points to it, live or deleted | refused while a live row, not deleted with it, points to it |
+| `cascade` | the pointing rows are erased, live or deleted | the live pointing rows are stamped, then those pointing to them |
+| `set_null` | the pointing keys are emptied | the same, in live and deleted rows, for good |
+
+**What it guarantees** (`nest-rs-orm/src/repo_deletion.rs`):
+
+- The rows asked for are under their caller's `Delete` grant. Those that follow are asked no right:
+  the relation says what becomes of them, as PostgreSQL's own referential actions bypass row
+  security. The declaration on the key is the visible line.
+- Everything a soft delete stamps bears one instant. A restore gives back the rows asked for, and
+  each row deleted since that same instant as the one it points to: what was deleted before stays
+  so.
+- What points to a row is followed by the column each relation points to, never by the key of the
+  entity the delete was asked of: two entities may read one table by different keys, and the key of
+  one names another tenant's row by the other. A restore checks the relations of every entity of the
+  table too, whichever it was asked of.
+- `restrict` is asked once, when every cascade has ended: a row deleted with the one it points to
+  holds nothing, whatever the depth it was reached at.
+- A row is locked before it is stamped where others may point to it, so the delete waits for one
+  being inserted and takes it too.
+- No restore leaves a live row pointing to a deleted one, among those it gives back. One given
+  back on the way is held back, and comes back with what holds it; one asked for refuses the whole.
+  So a post comes back although one of its commenters has left since, without that comment.
+- Two entities of one table saying different words for one key refuse the boot
+  (`the-boot-holds-entities-to-the-schema.md`), and a `cascade` that would erase what points to a
+  row kept does not compile.
+
+**An erase stays the server's**, and it answers otherwise where a cascade and a `restrict` both
+reach a row: a report that goes with its author, holds a post by `restrict`, and that post goes with
+the author too. A `DELETE` checks the key as its own cascades run. It passes where the report is
+reached no later than the post, and is refused where more cascades lead to the report (`23001`,
+and `23503` under `NO ACTION`). A soft delete passes in both. Only a key `DEFERRABLE INITIALLY
+DEFERRED` would make the two agree, a migration of every table: `RESTRICT` is kept, the stricter
+of the two standing where rows are gone for good.
+
+A `DELETE` is refused too (`23503`) where a row that goes with another has two `set_null` keys
+emptied on the way: the server asks a row's other keys again at the second, the one it goes by
+included, whose row is gone. A plain `DELETE` of the same rows meets the same.
+
+## The operators and functions are the server's
+
+PostgreSQL takes the operator nearest to its operands' types, wherever it stands on the app's
+search path (CVE-2018-1058). For a column that is a `varchar`, of a domain, an enum or an array, a
+role that may create in one of its schemas could so run its own function as the app, by the
+tenant's filter itself. Each operator is written `OPERATOR(pg_catalog.=)` and each function
+`pg_catalog.lower(`; what takes no schema, `LIKE`, `IN (SELECT`, `IS DISTINCT FROM` and `nullif`,
+is written by what it stands for. The plans and the times are the same.
+
+Refused in its place: `SET search_path` for the statement, which would hold the app's triggers to
+it; a cast, which closes nothing on the side of the column; the schema only where a type asks for
+it, the boot reading a domain by its base; and a `warn` at boot alone, which leaves the filter open
+until someone reads it and does not see a right given later.
+
+## Refused
+
+- **PostgreSQL 17.** It reads the row as it was only through a locking CTE: 7.9 ms against 2.4 for
+  900 rows, for a server the current stack does not take either.
+- **The row as it was by a join or a subquery.** It is the snapshot's: a rule leaving only drafts
+  passed a post another session had just published.
+- **`IN` for a relation.** Five times the cost of one row under two grants, and a null key that a
+  denial then bars.
+- **A savepoint, then a read back.** Two or three round trips, and the values of the read in place
+  of the write's.
+- **Parent and children stamped by one statement.** Its snapshot misses a child inserted beside it.
+- **Each row a cascade reaches under its caller's own right.** It would tell them which rows exist,
+  and a post half deleted is no answer.
+- **A caller given to `Repo` as an argument.** The unit has it.
+- **An `_unscoped` twin for each verb.** Ten names for one word.
+
+## Known limits
+
+Of what a caller learns:
+
+- A unique key held by a row out of reach is told by its violation. The way out is the app's, the
+  tenant in the key, `unique(org_id, slug)`, for a write is refused unsent where a value it gives
+  puts the row out of an equality or a list its grants ask. What puts it out otherwise meets the
+  key first: a value the database computes or a trigger writes, one `.or_update` brings from its
+  insert, one its column rounds, a date or a document, and a grant asking anything else, a denial
+  or a relation among them.
+- A key may point to a row its writer may not read, another tenant's or one just deleted, and so
+  tells that it exists; a row inserted once the delete began stays live on a deleted parent.
+  Closing it takes the parent locked `FOR KEY SHARE` in the insert itself, which is not built.
+- `Repo` answers whole rows. A condition, an order or a value set may read a column its caller's
+  `Read` grant withholds, and the last may copy it into one they read. Closing it comes with the
+  projections: a statement already knows the columns an expression reads.
+- A policy's own `condition!`, or a generated column it reads, that fails on a row fails every
+  statement it holds, whoever's the row is.
+
+Of what is judged:
+
+- An `AFTER` trigger's change, or a rule's of the table, is not seen by the write that caused it.
+- A rule through a relation reads the related row as it stood when the statement began, and
+  `update_many` under one to its own table judges each row against the others as they were.
+  Closing it takes `SERIALIZABLE`, or a lock on the related row at each write.
+- A denial through a relation does not bar a row whose key is null: it points to nothing.
+
+Of a delete:
+
+- A table pointing here that no linked entity says is not walked, nor is one whose entity names
+  this table otherwise, `public.post` for `post`: its rows stay live on a deleted parent. An entity
+  whose module is not imported is walked, and not compared at boot.
+- Two deletes within one microsecond share their instant, and undoing one gives back what the
+  other took. A column naming the delete would close it, a migration for every app.
+- A delete sends a statement for each relation to a row it reached, depth after depth, and a
+  restore one for each cascade, then its checks. Under a generic plan a restore of 20,000 rows of a
+  composite key takes 430 ms, against 29.
+- Two walks over the same rows may deadlock, which is worth another run. A row held back meets its
+  unique keys first, and may be refused for one.
+
+Of the rest:
+
+- What an app writes itself, a text of `condition!` or `expression!` and its triggers, still calls
+  what its path finds, and so do the names of types where the path puts `pg_catalog` last.
+- What is asked behind the `CASE` no longer finds its rows, for a caller, by an index of its own:
+  the tenant's serves it. So it is of a condition written in SQL, and of a generated column its
+  table stores, which could not fail: the entity does not say yet which of the two it is, and the
+  word that does comes with the search on a text.
+- That `CASE` says the caller's grant again, so a grant through a relation asks for its row twice.
+- Not run: PostgreSQL behind a real PgBouncer, on a managed server, or in plaintext. MariaDB is
+  designed and not built: it answers no row to an update, so its engine reads the rows locked,
+  writes them, then reads them judged, in one transaction.
+
+## What holds it
+
+The compiler holds the filter. `nest-rs-orm/tests/e2e/repo_scope.rs` holds what it says: a table of
+the paths to a row for the reads, one for the writes and one for the deletes, each run under two
+tenants with each filter taken away in turn, which must change an answer. Review holds that a new
+path joins one. `search_path.rs` leaves a trap nearer than each operator and function a statement
+calls, and `repo_deletion.rs` runs what a delete takes and gives back.
+
+Beside the suites, two random testers were run on PostgreSQL 18.6: one held 1.7 million calls of
+`Repo`, on schemas drawn at random, to a model of it; the other held units of work to what the
+database kept, their statements dropped and their connections cut or killed. Neither found a
+difference left.
+
+## 2026-12-29 — a row meets each of its caller's policies
+
+An ability narrowed by another holds both rule sets, never their product
+(`repo-hands-out-no-connection.md`, 2026-12-29), and the ORM asks every one of them
+(`nest-rs-authz/src/row_rule.rs`), of the rows a relation reaches too:
+
+- A statement reaches a row that each set admits, a write leaves one that each lets stand, and an
+  entity one of them opens nothing of has no row to reach.
+- Each column set needs, in each set, a grant that reaches the row and permits it. What any of
+  them withholds is refused by its name, in the order the call set it.
+- A grant of any of them fills a fresh row. Two holding a column to two values leave it undecided,
+  and so does one asking anything else of it, a null test included, as `Creatable` has it.
+
+Refused: writing the product of the grants. It grows with each policy, and no bound of it leaves
+the rules what they say.

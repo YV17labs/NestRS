@@ -1,47 +1,64 @@
-//! [`RowReader`] — one row, its columns read by place into the fields of its entity.
+//! [`RowReader`] — one row, its values read by place: the fields of its entity, then what its
+//! statement computes beside them.
 
 use std::vec;
 
 use crate::engine::Answer;
 use crate::engine_error::EngineError;
-use crate::entity::{Entity, EntityInfo};
+use crate::statement::Binding;
 use crate::value::{ColumnType, Value};
 
-/// Every row of `E` that `answer` holds.
-pub(crate) fn rows<E: Entity>(answer: Answer) -> Result<Vec<E>, EngineError> {
+/// What `read` makes of each row that `answer`, to a statement holding `bound`, is.
+pub(crate) fn rows<T>(
+    answer: Answer,
+    bound: &Binding,
+    mut read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+) -> Result<Vec<T>, EngineError> {
     let mut values = answer.values?.into_iter();
     let mut rows = Vec::new();
     while values.len() > 0 {
-        rows.push(E::read(&mut RowReader::new(E::info(), &mut values))?);
+        rows.push(read(&mut RowReader {
+            bound,
+            place: 0,
+            values: &mut values,
+        })?);
     }
     Ok(rows)
 }
 
-/// The columns of one row left to read, in the order of the entity's fields.
+/// The values of one row left to read.
 pub struct RowReader<'r> {
-    entity: &'static EntityInfo,
-    /// The place of the next column.
+    bound: &'r Binding,
+    /// The place of the next one.
     place: usize,
     values: &'r mut vec::IntoIter<Value>,
 }
 
-impl<'r> RowReader<'r> {
-    /// The next row of `entity` among `values`.
-    fn new(entity: &'static EntityInfo, values: &'r mut vec::IntoIter<Value>) -> Self {
-        Self {
-            entity,
-            place: 0,
-            values,
-        }
-    }
-
-    /// The next column, where it holds what a field of type `T` reads.
+impl RowReader<'_> {
+    /// The next one, where it holds what a field of type `T` reads.
     pub fn read<T: ColumnType>(&mut self) -> Result<T, EngineError> {
         let place = self.place;
         self.place += 1;
         let value = self.values.next().ok_or_else(|| "nothing".to_owned());
         let read = value.and_then(T::from_value);
-        read.map_err(|holds| self.entity.unreadable(place, holds))
+        read.map_err(|holds| self.bound.unreadable(place, holds))
+    }
+
+    /// The next one, whatever it holds.
+    pub fn value(&mut self) -> Result<Value, EngineError> {
+        let place = self.place;
+        self.place += 1;
+        let value = self.values.next();
+        value.ok_or_else(|| self.bound.unreadable(place, "nothing"))
+    }
+
+    /// Whether its caller may leave the row as a write left it, which its statement judged beside
+    /// its columns: it may, where nothing was asked of it.
+    pub fn is_kept(&mut self) -> Result<bool, EngineError> {
+        if self.place < self.bound.answers().count() {
+            return self.read();
+        }
+        Ok(true)
     }
 
     /// Whether the next `count` columns are all null, read past where they are.

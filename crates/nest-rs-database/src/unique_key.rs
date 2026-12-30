@@ -7,7 +7,8 @@ use crate::column_name::ColumnName;
 /// the key names.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` names no columns of `{E}`",
-    note = "a row is met by a unique column, `User::email`, or by the columns one `unique(…)` names, `(Member::org_id, Member::user_id)`"
+    note = "a row is met by a unique column, `User::email`, or by the columns one `unique(…)` names, `(Member::org_id, Member::user_id)`",
+    note = "no insert gives a column the database computes: name a unique one that `New…` gives"
 )]
 pub trait UniqueKey<E> {
     /// Their names.

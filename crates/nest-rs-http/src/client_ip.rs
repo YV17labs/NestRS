@@ -27,14 +27,16 @@
 //!
 //! [`ClientIp`] and the throttler's bucket both resolve through
 //! [`ClientOrigin::of`]. Treat the result as observational, never as an authn
-//! or authz input; the address is personal data, so no line or span carries it.
+//! or authz input. The address is personal data, which the access line and the
+//! request's span carry all the same: an attack is traced to its source by it
+//! (`.claude/decisions/access-line-names-its-client.md`).
 
 use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use http::header::AsHeaderName;
 use http::{HeaderMap, header};
-use nest_rs_core::current_request_scope;
+use nest_rs_core::{Peer, current_request_scope};
 
 use crate::HttpConfig;
 use crate::trusted_proxy::{TrustedProxy, lists};
@@ -126,12 +128,14 @@ impl ClientOrigin {
         )
     }
 
-    /// The client's address, when the evidence names one: the direct peer, or
-    /// the hop a trusted proxy forwarded — never the proxy's own.
-    pub(crate) fn client(self) -> Option<IpAddr> {
+    /// The peer a unit's context names: the client the evidence names, the direct
+    /// peer or the hop a trusted proxy forwarded, or apart from it the proxy that
+    /// named none.
+    pub(crate) fn peer(self) -> Peer {
         match self {
-            Self::Peer(ip) | Self::Forwarded(ip) => Some(ip),
-            Self::TrustedProxy(_) | Self::Unknown => None,
+            Self::Peer(ip) | Self::Forwarded(ip) => Peer::new(Some(ip), None),
+            Self::TrustedProxy(proxy) => Peer::behind(proxy),
+            Self::Unknown => Peer::new(None, None),
         }
     }
 
@@ -163,7 +167,7 @@ impl ClientOrigin {
 
     /// The origin a resolution answered, what it refused to believe filed where
     /// it was read.
-    fn filed((origin, refusal): (Self, Option<Refusal>)) -> Self {
+    pub(crate) fn filed((origin, refusal): (Self, Option<Refusal>)) -> Self {
         if let Some(refusal) = refusal {
             refusal.file();
         }

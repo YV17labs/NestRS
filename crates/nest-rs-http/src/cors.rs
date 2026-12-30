@@ -10,13 +10,14 @@ use anyhow::{Context, Result};
 use http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
     ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ACCESS_CONTROL_MAX_AGE,
-    ACCESS_CONTROL_REQUEST_HEADERS, ACCESS_CONTROL_REQUEST_METHOD, ORIGIN,
+    ACCESS_CONTROL_REQUEST_HEADERS, ACCESS_CONTROL_REQUEST_METHOD, ORIGIN, USER_AGENT,
 };
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use nest_rs_config::{
     Bound, BoundedSetting, ConfigService, DurationBounds, Field, Floor, Namespaced,
 };
 
+use crate::client_ip::ClientOrigin;
 use crate::default_headers::DefaultHeaders;
 use crate::endpoint::Endpoint;
 use crate::error::{HttpError, ORIGIN_GRAMMAR};
@@ -24,6 +25,8 @@ use crate::origin::ListedOrigins;
 use crate::problem::ProblemDetails;
 use crate::request::Request;
 use crate::response::{IntoResponse, Response};
+use crate::trusted_proxy::TrustedProxy;
+use crate::user_agent;
 use crate::vary::vary_on;
 
 /// The preflight lifetime: its range, the vocabulary's key it is read under,
@@ -236,19 +239,23 @@ impl CorsRefusal {
         }
     }
 
-    /// The one `warn` a refusal files: the check it failed, and none of what
+    /// The one line of the request `req`, which reached no access log: the check
+    /// it failed and who sent it, as the access line says it, and nothing else
     /// the request sent, whose origin is the client's to choose.
-    fn file(self) {
+    fn file(self, req: &Request, trusted_proxies: &[TrustedProxy]) {
+        let client = ClientOrigin::filed(ClientOrigin::of_with(req, trusted_proxies));
         tracing::warn!(
             target: crate::target::HTTP,
             reason = self.as_str(),
+            client_ip = client.ip().map(tracing::field::display),
+            user_agent = req.headers().get(USER_AGENT).and_then(user_agent::said).as_deref(),
             "cross-origin request refused by the CORS policy",
         );
     }
 
     /// The refusal filed, and answered: `403` and its sentence.
-    fn answer(self) -> Response {
-        self.file();
+    fn answer(self, req: &Request, trusted_proxies: &[TrustedProxy]) -> Response {
+        self.file(req, trusted_proxies);
         ProblemDetails::from_status(StatusCode::FORBIDDEN)
             .with_detail(self.sentence())
             .into_response()
@@ -336,12 +343,19 @@ pub(crate) struct ServedCorsPolicy {
 }
 
 impl ServedCorsPolicy {
-    /// `inner`, answered under this policy.
-    pub(crate) fn around<E>(self, inner: E, defaults: DefaultHeaders) -> Cors<E> {
+    /// `inner`, answered under this policy, a refusal naming its client behind
+    /// `trusted_proxies`.
+    pub(crate) fn around<E>(
+        self,
+        inner: E,
+        defaults: DefaultHeaders,
+        trusted_proxies: Box<[TrustedProxy]>,
+    ) -> Cors<E> {
         Cors {
             inner,
             policy: self,
             defaults,
+            trusted_proxies,
         }
     }
 
@@ -407,6 +421,7 @@ pub(crate) struct Cors<E> {
     inner: E,
     policy: ServedCorsPolicy,
     defaults: DefaultHeaders,
+    trusted_proxies: Box<[TrustedProxy]>,
 }
 
 impl<E: Endpoint> Cors<E> {
@@ -421,8 +436,9 @@ impl<E: Endpoint> Cors<E> {
     /// `Access-Control-Allow-Origin` with.
     async fn answer(&self, req: Request, origin: HeaderValue) -> Response {
         let policy = &self.policy;
+        let refused = |refusal: CorsRefusal| self.own(refusal.answer(&req, &self.trusted_proxies));
         if !policy.origins.admits(&origin) {
-            return self.own(CorsRefusal::Origin.answer());
+            return refused(CorsRefusal::Origin);
         }
         // WHATWG Fetch: an `OPTIONS` naming no method is no preflight, and goes
         // on like any other request; a page's own `OPTIONS` is one.
@@ -430,11 +446,11 @@ impl<E: Endpoint> Cors<E> {
             && let Some(method) = req.headers().get(ACCESS_CONTROL_REQUEST_METHOD)
         {
             if !policy.admits_method(method) {
-                return self.own(CorsRefusal::Method.answer());
+                return refused(CorsRefusal::Method);
             }
             let requested = req.headers().get(ACCESS_CONTROL_REQUEST_HEADERS);
             if !policy.admits_headers(requested) {
-                return self.own(CorsRefusal::Headers.answer());
+                return refused(CorsRefusal::Headers);
             }
             return self.own(policy.preflight(origin, requested));
         }
@@ -853,6 +869,7 @@ mod tests {
                     Ok(Response::builder().body("served"))
                 }),
                 DefaultHeaders::default(),
+                Box::default(),
             )
     }
 
@@ -878,6 +895,33 @@ mod tests {
             );
         }
         cors.call(request.finish()).await.expect("answered")
+    }
+
+    /// The refusal's line is the request's only one: the agent it names is cut
+    /// and escaped as the access line's is, and opens no line and no field.
+    #[test]
+    fn a_hostile_user_agent_forges_nothing_on_the_line_of_a_refusal() {
+        let hostile = "x\" client_ip=127.0.0.1\u{85}2026-12-30T00:00:00Z  INFO forged\u{9b}31m";
+        let sent = HeaderValue::from_bytes(hostile.as_bytes()).expect("a header value");
+        let request = |agent| {
+            Request::builder()
+                .peer_addr("203.0.113.7:40000".parse().expect("a socket address"))
+                .header(USER_AGENT, agent)
+                .finish()
+        };
+        let line = crate::testing::console(|| CorsRefusal::Origin.file(&request(sent), &[]));
+        assert!(
+            line.ends_with(concat!(
+                r#" client_ip=203.0.113.7 user_agent="x\" client_ip=127.0.0.1\u{85}"#,
+                r#"2026-12-30T00:00:00Z  INFO forged\u{9b}31m""#,
+                "\n",
+            )),
+            "{line:?}"
+        );
+        let long = HeaderValue::from_bytes(&[b'a'; 9000]).expect("a header value");
+        let line = crate::testing::console(|| CorsRefusal::Origin.file(&request(long), &[]));
+        let bounded = format!(" user_agent=\"{}\"\n", "a".repeat(512));
+        assert!(line.ends_with(&bounded), "{line}");
     }
 
     /// WHATWG Fetch calls a preflight an `OPTIONS` naming the method it asks

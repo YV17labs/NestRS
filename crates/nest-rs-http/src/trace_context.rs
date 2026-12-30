@@ -235,12 +235,13 @@ pub(crate) fn request_span(
         network.protocol.version = nest_rs_core::__private::protocol_version(req.version()),
         // Filled by `name_route`; a 404 matched no route and leaves it empty.
         http.route = tracing::field::Empty,
-        // No `client.address`: an address is personal data a collector would keep.
+        // The access line's `client_ip` and `user_agent`, as the conventions name them.
+        client.address = origin.ip().map(tracing::field::display),
         user_agent.original = req
             .headers()
             .get(header::USER_AGENT)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default(),
+            .and_then(crate::user_agent::said)
+            .as_deref(),
         // What the caller claimed, believed or not, once it parsed.
         "http.request.header.traceparent" = tracing::field::Empty,
         "http.request.header.x-request-id" = tracing::field::Empty,

@@ -277,8 +277,8 @@ pub struct SendMessageDto {
 ```
 
 `errors` is the field map and nothing else: the class a client branches on is
-`data.code`. Each entry is `{ code }`, with a `message` when the rule sets one,
-and never the rule's parameters, which can hold the rejected value. `errors` is
+`data.code`. Each entry is a `code` and a `message`, the rule's sentence or yours,
+and never the rejected value. `errors` is
 absent, not `null`, when a failure has nothing structured to say.
 
 ### Transforming the payload

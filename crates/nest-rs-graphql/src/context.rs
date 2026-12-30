@@ -396,10 +396,10 @@ pub(crate) fn variable_pipe_error(err: &PipeError) -> serde_json::Value {
         crate::CODE_EXTENSION.to_owned(),
         code::INVALID_ARGUMENT.as_str().into(),
     );
-    if let Some(details) = err.details() {
-        extensions.insert(crate::FIELD_ERRORS_EXTENSION.to_owned(), details.clone());
+    if let Some(details) = err.problem().errors() {
+        extensions.insert(crate::FIELD_ERRORS_EXTENSION.to_owned(), details);
     }
-    serde_json::json!({ "message": err.message(), "extensions": extensions })
+    serde_json::json!({ "message": err.problem().client_message(), "extensions": extensions })
 }
 
 /// Render a variable-pipe `PipeError` as a GraphQL error response — HTTP 200

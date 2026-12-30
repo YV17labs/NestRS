@@ -87,7 +87,11 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
         panic!("a key: {id:?}");
     };
     assert_eq!(id.get_version_num(), 7);
-    assert!(filled.text().contains(r#"$4::text::"post_status""#));
+    assert!(
+        filled
+            .text()
+            .contains(r#"$4::pg_catalog.text::"post_status""#)
+    );
     assert_eq!(views, &None, "the database's to give");
     assert!(matches!(org_id, Some(Value::Refused(_, why)) if why.contains("say it with `.set`")));
     assert!(matches!(title, Some(Value::Text(title)) if title == "A"));

@@ -1,0 +1,25 @@
+[package]
+name = "nest-rs-i18n-fixture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "An app of several languages, for the suite proving each edge speaks its reader's: a crate whose `locales/` holds files, as an app's does."
+publish = false
+
+[dependencies]
+nest-rs = { path = "../nest-rs", default-features = false, features = ["i18n"] }
+
+# Every edge a reader reaches the app through, and what carries its language on.
+[dev-dependencies]
+nest-rs = { path = "../nest-rs", features = ["authn", "events", "graphql", "http", "mail", "mcp", "queue", "seaorm", "testing", "ws"] }
+anyhow.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

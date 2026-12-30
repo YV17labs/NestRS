@@ -76,37 +76,37 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
     for (condition, operand, values) in [
         (
             Post::votes.eq(1),
-            r#"t1."votes" = $1::bigint"#,
+            r#"t1."votes" = $1::int8"#,
             vec![one.clone()],
         ),
         (
             Post::votes.ne(1),
-            r#"t1."votes" <> $1::bigint"#,
+            r#"t1."votes" <> $1::int8"#,
             vec![one.clone()],
         ),
         (
             Post::votes.gt(1),
-            r#"t1."votes" > $1::bigint"#,
+            r#"t1."votes" > $1::int8"#,
             vec![one.clone()],
         ),
         (
             Post::votes.gte(1),
-            r#"t1."votes" >= $1::bigint"#,
+            r#"t1."votes" >= $1::int8"#,
             vec![one.clone()],
         ),
         (
             Post::votes.lt(1),
-            r#"t1."votes" < $1::bigint"#,
+            r#"t1."votes" < $1::int8"#,
             vec![one.clone()],
         ),
         (
             Post::likes.lte(1),
-            r#"t1."likes" <= $1::bigint"#,
+            r#"t1."likes" <= $1::int8"#,
             vec![one.clone()],
         ),
         (
             Post::likes.is_distinct_from(1),
-            r#"(t1."likes" = $1::bigint OR (t1."likes" IS NULL AND $2::bigint IS NULL)) IS NOT TRUE"#,
+            r#"(t1."likes" = $1::int8 OR (t1."likes" IS NULL AND $2::int8 IS NULL)) IS NOT TRUE"#,
             vec![one.clone(), one.clone()],
         ),
         (
@@ -143,22 +143,22 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         (Post::slug.is_not_null(), r#"t1."slug" IS NOT NULL"#, vec![]),
         (
             Post::votes.is_in([1]),
-            r#"t1."votes" = ANY($1::bigint[])"#,
+            r#"t1."votes" = ANY($1::int8[])"#,
             vec![ones.clone()],
         ),
         (
             Post::votes.not_in(vec![1]),
-            r#"t1."votes" <> ALL($1::bigint[])"#,
+            r#"t1."votes" <> ALL($1::int8[])"#,
             vec![ones],
         ),
         (
             Post::votes.within(1..2),
-            r#"(t1."votes" >= $1::bigint AND t1."votes" < $2::bigint)"#,
+            r#"(t1."votes" >= $1::int8 AND t1."votes" < $2::int8)"#,
             vec![one.clone(), two.clone()],
         ),
         (
             Post::votes.within(..=2),
-            r#"t1."votes" <= $1::bigint"#,
+            r#"t1."votes" <= $1::int8"#,
             vec![two.clone()],
         ),
         (
@@ -203,17 +203,17 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::votes.eq(1) & Post::votes.eq(2) & Post::slug.is_null(),
-            r#"(t1."votes" = $1::bigint AND t1."votes" = $2::bigint AND t1."slug" IS NULL)"#,
+            r#"(t1."votes" = $1::int8 AND t1."votes" = $2::int8 AND t1."slug" IS NULL)"#,
             vec![one.clone(), two.clone()],
         ),
         (
             Post::votes.eq(1) | Post::votes.eq(2) & Post::slug.is_null() | Condition::never(),
-            r#"(t1."votes" = $1::bigint OR (t1."votes" = $2::bigint AND t1."slug" IS NULL))"#,
+            r#"(t1."votes" = $1::int8 OR (t1."votes" = $2::int8 AND t1."slug" IS NULL))"#,
             vec![one.clone(), two.clone()],
         ),
         (
             !(Post::votes.eq(1) | Post::votes.eq(2)),
-            r#"NOT ((t1."votes" = $1::bigint OR t1."votes" = $2::bigint))"#,
+            r#"NOT ((t1."votes" = $1::int8 OR t1."votes" = $2::int8))"#,
             vec![one, two],
         ),
         (!Post::slug.is_null(), r#"NOT (t1."slug" IS NULL)"#, vec![]),
@@ -252,7 +252,7 @@ fn an_array_is_asked_what_it_holds_and_every_item_is_bound() {
         ),
         (
             Post::labels.len().gt(1),
-            r#"(cardinality(t1."labels")) > $1::integer"#,
+            r#"(cardinality(t1."labels")) > $1::int4"#,
             vec![Value::Int(1)],
         ),
         (
@@ -333,7 +333,7 @@ fn several_filters_are_each_met_beside_the_live_rows() {
     let (text, values) = written([of(1), of(2)]);
     assert_eq!(
         text,
-        r#" WHERE (t1."votes" = $1::bigint OR t1."likes" = $2::bigint) AND (t1."votes" = $3::bigint OR t1."likes" = $4::bigint)"#
+        r#" WHERE (t1."votes" = $1::int8 OR t1."likes" = $2::int8) AND (t1."votes" = $3::int8 OR t1."likes" = $4::int8)"#
     );
     assert_eq!(values, [1, 1, 2, 2].map(Value::BigInt));
 
@@ -341,7 +341,7 @@ fn several_filters_are_each_met_beside_the_live_rows() {
     let (text, _) = written([live, Condition::never()]);
     assert_eq!(
         text,
-        r#" AND (t1."id" = $1::bigint OR t1."id" = $2::bigint) AND FALSE"#
+        r#" AND (t1."id" = $1::int8 OR t1."id" = $2::int8) AND FALSE"#
     );
 }
 

@@ -33,6 +33,7 @@ pub struct Model {
     pub email: String,
     pub role: UserRole,
     pub password_hash: Option<Secret<String>>,
+    pub locale: Option<String>,
     #[expose(nullable)]
     pub created_at: DateTimeWithTimeZone,
     #[expose(nullable)]
@@ -59,6 +60,7 @@ mod tests {
             email: "ada@example.com".into(),
             role: UserRole::User,
             password_hash: Some("$argon2id$v=19$secret".into()),
+            locale: None,
             created_at: DateTimeWithTimeZone::default(),
             updated_at: DateTimeWithTimeZone::default(),
             deleted_at: None,

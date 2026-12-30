@@ -94,7 +94,12 @@ before the body: a post the caller may not update answers `403`.
 | `x-mail::button`, `x-mail::panel`, `x-mail::table` | [the classes `button`, `panel`, `table`](/mail/templates/#using-the-classes-that-come-with-it) |
 | a published mail theme and layout | [`src/mails/layout.html`](/mail/templates/#giving-every-mail-the-apps-look) |
 | `{{ $message->embed('logo.png') }}`, `embedData()` | [`<img src="logo.png">`](/mail/templates/#showing-an-image), and `src="{{ code }}"` over a field |
-| `Mail::to(…)->locale('fr')` | [`subject("en" = "…", "fr" = "…")`](/mail/templates/#writing-in-several-languages) and the field `language` |
+| `Mail::to(…)->locale('fr')` | [`subject = t!("…")`](/mail/templates/#writing-in-several-languages) and the field `locale` |
+| `lang/fr/messages.php`, `lang/fr.json` | [`locales/fr.toml`](/i18n/), checked as the crate compiles |
+| `__('messages.welcome', ['name' => …])` | [`t!("messages.welcome", name)`](/i18n/#filling-a-value-in), its placeholder written `%{name}` |
+| `trans_choice()` | [`t!("…", count = n)`](/i18n/#counting), one text per plural form |
+| `App::setLocale()` | [the client's `Accept-Language`](/i18n/#answering-in-the-clients), the token's claim, or an interceptor |
+| `lang:publish`, `lang/vendor/` | [`[nest_rs]`](/i18n/#wording-the-frameworks-sentences) in a language's file |
 | `make:mail` | [`nestrs g mail`](/cli/#adding-a-mail) |
 | a mailable returned from a route, `render()` | [`preview`](/mail/templates/#looking-at-a-mail), from a test |
 | a mailable's `text:` view | [read off the HTML](/mail/templates/#the-plain-text-version), or `text = "…"` |
@@ -123,7 +128,7 @@ before the body: a post the caller may not update answers `403`.
 
 The mail rows name Laravel 13.x's documentation. Laravel Rust 0.5.0 has a
 mailable, its files and headers, a queued send and a fake (both read on 2026-12-23). The encryption
-rows name Laravel 13.x's, read on 2026-12-24.
+rows name Laravel 13.x's, read on 2026-12-24, and the translation rows on 2026-12-29.
 
 ## Serving a request
 
@@ -504,7 +509,7 @@ Push a job, then read what it wrote.
 
 ## What you bring yourself
 
-A cache, sessions, views and translations have no module here. Each is a
+A cache, sessions and views have no module here. Each is a
 provider of your own over the crate you choose, opened and closed with the app
 ([Extending](/extending/)). A mail has [its template](/mail/templates/), and it is the only
 view here.

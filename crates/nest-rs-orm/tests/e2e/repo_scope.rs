@@ -51,7 +51,7 @@ fn filters(text: &str) -> Vec<Range<usize>> {
     let ends = [
         r#"."deleted_at" IS NULL"#,
         r#"."deleted_at" IS NOT NULL"#,
-        r#"."org_id" = 1::bigint"#,
+        r#"."org_id" = 1::int8"#,
     ];
     let mut found: Vec<_> = ends
         .iter()

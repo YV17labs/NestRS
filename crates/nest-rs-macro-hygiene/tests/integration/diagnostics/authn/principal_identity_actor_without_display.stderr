@@ -33,3 +33,25 @@ note: required by a bound in `nest_rs::authn::__private::TenantRefusal::identifi
    |     where
    |         Self::Field: TenantField;
    |                      ^^^^^^^^^^^ required by this bound in `TenantRefusal::identifier`
+
+error[E0277]: `Opaque` cannot be the principal's locale: `#[principal(locale)]` reads its field as the text it prints
+  --> tests/integration/diagnostics/authn/principal_identity_actor_without_display.rs:16:19
+   |
+16 |     pub language: Opaque,
+   |                   ^^^^^^ prints no language tag
+   |
+help: the trait `nest_rs::authn::__private::LocaleField` is not implemented for `Opaque`
+  --> tests/integration/diagnostics/authn/principal_identity_actor_without_display.rs:7:1
+   |
+ 7 | pub struct Opaque;
+   | ^^^^^^^^^^^^^^^^^
+   = note: a locale field holds a type implementing `Display` — a `String` — or an `Option` of one for a credential that may name no language
+note: required by a bound in `nest_rs::authn::__private::LocaleRefusal::identifier`
+  --> $WORKSPACE/crates/nest-rs-authn/src/principal.rs
+   |
+   | pub trait LocaleRefusal {
+...
+   |     fn identifier(self) -> Option<String>
+   |     where
+   |         Self::Field: LocaleField;
+   |                      ^^^^^^^^^^^ required by this bound in `LocaleRefusal::identifier`

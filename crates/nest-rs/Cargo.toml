@@ -56,7 +56,7 @@ full = [
     "schedule", "events", "authn", "authz",
     "oauth-client", "oauth-server", "oauth-resource", "social", "opentelemetry",
     "openapi", "health", "throttler", "server-timing", "guards", "pipes",
-    "storage", "mail", "encryption", "static-files", "reqwest", "resilience",
+    "storage", "mail", "encryption", "i18n", "static-files", "reqwest", "resilience",
 ]
 
 # `#[controller]` / `#[routes]` expand to the per-route layer chain — guard
@@ -71,6 +71,7 @@ http = [
     "pipes",
     "nest-rs-seaorm?/http",
     "nest-rs-authz?/http",
+    "nest-rs-i18n?/http",
     "nest-rs-testing?/http",
 ]
 # `pipes`: a config's custom rule, or its hand-written `Validate`, names
@@ -272,6 +273,9 @@ storage = ["dep:nest-rs-storage"]
 # mail carries a file it holds.
 mail = ["dep:nest-rs-mail", "nest-rs-storage?/mail", "nest-rs-testing?/mail"]
 encryption = ["dep:nest-rs-encryption"]
+# A crate's `locales/` is read only here: without the feature, a folder of that
+# name is another library's.
+i18n = ["dep:nest-rs-i18n"]
 
 [dependencies]
 nest-rs-core.workspace = true
@@ -307,6 +311,7 @@ nest-rs-pipes = { workspace = true, optional = true }
 nest-rs-storage = { workspace = true, optional = true }
 nest-rs-mail = { workspace = true, optional = true }
 nest-rs-encryption = { workspace = true, optional = true }
+nest-rs-i18n = { workspace = true, optional = true }
 
 [lints]
 workspace = true

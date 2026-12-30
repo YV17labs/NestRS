@@ -46,8 +46,8 @@ code on 2026-11-17:
 |---|---|---|
 | A guard may read the request body and set it back | `crates/nest-rs-http/src/raw_body.rs` | verifying an inbound webhook's signature (item 6) |
 | An authn strategy receives the whole request, cookies included | `nest_rs::authn::Strategy::authenticate(&mut Request)` | sessions and API keys (item 8) |
-| One execution pipeline, with its layers, for HTTP, a GraphQL field, a WS message, an MCP operation, a job attempt, a tick and a listener | `.claude/decisions/one-execution-pipeline.md` | idempotency and locale negotiation on every edge (items 5, 7) |
-| `Problem` has private fields and carries `Retry-After` | `crates/nest-rs-core/src/problem.rs` | new codes, translated problems (items 5, 7) |
+| One execution pipeline, with its layers, for HTTP, a GraphQL field, a WS message, an MCP operation, a job attempt, a tick and a listener | `.claude/decisions/one-execution-pipeline.md` | idempotency on every edge (item 5) |
+| `Problem` has private fields and carries `Retry-After` | `crates/nest-rs-core/src/problem.rs` | new codes (item 5) |
 | A push inside a unit commits with its transaction | `.claude/decisions/transactional-outbox.md` | mail, outgoing webhooks and workflow starts bound to the commit (items 6, 10) |
 | Named instances of a resource | `.claude/decisions/named-instances.md` | named storage stores (item 3) |
 | Ports with vendor bindings, refusing in-memory stores in production | `.claude/rules/architecture.md` | the locks and idempotency stores on Valkey and Postgres (items 2, 5) |
@@ -121,6 +121,7 @@ already ships:
 | `@nestjs/http-client` | the app's own `reqwest` client with `nest_rs::reqwest::ReqwestMiddleware` (trace context and client spans), `nest_rs::reqwest::ReqwestError` the error of a call made with it, and `nest_rs::resilience::ResilienceMiddleware` for its timeouts and retries |
 | `@nestjs/resilience` | `nest-rs-resilience`, unreleased: `#[resilient]` on the method making the call, on every edge, for a timeout, retries, a circuit breaker, a bulkhead, a rate limit and a fallback, under a named policy per dependency (`docs/src/content/docs/resilience/index.mdx`) |
 | `@nestjs/mail` | `nest-rs-mail`, unreleased: a mail is a struct and its HTML, compiled with the app, in its reader's language, with its images and files, pushed with the transaction or sent by SMTP |
+| `@nestjs/i18n` | `nest-rs-i18n`, unreleased: a request's language on every edge, a job and a mail included, each sentence held in every language as the crate compiles, in rust-i18n's files. No currency style, and no file reloaded while the app runs |
 | `@nestjs/platform-node` (core 12.3) | the HTTP server of NestRS's own, on hyper (`.claude/decisions/http-server.md`) |
 | `@nestjs/store-kit` | the framework's tables, named `nestrs_<pattern>`, with migrations the CLI registers by reserved name; item 11 gives every capability that keeps rows one store to write |
 | `@nestjs/skills` | `nestrs new` writes an `AGENTS.md` and the `CLAUDE.md` importing it; nestrs.dev publishes `llms.txt` for each documented line, under that line's path; `nestrs docs` prints an agent the docs of the release its app builds, offline, and the `AGENTS.md` sends it there |
@@ -154,7 +155,8 @@ Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS a
 
 What it ships and NestRS does not is § 5's: notifications (item 16), a cache (17), a front end's first hour
 (18), sessions, email verification and password reset (8), encrypted columns (19), durable workflows (10), MariaDB
-(12). What NestRS ships and it does not: GraphQL, OpenAPI, MCP, metrics, the outbox and row-level filtering.
+(12). What NestRS ships and it does not: GraphQL, OpenAPI, MCP, metrics, the outbox, row-level filtering and
+internationalization.
 
 ## 4. Not planned, and why
 
@@ -209,7 +211,6 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 3 | Storage, completed | `nest-rs-storage` | 10–20 h | — | Proposed |
 | 5 | Idempotency keys | `nest-rs-idempotency`, plus Valkey and SeaORM bindings | 30–50 h | — | Proposed |
 | 6 | Webhooks | `nest-rs-webhooks` | 40–60 h | item 5 helps | Proposed |
-| 7 | Internationalization | `nest-rs-i18n` | 30–50 h | — | Proposed |
 | 8 | Authentication flows | `nest-rs-authn`, plus new crates where a port is new | 70–110 h | — | Proposed |
 | 9 | Language models | `nest-rs-ai` | 50–80 h | — | Proposed |
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
@@ -237,8 +238,8 @@ The items are numbered as they were written down, and built in this order:
 3. **What keeps no row either**: notifications but for its in-app channel (16), cache (17), front ends (18).
 4. **What keeps rows**, each writing its store once, on item 11: encrypted columns (19), locks (2), idempotency keys (5),
    webhooks (6), authentication flows (8), the in-app notification channel (16), workflows (10).
-5. **Storage completed (3), internationalization (7) and language models (9)** keep no row and wait for nothing: each is
-   taken when an app asks for it.
+5. **Storage completed (3) and language models (9)** keep no row and wait for nothing: each is taken when an app asks
+   for it.
 
 `nest-rs-orm` and `nest-rs-orm-macros` are the owner's names (2026-12-02).
 
@@ -321,21 +322,6 @@ Ours are held to semver from their first release: each design is settled before 
   - secrets are encrypted at rest, by `nest-rs-encryption`;
   - the delivery log keeps status and timing, never a response excerpt;
   - tests run against an in-process HTTPS receiver double.
-
-### 7. Internationalization — `nest-rs-i18n`
-
-- **NestJS**: `@nestjs/i18n` 0.0.3 ([docs](https://docs.nestjs.com/application/i18n)). It offers the locale resolved per
-  request (`Accept-Language`, query, header, cookie, with fallbacks), catalogs with CLDR plurals, translated errors and
-  validation messages, formatting, and a locale on GraphQL, WS and messages.
-- **Laravel Rust**: none.
-- **Today**: `Vary: Accept-Language` and the ambient context. Every problem and validation message is in English.
-- **What it serves**: an API answering each client in its language, its errors included, on every edge.
-- **Constraints**:
-  - negotiation follows RFC 9110 § 12.5.4 and RFC 4647;
-  - catalogs are checked at compile time: a missing key or placeholder fails the build;
-  - plural rules and formatting come from ICU4X;
-  - the message syntax is Unicode MessageFormat 2 if a maintained Rust implementation exists. `fluent-bundle` (last
-    release May 2025) is past the freshness bar.
 
 ### 8. Authentication flows — `nest-rs-authn` and new crates where a port is new
 

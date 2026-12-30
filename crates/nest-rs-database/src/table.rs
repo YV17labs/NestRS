@@ -16,7 +16,7 @@ use crate::row_filter::RowFilter;
 use crate::sql::{ROW, Row, Sql, operator, quoted};
 use crate::statement::{Kind, Statement};
 use crate::timestamp::Timestamp;
-use crate::value::{SqlType, Value};
+use crate::value::{Named, SqlType, Value};
 
 /// An entity's table, which no statement names but the ones reading and writing its rows.
 #[derive(Debug)]
@@ -760,7 +760,7 @@ fn selected(column: &ColumnInfo) -> String {
     let ColumnInfo { name, sql, .. } = column;
     match sql.cast() {
         "" => format!("{ROW}.\"{name}\""),
-        cast => format!("COALESCE({ROW}.\"{name}\", NULL::{sql}){cast}"),
+        cast => format!("COALESCE({ROW}.\"{name}\", NULL::{}){cast}", Named(*sql)),
     }
 }
 

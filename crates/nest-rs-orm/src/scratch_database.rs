@@ -247,7 +247,8 @@ fn template_name(day: &str, owner: &str, list: &[Migration]) -> String {
     )
 }
 
-/// Copy `template` to `clone`, and say whether there is such a template.
+/// Copy `template` to `clone`, and say whether there is such a template. One another role made is
+/// refused: a trigger of theirs would run as this one.
 async fn copy(session: &mut PgConnection, template: &str, clone: &str) -> Result<bool, Ended> {
     let copy = format!("CREATE DATABASE {clone} TEMPLATE {template}");
     match run(session, copy).await {
@@ -256,10 +257,23 @@ async fn copy(session: &mut PgConnection, template: &str, clone: &str) -> Result
                 .field("code")
                 .is_some_and(|code| code.starts_with("3D000")) =>
         {
-            Ok(false)
+            return Ok(false);
         }
-        ran => ran.map(|()| true),
+        ran => ran?,
     }
+    let owner = format!(
+        "SELECT pg_get_userbyid(datdba)::text FROM pg_database \
+         WHERE datname = '{template}' AND pg_get_userbyid(datdba) <> current_user"
+    );
+    let owner = sqlx::query_scalar(AssertSqlSafe(owner));
+    let owner: Option<String> = owner.fetch_optional(&mut *session).await.map_err(refused)?;
+    if let Some(owner) = owner {
+        drop(drop_database(session, clone).await);
+        return Err(none(format!(
+            "the database `{template}` belongs to the role `{owner}`, not to this one: drop it"
+        )));
+    }
+    Ok(true)
 }
 
 /// Drop each of ours that no other session holds, this asker's among them, whatever one answers.

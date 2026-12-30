@@ -16,7 +16,7 @@ use super::command::{Change, Command};
 use super::environment::{FoundEnvironment, higher, highest};
 use super::migration::Migration;
 use super::plan::{self, Step};
-use super::record::{CREATE, EXISTS, HELD, OTHER_RECORD, READ, Record, claimed};
+use super::record::{CREATE, HELD, OTHER_RECORD, OWNER, READ, Record, claimed};
 use super::session::{Halt, Session, Stop};
 use crate::ended::Ended;
 use crate::process;
@@ -300,11 +300,16 @@ impl Run {
     }
 
     async fn up(&mut self, to: Option<&str>) -> Result<(), Ended> {
-        let plan = plan::up(self.list, &self.records().await?, to).map_err(Ended::refused)?;
+        let records = self.recorded().await?;
+        let made = records.is_some();
+        let plan = plan::up(self.list, &records.unwrap_or_default(), to);
+        let plan = plan.map_err(Ended::refused)?;
         self.left = Some(plan.to_apply.len());
         // Nothing is written before it: what is refused or stopped by then ran nothing.
         self.go_on()?;
-        self.ask::<()>(sqlx::raw_sql(CREATE)).await?;
+        if !made {
+            self.ask::<()>(sqlx::raw_sql(CREATE)).await?;
+        }
         if self.process.is_deployed() {
             let claimed: Vec<(String,)> = self.ask(claimed(self.process)).await?;
             if !claimed.is_empty() {
@@ -343,10 +348,27 @@ impl Run {
 
     /// The record, empty where there is none yet.
     pub(crate) async fn records(&mut self) -> Result<Vec<Record>, Ended> {
-        if self.holds(EXISTS).await? {
-            self.ask(sqlx::raw_sql(READ)).await
-        } else {
-            Ok(Vec::new())
+        self.recorded().await.map(Option::unwrap_or_default)
+    }
+
+    /// The same, `None` where there is none. One another role made is not read: a view, a trigger
+    /// or a policy of theirs would run as this one.
+    async fn recorded(&mut self) -> Result<Option<Vec<Record>>, Ended> {
+        let owner: Vec<(String, bool)> = self.ask(sqlx::raw_sql(OWNER)).await?;
+        match owner.into_iter().next() {
+            None => Ok(None),
+            Some((_, true)) => self.ask(sqlx::raw_sql(READ)).await.map(Some),
+            Some((owner, false)) => Err(Ended::refused(format!(
+                "`nestrs_migrations` belongs to the role `{owner}`, and what it holds would run \
+                 as this one"
+            ))
+            .with(
+                "remedy",
+                format!(
+                    "migrate as `{owner}` or as a role it was given to; if you do not know who \
+                     made the table, drop it"
+                ),
+            )),
         }
     }
 

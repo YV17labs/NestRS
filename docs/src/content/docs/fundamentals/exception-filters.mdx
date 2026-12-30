@@ -67,7 +67,7 @@ Write one when the failure is specific to your domain: a wire contract a consume
 or an opaque variant security asks for. It lives in the feature's `error.rs`, its
 `ToProblem` beside it:
 
-```rust title="crates/features/src/posts/error.rs (from the demo, abridged)"
+```rust title="crates/features/src/posts/error.rs"
 const ALREADY_PUBLISHED: Problem = Problem::new(409, code::CONFLICT).with_type(
     "https://publish.example/problems/post-already-published",
     "Post already published",
@@ -98,7 +98,8 @@ impl ToProblem for PostError {
 `ToProblem` names no edge, so a worker built without `http` links no HTTP stack. The
 `Problem` is written once and answered by HTTP, GraphQL, WebSockets and MCP, each in
 its own form ([HTTP errors](/http/#errors), [GraphQL errors](/graphql/#answering-errors)).
-A handler returning the error is read by its type.
+A handler returning the error is read by its type. In an app of several languages, the
+detail is [a sentence of its files](/i18n/), `t!("posts.already_published", id)`.
 
 A body answering the edge's own error converts it: with `?` on HTTP, with
 `nest_rs::graphql::problem_error` or `nest_rs::mcp::problem_error` there.

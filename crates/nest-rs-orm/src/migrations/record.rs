@@ -1,11 +1,11 @@
 //! [`Record`] — a row of `nestrs_migrations`, one per migration the database holds, and
 //! the statements that keep it. The table is found on the session's own search path.
 //!
-//! Another role may create on that path, and what it left there runs as this one where it is
-//! nearer than the server's own to what a text gives it (CVE-2018-1058). So a text of ours
-//! gives a function or an operator the very types the server's own takes, and `format`, which
-//! takes any, says its schema. The path itself stays: a trigger of the app's own, on a table
-//! dropped or a right revoked, runs on it.
+//! Another role may create on that path, and what it left there runs as this one where the server
+//! finds it first (CVE-2018-1058). So a text of ours says the schema of each table, function,
+//! operator and type of the server's, `IN` and `LIKE`, which take none, being written by what they
+//! stand for. The path itself stays: a trigger of the app's own, on a table dropped or a right
+//! revoked, runs on it.
 
 use nest_rs_config::Environment;
 use sqlx::postgres::{PgArguments, PgRow, Postgres};
@@ -39,40 +39,54 @@ impl FromRow<'_, PgRow> for Record {
     }
 }
 
-pub(crate) const EXISTS: &str = "SELECT to_regclass('nestrs_migrations') IS NOT NULL";
+/// Whose the record is, where there is one, and whether that is this role's, or one of a role it
+/// was given. The rights of a superuser are not asked, or it would trust anyone's.
+pub(crate) const OWNER: &str = "\
+WITH RECURSIVE mine (held) AS (
+    SELECT oid FROM pg_catalog.pg_roles WHERE rolname OPERATOR(pg_catalog.=) CURRENT_USER
+    UNION
+    SELECT given.roleid FROM pg_catalog.pg_auth_members given
+    JOIN mine ON given.member OPERATOR(pg_catalog.=) mine.held
+)
+SELECT pg_catalog.pg_get_userbyid(relowner)::pg_catalog.text,
+       relowner OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT held FROM mine))
+FROM pg_catalog.pg_class
+WHERE oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('nestrs_migrations')::pg_catalog.oid";
 
 /// In the order they were applied.
 pub(crate) const READ: &str = "\
 SELECT name, checksum, environment, applied_at IS NULL AS interrupted,
-       to_char(coalesce(applied_at, began_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"') AS at
+       pg_catalog.to_char(coalesce(applied_at, began_at) AT TIME ZONE 'UTC',
+           'YYYY-MM-DD HH24:MI \"UTC\"') AS at
 FROM nestrs_migrations ORDER BY place";
 
+/// One made since the run looked refuses it: nothing says whose that one is.
 pub(crate) const CREATE: &str = "\
 DO $create$
 DECLARE
-    one record;
+    one pg_catalog.record;
 BEGIN
-    IF to_regclass('nestrs_migrations') IS NOT NULL THEN
-        RETURN;
-    END IF;
     CREATE TABLE nestrs_migrations (
-        place bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        name text NOT NULL UNIQUE,
-        checksum text NOT NULL,
-        environment text NOT NULL,
-        began_at timestamptz NOT NULL DEFAULT now(),
-        applied_at timestamptz
+        place pg_catalog.int8 GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        name pg_catalog.text NOT NULL UNIQUE,
+        checksum pg_catalog.text NOT NULL,
+        environment pg_catalog.text NOT NULL,
+        began_at pg_catalog.timestamptz NOT NULL DEFAULT pg_catalog.now(),
+        applied_at pg_catalog.timestamptz
     );
     -- Default privileges may have given another role the right to write it.
     FOR one IN
-        SELECT g.privilege_type, c.relkind, c.oid::regclass AS object, g.grantee
-        FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) g
-        WHERE c.oid IN ('nestrs_migrations'::regclass, pg_get_serial_sequence('nestrs_migrations', 'place')::regclass)
-          AND g.grantee <> c.relowner AND g.privilege_type <> 'SELECT'
+        SELECT g.privilege_type, c.relkind, c.oid::pg_catalog.regclass AS object, g.grantee
+        FROM pg_catalog.pg_class c CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) g
+        WHERE c.oid OPERATOR(pg_catalog.=) ANY (ARRAY['nestrs_migrations'::pg_catalog.regclass::pg_catalog.oid,
+                pg_catalog.pg_get_serial_sequence('nestrs_migrations', 'place')::pg_catalog.regclass::pg_catalog.oid])
+          AND g.grantee OPERATOR(pg_catalog.<>) c.relowner
+          AND g.privilege_type OPERATOR(pg_catalog.<>) 'SELECT'
     LOOP
         EXECUTE pg_catalog.format('REVOKE %s ON %s %s FROM %s', one.privilege_type,
-            CASE one.relkind WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, one.object,
-            CASE one.grantee WHEN 0::oid THEN 'PUBLIC' ELSE one.grantee::regrole::text END);
+            CASE WHEN one.relkind OPERATOR(pg_catalog.=) 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, one.object,
+            CASE WHEN one.grantee OPERATOR(pg_catalog.=) 0::pg_catalog.oid THEN 'PUBLIC'
+                ELSE one.grantee::pg_catalog.regrole::pg_catalog.text END);
     END LOOP;
 END $create$";
 
@@ -80,19 +94,25 @@ END $create$";
 /// materialized view or a foreign table.
 pub(crate) const HELD: &str = "\
 SELECT EXISTS (
-    SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relkind IN ('r', 'p', 'm', 'f') AND n.nspname <> 'information_schema' AND n.nspname::text NOT LIKE 'pg\\_%'
-      AND c.relname <> 'nestrs_migrations'
-      AND NOT EXISTS (SELECT FROM pg_depend d
-                      WHERE d.classid = 'pg_class'::regclass::oid AND d.objid = c.oid AND d.deptype = 'e')
+    SELECT FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+    WHERE c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,m,f}')
+      AND n.nspname OPERATOR(pg_catalog.<>) 'information_schema'
+      AND n.nspname OPERATOR(pg_catalog.!~~) 'pg\\_%'
+      AND c.relname OPERATOR(pg_catalog.<>) 'nestrs_migrations'
+      AND NOT EXISTS (
+          SELECT FROM pg_catalog.pg_depend d
+          WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
+            AND d.objid OPERATOR(pg_catalog.=) c.oid AND d.deptype OPERATOR(pg_catalog.=) 'e')
 )";
 
 /// Whether another schema than the session's holds a record, which `fresh` would drop unread.
 pub(crate) const OTHER_RECORD: &str = "\
 SELECT EXISTS (
-    SELECT FROM pg_class
-    WHERE relkind IN ('r', 'p') AND relname = 'nestrs_migrations'
-      AND oid IS DISTINCT FROM to_regclass('nestrs_migrations')::oid
+    SELECT FROM pg_catalog.pg_class
+    WHERE relkind OPERATOR(pg_catalog.=) ANY ('{r,p}')
+      AND relname OPERATOR(pg_catalog.=) 'nestrs_migrations'
+      AND (oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('nestrs_migrations')) IS NOT TRUE
 )";
 
 pub(crate) type Statement = Query<'static, Postgres, PgArguments>;
@@ -110,9 +130,9 @@ pub(crate) fn begun(
 ) -> Statement {
     statement(
         "INSERT INTO nestrs_migrations (name, checksum, environment, applied_at) \
-         VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END) \
+         VALUES ($1, $2, $3, CASE WHEN $4 THEN pg_catalog.now() END) \
          ON CONFLICT (name) DO UPDATE SET place = DEFAULT, checksum = excluded.checksum, \
-         began_at = now(), applied_at = excluded.applied_at",
+         began_at = pg_catalog.now(), applied_at = excluded.applied_at",
     )
     .bind(migration.name)
     .bind(migration.checksum())
@@ -122,26 +142,33 @@ pub(crate) fn begun(
 
 /// `migration`, begun, is applied.
 pub(crate) fn done(migration: &'static Migration) -> Statement {
-    statement("UPDATE nestrs_migrations SET applied_at = clock_timestamp() WHERE name = $1")
-        .bind(migration.name)
+    statement(
+        "UPDATE nestrs_migrations SET applied_at = pg_catalog.clock_timestamp() \
+         WHERE name OPERATOR(pg_catalog.=) $1",
+    )
+    .bind(migration.name)
 }
 
 /// `migration` is begun again, by what undoes it.
 pub(crate) fn undoing(migration: &'static Migration) -> Statement {
-    statement("UPDATE nestrs_migrations SET applied_at = NULL, began_at = now() WHERE name = $1")
-        .bind(migration.name)
+    statement(
+        "UPDATE nestrs_migrations SET applied_at = NULL, began_at = pg_catalog.now() \
+         WHERE name OPERATOR(pg_catalog.=) $1",
+    )
+    .bind(migration.name)
 }
 
 /// What development and test applied is `environment`'s: the names it takes.
 pub(crate) fn claimed(environment: Environment) -> Statement {
     statement(
         "UPDATE nestrs_migrations SET environment = $1 \
-         WHERE environment IN ('development', 'test') RETURNING name",
+         WHERE environment OPERATOR(pg_catalog.=) ANY ('{development,test}') RETURNING name",
     )
     .bind(environment.as_str().to_owned())
 }
 
 /// `migration` is applied no more.
 pub(crate) fn forget(migration: &'static Migration) -> Statement {
-    statement("DELETE FROM nestrs_migrations WHERE name = $1").bind(migration.name)
+    statement("DELETE FROM nestrs_migrations WHERE name OPERATOR(pg_catalog.=) $1")
+        .bind(migration.name)
 }

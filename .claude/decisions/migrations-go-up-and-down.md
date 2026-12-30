@@ -20,6 +20,9 @@ file.
   over what is not there, saying so at `warn`, and starts it again.
 - The whole plan is read before anything is touched: a migration changed since it was
   applied, or one that cannot be undone, refuses the run.
+- A record another role made is neither read nor written: where anyone may create in `public`, as
+  on a database first made before PostgreSQL 15, its trigger would run as the schema's owner. The
+  record is this role's or one's it was given; what a superuser may do besides is not asked.
 - What destroys names the highest environment there is to lose (`--in production`). Rows
   with no record are production's, and a deployed `up` takes for its own what development
   applied. Only `fresh` lowers what a record says.

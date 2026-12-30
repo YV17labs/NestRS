@@ -333,6 +333,7 @@ export default defineConfig({
             { autogenerate: { directory: 'graphql' } },
             { autogenerate: { directory: 'ws' } },
             { autogenerate: { directory: 'mcp' } },
+            { autogenerate: { directory: 'i18n' } },
           ],
         },
         {

@@ -79,7 +79,8 @@ A unit ends when its answer ends, not when its handler returns:
 | an `#[on_event]` listener | its own span, `events.dispatch`, a **child** of whatever emitted the event — same trace, same actor |
 
 A job's envelope carries the trace, the actor and any W3C `baggage` into [another
-process](/queue/#following-one-job); one carrying none starts its own. Your reqwest
+process](/queue/#following-one-job), with [the language its reader
+speaks](/i18n/#following-the-reader); one carrying no trace starts its own. Your reqwest
 client continues the trace [through `ReqwestMiddleware`](/reqwest/#carrying-the-trace),
 and any other client sends `nest_rs::core::current_traceparent()` and
 `current_tracestate()`.

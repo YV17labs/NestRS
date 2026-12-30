@@ -30,6 +30,8 @@
 //! [`printed()`] is its twin for a failure: everything an error prints, however
 //! it is read, so a test can assert what it never quotes.
 //!
+//! [`locale()`] is a language a test names itself, without a booted app that speaks it.
+//!
 //! [`url_on`], [`url_as`] and [`url_at`] put the suite's own URL on a test's
 //! own database, as its own user or at a proxy's address, keeping everything
 //! else the deployment set.
@@ -57,6 +59,7 @@ mod env;
 #[cfg(feature = "http")]
 mod form;
 mod headless;
+mod locale;
 mod logs;
 #[cfg(feature = "mail")]
 mod mail_capture;
@@ -114,6 +117,7 @@ pub use app::TestApp;
 pub use app::TestAppBuilder;
 pub use env::load_project_env;
 pub use headless::{HeadlessApp, TransportHandle};
+pub use locale::locale;
 pub use logs::{CapturedEvent, CapturedSpan, LogCapture};
 #[cfg(feature = "mail")]
 pub use mail_capture::MailCapture;

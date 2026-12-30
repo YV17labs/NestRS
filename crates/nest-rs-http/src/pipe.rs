@@ -281,7 +281,7 @@ mod tests {
             let Err(err) = refused else {
                 panic!("{extractor}'s second value must fail the length rule");
             };
-            assert_eq!(err.details(), Some(&second), "{extractor}");
+            assert_eq!(err.details().as_ref(), Some(&second), "{extractor}");
         }
         for (extractor, refused) in [
             ("Json", (&ValidateProbe(&Json(shared()))).maybe_validate()),

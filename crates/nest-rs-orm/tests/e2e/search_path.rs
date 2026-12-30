@@ -1,11 +1,17 @@
 //! No statement of `Repo` calls what another role left on the app's search path (CVE-2018-1058):
 //! an operator or a function nearer than the server's own to a `varchar`, to an enum, to an array
-//! or to a domain. Nor does a draft, which reads the catalog.
+//! or to a domain, nor a domain of a type's own name, whose check is a function. Nor does a draft, which
+//! reads the catalog.
+
+use std::net::IpAddr;
 
 use nest_rs_authz::{Create, Delete, Read, Update};
-use nest_rs_database::__private::{BelongsTo, Condition, Entity as _, Json, Timestamp};
+use nest_rs_database::__private::{
+    BelongsTo, Condition, Date, Decimal, Entity as _, Json, LocalDateTime, Time, Timestamp,
+};
 use nest_rs_orm::__private::{Answer, Outcome, Repo, RepoError, drafted};
-use nest_rs_orm_macros::{column_enum, entity};
+use nest_rs_orm_macros::{column_enum, condition, entity, expression};
+use uuid::Uuid;
 
 use crate::accounts::Region;
 use crate::blog::{For, ability, unit};
@@ -63,14 +69,44 @@ const PARCELS: &str = r#"
         deleted_at instant
     );
     CREATE UNIQUE INDEX ON parcel (label) WHERE deleted_at IS NULL;
+    CREATE TABLE sample (
+        id uuid PRIMARY KEY, tiny int2 NOT NULL, small int4 NOT NULL, big int8 NOT NULL,
+        yes bool NOT NULL, near float4 NOT NULL, exact float8 NOT NULL, host inet NOT NULL,
+        price numeric NOT NULL, day date NOT NULL, hour time NOT NULL, local timestamp NOT NULL,
+        at timestamptz NOT NULL, bytes bytea NOT NULL, note text, stages stage[] NOT NULL,
+        held jsonb NOT NULL
+    );
     INSERT INTO parcel VALUES
         ('lid', 7, 'C', 'packed', '{}', 1, '{}', NULL, NULL, now()),
         ('box', 7, 'B', 'sent', '{b}', 1, '{}', 'crate', 'lid', NULL),
         ('crate', 7, 'A', 'packed', '{a}', 3, '{"fragile":true,"layers":2,"marks":["up"]}',
             NULL, NULL, NULL);"#;
 
-/// What is nearer than each operator and function of the server's to what a parcel is asked, and to
-/// what a session opens with, on a path that says it first: it raises once called.
+/// A column of each type a statement of ours names.
+#[entity]
+#[derive(PartialEq)]
+struct Sample {
+    id: Uuid,
+    tiny: i16,
+    small: i32,
+    big: i64,
+    yes: bool,
+    near: f32,
+    exact: f64,
+    host: IpAddr,
+    price: Decimal,
+    day: Date,
+    hour: Time,
+    local: LocalDateTime,
+    at: Timestamp,
+    bytes: Vec<u8>,
+    note: Option<String>,
+    stages: Vec<Stage>,
+    held: Json<serde_json::Value>,
+}
+
+/// What is nearer than each operator, function and type of the server's to what a row is asked, and
+/// to what a session opens with, on a path that says it first: it raises once called.
 const TRAPS: &str = "
     CREATE SCHEMA nearer;
     DO $$
@@ -108,6 +144,15 @@ const TRAPS: &str = "
         LOOP
             EXECUTE format('CREATE FUNCTION nearer.%s RETURNS %s %s',
                 near.column1, near.column2, body);
+        END LOOP;
+        EXECUTE 'CREATE FUNCTION nearer.typed(anyelement) RETURNS boolean ' || body;
+        FOR near IN SELECT typname FROM pg_type
+            WHERE typnamespace = 'pg_catalog'::regnamespace AND typname IN ('uuid', 'text', 'int2',
+                'int4', 'int8', 'bool', 'timestamptz', 'float4', 'float8', 'inet', 'numeric',
+                'date', 'time', 'timestamp', 'bytea', 'jsonb', 'jsonpath')
+        LOOP
+            EXECUTE format('CREATE DOMAIN nearer.%1$I AS pg_catalog.%1$I CHECK (nearer.typed(VALUE))',
+                near.typname);
         END LOOP;
         EXECUTE format('ALTER DATABASE %I SET search_path = nearer, pg_catalog, public',
             current_database());
@@ -173,7 +218,60 @@ fn met_by_the_crate() -> Vec<Condition<Parcel>> {
         details.path("marks").len().eq(1),
         details.has_key("fragile"),
         !Parcel::holder.has(code.eq("crate")),
+        condition!("{code} OPERATOR(pg_catalog.=) {\"crate\"}"),
+        expression!("pg_catalog.length({code})" as i32).eq(5),
     ]
+}
+
+/// Name each type as a value is written, as one is compared, and as a list of them is.
+async fn every_type_named() -> Result<(), RepoError> {
+    let new = NewSample {
+        tiny: 1,
+        small: 2,
+        big: 3,
+        yes: true,
+        near: 0.5,
+        exact: 0.25,
+        host: IpAddr::from([127, 0, 0, 1]),
+        price: "12.50".parse().expect("a number"),
+        day: "2026-01-01".parse().expect("a day"),
+        hour: "10:30:00".parse().expect("an hour"),
+        local: "2026-01-01T10:30:00".parse().expect("a time"),
+        at: "2026-01-01T23:30:00Z".parse().expect("an instant"),
+        bytes: vec![1],
+        note: None,
+        stages: vec![Stage::Sent],
+        held: Json(serde_json::json!({ "a": 1 })),
+    };
+    let samples = || Repo::<Sample>::unscoped();
+    let kept = samples().insert(new).await?;
+    let one = kept.clone();
+    let asked = [
+        Sample::id.eq(one.id) & Sample::id.is_in([one.id]),
+        Sample::tiny.eq(1) & Sample::tiny.is_in([1]),
+        Sample::small.eq(2) & Sample::small.is_in([2]),
+        Sample::big.eq(3) & Sample::big.is_in([3]),
+        Sample::yes.eq(true) & Sample::yes.is_in([true]),
+        Sample::near.eq(0.5) & Sample::near.is_in([0.5]),
+        Sample::exact.eq(0.25) & Sample::exact.is_in([0.25]),
+        Sample::host.eq(one.host) & Sample::host.is_in([one.host]),
+        Sample::price.eq(one.price) & Sample::price.is_in([one.price]),
+        Sample::day.eq(one.day) & Sample::day.is_in([one.day]),
+        Sample::hour.eq(one.hour) & Sample::hour.is_in([one.hour]),
+        Sample::local.eq(one.local) & Sample::local.is_in([one.local]),
+        Sample::at.eq(one.at) & Sample::at.is_in([one.at]),
+        Sample::bytes.eq(vec![1]) & Sample::bytes.is_in([vec![1]]),
+        Sample::note.is_distinct_from("a"),
+        Sample::stages.contains(Stage::Sent),
+        // Past midnight there.
+        Sample::at.date_in("Europe/Paris").ne(one.day),
+    ];
+    for (place, asked) in asked.into_iter().enumerate() {
+        let met = samples().filter(asked).one().await?;
+        assert_eq!(met.as_ref(), Some(&kept), "condition {place}");
+    }
+    samples().update(kept.id).set(Sample::note, "b").await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -200,6 +298,8 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         let read = read.expect("its rows");
         assert!(matches!(&read[..], [first, _] if first.code == "crate"));
     }
+    let sample = unit(pool.clone(), For::Job, every_type_named());
+    sample.await.expect("a sample");
     let written = unit(pool.clone(), seven(), async {
         let inserted = Repo::insert(new("bag", "C")).await?;
         let (weight, place) = (Parcel::weight + 1, Parcel::details.path(["a", "b"]));
@@ -288,7 +388,7 @@ async fn no_draft_reads_the_catalog_by_what_another_role_left_on_the_apps_path()
     let mut lab = Lab::new().await;
     lab.execute(PARCELS).await;
     lab.execute(CATALOG_TRAPS).await;
-    let kept = [Answer::Keep("parcel".into())];
+    let kept = ["parcel", "sample"].map(|table| Answer::Keep(table.into()));
     let outcome = drafted(lab.scratch(), &[Region::info()], "nothing", &kept).await;
     let Ok(Outcome::Drafted { .. }) = outcome else {
         panic!("a draft: {outcome:?}");

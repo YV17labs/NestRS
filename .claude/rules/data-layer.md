@@ -91,11 +91,11 @@ app's `search_path` (CVE-2018-1058), so each argument is cast to the very type
 the server's own takes, and a function taking any type says `pg_catalog.`; the
 path stays as the app set it, for its own triggers. A new statement joins
 `nest-rs-seaorm`'s e2e `search_path`, with a trap for each function and operator it
-calls. The framework's own ORM names the schema of each instead, since a column's
-type is the app's and casting the value closes nothing on its side: an operator is
-written by `operator!`, what takes no schema (`LIKE`, `IN (SELECT`,
-`IS DISTINCT FROM`, `nullif`) by what it stands for, and a new one joins
-`nest-rs-orm`'s e2e `search_path`, with its trap.
+calls. The framework's own ORM names the schema of each instead, and of each type,
+since a column's type is the app's and casting the value closes nothing on its
+side: an operator is written by `operator!`, a type by `Named`, what takes no schema
+(`LIKE`, `IN (SELECT`, `IS DISTINCT FROM`, `nullif`) by what it stands for, and a new
+one joins `nest-rs-orm`'s e2e `search_path`, with its trap.
 
 **No public function widens the unit it runs in.**
 `nest_rs::authz::with_ability` only narrows — the intersection with the

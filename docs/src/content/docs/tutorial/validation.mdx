@@ -83,16 +83,15 @@ content-type: application/problem+json
   "detail": "validation failed",
   "code": "INVALID_ARGUMENT",
   "errors": {
-    "title": [{ "code": "length" }]
+    "title": [{ "code": "length", "message": "length must be at least 1" }]
   }
 }
 ```
 
-The failing field surfaces in `errors`. The client can render per-field
-messages from `errors.<field>[].code` without parsing the human message.
-An entry carries a `message` only when the rule sets one
-(`validate(length(min = 1, message = "…"))`), and never the rule's
-parameters, which can hold the rejected value: it never echoes back.
+The failing field surfaces in `errors`: a client branches on
+`errors.<field>[].code` and shows its `message`. The rule words it, or you do
+(`validate(length(min = 1, message = "…"))`), and the rejected value never
+echoes back.
 
 <Aside type="tip">
 The shape is stable RFC 9457: `type`, `title`, `status`, `detail`, plus

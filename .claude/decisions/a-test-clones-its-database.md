@@ -18,6 +18,8 @@ test is a defect. `TestDatabase`'s rustdoc holds how a test asks.
 - A template is named for all that makes it: the server's UTC day, its owner, the record's
   own table, and the name, the `outside` flag and the way up of each migration. A corrected
   way down keeps it. Two checkouts with one list share it.
+- A template of that name another role made is refused, and named: its triggers would run as the
+  tests' role.
 - In use means that a living session holds the lock of that name. A test that ends drops
   every clone, half-made template and other day's template that nobody holds, its own clone
   first held then dropped like the rest, and no other name.

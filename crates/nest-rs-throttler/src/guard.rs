@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context as _;
-use nest_rs_core::__private::{MetaValue, host_type_name, retry_after_secs, shorten};
+use nest_rs_core::__private::{MetaValue, host_type_name, retry_after_secs, sentence, shorten};
 use nest_rs_core::{
     Edge, Handler, Layer, ServedAddress, Unanswered, UnitContext, UnitView, async_trait,
     injectable, within,
@@ -39,9 +39,6 @@ const KEY_SEPARATOR: char = '\u{1f}';
 
 /// Room for a unit's key without growing: its host is a type's path.
 const KEY_CAPACITY: usize = 192;
-
-/// The sentence a throttled caller reads, whichever edge refused it.
-const RATE_LIMITED_MESSAGE: &str = "Too Many Requests";
 
 /// The key of the bucket counting `caller` at the unit `handler` declares on
 /// `edge`: the unit as its `mounted` line names it, its host by its type —
@@ -88,7 +85,7 @@ fn bucket_key(
 
 /// The refusal every edge returns, for `reason`.
 fn rate_limited(retry_after: Duration, reason: &'static str) -> Denial {
-    Denial::rate_limited(retry_after_secs(retry_after), RATE_LIMITED_MESSAGE).with_reason(reason)
+    Denial::rate_limited(retry_after_secs(retry_after), sentence::RATE_LIMITED).with_reason(reason)
 }
 
 /// Why a hit was refused, the `reason` of its denial's line: over the limit,

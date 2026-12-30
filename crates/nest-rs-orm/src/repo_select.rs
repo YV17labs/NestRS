@@ -30,7 +30,7 @@ use crate::row_count::RowCount;
 ///     page.statement().unwrap().text(),
 ///     concat!(
 ///         r#"SELECT t1."id", t1."title" FROM "post" AS t1 "#,
-///         r#"WHERE t1."title" OPERATOR(pg_catalog.=) $1::text LIMIT $2::bigint"#,
+///         r#"WHERE t1."title" OPERATOR(pg_catalog.=) $1::pg_catalog.text LIMIT $2::pg_catalog.int8"#,
 ///     )
 /// );
 /// ```

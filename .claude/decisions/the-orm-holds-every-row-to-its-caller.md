@@ -141,7 +141,7 @@ A `DELETE` is refused too (`23503`) where a row that goes with another has two `
 emptied on the way: the server asks a row's other keys again at the second, the one it goes by
 included, whose row is gone. A plain `DELETE` of the same rows meets the same.
 
-## The operators and functions are the server's
+## The operators, functions and types are the server's
 
 PostgreSQL takes the operator nearest to its operands' types, wherever it stands on the app's
 search path (CVE-2018-1058). For a column that is a `varchar`, of a domain, an enum or an array, a
@@ -149,6 +149,15 @@ role that may create in one of its schemas could so run its own function as the 
 tenant's filter itself. Each operator is written `OPERATOR(pg_catalog.=)` and each function
 `pg_catalog.lower(`; what takes no schema, `LIKE`, `IN (SELECT`, `IS DISTINCT FROM` and `nullif`,
 is written by what it stands for. The plans and the times are the same.
+
+A type is written the same way, `$1::pg_catalog.text`, by the name the catalog gives it. On a path
+that puts `pg_catalog` after another schema, a domain named `text` left there is the one `::text`
+finds, and its check is a function: it ran at every value bound, whoever's the rows. What SQL spells
+by keywords of its own, `bigint` or `double precision`, no path hides, and is written like the
+others, `int8`, `float8`: one rule, and no list of which spelling is safe. An app's enum keeps the
+name its entity gives, as its table does. A run of migrations names each table, function, operator
+and type of the server's so too. Measured on 18.6, a select of five casts takes 16 µs parsed each
+time and 5 µs prepared, by either spelling.
 
 Refused in its place: `SET search_path` for the statement, which would hold the app's triggers to
 it; a cast, which closes nothing on the side of the column; the schema only where a type asks for
@@ -214,7 +223,8 @@ Of a delete:
 Of the rest:
 
 - What an app writes itself, a text of `condition!` or `expression!` and its triggers, still calls
-  what its path finds, and so do the names of types where the path puts `pg_catalog` last.
+  what its path finds. So is a table or an enum its entity names with no schema: `table =
+  "app.post"` says which.
 - What is asked behind the `CASE` no longer finds its rows, for a caller, by an index of its own:
   the tenant's serves it. So it is of a condition written in SQL, and of a generated column its
   table stores, which could not fail: the entity does not say yet which of the two it is, and the
@@ -229,8 +239,9 @@ Of the rest:
 The compiler holds the filter. `nest-rs-orm/tests/e2e/repo_scope.rs` holds what it says: a table of
 the paths to a row for the reads, one for the writes and one for the deletes, each run under two
 tenants with each filter taken away in turn, which must change an answer. Review holds that a new
-path joins one. `search_path.rs` leaves a trap nearer than each operator and function a statement
-calls, and `repo_deletion.rs` runs what a delete takes and gives back.
+path joins one. `search_path.rs` leaves a trap nearer than each operator, function and type a
+statement names, and `migrations/record.rs` than those of a run. `repo_deletion.rs` runs what a
+delete takes and gives back.
 
 Beside the suites, two random testers were run on PostgreSQL 18.6: one held 1.7 million calls of
 `Repo`, on schemas drawn at random, to a model of it; the other held units of work to what the

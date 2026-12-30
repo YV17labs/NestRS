@@ -70,6 +70,7 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
     notify(&worker, ours).await;
     let author = format!("ada.{}@acme.test", Uuid::now_v7().simple());
     let mail = PostPublishedMail {
+        locale: None,
         author: "Ada",
         title: "Launch",
         copy: MailAttachment::new("post.md", "Big news"),

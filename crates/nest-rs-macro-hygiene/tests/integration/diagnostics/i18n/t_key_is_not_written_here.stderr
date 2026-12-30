@@ -1,0 +1,5 @@
+error: t! takes the key of a sentence, written here, then the values it says, e.g. `t!("orders.confirmed", id = order.id)`: a sentence chosen while running is a `match`, one `t!` an arm
+ --> tests/integration/diagnostics/i18n/t_key_is_not_written_here.rs:6:8
+  |
+6 |     t!(key, id = 42)
+  |        ^^^

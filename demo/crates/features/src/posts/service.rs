@@ -75,6 +75,7 @@ impl PostsService {
         {
             Access::Found(author) => {
                 let mail = PostPublishedMail {
+                    locale: author.locale.as_deref(),
                     author: &author.name,
                     title: &published.title,
                     copy: MailAttachment::new("post.md", published.body.as_str()),

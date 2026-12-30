@@ -231,6 +231,11 @@ lint:
 ci: lint test::all
 "#;
 
+pub(crate) const BACON: &str = r#"# What `nestrs run dev` watches beside each crate's sources: an edited sentence
+# rebuilds its crate and restarts the app.
+watch = ["locales"]
+"#;
+
 pub(crate) const TEST_JUSTFILE: &str = r#"# Test recipes, exposed as `nestrs run test <kind>` (see `mod test` in the
 # Justfile). Bare `nestrs run test` runs the first, every kind.
 

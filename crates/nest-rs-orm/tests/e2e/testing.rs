@@ -8,12 +8,12 @@ use nest_rs_config::var_name;
 use nest_rs_core::module;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool, Statement};
-use nest_rs_orm::__private::{TestAppBuilderExt as _, TestDatabase};
+use nest_rs_orm::__private::{ScratchDatabase, TestAppBuilderExt as _, TestDatabase};
 use nest_rs_testing::{HeadlessApp, LogCapture, url_on};
 use sqlx::Executor as _;
 
 use crate::child::{Folder, Running, compiled, given_list};
-use crate::lab::{Lab, Role, database_of, exists, on_its_own, server, session};
+use crate::lab::{Lab, Role, database_of, exists, on_its_own, run, server, session};
 
 /// Pinned to a server that is not there: the test's own is opened in its place.
 #[module(imports = [DatabaseModule::for_root(DatabaseConfig {
@@ -312,6 +312,37 @@ async fn a_test_hears_its_own_lines_whoever_made_its_template() {
     lab.execute(&format!("DROP DATABASE {template}")).await;
     let heard = logs.find("sqlx::postgres::notice", "said");
     assert_eq!(heard.len(), 1, "its own, and never the runner's: {heard:?}");
+}
+
+#[tokio::test]
+async fn a_template_another_role_made_is_cloned_by_no_test() {
+    let mut lab = Lab::new().await;
+    let role = Role::new(&mut lab, "CREATEDB").await;
+    let post = format!(
+        "CREATE TABLE post (); -- {}\n\n-- down\nDROP TABLE post;\n",
+        database_of(lab.url())
+    );
+    let list = Folder::new(&[("1_post", &post)]);
+    let list = compiled(list.path());
+    let clone = TestDatabase::create_with(server(), list).await;
+    let clone = database_of(clone.expect("a clone").url());
+    let (template, _) = parts(&clone);
+    lab.execute(&format!("DROP DATABASE {template}")).await;
+    let theirs = Neighbour {
+        name: template.to_owned(),
+        lab: lab.url(),
+    };
+    let mut other = session(&url_on(&role.url(), "postgres")).await;
+    run(&mut other, &format!("CREATE DATABASE {template}")).await;
+
+    let refused = TestDatabase::create_with(server(), list).await;
+    let refused = format!("{:#}", refused.err().expect("another role's"));
+    let alone = ScratchDatabase::alone(server(), list).await;
+    let alone = alone.err().expect("another role's").to_string();
+    for said in [&*theirs.name, &*role.name, "drop it"] {
+        assert!(refused.contains(said), "{refused}");
+        assert!(alone.contains(said), "{alone}");
+    }
 }
 
 #[tokio::test]

@@ -1,86 +1,69 @@
-error: `pt_BR` is no language: one is named by its tag, `fr` or `pt-BR` (RFC 5646)
- --> tests/integration/diagnostics/mail/mail_languages.rs:6:32
+error: #[mail] `subject` is said in each language of `locales/`, and no field says which its reader reads: `locale: Option<&'a str>`, the tag their account holds, or `locale: Locale`
+ --> tests/integration/diagnostics/mail/mail_languages.rs:7:18
   |
-6 | #[mail(subject("en" = "Hello", "pt_BR" = "Bom dia", "EN" = "Hi"), text = "Hello")]
-  |                                ^^^^^^^
+7 | #[mail(subject = t!("mails.hello"), text = t!("mails.hello"))]
+  |                  ^
 
-error: #[mail] `subject` names `EN` twice
- --> tests/integration/diagnostics/mail/mail_languages.rs:6:53
-  |
-6 | #[mail(subject("en" = "Hello", "pt_BR" = "Bom dia", "EN" = "Hi"), text = "Hello")]
-  |                                                     ^^^^
-
-error: #[mail] `text` is written in each language `subject` is, and in no other
- --> tests/integration/diagnostics/mail/mail_languages.rs:9:63
-  |
-9 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text("en" = "Hello"))]
-  |                                                               ^^^^^^^
-
-error: #[mail] `subject` is written in `en`, `fr`, and no field says which its reader reads: `language: String`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:14:23
+error: #[mail] `subject` is written in one language and `text` in each of `locales/`: both are words, or both a `t!(…)`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:10:34
    |
-14 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text("en" = "Hello", "fr" = "Bonjour"))]
-   |                       ^^^^^^^
+10 | #[mail(subject = "Hello", text = t!("mails.hello"))]
+   |                                  ^
 
-error: `name` is no field of `UntranslatedMail`: its fields are `language`
+error: #[mail] a sentence of a mail names no `locale`: the field `locale` says which language its reader reads
+  --> tests/integration/diagnostics/mail/mail_languages.rs:13:45
+   |
+13 | #[mail(subject = t!("mails.hello", locale = locale), text = "Hello")]
+   |                                             ^^^^^^
+
+error: #[mail] a sentence of a mail names no `locale`: the field `locale` says which language its reader reads
+  --> tests/integration/diagnostics/mail/mail_languages.rs:18:36
+   |
+18 | #[mail(subject = t!("mails.hello", locale), text = t!("mails.hello"))]
+   |                                    ^^^^^^
+
+error: #[mail] `subject` writes `{token}`, a field `secrets(…)` names: a mailbox lists a subject and a server may log a header, so a secret is written in `html`, `text` or `unsubscribe` alone
+  --> tests/integration/diagnostics/mail/mail_languages.rs:23:18
+   |
+23 | #[mail(subject = t!("mails.hello", token), text = t!("mails.hello"), secrets(token))]
+   |                  ^
+
+error: #[mail] `secrets(token)` names a field neither `html`, `text` nor `unsubscribe` writes: name only the fields they reveal
+  --> tests/integration/diagnostics/mail/mail_languages.rs:23:78
+   |
+23 | #[mail(subject = t!("mails.hello", token), text = t!("mails.hello"), secrets(token))]
+   |                                                                              ^^^^^
+
+error: #[mail] `html`: `StrayMail` is written in `fr`, `pt-BR` beside it, and its subject in one language: `subject = t!(…)` says it in each
+  --> tests/integration/diagnostics/mail/mail_languages.rs:29:27
+   |
+29 | #[mail(subject = "Hello", html)]
+   |                           ^^^^
+
+error: #[mail] `html`: `untranslated.html` names no language, and `UntranslatedMail` is written in several: name it by its own, `untranslated.en.html`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:32:37
+   |
+32 | #[mail(subject = t!("mails.hello"), html)]
+   |                                     ^^^^
+
+error: `name` is no field of `UntranslatedMail`: its fields are `locale`
         --> tests/integration/diagnostics/mail/untranslated_part.html
          |
          | <p>Hello {{ name }}</p>
          |             ^^^^
-  --> tests/integration/diagnostics/mail/mail_languages.rs:22:67
+  --> tests/integration/diagnostics/mail/mail_languages.rs:32:37
    |
-22 | #[mail(subject("en" = "Hello", "fr" = "Bonjour", "de" = "Hallo"), html)]
-   |                                                                   ^^^^
+32 | #[mail(subject = t!("mails.hello"), html)]
+   |                                     ^^^^
 
-error: #[mail] `html`: `UntranslatedMail` is written in `$DIR/tests/integration/diagnostics/mail/untranslated.fr.html`: No such file or directory (os error 2)
-  --> tests/integration/diagnostics/mail/mail_languages.rs:22:67
+error: #[mail] `subject` takes words, or a sentence of `locales/`, e.g. `subject = "Your post is published"` or `subject = t!("mails.welcome")`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:37:18
    |
-22 | #[mail(subject("en" = "Hello", "fr" = "Bonjour", "de" = "Hallo"), html)]
-   |                                                                   ^^^^
+37 | #[mail(subject = format!("Hello"), text = "Hello")]
+   |                  ^^^^^^^^^^^^^^^^
 
-error: #[mail] `html`: `subject` names no `fr`, no `pt-BR`, which `StrayMail` is written in beside it: `subject("en" = "…", "fr" = "…", "pt-BR" = "…")`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:27:27
+error: #[mail] `subject` needs a value — write `subject = ...`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:40:8
    |
-27 | #[mail(subject = "Hello", html)]
-   |                           ^^^^
-
-error: #[mail] `html`: `OwnMail` is written in `$DIR/tests/integration/diagnostics/mail/own.html`: No such file or directory (os error 2)
-  --> tests/integration/diagnostics/mail/mail_languages.rs:30:33
-   |
-30 | #[mail(subject("en" = "Hello"), html)]
-   |                                 ^^^^
-
-error: #[mail] `html`: the mail's own language, `en`, is written in `own.html`; the others say theirs, `own.fr.html`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:30:33
-   |
-30 | #[mail(subject("en" = "Hello"), html)]
-   |                                 ^^^^
-
-error: #[mail] `text` is written in each language `subject` is, and in no other: `subject("en" = "…", "fr" = "…")`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:35:39
-   |
-35 | #[mail(subject = "Hello", text("en" = "Hello", "fr" = "Bonjour"))]
-   |                                       ^^^^^^^
-
-error: #[mail] `subject` takes a list — write `subject("en" = "Your post is published")`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:38:8
-   |
-38 | #[mail(subject(en = "Hello"), html)]
+40 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text = "Hello")]
    |        ^^^^^^^
-
-error[E0277]: `u32` says no language
-  --> tests/integration/diagnostics/mail/mail_languages.rs:19:5
-   |
-17 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text("en" = "Hello", "fr" = "Bonjour"))]
-   | ------------------------------------------------------------------------------------------ in this attribute macro expansion
-18 | struct WrongTypeMail {
-19 |     language: u32,
-   |     ^^^^^^^^ the trait `nest_rs::mail::__private::MailLanguage` is not implemented for `u32`
-   |
-   = note: the field `language` of a mail written in several is a text, `fr` or `pt-BR`, or an `Option` of one
-note: required by a bound in `nest_rs::mail::__private::language`
-  --> $WORKSPACE/crates/nest-rs-mail/src/language.rs
-   |
-   | pub fn language<T: MailLanguage + ?Sized>(reader: &T, written: &[&str]) -> usize {
-   |                    ^^^^^^^^^^^^ required by this bound in `language`
-   = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)

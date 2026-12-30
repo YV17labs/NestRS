@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use nest_rs_core::__private::{said_errors, sentence};
 use serde_json::{Map, Value};
 use validator::{ValidationError, ValidationErrors, ValidationErrorsKind};
 
@@ -43,18 +44,18 @@ use crate::rules::Rules;
 /// ```
 impl From<ValidationErrors> for PipeError {
     fn from(errors: ValidationErrors) -> Self {
-        PipeError::with_details("validation failed", validation_details(&errors))
+        PipeError::with_details(sentence::VALIDATION_FAILED, written_details(&errors))
     }
 }
 
-/// The wire-safe JSON for a `validator` failure.
+/// The wire-safe JSON for a `validator` failure, each message in the reader's language.
 ///
 /// Always an object, `{}` when nothing failed, its failing fields in the order
 /// of their names. A field's own failures are a list of `{ "code", "message" }`,
-/// the `message` present only where its rule declares one; a nested value's are
-/// that value's object; a list's are an object keyed by each failing item's
-/// decimal position, and a list validated as the value itself answers by
-/// position alone; any other value a walk reaches answers by its position in
+/// the `message` present only where its rule carries one, as every rule of an
+/// `#[input]` does; a nested value's are that value's object; a list's are an
+/// object keyed by each failing item's decimal position, and a list validated as
+/// the value itself answers by position alone; any other value a walk reaches answers by its position in
 /// that walk. A field may take any name, `params`, `message` and `code`
 /// included: what a key holds is read off its kind, the one name read being
 /// `validator`'s own list key, alone over a list.
@@ -87,6 +88,12 @@ impl From<ValidationErrors> for PipeError {
 /// );
 /// ```
 pub fn validation_details(errors: &ValidationErrors) -> Value {
+    said_errors(written_details(errors))
+}
+
+/// [`validation_details`] as each rule carries its message: what a refusal is built from,
+/// said where it is read.
+pub fn written_details(errors: &ValidationErrors) -> Value {
     object(errors)
 }
 
@@ -144,13 +151,15 @@ fn positions(items: &BTreeMap<usize, Box<ValidationErrors>>) -> Map<String, Valu
         .collect()
 }
 
-/// A failed rule: its code, and its message when it declares one. Its
+/// A failed rule: its code, and its message when it declares one, `required` saying the
+/// framework's, since a wire type's schema refuses one beside that rule. Its
 /// parameters are never read; a code or message a custom rule builds from the
 /// value is that rule's to keep free of it.
 fn failure(error: &ValidationError) -> Value {
     let mut said = Map::new();
     said.insert("code".to_owned(), Value::String(error.code.to_string()));
-    if let Some(message) = &error.message {
+    let missing = || (error.code == "required").then_some(sentence::REQUIRED);
+    if let Some(message) = error.message.as_deref().or_else(missing) {
         said.insert("message".to_owned(), Value::String(message.to_string()));
     }
     Value::Object(said)
@@ -255,7 +264,7 @@ mod tests {
         };
         assert_eq!(
             err.details(),
-            Some(&serde_json::json!({ "1": { "name": [{ "code": "length" }] } }))
+            Some(serde_json::json!({ "1": { "name": [{ "code": "length" }] } }))
         );
     }
 
@@ -267,7 +276,7 @@ mod tests {
         };
         assert_eq!(
             err.details(),
-            Some(&serde_json::json!({ "1": { "name": [{ "code": "length" }] } }))
+            Some(serde_json::json!({ "1": { "name": [{ "code": "length" }] } }))
         );
     }
 
@@ -283,7 +292,7 @@ mod tests {
         let details = err.details().expect("the failing value's fields");
         assert_eq!(
             details,
-            &serde_json::json!({ "0": { "name": [{ "code": "length" }] } })
+            serde_json::json!({ "0": { "name": [{ "code": "length" }] } })
         );
         assert!(!details.to_string().contains("draft"), "{details}");
         let failing = HashMap::from([("draft".to_owned(), guarded(""))]);
@@ -374,7 +383,7 @@ mod tests {
             validation_details(&errors),
             serde_json::json!({
                 "_tmp_validator": { "0": { "name": [{ "code": "length" }] } },
-                "name": [{ "code": "required" }],
+                "name": [{ "code": "required", "message": "is required" }],
             })
         );
     }
@@ -385,7 +394,7 @@ mod tests {
         field.add(UNNAMED_LIST, ValidationError::new("required"));
         assert_eq!(
             validation_details(&field),
-            serde_json::json!({ "_tmp_validator": [{ "code": "required" }] })
+            serde_json::json!({ "_tmp_validator": [{ "code": "required", "message": "is required" }] })
         );
         let Err(nested) = ValidationErrors::merge(Ok(()), UNNAMED_LIST, guarded("").validate())
         else {

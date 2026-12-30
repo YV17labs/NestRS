@@ -1,14 +1,14 @@
 //! [`App`] — a workspace whose migrations are files of SQL, run as a developer runs it.
 
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nest_rs_config::var_name;
 use nest_rs_testing::EphemeralDatabase;
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 
-use crate::generated::{cargo, nestrs, repo, target_of};
+use crate::generated::{cargo_in, nestrs, repo, target_of};
 
 /// Lists nothing: the workspace under test migrates the database.
 struct NoMigrations;
@@ -64,11 +64,15 @@ async fn main() -> std::process::ExitCode {
 }
 ";
 
-pub(crate) struct App(tempfile::TempDir);
+pub(crate) struct App {
+    dir: tempfile::TempDir,
+    target: PathBuf,
+    _lock: File,
+}
 
 impl App {
-    /// One declaring `entities` and listing `migrations`, built: a build ends before the test opens
-    /// a database, whose reaper drops one older than five minutes.
+    /// One declaring `entities` and listing `migrations`, built, and the only one to build until it
+    /// is dropped: the test opens a database then, and the reaper drops one older than five minutes.
     pub(crate) fn new(name: &str, entities: &str, migrations: &[(&str, &str)]) -> Self {
         let package = |name: &str, dependencies: &str| {
             format!(
@@ -81,7 +85,13 @@ impl App {
         let links =
             "features = { path = \"../features\" }\nmigrations = { path = \"../migrations\" }\n";
         let features = package("features", macros).replace("default-run = \"features\"\n", "");
-        let app = Self(tempfile::tempdir().expect("a temp dir"));
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let (target, lock) = target_of(dir.path()).expect("the lock");
+        let app = Self {
+            dir,
+            target,
+            _lock: lock,
+        };
         for (path, text) in [
             ("Cargo.toml", manifest(name)),
             ("apps/api/Cargo.toml", package("api", "")),
@@ -108,7 +118,7 @@ impl App {
     }
 
     pub(crate) fn root(&self) -> &Path {
-        self.0.path()
+        self.dir.path()
     }
 
     pub(crate) fn write(&self, path: &str, text: &str) {
@@ -119,8 +129,7 @@ impl App {
 
     /// What `nestrs g migration <words>` says, the environment naming the database at `url`.
     pub(crate) fn g_migration(&self, words: &[&str], url: &str) -> String {
-        let (target, _lock) = target_of(self.root()).expect("the lock");
-        let target = target.to_str().expect("a path");
+        let target = self.target.to_str().expect("a path");
         let env = [
             (&*var_name("database", "URL"), url),
             ("CARGO_TARGET_DIR", target),
@@ -135,7 +144,7 @@ impl App {
     }
 
     fn cargo(&self, words: &[&str], env: &[(&str, &str)]) -> String {
-        let output = cargo(self.root(), words, env).expect("cargo runs");
+        let output = cargo_in(&self.target, self.root(), words, env).expect("cargo runs");
         let said = String::from_utf8_lossy_owned(output.stderr);
         assert!(output.status.success(), "{words:?}: {said}");
         String::from_utf8_lossy_owned(output.stdout)

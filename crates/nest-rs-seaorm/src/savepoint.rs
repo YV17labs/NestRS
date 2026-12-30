@@ -221,7 +221,7 @@ impl Savepoint {
             };
             unsettled.disarm();
             self.give_back_turn();
-            if let Err(err) = sent {
+            if let Err(err) = record_failure(self.enclosing.poisoned(), sent) {
                 report_discarded(transport, held.len());
                 self.enclosing.unsettled(transport, &err);
                 return Err(AtomicError::Database(Box::new(crate::RepoError::from(err))));
@@ -282,11 +282,15 @@ impl Enclosing {
         }
     }
 
-    fn poison_deterministic(&self) {
+    fn poisoned(&self) -> &AtomicU8 {
         match self {
-            Enclosing::Boundary(boundary) => boundary.poison_deterministic(),
-            Enclosing::Block(block) => block.poison_deterministic(),
+            Enclosing::Boundary(boundary) => boundary.poisoned(),
+            Enclosing::Block(block) => &block.poisoned,
         }
+    }
+
+    fn poison_deterministic(&self) {
+        poison_once(self.poisoned(), POISON_DETERMINISTIC);
     }
 
     fn adopt(&self, work: impl IntoIterator<Item = Deferred>) {
@@ -322,11 +326,10 @@ impl Enclosing {
         }
     }
 
-    /// The database refused to settle a block sitting here, with `err`: poison
-    /// what it sat in, and say which that is, as [`abandoned`](Self::abandoned)
+    /// The database refused to settle a block sitting here, with `err`, which
+    /// poisoned what it sat in: say which that is, as [`abandoned`](Self::abandoned)
     /// tells the two apart.
     fn unsettled(&self, transport: &'static str, err: &DbErr) {
-        self.poison_deterministic();
         let error = nest_rs_core::error_message(err);
         match self {
             Enclosing::Boundary(_) => tracing::error!(

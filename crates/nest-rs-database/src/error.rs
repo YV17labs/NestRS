@@ -1,7 +1,8 @@
 use std::error::Error;
 use std::fmt;
 
-use nest_rs_core::__private::SaidFailure;
+use nest_rs_core::__private::{SaidFailure, find_in_chain, kept_links, link_as};
+use nest_rs_core::error_message;
 
 /// A successful unit its driver could not honour: what went wrong, and whether
 /// running the same unit again could end differently.
@@ -31,13 +32,12 @@ pub struct UnhonouredError {
 
 impl UnhonouredError {
     /// A unit whose commit did not answer within its driver's settle net
-    /// ([`UnitOfWork::settle_net`](crate::UnitOfWork::settle_net)): its writes
-    /// may have landed, so running it again could write them twice — never
-    /// retried, as a two-phase commit leaves an *in-doubt* transaction to an
-    /// operator.
-    pub const IN_DOUBT: Self = Self::deterministic(
-        "the unit's commit did not answer within its bound; its writes may have landed",
-    );
+    /// ([`UnitOfWork::settle_net`](crate::UnitOfWork::settle_net)), or ended
+    /// without saying whether it was made: its writes may have landed, so
+    /// running it again could write them twice — never retried, as a two-phase
+    /// commit leaves an *in-doubt* transaction to an operator.
+    pub const IN_DOUBT: Self =
+        Self::deterministic("the unit's commit was not confirmed; its writes may have landed");
 
     /// A failure whose retryability was read off what the backend said.
     pub const fn new(reason: &'static str, retryable: bool) -> Self {
@@ -53,6 +53,25 @@ impl UnhonouredError {
     pub const fn deterministic(reason: &'static str) -> Self {
         Self::new(reason, false)
     }
+}
+
+/// Whether `error` keeps [`UnhonouredError::IN_DOUBT`]: what is never run again,
+/// whatever status or disposition stands above it, and whatever hides it from an
+/// answer.
+pub fn is_in_doubt(error: &(dyn Error + 'static)) -> bool {
+    kept_links(error)
+        .filter_map(link_as::<UnhonouredError>)
+        .any(|why| *why == UnhonouredError::IN_DOUBT)
+}
+
+/// What `error` says above the doubt it keeps, for the error that hands that doubt
+/// on as its own source; `None` where it keeps none.
+pub fn said_above_doubt(error: &(dyn Error + 'static)) -> Option<String> {
+    is_in_doubt(error).then(|| {
+        let said = error_message(error);
+        let above = said.trim_suffix(UnhonouredError::IN_DOUBT.reason);
+        above.trim_suffix(": ").to_owned()
+    })
 }
 
 impl std::fmt::Display for UnhonouredError {
@@ -127,9 +146,9 @@ pub enum AtomicError {
     Unsupported,
     /// The database refused to settle the block — its `RELEASE` or
     /// `ROLLBACK TO`, or the `COMMIT` of a block that is a transaction of its
-    /// own — and nothing it wrote stands, unless it holds
-    /// [`UnhonouredError::IN_DOUBT`]: nothing answered that `COMMIT`, and what the
-    /// block wrote may stand. Inside a unit of work, that unit is
+    /// own — and nothing it wrote stands, unless its chain
+    /// holds [`UnhonouredError::IN_DOUBT`]: nothing says whether that `COMMIT` was
+    /// made, and what the block wrote may stand. Inside a unit of work, that unit is
     /// left unable to commit; nested in another block, that block alone, which
     /// can only roll back. A refused `SAVEPOINT` is not this: the block's first
     /// statement fails with the database's error. The driver's error stays for
@@ -182,7 +201,7 @@ impl fmt::Debug for AtomicError {
 impl Error for AtomicError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Database(source) => match source.downcast_ref::<UnhonouredError>() {
+            Self::Database(source) => match find_in_chain::<UnhonouredError>(&**source) {
                 Some(why) => Some(why),
                 None => Some(SaidFailure::of(source)),
             },
@@ -240,5 +259,51 @@ mod tests {
             "the outbox store's database failed: duplicate key value: Key (email)=(zzqx@example.com) \
              already exists.",
         );
+    }
+
+    /// Whatever hides its cause from an answer hides no doubt from who decides
+    /// another run.
+    #[test]
+    fn a_doubt_is_read_beneath_every_wrapper_that_hides_its_cause() {
+        use nest_rs_core::__private::OpaqueCause;
+
+        for why in [
+            UnhonouredError::IN_DOUBT,
+            UnhonouredError::retryable("a conflict"),
+        ] {
+            let opaque = || OpaqueCause::because("could not post", why);
+            for hiding in [
+                Box::new(opaque()) as Box<dyn Error + Send + Sync>,
+                Box::new(AtomicError::Database(Box::new(opaque()))),
+                Box::new(OutboxError::Database(Box::new(why))),
+                Box::new(std::io::Error::other(why)),
+            ] {
+                let doubt = why == UnhonouredError::IN_DOUBT;
+                assert_eq!(is_in_doubt(&*hiding), doubt, "{hiding:?}");
+            }
+        }
+    }
+
+    /// A queue reads the doubt off the chain, whether the driver hands it bare or
+    /// below an error of its own, and a line says it once.
+    #[test]
+    fn a_blocks_commit_in_doubt_is_found_below_its_error_and_said_once() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("the driver met")]
+        struct Met(#[source] UnhonouredError);
+
+        for source in [
+            Box::new(UnhonouredError::IN_DOUBT) as Box<dyn Error + Send + Sync>,
+            Box::new(Met(UnhonouredError::IN_DOUBT)),
+        ] {
+            let met = AtomicError::Database(source);
+            assert!(is_in_doubt(&met));
+            let said = nest_rs_core::error_message(&met);
+            assert_eq!(
+                said.matches(UnhonouredError::IN_DOUBT.reason).count(),
+                1,
+                "{said}"
+            );
+        }
     }
 }

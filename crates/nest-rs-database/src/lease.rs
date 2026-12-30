@@ -63,7 +63,10 @@ enum Transaction {
         clears: bool,
     },
     /// A `COMMIT` of it was sent, and nothing says whether it was made.
-    InDoubt,
+    InDoubt {
+        /// Whether its line was filed.
+        said: bool,
+    },
 }
 
 /// What the line of a lone write's commit names in place of an edge.
@@ -213,6 +216,7 @@ impl Lease {
                 Ok(()) => Ok(done),
                 Err(met) if self.in_doubt() => {
                     unanswered(WRITE, &met);
+                    self.transaction = Transaction::InDoubt { said: true };
                     Err(met.in_doubt().into())
                 }
                 Err(met) => Err(met.into()),
@@ -287,7 +291,15 @@ impl Lease {
     /// Whether its `COMMIT` was sent over what it may have written, and nothing says that it was
     /// made.
     pub(crate) fn in_doubt(&self) -> bool {
-        self.transaction == Transaction::InDoubt
+        self.doubt().is_some()
+    }
+
+    /// Whether a line said that [`in_doubt`](Self::in_doubt) is so; `None` where it is not.
+    pub(crate) fn doubt(&self) -> Option<bool> {
+        match self.transaction {
+            Transaction::InDoubt { said } => Some(said),
+            _ => None,
+        }
     }
 
     /// Whether a `COMMIT` that `met` this may have been made: a server that refuses one says so
@@ -458,7 +470,9 @@ impl Lease {
                     rows,
                 };
             }
-            (Kind::Commit, _) if self.wrote => self.transaction = Transaction::InDoubt,
+            (Kind::Commit, _) if self.wrote => {
+                self.transaction = Transaction::InDoubt { said: false };
+            }
             _ => {}
         }
         let answer = self.sent(statement).await;
@@ -532,7 +546,7 @@ impl Lease {
         ) {
             (Kind::Begin, None, Transaction::Closed) => Transaction::OPENED,
             (Kind::Commit, Some(_), _) if met.is_some_and(|met| self.may_be_made(met)) => {
-                Transaction::InDoubt
+                Transaction::InDoubt { said: false }
             }
             // A `COMMIT` the server refuses ends its transaction all the same, or its connection.
             (Kind::Commit, ..) | (Kind::Rollback, None, _) => {

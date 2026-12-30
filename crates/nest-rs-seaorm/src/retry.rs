@@ -60,7 +60,7 @@ static CALLS: AtomicU64 = AtomicU64::new(0);
 /// SQLSTATE, never the message text.
 pub fn is_retryable_conflict(err: &DbErr) -> bool {
     // Widening this to `is_transient_failure` would replay a `COMMIT` whose
-    // outcome is unknown (e2e `lazy::a_commit_whose_outcome_is_unknown_stays_deterministic`).
+    // outcome is unknown (e2e `lazy::a_commit_whose_outcome_is_unknown_is_in_doubt`).
     let sqlx_err = match err {
         DbErr::Query(RuntimeErr::SqlxError(e)) | DbErr::Exec(RuntimeErr::SqlxError(e)) => e,
         _ => return false,

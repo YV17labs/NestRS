@@ -412,6 +412,12 @@ CREATE TRIGGER back AFTER INSERT OR UPDATE ON post EXECUTE FUNCTION back();";
 async fn a_write_whose_key_came_back_since_is_to_run_again() {
     let mut lab = Lab::holding(BLOG).await;
     lab.execute(BACK).await;
+    // One deleted that bore the slug of a live one says nothing of it.
+    lab.execute(
+        "INSERT INTO post SELECT (jsonb_populate_record(post, '{\"id\": 9110, \"slug\": \"p110\"}')).* \
+         FROM post WHERE id = 111",
+    )
+    .await;
     let of = || For::Caller(ability(|rules| rules.tenant(1).can(Manage, (Author, Post))));
     let new = |slug: &str| {
         let (slug, title) = (slug.into(), "New".into());

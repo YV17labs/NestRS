@@ -133,17 +133,24 @@ impl Statement {
         sql.ended(Kind::Read, "SELECT")
     }
 
-    /// The one answering whether a live row of `entity` that `asked` asks for stands out of the
-    /// reach of `filter`.
+    /// The one answering whether there are rows of `entity` that `asked` asks for and `filter`
+    /// reaches none of them. Deleted ones count, which the index of a key may hold too.
     pub fn hidden(entity: &'static EntityInfo, filter: RowFilter, asked: Criteria) -> Self {
         let mut sql = Sql::starting(entity, entity.table.name, "SELECT EXISTS (SELECT 1");
         sql.answers(SqlType::Bool);
         sql.push(&texts(entity).from);
-        let live = RowFilter::unscoped();
-        held(entity, &live, asked.conditions, " WHERE ", &mut sql);
-        sql.push(" AND NOT (");
-        judged(filter.own, &mut sql);
-        sql.push("))");
+        let every = RowFilter::unscoped().with_deleted();
+        held(
+            entity,
+            &every,
+            asked.conditions.clone(),
+            " WHERE ",
+            &mut sql,
+        );
+        sql.push(") AND NOT EXISTS (SELECT 1");
+        sql.push(&texts(entity).from);
+        held(entity, &filter, asked.conditions, " WHERE ", &mut sql);
+        sql.push(")");
         sql.ended(Kind::Read, "SELECT")
     }
 
@@ -359,7 +366,7 @@ fn asking(references: &[Reference], mut joint: &'static str, sql: &mut Sql) -> &
         // not.
         let lock = reference.target().deleted_at.map(|_| " FOR KEY SHARE");
         sql.push(joint);
-        if reference.kept {
+        if reference.unchanged {
             sql.push("(");
             sql.column(reference.column());
             sql.push(operator!("="));
@@ -367,7 +374,7 @@ fn asking(references: &[Reference], mut joint: &'static str, sql: &mut Sql) -> &
             sql.push(" OR ");
         }
         found_by(reference, &reference.reaches(), lock.unwrap_or(""), sql);
-        if reference.kept {
+        if reference.unchanged {
             sql.push(")");
         }
         joint = " AND ";
@@ -401,7 +408,7 @@ impl Statement {
         for reference in references {
             sql.push(", ");
             sql.answers(SqlType::Bool);
-            if let Some((filter, asked)) = sought.as_ref().filter(|_| reference.kept) {
+            if let Some((filter, asked)) = sought.as_ref().filter(|_| reference.unchanged) {
                 let holds = (reference.column(), |sql: &mut Sql| reference.value(sql));
                 let conditions = asked.conditions.clone();
                 stands(entity, filter, holds, conditions, "", &mut sql);
@@ -494,7 +501,7 @@ impl Statement {
     ) -> Self {
         let mut references = Reference::all(entity, &filter, &changes, None);
         for reference in &mut references {
-            reference.kept = true;
+            reference.unchanged = true;
         }
         let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
         sets(entity, changes, &mut sql);
@@ -736,8 +743,8 @@ fn found(
         sql.push("WITH nestrs_met AS MATERIALIZED (SELECT ");
         sql.push(&texts.key);
         sql.push(&texts.from);
-        let kept = asking(references, " WHERE ", sql);
-        held(entity, &filter, conditions, kept, sql);
+        let next = asking(references, " WHERE ", sql);
+        held(entity, &filter, conditions, next, sql);
         ordered(entity, &filter, asked, sql);
         sql.push(lock);
         sql.push(")");

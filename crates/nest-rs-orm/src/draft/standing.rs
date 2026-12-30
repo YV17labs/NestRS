@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::names::Name;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct Standing {
     /// The schemas the app's path finds a name in, in its order.
     pub(super) path: Vec<String>,
@@ -205,7 +205,8 @@ impl Standing {
 /// One exchange, so one transaction, which what it sets does not outlive.
 ///
 /// Each function and operator is found on the server's own path (CVE-2018-1058); each name is then
-/// printed on the app's, which the `CASE` sets before anything prints one.
+/// printed on the app's, which the `CASE` sets before anything prints one. The tables it says whole are
+/// those `{asked}` is true of, `c` being one: the rest is read of them all, for little.
 pub(super) const STANDING: &str = r#"
 SELECT pg_catalog.set_config('nestrs.path', pg_catalog.current_setting('search_path'), true);
 SET LOCAL search_path = pg_catalog;
@@ -358,7 +359,7 @@ THEN json_build_object(
                 WHERE tgrelid = c.oid AND tgtype & 7 = 7 AND tgenabled IN ('O', 'A')
                 ORDER BY tgname),
             'constraints', ARRAY(SELECT conname FROM pg_constraint WHERE conrelid = c.oid))
-        FROM tables c
+        FROM tables c WHERE {asked}
         ORDER BY c.nspname, c.relname),
     'types', ARRAY(
         SELECT json_build_object(

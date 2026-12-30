@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::comparison::list;
-use crate::entity::{ColumnInfo, EntityInfo};
+use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::expression::Expr;
 use crate::field::Field;
 use crate::insertable::Insertable;
@@ -44,8 +44,10 @@ const TWICE: &str = "it is set whole, then at one of its places: write one of th
 
 impl Changeset {
     /// What `new` gives a fresh row, a null being a column an input did not carry.
-    pub fn of(new: impl Insertable) -> Self {
-        let mut given = Self::default();
+    pub fn of<N: Insertable>(new: N) -> Self {
+        let mut given = Self {
+            changes: Vec::with_capacity(N::Entity::info().columns.len()),
+        };
         new.write(&mut given);
         for change in &mut given.changes {
             change.said = !change.is_null();
@@ -84,6 +86,27 @@ impl Changeset {
             Expr::Value(value) => Some(value),
             _ => None,
         }
+    }
+
+    /// What it gives the columns of `key`, by which the row of `entity` it makes meets the live one
+    /// holding the same: none where [`Statement::insert_unless_met`] says why it meets none, nor where
+    /// the database computes it.
+    ///
+    /// [`Statement::insert_unless_met`]: crate::statement::Statement::insert_unless_met
+    pub fn meets(&self, entity: &EntityInfo, key: &[ColumnName]) -> Option<Vec<Value>> {
+        let deleted = entity.deleted_at.map(|place| entity.columns[place].name);
+        let live = deleted.is_none_or(|deleted| match self.whole(deleted) {
+            Some(at) => matches!(at, Expr::Value(Value::Null(_))),
+            None => true,
+        });
+        if !live || !entity.is_unique(key) {
+            return None;
+        }
+        let given = |column: &ColumnName| {
+            let value = self.value(*column)?;
+            value.unwritable().is_none().then(|| value.clone())
+        };
+        key.iter().map(given).collect()
     }
 
     /// What `rows`, each plain and setting the same columns, set each of them to.
@@ -143,21 +166,34 @@ impl Changeset {
         });
     }
 
-    /// Every field of `entity` its caller has `given` becomes what they give, over what was filled
-    /// for them: a group is one value, and the members they leave out of it are null, but where a
-    /// grant decides them.
-    pub fn put_given(&mut self, entity: &EntityInfo, given: Self) {
-        let (said, columns) = (given.said(entity), given.columns());
-        self.changes.retain_mut(|filled| {
-            filled.said = false;
-            !columns.contains(&filled.column)
-        });
-        self.changes.extend(given.changes);
+    /// What fills the row beside what its caller has `given`, over what is filled for them: a group is
+    /// one value, and the members they leave out of it are null, but where a grant decides them.
+    pub fn beside(&mut self, entity: &EntityInfo, given: &Self) {
+        self.changes.retain(|filled| !given.gives(filled.column));
+        let said = given.said(entity);
         for column in entity.columns {
-            if !column.granted && said.contains(&column.field) && !columns.contains(&column.name) {
+            if !column.granted && said.contains(&column.field) && !given.gives(column.name) {
                 self.fill(column.name, Value::Null(column.sql));
             }
         }
+    }
+
+    /// The whole row this is what its caller says of: beside it `beside`, then what `filled` fills by
+    /// itself of the rest.
+    pub fn completed(mut self, beside: &Self, filled: Self) -> Self {
+        let left = |filled: &Change| !beside.gives(filled.column) && !self.gives(filled.column);
+        let filled: Vec<Change> = filled.changes.into_iter().filter(left).collect();
+        let filled = filled.into_iter().chain(beside.changes.iter().cloned());
+        self.changes.extend(filled.map(|filled| Change {
+            said: false,
+            ..filled
+        }));
+        self
+    }
+
+    /// Whether it sets `column`, or a place in it.
+    pub fn gives(&self, column: ColumnName) -> bool {
+        self.changes.iter().any(|change| change.column == column)
     }
 
     /// What it sets `column` to, where it sets it whole.

@@ -3,7 +3,7 @@
 
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Create, Read};
-use nest_rs_database::__private::{Statement, Value};
+use nest_rs_database::__private::{Statement, Timestamp, Value};
 use nest_rs_orm::__private::{Repo, RepoError, unqualified};
 use nest_rs_orm_macros::entity;
 
@@ -204,4 +204,50 @@ async fn a_list_of_no_row_sends_nothing() {
         });
         assert!(none.await.expect("no row").is_empty());
     }
+}
+
+#[entity]
+#[expect(dead_code, reason = "its statement is read, never a row")]
+struct Tag {
+    id: i64,
+    #[column(unique)]
+    name: String,
+    uses: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+/// In the order of their keys, one given twice after all the others.
+#[tokio::test]
+async fn the_rows_already_there_are_met_by_the_values_of_their_keys() {
+    let tags = |names: &[&str]| {
+        let tag = |(name, uses): (&&str, i64)| NewTag {
+            name: (*name).into(),
+            uses,
+        };
+        Repo::<Tag>::unscoped().insert_many(names.iter().zip(1..).map(tag))
+    };
+    let met = tags(&["b", "a", "b", "c", "b"]).or_existing(Tag::name);
+    let met = met.statements().expect("statements");
+    let [insert, read, again, last] = &met[..] else {
+        panic!("two statements, twice");
+    };
+    let inserts = concat!(
+        r#"INSERT INTO "tag" AS t1 ("name", "uses") SELECT nestrs_new.c1, nestrs_new.c2 "#,
+        "FROM ROWS FROM (unnest($1::text[]), unnest($2::int8[])) AS nestrs_new (c1, c2) ",
+        r#"ON CONFLICT ("name") WHERE t1."deleted_at" IS NULL "#,
+    );
+    let answers = r#"t1."id", t1."name", t1."uses", t1."deleted_at""#;
+    assert_eq!(
+        unqualified(insert.text()),
+        format!("{inserts}DO NOTHING RETURNING {answers}")
+    );
+    let reads = format!(
+        "SELECT {answers}, nestrs_met.place FROM ROWS FROM (unnest($1::int8[]), unnest($2::text[])) \
+         AS nestrs_met (place, k0) JOIN \"tag\" AS t1 ON t1.\"name\" = nestrs_met.k0 \
+         WHERE t1.\"deleted_at\" IS NULL"
+    );
+    assert_eq!(unqualified(read.text()), reads);
+    assert_eq!((insert.text(), read.text()), (again.text(), last.text()));
+    assert_eq!(numbers(insert), [[2, 1, 4]]);
+    assert_eq!(numbers(again), [[3, 5]]);
 }

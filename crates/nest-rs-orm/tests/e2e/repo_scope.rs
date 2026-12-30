@@ -512,6 +512,13 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         Ok([by(1)?, by(2)?, by(3)?].concat())
     });
     let mut insert_many = insert_many.await;
+    let met_by_many = cases(&lab, || {
+        let slugs = ["p110", "p210", "p111", "new"];
+        let sent = Repo::insert_many(several(slugs, 1, 1)).or_existing(Post::slug);
+        // The read of those it meets, after the insert of the others.
+        Ok(sent.statements()?.split_off(1))
+    });
+    let met_by_many = met_by_many.await;
     let upsert = cases(&lab, || {
         let met = |slug, org, by| inserted(slug, org, by).or_update(Post::slug);
         let told = [("new", 1, 1), ("new", 1, 2), ("new", 1, 3), ("p110", 1, 1)];
@@ -592,6 +599,7 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         // The author it points to, and what it leaves.
         path("insert", insert, 4),
         path("insert many", insert_many, 4),
+        path("insert many, the rows met", met_by_many, 2),
         // The author it points to, its key's index, what it finds, what it inserts, what it leaves.
         path("upsert", upsert, 10),
         path("upsert, a key set", upsert_key, 12),

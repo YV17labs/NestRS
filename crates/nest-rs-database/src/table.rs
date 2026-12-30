@@ -739,25 +739,29 @@ impl Statement {
         filter: RowFilter,
         rows: &[&Changeset],
     ) -> Self {
-        let asked = |row: &&Changeset| Reference::all(entity, &filter, row, None);
-        let references = Reference::alike(rows.iter().flat_map(asked));
+        let references = Reference::alike(references(entity, &filter, rows));
         let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).merge);
         let alone = references.is_empty();
         if !alone {
             sql.push("(SELECT * FROM ");
         }
-        let lists = listed(entity, rows, true, &mut sql);
+        let Lists {
+            held,
+            names,
+            columns,
+        } = listed(entity, rows);
+        sourced(NEW, Some(places(rows.len())), held, names, &mut sql);
         if !alone {
             asking_each(references, " WHERE ", &mut sql);
             sql.push(") AS nestrs_new");
         }
         sql.push(" ON false WHEN NOT MATCHED THEN INSERT");
-        if lists.is_empty() {
+        if columns.is_empty() {
             sql.push(" DEFAULT VALUES");
         } else {
-            into(entity, &lists, &mut sql);
+            into(entity, &columns, &mut sql);
             sql.push(" VALUES (");
-            given_by_lists(entity, lists, &mut sql);
+            given_by_lists(entity, columns, &mut sql);
             sql.push(")");
         }
         answering(entity, ", nestrs_new.place", filter.split().1, "MERGE", sql)
@@ -821,6 +825,59 @@ impl Statement {
             sql.push(" END");
         }
         sql.ended(Kind::Write, "INSERT")
+    }
+
+    /// The one inserting those of `rows` no live row meets by what they give `key`, each plain, setting
+    /// the same columns and giving it a value, where every key they give points to a row it may: it
+    /// answers each row it inserts, and whether it is kept.
+    pub fn insert_many_unless_met(
+        entity: &'static EntityInfo,
+        filter: RowFilter,
+        rows: &[&Changeset],
+        key: &[ColumnName],
+    ) -> Self {
+        let references = Reference::alike(references(entity, &filter, rows));
+        let mut sql = inserting_many(entity, rows, key, references);
+        sql.push(" DO NOTHING");
+        answering(entity, "", filter.split().1, "INSERT", sql)
+    }
+
+    /// The one reading the rows that `filter` reaches and that `rows` meet, each by what it gives
+    /// `key`: it answers each beside the place among them of the one it is met by.
+    pub fn rows_met(
+        entity: &'static EntityInfo,
+        filter: &RowFilter,
+        key: &[ColumnName],
+        rows: &[&[Value]],
+    ) -> Self {
+        let texts = texts(entity);
+        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        sql.reads(entity);
+        sql.push(&texts.columns);
+        sql.answers(SqlType::BigInt);
+        sql.push(", nestrs_met.place FROM ");
+        let places = Some(places(rows.len()));
+        let list = |(at, column): (usize, &ColumnName)| {
+            let held = rows.iter().map(|given| given[at].clone()).collect();
+            Value::List(&entity.columns[entity.place(*column)].sql, held)
+        };
+        let lists = key.iter().enumerate().map(list).collect();
+        let names = (0..key.len()).map(|at| ("k", at)).collect();
+        sourced(" AS nestrs_met", places, lists, names, &mut sql);
+        sql.push(" JOIN ");
+        sql.push(&texts.table);
+        sql.push(" AS ");
+        sql.push(ROW);
+        let mut joint = " ON ";
+        for (at, column) in key.iter().enumerate() {
+            sql.push(joint);
+            sql.column(*column);
+            sql.push(operator!("="));
+            sql.numbered("nestrs_met.k", at);
+            joint = " AND ";
+        }
+        held(entity, filter, Vec::new(), " WHERE ", &mut sql);
+        sql.ended(Kind::Read, "SELECT")
     }
 
     /// The one setting `changes` on the rows of `entity` that `filter` reaches and `asked` asks
@@ -1194,27 +1251,60 @@ fn inserting(
     asking(&references, " HAVING ", &mut sql);
     sql.points(references);
     if !key.is_empty() {
-        joint = " ON CONFLICT (";
-        for column in key {
-            sql.push(joint);
-            sql.name(*column);
-            joint = ", ";
-        }
-        if !entity.is_unique(key) {
-            let named = |column: &ColumnInfo| key.contains(&column.name);
-            sql.writes(entity.columns.iter().position(named));
-            sql.bind(Value::Refused(SqlType::Text, NO_KEY));
-        }
-        sql.push(")");
-        // What the index of the live rows says of itself, by which the server finds it.
-        held(
-            entity,
-            &RowFilter::unscoped(),
-            Vec::new(),
-            " WHERE ",
-            &mut sql,
-        );
+        meeting(entity, key, &mut sql);
     }
+    sql
+}
+
+/// Write that a row an insert gives meets the live one holding what it gives `key`.
+fn meeting(entity: &'static EntityInfo, key: &[ColumnName], sql: &mut Sql) {
+    let mut joint = " ON CONFLICT (";
+    for column in key {
+        sql.push(joint);
+        sql.name(*column);
+        joint = ", ";
+    }
+    if !entity.is_unique(key) {
+        let named = |column: &ColumnInfo| key.contains(&column.name);
+        sql.writes(entity.columns.iter().position(named));
+        sql.bind(Value::Refused(SqlType::Text, NO_KEY));
+    }
+    sql.push(")");
+    // What the index of the live rows says of itself, by which the server finds it.
+    held(entity, &RowFilter::unscoped(), Vec::new(), " WHERE ", sql);
+}
+
+/// The keys that `rows` give, each to be held to what `filter` asks of the row it points to.
+fn references<'r>(
+    entity: &'static EntityInfo,
+    filter: &'r RowFilter,
+    rows: &'r [&Changeset],
+) -> impl Iterator<Item = Reference> + 'r {
+    let of = move |row: &&Changeset| Reference::all(entity, filter, row, None);
+    rows.iter().flat_map(of)
+}
+
+/// The insert of `rows`, each plain, setting the same columns and giving `key` a value, up to what one
+/// does where a live row holds it. It inserts none where one of `references` points to no row it may.
+fn inserting_many(
+    entity: &'static EntityInfo,
+    rows: &[&Changeset],
+    key: &[ColumnName],
+    references: Vec<(Reference, Vec<Value>)>,
+) -> Sql {
+    let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).insert);
+    let Lists {
+        held,
+        names,
+        columns,
+    } = listed(entity, rows);
+    into(entity, &columns, &mut sql);
+    sql.push(" SELECT ");
+    given_by_lists(entity, columns, &mut sql);
+    sql.push(" FROM ");
+    sourced(NEW, None, held, names, &mut sql);
+    asking_each(references, " WHERE ", &mut sql);
+    meeting(entity, key, &mut sql);
     sql
 }
 
@@ -1231,22 +1321,22 @@ fn into<T>(entity: &EntityInfo, given: &[(usize, T)], sql: &mut Sql) {
     }
 }
 
-/// Write `rows`, each plain and setting the same columns, as what `nestrs_new` calls them: a list for
-/// each column, and one of their places where it is `placed`. It answers the places of these columns,
-/// each beside the items of all its arrays where it holds one, a row of it saying where its own start
-/// and end: an array of arrays has as many in each.
-fn listed(
-    entity: &'static EntityInfo,
-    rows: &[&Changeset],
-    placed: bool,
-    sql: &mut Sql,
-) -> Vec<(usize, Option<Value>)> {
+/// What the rows a call gives are read from.
+const NEW: &str = " AS nestrs_new";
+
+/// Rows, each plain and setting the same columns, a list for each column.
+struct Lists {
+    held: Vec<Value>,
+    /// What `nestrs_new` calls each of them: a word, and the place of its column.
+    names: Vec<(&'static str, usize)>,
+    /// The places of these columns, each beside the items of all its arrays where it holds one, a row
+    /// saying where its own start and end: an array of arrays has as many in each.
+    columns: Vec<(usize, Option<Value>)>,
+}
+
+fn listed(entity: &'static EntityInfo, rows: &[&Changeset]) -> Lists {
     let mut given = Changeset::by_column(rows);
     let (mut lists, mut names, mut columns) = (Vec::new(), Vec::new(), Vec::new());
-    if placed {
-        let places = (0..).take(rows.len()).map(Value::BigInt);
-        lists.push(Value::List(&SqlType::BigInt, places.collect()));
-    }
     for (place, column) in entity.columns.iter().enumerate() {
         let held = given.iter().position(|(name, _)| *name == column.name);
         let Some((_, held)) = held.map(|at| given.swap_remove(at)) else {
@@ -1269,11 +1359,34 @@ fn listed(
         };
         columns.push((place, items));
     }
-    unnested(lists, sql);
-    sql.push(" AS nestrs_new (");
-    let mut joint = "";
-    if placed {
-        sql.push("place");
+    Lists {
+        held: lists,
+        names,
+        columns,
+    }
+}
+
+/// The places of `count` rows, a list of them.
+fn places(count: usize) -> Value {
+    let places = (0..).take(count).map(Value::BigInt);
+    Value::List(&SqlType::BigInt, places.collect())
+}
+
+/// Write `lists` as the rows `source` is of, `placed` being a list of their places where these are
+/// asked for, which it calls `place`.
+fn sourced(
+    source: &'static str,
+    placed: Option<Value>,
+    lists: Vec<Value>,
+    names: Vec<(&'static str, usize)>,
+    sql: &mut Sql,
+) {
+    let mut joint = " (";
+    let place = placed.is_some();
+    unnested(placed.into_iter().chain(lists), sql);
+    sql.push(source);
+    if place {
+        sql.push(" (place");
         joint = ", ";
     }
     for (name, place) in names {
@@ -1282,7 +1395,6 @@ fn listed(
         joint = ", ";
     }
     sql.push(")");
-    columns
 }
 
 /// The items of all of `arrays`, then where the first and the last of each stands among them, counted
@@ -1304,7 +1416,7 @@ fn flat(arrays: Vec<Value>) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     (items, first, last)
 }
 
-/// Write what the row `nestrs_new` gives each of `lists`, which [`listed`] answers. An array of labels
+/// Write what the row `nestrs_new` gives each of `lists`, the columns [`listed`] answers. An array of labels
 /// is cast once it is cut: a cast of all of them would be made anew for each row.
 fn given_by_lists(entity: &EntityInfo, lists: Vec<(usize, Option<Value>)>, sql: &mut Sql) {
     let mut joint = "";

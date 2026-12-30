@@ -8,7 +8,7 @@ use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{
     BelongsTo, Condition, Date, Decimal, HasMany, Json, LocalDateTime, Time, Timestamp,
 };
-use nest_rs_orm::__private::{Repo, RepoError};
+use nest_rs_orm::__private::{Insertion, Repo, RepoError};
 use nest_rs_orm_macros::{column_enum, condition, entity, expression};
 use uuid::Uuid;
 
@@ -325,7 +325,10 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
             .or_update(Parcel::label)
             .await?;
         let both = [new("one", "O"), new("two", "T")];
-        assert_eq!(Repo::<Parcel>::insert_many(both).await?[1].tags, ["n"]);
+        let parcels = |rows| Repo::<Parcel>::insert_many(rows);
+        assert_eq!(parcels(both.clone()).await?[1].tags, ["n"]);
+        let met = parcels(both).or_existing(Parcel::label).await?;
+        assert!(matches!(&met[..], [Insertion::Existing(_), _]));
         let first = Repo::<Parcel>::update_many(Parcel::code.eq("bag"));
         let first = first.set(Parcel::weight, 4).order_by(Parcel::code.asc());
         assert_eq!(first.limit(1).await?, 1);

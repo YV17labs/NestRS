@@ -12,7 +12,7 @@ use crate::repo_scope::RepoScope;
 pub(crate) struct FreshRows {
     scope: RepoScope,
     entity: &'static EntityInfo,
-    now: Timestamp,
+    pub(crate) now: Timestamp,
     pinned: Vec<(ColumnName, Value)>,
     pub(crate) alike: Vec<Alike>,
 }
@@ -24,6 +24,8 @@ pub(crate) struct Alike {
     /// Those their caller chose.
     pub(crate) chosen: Vec<ColumnName>,
     pub(crate) allowed: RowFilter,
+    /// What fills them beside what they are given, and what fills a column by itself.
+    beside: Changeset,
 }
 
 const UNSAID: &str = "what its caller is granted fills it, and an insert of \
@@ -40,21 +42,47 @@ impl FreshRows {
         }
     }
 
-    /// What the caller may leave of the rows that say what `given` does, by its place in `alike`.
-    fn allowed(&mut self, given: &Changeset) -> Result<usize, RepoError> {
+    /// What the rows that say what `given` does share, by its place in `alike`, `filled` being what fills
+    /// a column of them by itself.
+    fn shared(&mut self, given: &Changeset, filled: &Changeset) -> Result<usize, RepoError> {
         let known = |alike: &Alike| alike.outline.iter().copied().eq(given.outline());
         if let Some(place) = self.alike.iter().position(known) {
             return Ok(place);
         }
-        let chosen = given.chosen(self.entity);
-        let Some(allowed) = self.scope.writing(self.entity, &chosen)? else {
-            self.scope.barred(self.entity);
+        let entity = self.entity;
+        let chosen = given.chosen(entity);
+        let Some(allowed) = self.scope.writing(entity, &chosen)? else {
+            self.scope.barred(entity);
             return Err(RepoError::forbidden(Vec::new()));
         };
+        let mut beside = Changeset::default();
+        let dates = entity.created_at.into_iter().chain(entity.updated_at);
+        beside.stamp(entity, dates, self.now);
+        for (column, value) in &self.pinned {
+            beside.fill(*column, value.clone());
+        }
+        beside.beside(entity, given);
+        let decided = |column| [&beside, given, filled].iter().any(|row| row.gives(column));
+        let undecided = entity.columns.iter().filter(|column| column.granted);
+        let undecided: Vec<_> = undecided.filter(|column| !decided(column.name)).collect();
+        match self.scope {
+            RepoScope::Everyone => {
+                for column in undecided {
+                    beside.fill(column.name, Value::Refused(column.sql, UNSAID));
+                }
+            }
+            RepoScope::Caller(_) if undecided.is_empty() => {}
+            RepoScope::Caller(_) => {
+                let undecided: Vec<ColumnName> =
+                    undecided.iter().map(|column| column.name).collect();
+                return Err(self.scope.undecided(entity, &undecided));
+            }
+        }
         self.alike.push(Alike {
             outline: given.outline().collect(),
             chosen,
             allowed,
+            beside,
         });
         Ok(self.alike.len() - 1)
     }
@@ -65,38 +93,19 @@ impl FreshRows {
         &mut self,
         given: Changeset,
     ) -> Result<(usize, Changeset), RepoError> {
-        let (entity, place) = (self.entity, self.allowed(&given)?);
-        let mut row = Changeset::default();
-        let dates = entity.created_at.into_iter().chain(entity.updated_at);
-        row.stamp(entity, dates, self.now);
-        E::fill(&mut row);
-        for (column, value) in &self.pinned {
-            row.fill(*column, value.clone());
-        }
-        row.put_given(entity, given);
-        let said = row.columns();
-        let unsaid = entity.columns.iter().filter(|column| column.granted);
-        let unsaid: Vec<_> = unsaid
-            .filter(|column| !said.contains(&column.name))
-            .collect();
-        match self.scope {
-            RepoScope::Everyone => {
-                for column in unsaid {
-                    row.fill(column.name, Value::Refused(column.sql, UNSAID));
-                }
-            }
-            RepoScope::Caller(_) if unsaid.is_empty() => {}
-            RepoScope::Caller(_) => {
-                let unsaid: Vec<ColumnName> = unsaid.iter().map(|column| column.name).collect();
-                return Err(self.scope.undecided(entity, &unsaid));
-            }
-        }
+        let mut filled = Changeset::default();
+        E::fill(&mut filled);
+        let place = self.shared(&given, &filled)?;
         let Alike {
-            chosen, allowed, ..
+            chosen,
+            allowed,
+            beside,
+            ..
         } = &self.alike[place];
+        let row = given.completed(beside, filled);
         // Sent, it would meet the unique keys first, and tell of one held out of its caller's reach.
         if allowed.excludes(&row) {
-            return Err(self.scope.outside(entity, chosen));
+            return Err(self.scope.outside(self.entity, chosen));
         }
         Ok((place, row))
     }

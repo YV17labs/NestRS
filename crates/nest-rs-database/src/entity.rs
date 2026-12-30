@@ -120,6 +120,22 @@ impl EntityInfo {
         EngineError::met(ErrorClass::Refused, said)
     }
 
+    /// The fields of `key`, as a sentence says them.
+    fn fields(&self, key: &[ColumnName]) -> String {
+        let field = |name: &ColumnName| format!("`{}`", self.field(self.place(*name)));
+        key.iter().map(field).collect::<Vec<_>>().join(" and ")
+    }
+
+    /// That the table holds another `key` than each row of a call gives it.
+    pub fn kept_otherwise(&self, key: &[ColumnName]) -> EngineError {
+        let said = format!(
+            "the table keeps {} otherwise than the call gives it, so nothing says which row became \
+             which: give it as its column keeps it",
+            self.fields(key)
+        );
+        EngineError::met(ErrorClass::Refused, said)
+    }
+
     /// The field the column at `place` is read into, alone or with the rest of its group:
     /// `Customer.shipping.city`.
     pub(crate) fn field(&self, place: usize) -> String {
@@ -134,7 +150,7 @@ impl EntityInfo {
     }
 
     /// The place of the column `name`, one of its own.
-    pub(crate) fn place(&self, name: ColumnName) -> usize {
+    pub fn place(&self, name: ColumnName) -> usize {
         let before = self.columns.iter().take_while(|column| column.name != name);
         before.count()
     }

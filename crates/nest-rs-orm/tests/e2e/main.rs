@@ -28,6 +28,7 @@ mod relay;
 mod repo_deletion;
 mod repo_insert;
 mod repo_insert_many;
+mod repo_insert_many_or_existing;
 mod repo_load;
 mod repo_scope;
 mod repo_select;

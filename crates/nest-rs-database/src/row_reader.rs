@@ -51,6 +51,11 @@ impl<'r> RowReader<'r> {
         read.map_err(|holds| self.bound.unreadable(place, holds))
     }
 
+    /// What the one `ahead` of the next holds, which stays to be read.
+    pub fn held(&self, ahead: usize) -> Option<&Value> {
+        self.values.get(self.place + ahead)
+    }
+
     /// The next one, whatever it holds.
     pub fn value(&mut self) -> Result<Value, EngineError> {
         let place = self.place;

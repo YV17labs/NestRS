@@ -168,39 +168,48 @@ impl<E: Entity, W> RepoInsert<E, W> {
             .await
     }
 
-    /// Insert it, unless a live row holds what it gives `key`: that one is then answered as it
-    /// stands, where its caller reaches it by `action`. One met that is gone by the read leaves the
-    /// key free, so all of it is asked for once more. The plain insert then says what keeps it out.
     pub(crate) async fn run_or_read(
         self,
         key: &[ColumnName],
         action: Action,
     ) -> Result<Insertion<E>, RepoError> {
-        let write = RepoWrite::begin().await?;
-        let (entity, (allowed, row)) = (E::info(), self.row()?);
+        let (write, fresh) = (RepoWrite::begin().await?, self.row()?);
+        write
+            .run(async |lease: &mut Lease| self.sent_or_read(lease, fresh, key, action).await)
+            .await
+    }
+
+    /// Insert `row`, unless a live one holds what it gives `key`: that one is then answered as it
+    /// stands, where its caller reaches it by `action`. One met that is gone by the read leaves the
+    /// key free, so all of it is asked for once more. The plain insert then says what keeps it out.
+    pub(crate) async fn sent_or_read(
+        &self,
+        lease: &mut Lease,
+        (allowed, row): (RowFilter, Changeset),
+        key: &[ColumnName],
+        action: Action,
+    ) -> Result<Insertion<E>, RepoError> {
+        let entity = E::info();
         let (reached, mut held) = (self.scope.by(action).filter(entity)?, Criteria::default());
         held.holding(&row, key);
-        let work = async |lease: &mut Lease| {
-            for _ in 0..2 {
-                let mut insert =
-                    Statement::insert_unless_met(entity, allowed.clone(), row.clone(), key);
-                let asked = insert.take_references();
-                if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
-                    return self.kept(new).map(Insertion::New);
-                }
-                let met = Statement::rows(entity, reached.clone(), held.clone());
-                if let Some(met) = lease.one(met, entity, E::read).await? {
-                    return Ok(Insertion::Existing(met));
-                }
-                unwritten(lease, self.scope, entity, asked, None).await?;
-                if self.meets_out_of(reached.clone(), key, lease).await? {
-                    break;
-                }
+        for _ in 0..2 {
+            let mut insert =
+                Statement::insert_unless_met(entity, allowed.clone(), row.clone(), key);
+            let asked = insert.take_references();
+            if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
+                return self.kept(new).map(Insertion::New);
             }
-            let plain = Statement::insert(entity, allowed, row);
-            self.sent(lease, plain).await.map(Insertion::New)
-        };
-        write.run(work).await
+            let met = Statement::rows(entity, reached.clone(), held.clone());
+            if let Some(met) = lease.one(met, entity, E::read).await? {
+                return Ok(Insertion::Existing(met));
+            }
+            unwritten(lease, self.scope, entity, asked, None).await?;
+            if self.meets_out_of(reached.clone(), key, lease).await? {
+                break;
+            }
+        }
+        let plain = Statement::insert(entity, allowed, row);
+        self.sent(lease, plain).await.map(Insertion::New)
     }
 }
 

@@ -65,7 +65,8 @@ pub enum RepoError {
     /// The server gave up on the statement, past its bound most often.
     #[error("{0}")]
     QueryCanceled(Diagnostics),
-    /// The server refused a value: one its column does not hold, a null, or a check of its table.
+    /// The server refused a value: one its column does not hold, a null, or a check of its table. One
+    /// past the size its field says is refused by the framework before it is sent, with no code.
     #[error("{0}")]
     Rejected(Diagnostics),
     /// Any other failure, said by its kind.

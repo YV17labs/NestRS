@@ -8,6 +8,7 @@ use proc_macro::TokenStream;
 
 mod column_enum;
 mod column_group;
+mod column_size;
 mod column_type;
 mod entity;
 mod index;
@@ -67,6 +68,15 @@ mod relation;
 /// - `generated` — the database computes the column: it is read, never written, so it is
 ///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`).
 /// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
+/// - `length = 200` — the column is a `varchar(200)`, where the field is kept as a text: a
+///   `String`, a `Secret<String>`, a `#[column_type(String)]`, an enum kept as one. It counts
+///   characters, from 1 to 10485760, the spaces a text ends with among them. A constant says it too.
+/// - `precision = 10, scale = 2` — the column is a `numeric(10,2)`, where the field is kept as a
+///   `Decimal`: ten digits at most, two of them past the point. One is never said without the other.
+///
+/// A value past its column's size is refused before anything is sent, never cut nor rounded, and a
+/// number fits where its column keeps it as it is, `1.500` in two places as `1.50`: one computed is
+/// rounded by the app, `price.round(2)`. What the database computes is its own to round or to refuse.
 ///
 /// No field carries a `#[cfg]`: a table has the same columns in every build.
 ///
@@ -169,6 +179,9 @@ pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `granted`, one that none decides being refused by its name: grant it whole too,
 /// `Customer::shipping`, since a grant leaving out a member of one that is no `Option` refuses
 /// every insert.
+///
+/// A member says its size as a field of [`macro@entity`] does, `#[column(length = 2)] pub country:
+/// String`, and nothing else.
 ///
 /// A group is no key, stands in no index, is not generated, and holds no group nor document.
 ///

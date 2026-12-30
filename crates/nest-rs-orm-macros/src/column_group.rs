@@ -1,14 +1,27 @@
 //! `#[column_group]` — one value over several columns.
 
-use nest_rs_codegen::__private::item_shape;
-use nest_rs_codegen::Refusals;
+use nest_rs_codegen::__private::{item_shape, parse_each};
+use nest_rs_codegen::{Grammar, Refusals};
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
+use syn::parse::ParseStream;
 use syn::spanned::Spanned as _;
 use syn::{Fields, Item, ItemStruct};
 
-use crate::entity::{quiet, taken, unconditional, underived};
+use crate::column_size::ColumnSize;
+use crate::entity::{self, quiet, taken, unconditional, underived};
+
+/// Every key `#[column]` takes on a member.
+const COLUMN: Grammar =
+    Grammar::new("column", &["length", "precision", "scale"]).elsewhere(of_a_field);
+
+/// The refusal of what an entity's field alone says.
+fn of_a_field(key: &str) -> Option<String> {
+    entity::COLUMN.keys().contains(&key).then(|| {
+        "#[column] applies to a field of an entity: a group's member is named by its field".into()
+    })
+}
 
 pub(crate) fn column_group(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(args, input).unwrap_or_else(|refusal| refusal.to_compile_error())
@@ -23,30 +36,34 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     }
     let derived = ["Clone", "Debug"];
     underived("column_group", &derived, &item.attrs, &mut refusals);
+    let mut sizes = Vec::with_capacity(item.fields.len());
     for field in &mut item.fields {
         unconditional("column_group", "a field", &field.attrs, &mut refusals);
-        for column in taken(&mut field.attrs, "column", &mut refusals) {
-            let why = "#[column] applies to a field of an entity: a group's member is named by \
-                       its field";
-            refusals.push(syn::Error::new_spanned(column, why));
+        let mut size = ColumnSize::default();
+        for attr in taken(&mut field.attrs, "column", &mut refusals) {
+            refusals.handle(attr.parse_args_with(|input: ParseStream<'_>| {
+                parse_each(&COLUMN, input, &mut true, |arg| size.read(&arg))
+            }));
         }
+        sizes.push(size.of(&field.ty, &mut refusals));
     }
     refusals.finish()?;
 
     // No type of an app's is named as a parameter here is, or a member's would be read as it.
     let (mut members, mut named, mut infos) = (vec![], vec![], vec![]);
     let (mut reads, mut writes, mut columns_of, mut held) = (vec![], vec![], vec![], vec![]);
-    for field in &item.fields {
+    for (field, size) in item.fields.iter().zip(sizes) {
         let Some(ident) = &field.ident else {
             continue;
         };
         let (member, name) = (quiet(ident), ident.unraw().to_string());
         let (ty, vis) = (&field.ty, &field.vis);
         let at = Span::call_site().located_at(ty.span());
+        let sized = size.map(|size| quote_spanned!(at=> .sized(#size)));
         infos.push(quote_spanned! {at=>
             ::nest_rs_database::__private::MemberInfo::of::<#ty>(
                 ::core::option::Option::Some(#name)
-            )
+            )#sized
         });
         reads.push(quote_spanned!(at=> #member: row.read::<#ty>()?));
         writes.push(quote_spanned!(at=> changes.member::<#ty>(column, #name, self.#member)));

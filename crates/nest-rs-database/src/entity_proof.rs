@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use nest_rs_core::{Attempt, Backoff, Unproved, process_seed, prove};
 
-use crate::difference::{Difference, differences, looked_in};
+use crate::difference::{Difference, Differing, differences, looked_in, resized};
 use crate::engine::Catalog;
 use crate::engine_error::EngineError;
 use crate::entity::EntityInfo;
@@ -12,7 +12,8 @@ use crate::pool::DatabasePool;
 use crate::target::ORM;
 
 /// Prove within `wait` that the database of `pool` holds what `entities` say, or refuse in one
-/// text, each difference on a line. One the app runs with is said at `warn`.
+/// text, each difference on a line. One the app runs with is said at `warn`, and so are all the sizes
+/// of an entity, on one line.
 ///
 /// While a migration runs, what refuses may be a state half done: the tables are read again,
 /// as where another session holds one of them, or where the connection reading them was lost.
@@ -60,8 +61,13 @@ pub(crate) async fn prove_entities(
             last.unwrap_or_else(|| unread(pool, EngineError::unanswered()))
         }
     })?;
-    for difference in met {
-        tracing::warn!(target: ORM, %difference, "an entity and its table differ");
+    let (sizes, others): (Vec<_>, Vec<_>) = met
+        .into_iter()
+        .partition(|met| matches!(met.what, Differing::Size(_)));
+    let sizes = sizes.chunk_by(|one, next| one.entity.id == next.entity.id);
+    let told = others.iter().map(ToString::to_string);
+    for difference in told.chain(sizes.map(resized)) {
+        tracing::warn!(target: ORM, difference, "an entity and its table differ");
     }
     tracing::info!(target: ORM, entities = entities.len(), "entities compared with their tables");
     Ok(())

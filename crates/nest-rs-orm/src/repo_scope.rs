@@ -101,7 +101,7 @@ impl RepoScope {
     /// The rows of `entity` that `changes` may be written to, as [`writing`](Self::writing) says,
     /// of which its statement asks what `asked` does and what the changes are computed from. Refused
     /// where its values alone put a row out of its caller's scope: sent, it would meet the unique
-    /// keys first, and tell of one held there.
+    /// keys first, and tell of one held there. What does not fit its column is refused last.
     pub(crate) fn changing(
         self,
         entity: &'static EntityInfo,
@@ -109,6 +109,7 @@ impl RepoScope {
         asked: &Criteria,
     ) -> Result<Option<RowFilter>, RepoError> {
         let Self::Caller(action) = self else {
+            changes.fits(entity)?;
             return Ok(Some(RowFilter::unscoped()));
         };
         let asked = AskedColumns::of(entity, asked).and(entity, changes);
@@ -121,7 +122,11 @@ impl RepoScope {
             return Err(self.outside(entity, &columns));
         }
         let reached = read_too(action, reached, entity, &asked);
-        Ok(Some(reached).filter(|reached| !reached.is_never()))
+        if reached.is_never() {
+            return Ok(None);
+        }
+        changes.fits(entity)?;
+        Ok(Some(reached))
     }
 
     /// What the grants of its caller fill of a fresh row of `entity`: the columns marked for it,

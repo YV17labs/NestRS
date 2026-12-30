@@ -17,6 +17,7 @@ use super::standing::StandingKey;
 pub(super) type Of = (Name, String);
 
 /// The columns reached from one by the keys that join them.
+#[derive(Default)]
 pub(super) struct Joined<'a> {
     pub(super) columns: Vec<Of>,
     /// Each key, by the table it is of.
@@ -58,25 +59,19 @@ pub(super) fn joined(reading: &Reading, column: Of) -> Joined<'_> {
     }
 }
 
-/// A column of `entity` at `place`, of the type `held` says.
-pub(super) struct Retyped<'a> {
-    pub(super) entity: &'static EntityInfo,
-    pub(super) place: usize,
-    pub(super) held: &'a str,
-}
-
-/// Each of `columns` made the type its field reads, in one statement a table and one file, the `keys`
-/// that join them dropped before and added back after; then each key held to the rows that stand,
-/// which the app reads and writes meanwhile. And what the line of the first says.
+/// Each of `columns`, by its entity and its place there, made what its field says, in one statement
+/// a table and one file, the `keys` that join them dropped before and added back after; then each
+/// key held to the rows that stand, which the app reads and writes meanwhile. And what the line of
+/// the first says.
 pub(super) fn change(
     reading: &Reading,
     keys: &[(&Name, &StandingKey)],
-    columns: &[Retyped<'_>],
+    columns: &[(&EntityInfo, usize)],
 ) -> (Vec<Piece>, String) {
     let names = reading.names();
-    let changes = columns.iter().map(|one| {
-        let table = reading.table_of(one.entity);
-        retype(reading, &table, one.entity, one.place, one.held)
+    let changes = columns.iter().map(|(entity, place)| {
+        let table = reading.table_of(entity);
+        retype(reading, &table, entity, *place)
     });
     let changes: Vec<_> = changes.collect();
     let Some(mut whole) = whole(reading, &changes) else {

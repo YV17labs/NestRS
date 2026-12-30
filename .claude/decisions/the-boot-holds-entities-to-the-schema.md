@@ -70,10 +70,6 @@ names any of it until apps are handed the ORM.
 - **Refusing a `deleted_at` that no entity of the table reads.** The pods already serving would go
   on, and none of them could start again: the release could not be undone. Where another entity
   reads it, the app disagrees with itself, and is refused.
-- **A word on a column's size.** No entity says one: a length is a rule of validation, and a
-  precision is SQL written by hand. Refused, a `numeric(10, 2)` would ask for a switch; said at
-  `warn`, it would be at every boot, with nothing to correct. The row a write answers is the one
-  stored, and what a column does not hold the server refuses (`the-orm-types-its-writes.md`).
 - **Listing entities in `providers`**, which holds what is injected; **every entity linked**,
   which would hold an app to the tables of modules it never imports.
 - **Waiting in the server for the migration's lock**, or for a table it alters, which
@@ -146,3 +142,23 @@ a `HasOne` that no relation of the other entity answers, by that key and to that
 with no order whose key several rows may hold; and a relation pointing to a column that is not
 unique over every row, deleted ones included, since a foreign key is held to those too
 (`the-orm-loads-its-relations.md`).
+
+## 2026-12-30 — a column is of the size its field says
+
+A field says a length, or a precision and its scale (`the-orm-types-its-writes.md`), and `TableShape`
+holds one on both sides. It was refused at first, for want of a word to correct the entity with.
+
+- A column that rounds what its field takes refuses the boot: it has a scale, and the field says none,
+  or a larger one. No deployment means a price changed in silence, and one line corrects it. A write
+  holds its value to what the field says, so a column that holds less is what is left to refuse.
+- Any other difference of size is said at `warn`, one line an entity: an app with three hundred
+  undeclared `varchar(255)` would read nothing else. The server refuses such a write by its code, but for
+  the spaces a text ends with past its length, which it cuts; and a length changes over two releases,
+  the column first where it grows, the field first where it shrinks.
+- A column the database computes takes nothing, so its size is said and refuses nothing.
+- A size a domain says is the column's own, and so is that of the domain it is over. The catalog says a
+  length and a precision as numbers, and no text of the type.
+
+**Known limits:** not read are the size of a list's items and the precision of a time, so a number
+rounded in a list is rounded unsaid. A `numeric` whose scale is
+under zero, or past its precision, refuses the boot and has no word: its column is altered.

@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Create, Read, Update};
+use nest_rs_authz::{Create, Manage, Read, Update};
+use nest_rs_core::{Secret, error_message};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{Condition, Statement, Value};
+use nest_rs_database::__private::{Condition, Decimal, Statement, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoInsert, unqualified};
-use nest_rs_orm_macros::entity;
+use nest_rs_orm_macros::{column_enum, column_group, column_type, entity, expression};
 use nest_rs_testing::LogCapture;
 
 use crate::blog::{
@@ -316,4 +317,272 @@ async fn an_insert_its_caller_may_not_do_sends_nothing_and_its_unit_commits_noth
         refused.to_string().contains("`Repo::<Post>::unscoped()`"),
         "{refused}"
     );
+}
+
+#[column_type(String)]
+struct Sku(String);
+
+impl From<String> for Sku {
+    fn from(held: String) -> Self {
+        Self(held)
+    }
+}
+
+#[column_enum]
+enum Finish {
+    Matt,
+    HighGloss,
+}
+
+#[column_group]
+struct Origin {
+    #[column(length = 2)]
+    country: String,
+    city: String,
+}
+
+const SKU: u32 = 4 + 4;
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Product {
+    id: i64,
+    #[column(unique, length = 8)]
+    name: String,
+    #[column(precision = 4, scale = 2)]
+    price: Decimal,
+    #[column(length = SKU)]
+    sku: Option<Sku>,
+    #[column(length = 8)]
+    token: Option<Secret<String>>,
+    #[column(length = 8, default = Finish::Matt)]
+    finish: Finish,
+    made_in: Origin,
+    sold_in: Option<Origin>,
+    notes: Option<String>,
+}
+
+/// One of `country`.
+fn origin(country: &str) -> Origin {
+    Origin {
+        country: country.into(),
+        city: "a city of any length".into(),
+    }
+}
+
+fn product(name: &str) -> NewProduct {
+    NewProduct {
+        name: name.into(),
+        price: 1.into(),
+        sku: None,
+        token: None,
+        made_in: origin("fr"),
+        sold_in: None,
+        notes: Some("a text of any length, which no word of its field bounds".into()),
+    }
+}
+
+/// What `answer` is refused with: its table, its column and its sentence, which hold `value` nowhere.
+fn too_large<T>(answer: Result<T, RepoError>, value: &str) -> (String, String, String) {
+    let met = match answer.map(drop) {
+        Err(met @ RepoError::Rejected(_)) => met,
+        other => panic!("a refusal: {other:?}"),
+    };
+    for said in [met.to_string(), format!("{met:?}"), error_message(&met)] {
+        assert!(!said.contains(value), "{said}");
+    }
+    let RepoError::Rejected(said) = &met else {
+        unreachable!("it is one");
+    };
+    assert_eq!((said.sqlstate(), said.constraint()), ("", None));
+    let named = |name: Option<&str>| name.expect("what it is of").to_owned();
+    (named(said.table()), named(said.column()), said.to_string())
+}
+
+/// The database would round the one and cut the other, in silence.
+#[tokio::test]
+async fn what_does_not_fit_its_column_is_never_sent() {
+    let new = |new| Repo::<Product>::unscoped().insert(new);
+    let priced =
+        |price: &str| new(product("a")).set(Product::price, price.parse::<Decimal>().expect("one"));
+    let held = |held: &str| Some(held.to_owned());
+    for (value, column, holds, fits) in [
+        ("éàüöçèêë", "name", "varchar(8)", true),
+        ("nine told", "name", "varchar(8)", false),
+        ("éàüöçèêëé", "name", "varchar(8)", false),
+        ("eight is ", "name", "varchar(8)", false),
+        ("eight i\t", "name", "varchar(8)", true),
+        ("abcdefgh", "sku", "varchar(8)", true),
+        ("abcdefghi", "sku", "varchar(8)", false),
+        ("s3cr3t-1", "token", "varchar(8)", true),
+        ("s3cr3t-12", "token", "varchar(8)", false),
+        ("matt", "finish", "varchar(8)", true),
+        ("high_gloss", "finish", "varchar(8)", false),
+        ("gb", "made_in_country", "varchar(2)", true),
+        ("gbr", "made_in_country", "varchar(2)", false),
+        ("gb", "sold_in_country", "varchar(2)", true),
+        ("gbr", "sold_in_country", "varchar(2)", false),
+        ("1.500", "price", "numeric(4,2)", true),
+        ("99.99", "price", "numeric(4,2)", true),
+        ("-99.99", "price", "numeric(4,2)", true),
+        ("0", "price", "numeric(4,2)", true),
+        ("0.0000", "price", "numeric(4,2)", true),
+        ("-0.00", "price", "numeric(4,2)", true),
+        ("0.01", "price", "numeric(4,2)", true),
+        ("10", "price", "numeric(4,2)", true),
+        ("1.005", "price", "numeric(4,2)", false),
+        ("0.001", "price", "numeric(4,2)", false),
+        ("100", "price", "numeric(4,2)", false),
+        ("-100.0", "price", "numeric(4,2)", false),
+        (
+            "1234567890123456789012345678",
+            "price",
+            "numeric(4,2)",
+            false,
+        ),
+    ] {
+        let insert = || match column {
+            "name" => new(product(value)),
+            "sku" => new(product("a")).set(Product::sku, held(value).map(Sku)),
+            "token" => new(product("a")).set(Product::token, held(value).map(Secret::from)),
+            "finish" => new(product("a")).set(
+                Product::finish,
+                match value {
+                    "matt" => Finish::Matt,
+                    _ => Finish::HighGloss,
+                },
+            ),
+            "made_in_country" => new(product("a")).set(Product::made_in, origin(value)),
+            "sold_in_country" => new(product("a")).set(Product::sold_in, Some(origin(value))),
+            _ => priced(value),
+        };
+        let asked = unserved(For::Job, async {
+            if fits {
+                return insert().statement().map(drop);
+            }
+            let (table, named, said) = too_large(insert().await, value);
+            assert_eq!((&*table, &*named), ("product", column));
+            let field = match column.split_once("_in_") {
+                Some((group, member)) => format!("{group}_in.{member}"),
+                None => column.to_owned(),
+            };
+            let of = format!("`Product.{field}` is {holds}, and what it is given does not fit");
+            assert_eq!(said, of);
+            Ok(())
+        });
+        match asked.await {
+            Ok(()) => assert!(fits, "{value}"),
+            Err(Failed::Unit(_)) => assert!(!fits, "{value}"),
+            Err(other) => panic!("{value}: {other:?}"),
+        }
+    }
+}
+
+/// Every verb gives its columns a value by one of the two places that make a row whole.
+#[tokio::test]
+async fn every_verb_refuses_what_does_not_fit() {
+    const LONG: &str = "nine told";
+    let refused = unserved(For::Job, async {
+        let all = Repo::<Product>::unscoped;
+        let said = "`Product.name` is varchar(8), and what it is given does not fit";
+        let named = |place: Option<usize>, met: (String, String, String)| {
+            let place = place.map(|place| format!("rows[{place}]: "));
+            assert_eq!(met.2, format!("{}{said}", place.unwrap_or_default()));
+        };
+        let update = all().update(9).set(Product::name, LONG).await;
+        named(None, too_large(update, LONG));
+        let update = all()
+            .update_many(Product::id.gt(9))
+            .set(Product::name, LONG);
+        named(None, too_large(update.await, LONG));
+        let met = all().insert(product(LONG)).or_existing(Product::name).await;
+        named(None, too_large(met, LONG));
+        let met = all().insert(product(LONG)).or_update(Product::name);
+        named(None, too_large(met.set(Product::name, "b").await, LONG));
+        let met = all().insert(product("a")).or_update(Product::name);
+        named(None, too_large(met.set(Product::name, LONG).await, LONG));
+        let rows = || [product("a"), product("b"), product(LONG)];
+        named(Some(2), too_large(all().insert_many(rows()).await, LONG));
+        let met = all().insert_many(rows()).or_existing(Product::name);
+        named(Some(2), too_large(met.await, LONG));
+        let met = all().insert_many(rows()).or_update(Product::name);
+        named(
+            Some(2),
+            too_large(met.set(Product::notes, None).await, LONG),
+        );
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
+}
+
+/// What the server computes is the server's to judge.
+#[tokio::test]
+async fn what_the_database_computes_is_sent() {
+    let sent = unserved(For::Job, async {
+        let update = || Repo::<Product>::unscoped().update(9);
+        update()
+            .set(Product::price, Product::price * Decimal::from(100))
+            .statement()?;
+        let told = expression!("upper('nine told')" as String);
+        update().set(Product::name, told).statement()?;
+        Ok(())
+    });
+    sent.await.expect("statements");
+}
+
+/// A crate of one region, whose state no insert says and does not fit.
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Pallet {
+    id: i64,
+    #[column(granted, length = 2)]
+    region: String,
+    #[column(length = 2, default = "new")]
+    state: String,
+    #[column(length = 8)]
+    label: String,
+}
+
+#[tokio::test]
+async fn what_fills_a_row_fits_too_and_a_right_is_told_before_a_size() {
+    let insert = |label: &str| {
+        let label = label.into();
+        Repo::<Pallet>::insert(NewPallet { label })
+    };
+    let of = |region: &'static str| {
+        For::Caller(ability(move |rules| {
+            drop(rules.can(Manage, Pallet).when(Pallet::region.eq(region)));
+        }))
+    };
+    for (region, value, column) in [("europe", "europe", "region"), ("eu", "new", "state")] {
+        let refused = unserved(of(region), async {
+            assert_eq!(too_large(insert("a").await, value).1, column);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+    // No column of it is theirs, then no row, by an insert and by an update.
+    let withheld = For::Caller(ability(|rules| {
+        let grant = rules.can(Manage, Pallet).when(Pallet::region.eq("eu"));
+        drop(grant.fields(Pallet::state));
+    }));
+    let refused = unserved(withheld, async {
+        assert_eq!(forbidden(insert("nine told").await), ["label"]);
+        let update = Repo::<Pallet>::update(9).set(Pallet::label, "nine told");
+        assert_eq!(forbidden(update.await), ["label"]);
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    let refused = unserved(of("eu"), async {
+        let elsewhere = insert("nine told").set(Pallet::region, "us");
+        assert_eq!(forbidden(elsewhere.await), ["region"]);
+        let update = || Repo::<Pallet>::update(9).set(Pallet::label, "nine told");
+        assert_eq!(
+            forbidden(update().set(Pallet::region, "us").await),
+            ["region"]
+        );
+        assert_eq!(too_large(update().await, "nine told").1, "label");
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
 }

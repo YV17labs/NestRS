@@ -81,6 +81,8 @@ mod column_list;
 #[cfg(feature = "postgres")]
 mod column_name;
 #[cfg(feature = "postgres")]
+mod column_size;
+#[cfg(feature = "postgres")]
 mod comparison;
 #[cfg(feature = "postgres")]
 mod condition;
@@ -259,6 +261,7 @@ pub mod __private {
         column::Column,
         column_list::ColumnList,
         column_name::ColumnName,
+        column_size::ColumnSize,
         comparison::{Bounds, Compared, Containing, Given},
         condition::{Condition, Unequal},
         config::{DatabaseConfig, Pooler},

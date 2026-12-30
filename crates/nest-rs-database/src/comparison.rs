@@ -7,7 +7,7 @@ use crate::condition::{Condition, Node, Op};
 use crate::date::Date;
 use crate::day;
 use crate::expression::{Expr, Expression};
-use crate::order::{Nullable, Nulls, Said};
+use crate::order::{Computed, Nullable};
 use crate::rows::Rows;
 use crate::sql::operator;
 use crate::text::TextError;
@@ -60,8 +60,8 @@ impl Given<String> for &&str {
     note = "a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`"
 )]
 pub trait Compared<E, T> {
-    /// Whether it may be null.
-    type Nulls: Nulls;
+    /// What it holds, and whether it may be null.
+    type Held: ColumnType;
 
     /// The other side of the comparison.
     fn compared(self) -> Expr;
@@ -69,7 +69,7 @@ pub trait Compared<E, T> {
 
 #[diagnostic::do_not_recommend]
 impl<E, T: Whole> Compared<E, T> for T {
-    type Nulls = T::Nulls;
+    type Held = T;
 
     fn compared(self) -> Expr {
         Expr::Value(ColumnType::into_value(self))
@@ -78,7 +78,7 @@ impl<E, T: Whole> Compared<E, T> for T {
 
 #[diagnostic::do_not_recommend]
 impl<E, T: Whole> Compared<E, T> for &T {
-    type Nulls = T::Nulls;
+    type Held = T;
 
     fn compared(self) -> Expr {
         Expr::Value(ColumnType::into_value(self.clone()))
@@ -86,7 +86,7 @@ impl<E, T: Whole> Compared<E, T> for &T {
 }
 
 impl<E> Compared<E, String> for &str {
-    type Nulls = Said;
+    type Held = String;
 
     fn compared(self) -> Expr {
         Expr::Value(Value::Text(self.to_owned()))
@@ -96,7 +96,7 @@ impl<E> Compared<E, String> for &str {
 /// An item of a borrowed list of texts.
 #[diagnostic::do_not_recommend]
 impl<E> Compared<E, String> for &&str {
-    type Nulls = Said;
+    type Held = String;
 
     fn compared(self) -> Expr {
         Expr::Value(Value::Text((*self).to_owned()))
@@ -118,7 +118,7 @@ impl Given<Vec<u8>> for &[u8] {
 }
 
 impl<E> Compared<E, Vec<u8>> for &[u8] {
-    type Nulls = Said;
+    type Held = Vec<u8>;
 
     fn compared(self) -> Expr {
         Expr::Value(Value::Bytes(self.to_vec()))
@@ -127,7 +127,7 @@ impl<E> Compared<E, Vec<u8>> for &[u8] {
 
 /// One array, whatever its length: `{Post::id} = ANY({ids})`.
 impl<E, T: Listed, I: Given<T>> Compared<E, Vec<T>> for Vec<I> {
-    type Nulls = Said;
+    type Held = Vec<T>;
 
     fn compared(self) -> Expr {
         list::<T>(self)
@@ -138,7 +138,7 @@ impl<'l, E, T: Listed, I> Compared<E, Vec<T>> for &'l Vec<I>
 where
     &'l I: Given<T>,
 {
-    type Nulls = Said;
+    type Held = Vec<T>;
 
     fn compared(self) -> Expr {
         list::<T>(self)
@@ -149,7 +149,7 @@ impl<'l, E, T: Listed, I> Compared<E, Vec<T>> for &'l [I]
 where
     &'l I: Given<T>,
 {
-    type Nulls = Said;
+    type Held = Vec<T>;
 
     fn compared(self) -> Expr {
         list::<T>(self)
@@ -159,7 +159,7 @@ where
 macro_rules! of_a_row {
     ($($of:ident: $asked:ty),+) => {$(
         impl<E, C: ColumnType> Compared<$asked, C::Scalar> for $of<E, C> {
-            type Nulls = C::Nulls;
+            type Held = C;
 
             fn compared(self) -> Expr {
                 self.into()
@@ -389,7 +389,7 @@ macro_rules! comparisons {
             }
 
             /// How many items it holds; null where it is null.
-            pub fn len(self) -> Expression<E, <T::Nulls as Nulls>::Of<i32>> {
+            pub fn len(self) -> Expression<E, Computed<i32, T>> {
                 Expression::new(Expr::Written(&["pg_catalog.cardinality(", ")"], vec![self.into()]))
             }
 
@@ -427,13 +427,14 @@ macro_rules! comparisons {
             pub fn date_in(
                 self,
                 zone: impl Given<String>,
-            ) -> Expression<E, <T::Nulls as Nulls>::Of<Date>> {
+            ) -> Expression<E, Computed<Date, T>> {
                 let zone = zone.given();
                 // Postgres reads one it does not know as an offset, its sign inverted.
                 let zone = match day::zone(&zone) {
                     Ok(_) => Value::Text(zone),
                     Err(TextError(why)) => Value::Refused(SqlType::Text, why),
                 };
+                // The last instant a server holds is out of its range in a zone ahead of UTC.
                 Expression::new(Expr::Written(
                     &["(", " AT TIME ZONE ", ")::pg_catalog.date"],
                     vec![self.into(), Expr::Value(zone)],

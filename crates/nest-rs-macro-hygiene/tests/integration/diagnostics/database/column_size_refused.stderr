@@ -1,0 +1,138 @@
+error[E0080]: evaluation panicked: `length` is how many characters a text holds at most, and this column holds no text: take it off
+ --> tests/integration/diagnostics/database/column_size_refused.rs:9:14
+  |
+6 | #[entity]
+  | --------- in this attribute macro expansion
+...
+9 |     #[column(length = 200)]
+  |              ^^^^^^ evaluation of `<Counted as nest_rs::database::__private::Entity>::info::FIELDS` failed here
+  |
+  = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> tests/integration/diagnostics/database/column_size_refused.rs:6:1
+  |
+6 | #[entity]
+  | ^^^^^^^^^
+  |
+  = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `precision` is how many digits a `Decimal` holds at most, and this column holds none: take it off
+  --> tests/integration/diagnostics/database/column_size_refused.rs:16:14
+   |
+13 | #[entity]
+   | --------- in this attribute macro expansion
+...
+16 |     #[column(precision = 10, scale = 2)]
+   |              ^^^^^^^^^ evaluation of `<Worded as nest_rs::database::__private::Entity>::info::FIELDS` failed here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_size_refused.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: a length goes from 1 to 10485760 characters
+  --> tests/integration/diagnostics/database/column_size_refused.rs:23:21
+   |
+20 | #[entity]
+   | --------- in this attribute macro expansion
+...
+23 |     #[column(index, length = 0)]
+   |                     ^^^^^^ evaluation of `<Empty as nest_rs::database::__private::Entity>::info::FIELDS` failed here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_size_refused.rs:20:1
+   |
+20 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: a length goes from 1 to 10485760 characters
+  --> tests/integration/diagnostics/database/column_size_refused.rs:30:14
+   |
+27 | #[entity]
+   | --------- in this attribute macro expansion
+...
+30 |     #[column(length = 10_485_761)]
+   |              ^^^^^^ evaluation of `<Boundless as nest_rs::database::__private::Entity>::info::FIELDS` failed here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_size_refused.rs:27:1
+   |
+27 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `precision` counts every digit, 1 to 1000 of them, and `scale` those past the point, never more
+  --> tests/integration/diagnostics/database/column_size_refused.rs:37:14
+   |
+34 | #[entity]
+   | --------- in this attribute macro expansion
+...
+37 |     #[column(precision = 2, scale = 10)]
+   |              ^^^^^^^^^ evaluation of `<Reversed as nest_rs::database::__private::Entity>::info::FIELDS` failed here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_size_refused.rs:34:1
+   |
+34 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `length` is how many characters a text holds at most, and this column holds no text: take it off
+  --> tests/integration/diagnostics/database/column_size_refused.rs:43:14
+   |
+41 | #[column_group]
+   | --------------- in this attribute macro expansion
+42 | pub struct Parcel {
+43 |     #[column(length = 8)]
+   |              ^^^^^^ evaluation of `<Parcel as nest_rs::database::__private::Members>::MEMBERS` failed here
+   |
+   = note: this error originates in the attribute macro `column_group` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_size_refused.rs:41:1
+   |
+41 | #[column_group]
+   | ^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `column_group` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> $WORKSPACE/crates/nest-rs-database/src/field.rs
+  |
+  |     const MEMBERS: &'static [MemberInfo] = T::MEMBERS;
+  |                                            ^^^^^^^^^^
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_size_refused.rs:50:17
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+...
+50 |     pub parcel: Parcel,
+   |                 ^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_size_refused.rs:47:1
+   |
+47 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

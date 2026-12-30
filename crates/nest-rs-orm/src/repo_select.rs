@@ -10,7 +10,7 @@ use nest_rs_database::__private::{
 use crate::error::RepoError;
 use crate::repo_aggregate::RepoAggregate;
 use crate::repo_group_by::RepoGroupBy;
-use crate::repo_rows::RepoRows;
+use crate::repo_rows::{RepoRows, Told};
 use crate::repo_scope::RepoScope;
 
 /// The rows of `E` that [`Repo`](crate::repo::Repo) lets through, narrowed, put in an order and
@@ -97,6 +97,9 @@ impl<E: Entity> RepoSelect<E> {
     /// What the rows it asks for add up to, those within its bounds alone: an aggregate of a column
     /// or of an expression, or a tuple of two to eight of them. What each is where there is no row,
     /// [`Rows`] says.
+    ///
+    /// They are one answer: a text that adds nothing up, and so answers each row or none, is an
+    /// error.
     ///
     /// ```
     /// use nest_rs_database::__private::Decimal;
@@ -326,12 +329,12 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
-        self.rows.statement(None)
+        Ok(self.rows.statement(Told::Rows)?.0)
     }
 
     /// Every row it reads.
     pub async fn all(self) -> Result<Vec<R>, RepoError> {
-        Box::pin(self.rows.all(None, self.read)).await
+        Box::pin(self.rows.all(Told::Rows, self.read)).await
     }
 
     /// The first row it reads.
@@ -347,13 +350,13 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
 
     async fn run_first(mut self) -> Result<Option<R>, RepoError> {
         self.rows.asked.one();
-        Ok(self.rows.all(None, self.read).await?.pop())
+        Ok(self.rows.all(Told::Rows, self.read).await?.pop())
     }
 
     async fn run_keyed(mut self, id: E::Key) -> Result<Option<R>, RepoError> {
         self.rows.asked.filter(keyed::<E>(id));
         let mut turn = UnitTurn::to_read().await?;
-        let Some(statement) = self.rows.answerable(None)? else {
+        let (statement, true) = self.rows.statement(Told::Rows)? else {
             return Ok(None);
         };
         let lease = turn.lease().await?;

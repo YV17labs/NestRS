@@ -1267,17 +1267,49 @@ async fn a_computed_value_of_another_type_is_refused_and_never_said() {
             (Post::id, expression!("'x71077' || {Post::slug}" as Mood)),
         )
         .await,
+        // Whatever stands after it.
+        computed(
+            &lab,
+            (
+                Post::id,
+                expression!("'x71077' || {Post::slug}" as Mood),
+                Post::title,
+                Post::slug,
+            ),
+        )
+        .await,
+        computed(
+            &lab,
+            (
+                Post::id,
+                Post::title,
+                expression!("nullif({Post::id}, 110)" as i64),
+                Post::slug,
+            ),
+        )
+        .await,
     ];
     let said = [
         "what the statement computes holds int8",
         "what the statement computes holds null",
         "what the statement computes holds int8",
         "what the statement computes holds another type",
+        "what the statement computes holds another type",
+        "what the statement computes holds null",
     ];
     for (refused, said) in refused.iter().zip(said) {
         assert!(refused.contains(said), "{refused}");
         assert!(!refused.contains("71077"), "{refused}");
     }
+    // Nor is what is computed blamed for a column after it.
+    lab.execute("ALTER TABLE post ALTER title DROP NOT NULL; UPDATE post SET title = NULL")
+        .await;
+    let length = expression!("length({Post::slug})" as i32);
+    let refused = computed(&lab, (Post::id, length, Post::title, Post::slug)).await;
+    assert!(
+        refused.contains("title` reads text, and its column holds null"),
+        "{refused}"
+    );
 }
 
 /// 230 is of org 2, and 130 by an author its reader does not read.

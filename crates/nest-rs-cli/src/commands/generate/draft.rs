@@ -11,6 +11,7 @@ use crate::commands::doctor::{cascade_environment, process_env};
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
 use crate::migration_list::{MigrationList, add_migrations};
+use crate::process;
 use crate::scaffold::{Scaffold, rel, rustfmt};
 
 /// What a developer answers to the questions of a draft, each as they typed it.
@@ -87,7 +88,7 @@ pub(super) fn draft(
 }
 
 /// Run the app's own `draft` binary with these `flags`: the folder it wrote in. Where it wrote
-/// nothing, it said why, and this process exits as it did.
+/// nothing, it said why, and this command ends as it did.
 pub(super) fn asked(ws: &NestrsWorkspace, name: &str, flags: &[&str]) -> CliResult<TempDir> {
     let binary = ws.root.join("crates/seed/src/bin/draft.rs");
     if !binary.is_file() {
@@ -98,7 +99,8 @@ pub(super) fn asked(ws: &NestrsWorkspace, name: &str, flags: &[&str]) -> CliResu
     let variable = format!("{}_ENV", crate::context::env_prefix());
     let environment = environment(&variable)?;
     let folder = tempfile::tempdir().map_err(|err| CliError::Anyhow(err.into()))?;
-    let status = Command::new("cargo")
+    let mut draft = Command::new("cargo");
+    draft
         .args(["run", "-p", "seed", "--bin", "draft", "--", name, "--into"])
         .arg(folder.path())
         .args(flags)
@@ -106,15 +108,12 @@ pub(super) fn asked(ws: &NestrsWorkspace, name: &str, flags: &[&str]) -> CliResu
         .env(variable, environment)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .map_err(CliError::spawn("cargo"))?;
-    if !status.success() {
-        // It said why. An exit runs no drop.
-        drop(folder);
-        std::process::exit(status.code().unwrap_or(1));
+        .stderr(Stdio::inherit());
+    let status = process::run(&mut draft, "cargo")?;
+    match status.success() {
+        true => Ok(folder),
+        false => Err(process::ended_as(status)),
     }
-    Ok(folder)
 }
 
 /// The profile the draft runs in: the one the shell's `variable` says, else, as `db.just` does,

@@ -19,8 +19,12 @@ fn main() {
         return;
     }
     let cli = cli::Cli::parse();
-    if let Err(err) = cli::run(cli) {
-        eprintln!("error: {}", error::chain(&err));
-        std::process::exit(1);
+    match cli::run(cli) {
+        Ok(()) => {}
+        Err(error::CliError::Ended(code)) => std::process::exit(code),
+        Err(err) => {
+            eprintln!("error: {}", error::chain(&err));
+            std::process::exit(1);
+        }
     }
 }

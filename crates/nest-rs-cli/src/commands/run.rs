@@ -4,10 +4,14 @@
 //! dev toolchain is installed (see [`super::toolchain`]). The framework owns the
 //! recipes shipped in the scaffolded `Justfile`; the developer edits it freely
 //! and adds their own — `nestrs run <recipe>` runs both the same way.
+//!
+//! Ctrl-C is the recipe's: the command ends after it, with its code, and says nothing more
+//! (see [`crate::process`]).
 
 use std::process::{Command, Stdio};
 
 use crate::error::{CliError, CliResult};
+use crate::process;
 
 use super::toolchain;
 
@@ -31,19 +35,18 @@ pub(crate) fn run(opts: RunOptions) -> CliResult<()> {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
 
-    let status = cmd.status().map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
+    let status = process::run(&mut cmd, "just").map_err(|err| match err {
+        CliError::Spawn { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             CliError::Anyhow(anyhow::anyhow!(
                 "`just` not found on PATH — run `nestrs run` again to bootstrap it, or install it with `cargo install --locked just`"
             ))
-        } else {
-            CliError::spawn("just")(err)
         }
+        err => err,
     })?;
 
-    if !status.success() {
-        // Mirror just's exit code so scripts and CI see the real failure.
-        std::process::exit(status.code().unwrap_or(1));
+    match status.success() {
+        true => Ok(()),
+        // Scripts and CI see just's own code.
+        false => Err(process::ended_as(status)),
     }
-    Ok(())
 }

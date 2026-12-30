@@ -511,11 +511,11 @@ fn adapter(transport: Transport, t: WiredTarget) -> CliResult<()> {
 
 fn run_check(names: &Names, output: &std::path::Path) -> CliResult<()> {
     if let Some(ws) = crate::context::NestrsWorkspace::discover(output)? {
-        let status = std::process::Command::new("cargo")
+        let mut check = std::process::Command::new("cargo");
+        check
             .args(["check", "-p", &names.kebab])
-            .current_dir(&ws.root)
-            .status()
-            .map_err(crate::error::CliError::spawn("cargo"))?;
+            .current_dir(&ws.root);
+        let status = crate::process::run(&mut check, "cargo")?;
         if !status.success() {
             return Err(crate::error::CliError::Anyhow(anyhow::anyhow!(
                 "cargo check -p {} failed",

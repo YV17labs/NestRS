@@ -1998,6 +1998,8 @@ A developer runs it on their own machine, like every other provider
 - A module named for a Rust keyword is spelled `r#match` and stands in `match.rs`. An
   entity over the table `match` was declared `pub mod match;`, which does not compile, and
   a generator looked for a port's `mod r#match;` in `r#match.rs`.
+- Ctrl-C on `nestrs run` leaves the shell's prompt to the command it runs: `nestrs` ends after
+  it, with its code.
 - A generator refuses to join a `mod` or an import a test build alone reads, under
   `#[cfg(test)]` or `#[cfg(all(test, …))]`, where it took it for one every build reads.
 - The architecture rules a scaffold writes say that the process's variables, never a

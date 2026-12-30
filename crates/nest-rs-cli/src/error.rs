@@ -374,6 +374,10 @@ pub enum CliError {
         source: std::io::Error,
     },
 
+    /// What it ran failed and said why: the CLI ends with its code, and says nothing.
+    #[error("the command it ran exited with {0}")]
+    Ended(i32),
+
     /// A commit refused midway, whose rollback could not reverse every step.
     #[error("the scaffold stopped midway, and its rollback left these as written: {left}")]
     RollbackIncomplete {

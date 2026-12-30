@@ -51,6 +51,7 @@ mod expose;
 mod migration_list;
 mod naming;
 mod port;
+mod process;
 mod repository;
 mod scaffold;
 mod templates;

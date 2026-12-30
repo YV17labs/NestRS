@@ -2,9 +2,9 @@
 
 use std::pin::Pin;
 
-use nest_rs_authz::{Create, Delete, Read, with_ability};
+use nest_rs_authz::{Create, Delete, Read, Update, with_ability};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{BelongsTo, Condition, Entity};
+use nest_rs_database::__private::{BelongsTo, Column, Condition, Entity, Kept, Writable};
 use nest_rs_database::{TransactionPolicy, after_commit};
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
 use nest_rs_orm_macros::{column_enum, condition, entity, expression};
@@ -1332,4 +1332,222 @@ async fn a_row_out_of_reach_fails_no_value_beside_one() {
     assert_eq!(read(by_ada(), 130).await.expect("rows").len(), 4);
     let own = read(of(1), 130).await.expect_err("their own row fails");
     assert!(matches!(own, Failed::Repo(RepoError::Rejected(_))));
+}
+
+/// Each way of saying that `$held` is one of `$values` or none, `$other` beside it in the last two.
+macro_rules! ways {
+    ($held:expr, $other:expr, $values:expr) => {
+        [
+            $held.is_in($values),
+            $held.not_in($values),
+            !$held.is_in($values),
+            !$held.not_in($values),
+            !($other | $held.is_in($values)),
+            !($other & $held.not_in($values)),
+        ]
+    };
+}
+
+/// That `asked` keeps the rows `listed` does, read and held.
+async fn alike<E: Writable>(
+    said: &str,
+    key: Column<E, Kept<i64>>,
+    asked: Condition<E>,
+    listed: Condition<E>,
+) -> Result<Vec<i64>, RepoError> {
+    let rows = |condition| {
+        let rows = Repo::<E>::scoped(Read).filter(condition);
+        rows.order_by(key.asc()).select(key)
+    };
+    let text = rows(asked.clone()).statement()?.text().to_owned();
+    let listed = rows(listed).all().await?;
+    assert_eq!(
+        rows(asked.clone()).all().await?,
+        listed,
+        "{said}, read: {text}"
+    );
+    let held = rows(asked).for_update().all().await?;
+    assert_eq!(held, listed, "{said}, held");
+    Ok(listed)
+}
+
+/// One who may read all of org 1, and hold its posts and its authors.
+fn holder_of_all() -> For {
+    For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can((Read, Update), (Author, Post, Comment));
+    }))
+}
+
+#[tokio::test]
+async fn a_select_in_a_condition_says_what_the_list_of_its_answers_does() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "UPDATE comment SET pinned_by = CASE WHEN id % 3 = 0 THEN NULL ELSE 1 + id % 5 END",
+    )
+    .await;
+    let read = unit(lab.pool(), holder_of_all(), async {
+        let pinned = |by: Condition<Comment>| Repo::<Comment>::scoped(Read).filter(by);
+        let few = || Comment::pinned_by.lt(3);
+        let kinds = [
+            (Comment::id.lt(0), (false, false)),
+            (Comment::pinned_by.is_null(), (true, false)),
+            (few(), (false, true)),
+            (Comment::pinned_by.is_null() | few(), (true, true)),
+        ];
+        for (kind, (by, holds)) in kinds.into_iter().enumerate() {
+            let select = || pinned(by.clone()).select(Comment::pinned_by);
+            let answers = select().all().await?;
+            let list = || answers.iter().copied().flatten();
+            let met = (answers.contains(&None), list().next().is_some());
+            assert_eq!(met, holds, "nulls, and values");
+            let other = || Post::id.eq(110);
+            let asked = ways!(Post::author_id, other(), select());
+            let listed = ways!(Post::author_id, other(), list());
+            for (way, (asked, listed)) in asked.into_iter().zip(listed).enumerate() {
+                alike(&format!("{kind}, {way}"), Post::id, asked, listed).await?;
+            }
+            let other = || Author::id.eq(4);
+            let asked = ways!(Author::id, other(), select());
+            let listed = ways!(Author::id, other(), list());
+            for (way, (asked, listed)) in asked.into_iter().zip(listed).enumerate() {
+                let said = format!("{kind}, {way}, of a key");
+                alike(&said, Author::id, asked, listed).await?;
+            }
+            // It is null, whatever its type says.
+            let other = || Post::id.eq(110);
+            let held = || expression!("nullif({Post::author_id}, 4)" as i64);
+            let asked = ways!(held(), other(), select());
+            let listed = ways!(held(), other(), list());
+            for (way, (asked, listed)) in asked.into_iter().zip(listed).enumerate() {
+                let said = format!("{kind}, {way}, of a text");
+                alike(&said, Post::id, asked, listed).await?;
+            }
+        }
+        Ok(())
+    });
+    read.await.expect("answers");
+}
+
+/// The values of `select`, its nulls left out.
+async fn listed<E: Entity, T: Send + 'static>(
+    select: RepoSelect<E, Option<T>>,
+) -> Result<Vec<T>, RepoError> {
+    Ok(select.all().await?.into_iter().flatten().collect())
+}
+
+#[tokio::test]
+async fn a_select_in_a_condition_is_asked_with_all_it_says() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "UPDATE comment SET pinned_by = CASE WHEN id % 3 = 0 THEN NULL ELSE 1 + id % 5 END;
+         UPDATE post SET title = (ARRAY['ada', 'Bob', 'MAL', 'eve'])[1 + id / 10 % 4]",
+    )
+    .await;
+    let read = unit(lab.pool(), holder_of_all(), async {
+        let comments = || Repo::<Comment>::scoped(Read);
+        let some = |said: &str, kept: Vec<i64>| {
+            assert!((1..6).contains(&kept.len()), "{said}: {kept:?}");
+        };
+        let groups = || {
+            let groups = comments().group_by(Comment::pinned_by);
+            groups.having(Comment::id.count().gt(1))
+        };
+        let list: Vec<i64> = groups().all().await?.into_iter().flatten().collect();
+        let by = Post::author_id;
+        some(
+            "groups",
+            alike("groups", Post::id, by.is_in(groups()), by.is_in(list)).await?,
+        );
+        let last = || {
+            let last = comments().order_by(Comment::id.desc()).offset(1).limit(2);
+            last.select(Comment::pinned_by)
+        };
+        let list = listed(last()).await?;
+        some(
+            "a page",
+            alike("a page", Post::id, by.is_in(last()), by.is_in(list)).await?,
+        );
+        let hers = || {
+            comments()
+                .of(Post::comments, 110)
+                .select(Comment::pinned_by)
+        };
+        let list = listed(hers()).await?;
+        some(
+            "of one",
+            alike("of one", Post::id, by.not_in(hers()), by.not_in(list)).await?,
+        );
+        // A select in a select.
+        let said = || {
+            let of_mal = Repo::<Author>::scoped(Read).filter(Author::name.eq("mal"));
+            let posts = Repo::<Post>::scoped(Read);
+            let posts = posts.filter(by.is_in(of_mal.select(Author::id)));
+            comments().filter(Comment::post_id.is_in(posts.select(Post::id)))
+        };
+        let list = said().select(Comment::post_id).all().await?;
+        let posts = said().select(Comment::post_id);
+        assert_eq!(
+            alike(
+                "of a select",
+                Post::id,
+                Post::id.is_in(posts),
+                Post::id.is_in(list)
+            )
+            .await?,
+            [150]
+        );
+        // In lower case where either side says so.
+        let names = || Repo::<Author>::scoped(Read).select(Author::name);
+        let list = || async { names().all().await };
+        let title = Post::title;
+        let as_they_are = alike(
+            "a text",
+            Post::id,
+            title.is_in(names()),
+            title.is_in(list().await?),
+        );
+        let as_they_are = as_they_are.await?;
+        let lowered = || title.ignore_case().is_in(names());
+        let of_a_list = || async { Ok::<_, RepoError>(title.ignore_case().is_in(list().await?)) };
+        let either = alike("the column's case", Post::id, lowered(), of_a_list().await?).await?;
+        let names = Repo::<Author>::scoped(Read).select(Author::name.ignore_case());
+        let of_the_select = title.is_in(names);
+        let other = alike("its case", Post::id, of_the_select, of_a_list().await?).await?;
+        assert!(
+            as_they_are.len() < either.len(),
+            "{as_they_are:?} {either:?}"
+        );
+        assert_eq!(other, either);
+        Ok(())
+    });
+    read.await.expect("answers");
+}
+
+#[tokio::test]
+async fn a_relation_asks_a_select_of_the_rows_it_reaches() {
+    let lab = Lab::holding(BLOG).await;
+    let read = unit(lab.pool(), of_all(1), async {
+        let commented = || {
+            let few = Repo::<Comment>::scoped(Read).filter(Comment::id.lt(1300));
+            few.select(Comment::post_id)
+        };
+        let authors = || Repo::<Author>::scoped(Read).order_by(Author::id.asc());
+        let by_list = Author::posts.filter(Post::id.is_in(commented().all().await?));
+        let asked = || Author::posts.filter(Post::id.is_in(commented()));
+        let told = |rows: Vec<(Author, Vec<Post>)>| -> Vec<(i64, Vec<i64>)> {
+            let rows = rows.into_iter();
+            rows.map(|(author, posts)| (author.id, posts_of(&posts)))
+                .collect()
+        };
+        let expected = told(authors().with(by_list).all().await?);
+        assert_eq!(expected, [(1, vec![110]), (5, vec![])]);
+        assert_eq!(told(authors().with(asked()).all().await?), expected);
+        let after = Repo::<Author>::load(authors().all().await?, asked());
+        assert_eq!(told(after.await?), expected);
+        let has = authors().filter(asked().exists()).select(Author::id);
+        assert_eq!(has.all().await?, [1]);
+        Ok(())
+    });
+    read.await.expect("answers");
 }

@@ -1,5 +1,5 @@
-//! A write that waited for its row: what a rule, or its caller, asks through a relation is asked of
-//! the row as the transaction it waited for left it, never of the one it stood under before.
+//! A write that waited for its row: what a rule, or its caller, asks through a relation or of a
+//! select is asked of the row as the transaction it waited for left it, never as it stood before.
 
 use std::pin::Pin;
 
@@ -173,9 +173,17 @@ fn anything() -> Condition<Post> {
     Post::id.gt(0)
 }
 
-fn banned(is: bool) -> Condition<Post> {
-    Post::author.has(Author::banned.eq(is))
-}
+/// That the author of a post is banned, or is not.
+type Banned = fn(bool) -> Condition<Post>;
+
+/// It, asked through the relation, and of a select.
+const BANNED: [Banned; 2] = [
+    |is| Post::author.has(Author::banned.eq(is)),
+    |is| {
+        let these = Repo::<Author>::unscoped().filter(Author::banned.eq(is));
+        Post::author_id.is_in(these.select(Author::id))
+    },
+];
 
 /// One who may do all to the posts of org 1.
 fn of_org_one() -> For {
@@ -186,12 +194,12 @@ fn of_org_one() -> For {
     })
 }
 
-/// One who may do all to the posts of org 1 whose author is not banned.
-fn unbanned() -> For {
+/// One who may do all to the posts of org 1 that meet `when`.
+fn of_those(when: Condition<Post>) -> For {
     caller(|rules| {
         let mut org = rules.tenant(1);
         org.can(Read, Author);
-        org.can(Manage, Post).when(banned(false));
+        org.can(Manage, Post).when(when);
     })
 }
 
@@ -215,43 +223,60 @@ fn reached(answers: Vec<(&'static str, Result<u64, RepoError>, bool)>) {
 
 #[tokio::test]
 async fn a_denial_holds_the_row_that_came_under_it() {
-    let of_every_org = || {
-        caller(|rules| {
-            rules.can(Read, Author);
-            rules.can(Manage, Post);
-            rules.cannot(Manage, Post).when(banned(true));
-        })
-    };
-    held(given_meanwhile(TO_KIM, every(), of_every_org, anything).await);
+    for banned in BANNED {
+        let of_every_org = || {
+            caller(|rules| {
+                rules.can(Read, Author);
+                rules.can(Manage, Post);
+                rules.cannot(Manage, Post).when(banned(true));
+            })
+        };
+        held(given_meanwhile(TO_KIM, every(), of_every_org, anything).await);
+    }
+}
+
+#[tokio::test]
+async fn a_grant_leaves_the_row_that_moved_out_of_it() {
+    for banned in BANNED {
+        let but_banned = || of_those(!banned(true));
+        held(given_meanwhile(TO_KIM, every(), but_banned, anything).await);
+    }
 }
 
 /// What an update may leave is asked of the row it starts from.
 #[tokio::test]
 async fn a_denial_of_what_an_update_leaves_holds_the_row_that_came_under_it() {
-    let started = || {
-        caller(|rules| {
-            rules.can(Read, Author);
-            rules.can(Manage, Post);
-            rules.cannot(Update, Post).from(banned(true));
-        })
-    };
-    let updates = every().filter(|(said, _)| said.starts_with("update"));
-    held(given_meanwhile(TO_KIM, updates, started, anything).await);
+    for banned in BANNED {
+        let started = || {
+            caller(|rules| {
+                rules.can(Read, Author);
+                rules.can(Manage, Post);
+                rules.cannot(Update, Post).from(banned(true));
+            })
+        };
+        let updates = every().filter(|(said, _)| said.starts_with("update"));
+        held(given_meanwhile(TO_KIM, updates, started, anything).await);
+    }
 }
 
 #[tokio::test]
 async fn a_grant_reaches_the_row_that_moved_within_it() {
-    reached(given_meanwhile(TO_ZOE, every(), unbanned, anything).await);
+    for banned in BANNED {
+        let unbanned = || of_those(banned(false));
+        reached(given_meanwhile(TO_ZOE, every(), unbanned, anything).await);
+    }
 }
 
 #[tokio::test]
 async fn what_its_caller_asks_is_asked_of_the_row_as_it_is() {
-    held(given_meanwhile(TO_KIM, by_condition(), of_org_one, || !banned(true)).await);
-    reached(given_meanwhile(TO_ZOE, by_condition(), of_org_one, || banned(false)).await);
+    for banned in BANNED {
+        held(given_meanwhile(TO_KIM, by_condition(), of_org_one, || !banned(true)).await);
+        reached(given_meanwhile(TO_ZOE, by_condition(), of_org_one, || banned(false)).await);
+    }
 }
 
 /// One who may write every post, and reads those whose author is not banned.
-fn reader_of_unbanned() -> For {
+fn reader_of_unbanned(banned: Banned) -> For {
     caller(|rules| {
         rules.can(Read, Author);
         rules.can((Read, Update, Delete), Post);
@@ -263,14 +288,19 @@ fn reader_of_unbanned() -> For {
 #[tokio::test]
 async fn what_a_write_asks_is_asked_of_a_row_its_caller_reads_still() {
     let titled = || Post::title.starts_with("w");
-    held(given_meanwhile(TO_KIM, by_condition(), reader_of_unbanned, titled).await);
-    reached(given_meanwhile(TO_ZOE, by_condition(), reader_of_unbanned, titled).await);
+    for banned in BANNED {
+        let reader = || reader_of_unbanned(banned);
+        held(given_meanwhile(TO_KIM, by_condition(), reader, titled).await);
+        reached(given_meanwhile(TO_ZOE, by_condition(), reader, titled).await);
+    }
 }
 
 /// The authors are read as they were when the write began, and its answer is of a post it left live.
 #[tokio::test]
 async fn a_soft_delete_that_left_the_row_live_does_not_say_it_is_deleted() {
     let frees = format!("UPDATE author SET banned = false WHERE id = 7; {TO_KIM}");
-    let soft = every().filter(|(said, _)| *said == "soft delete");
-    held(given_meanwhile(&frees, soft, unbanned, anything).await);
+    for banned in BANNED {
+        let soft = every().filter(|(said, _)| *said == "soft delete");
+        held(given_meanwhile(&frees, soft, || of_those(banned(false)), anything).await);
+    }
 }

@@ -35,15 +35,17 @@ impl RepoScope {
         entity: &'static EntityInfo,
         asked: impl IntoIterator<Item = &'a Criteria>,
     ) -> Result<RowFilter, RepoError> {
+        let asked = asked.into_iter();
+        let asked = asked.fold(self.asked(), |all, one| all.asking(entity, one));
+        self.reaching(entity, &asked)
+    }
+
+    /// What a statement of it asks of its caller before anything is said of it: one of everyone's
+    /// rows asks what its selects of a caller's do.
+    pub(crate) fn asked(self) -> AskedColumns {
         match self {
-            Self::Caller(_) => {
-                let every = AskedColumns::default();
-                let every = asked
-                    .into_iter()
-                    .fold(every, |all, one| all.asking(entity, one));
-                self.reaching(entity, &every)
-            }
-            Self::Everyone => Ok(RowFilter::unscoped()),
+            Self::Caller(_) => AskedColumns::default(),
+            Self::Everyone => AskedColumns::of_everyones(),
         }
     }
 
@@ -53,10 +55,10 @@ impl RepoScope {
         entity: &'static EntityInfo,
         asked: &AskedColumns,
     ) -> Result<RowFilter, RepoError> {
+        refuse_withheld(asked)?;
         let Self::Caller(action) = self else {
             return Ok(RowFilter::unscoped());
         };
-        refuse_withheld(asked)?;
         let reached = RowFilter::scoped(reached(action, entity)?, readable);
         Ok(read_too(action, reached, entity, asked))
     }
@@ -108,12 +110,12 @@ impl RepoScope {
         changes: &Changeset,
         asked: &Criteria,
     ) -> Result<Option<RowFilter>, RepoError> {
+        let asked = self.asked().asking(entity, asked).and(entity, changes);
+        refuse_withheld(&asked)?;
         let Self::Caller(action) = self else {
             changes.fits(entity)?;
             return Ok(Some(RowFilter::unscoped()));
         };
-        let asked = AskedColumns::of(entity, asked).and(entity, changes);
-        refuse_withheld(&asked)?;
         let columns = changes.columns();
         let Some(reached) = self.writing(entity, &columns)? else {
             return Ok(None);
@@ -269,13 +271,13 @@ fn names(columns: &[ColumnName]) -> Vec<String> {
 }
 
 /// Refuse the columns of `asked` that a grant of the caller's to read leaves out: which rows a
-/// statement answers, and in which order, tells what one holds.
+/// statement answers, and in which order, tells what one holds. A job, which has none, is refused.
 fn refuse_withheld(asked: &AskedColumns) -> Result<(), RepoError> {
-    let Some(ability) = (!asked.is_empty()).then(current_ability).flatten() else {
-        return Ok(());
-    };
     let mut withheld: Vec<String> = Vec::new();
     for (entity, columns) in asked.by_entity() {
+        let Some(ability) = caller(entity)? else {
+            return Ok(());
+        };
         let columns = withheld_columns(&ability, entity, columns);
         if !columns.is_empty() {
             withheld.extend(withholding(Action::Read, entity, &columns));

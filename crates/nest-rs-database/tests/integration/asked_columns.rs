@@ -1,9 +1,11 @@
 //! Covers `src/asked_columns.rs`: what each word of a statement asks of a row, column by column.
 
+use nest_rs_authz::Read;
 use nest_rs_database::__private::{
     AskedColumns, BelongsTo, Changeset, ColumnName, Condition, Criteria, Decimal, Entity,
     EntityInfo, Expression, HasMany, HasOne, Json, Lengthens, ReadAs, Rows, Timestamp,
 };
+use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{column_group, condition, entity, expression};
 use serde::{Deserialize, Serialize};
 
@@ -132,6 +134,85 @@ fn a_condition_asks_for_every_column_it_reads() {
     }
 }
 
+/// Those `condition` asks of a caller's authors, and those it does where the statement is of
+/// everyone's.
+fn both_ways(condition: Condition<Author>) -> [Vec<String>; 2] {
+    let mut asked = Criteria::new();
+    asked.filter(condition);
+    let everyones = AskedColumns::of_everyones().asking(Author::info(), &asked);
+    [
+        named(&AskedColumns::of(Author::info(), &asked)),
+        named(&everyones),
+    ]
+}
+
+#[test]
+fn a_select_in_a_condition_asks_its_own_caller_for_what_it_reads() {
+    let own = || Repo::<Post>::scoped(Read);
+    let every = || Repo::<Post>::unscoped().limit(None);
+    let voted = |posts: RepoSelect<Post>| posts.filter(Post::votes.gt(1));
+    let of_the_groups = || {
+        let groups = own().group_by(Post::author_id);
+        groups.having(Post::score.max().gt(1))
+    };
+    let of_a_select = |posts: RepoSelect<Post>| {
+        let said = Repo::<Comment>::scoped(Read);
+        let said = said.filter(Comment::post_id.is_in(voted(posts).select(Post::id)));
+        Author::id.is_in(said.select(Comment::id))
+    };
+    for (condition, by_a_caller, by_everyone) in [
+        (
+            Author::name.is_in(voted(own()).select(Post::slug)),
+            &["author.name", "post.votes", "post.slug"][..],
+            &["post.votes", "post.slug"][..],
+        ),
+        (
+            !Author::id.not_in(own().order_by(Post::title.asc()).select(Post::author_id)),
+            &["author.id", "post.title", "post.author_id"],
+            &["post.title", "post.author_id"],
+        ),
+        (
+            Author::id.is_in(of_the_groups()),
+            &["author.id", "post.score", "post.author_id"],
+            &["post.score", "post.author_id"],
+        ),
+        // Of everyone's rows it asks nothing, but for a caller's select within it.
+        (
+            Author::name.is_in(voted(every()).select(Post::slug)),
+            &["author.name"],
+            &[],
+        ),
+        (
+            of_a_select(own()),
+            &[
+                "author.id",
+                "comment.post_id",
+                "comment.id",
+                "post.votes",
+                "post.id",
+            ],
+            &["comment.post_id", "comment.id", "post.votes", "post.id"],
+        ),
+        (
+            of_a_select(every()),
+            &["author.id", "comment.post_id", "comment.id"],
+            &["comment.post_id", "comment.id"],
+        ),
+        (
+            Author::posts.has(Post::id.is_in(own().select(Post::votes))),
+            &["author.id", "post.author_id", "post.id", "post.votes"],
+            &["post.votes"],
+        ),
+    ] {
+        let mut asked = both_ways(condition);
+        let mut expected = [by_a_caller, by_everyone].map(|asked| asked.to_vec());
+        asked.iter_mut().for_each(|asked| asked.sort());
+        expected.iter_mut().for_each(|asked| asked.sort_unstable());
+        assert_eq!(asked[0], expected[0]);
+        assert_eq!(asked[1], expected[1]);
+    }
+}
+
 /// A word of a text is a column where a server reads it as one, and where it may.
 #[test]
 fn a_text_asks_for_the_columns_it_names_by_hand() {
@@ -252,7 +333,7 @@ fn a_relation_asks_for_the_columns_it_goes_by_and_for_all_it_is_asked() {
     );
     let of_one = of::<Post>(|asked| asked.of(Author::posts.filter(Post::votes.gt(1)), 1));
     assert_eq!(of_one, ["post.votes", "post.author_id", "author.id"]);
-    let loaded = named(&AskedColumns::through(&Post::author.filter(banned())));
+    let loaded = named(&AskedColumns::default().through(&Post::author.filter(banned())));
     assert_eq!(loaded, both);
 }
 

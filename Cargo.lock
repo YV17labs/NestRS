@@ -3246,6 +3246,7 @@ dependencies = [
  "jiff 1.1.1",
  "jiff-tzdb",
  "nest-rs-authn",
+ "nest-rs-authz",
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",

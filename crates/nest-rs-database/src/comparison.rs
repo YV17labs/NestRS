@@ -192,6 +192,32 @@ macro_rules! ranges {
 
 ranges!(Range, RangeInclusive, RangeFrom, RangeTo, RangeToInclusive);
 
+/// What `is_in` looks in for a `T`: a list, or a select of one value, whose nulls are none.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` lists no `{T}`",
+    label = "neither a list of `{T}` nor a select of one",
+    note = "`is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`"
+)]
+pub trait Values<T> {
+    /// That `held`, which may be null where `nullable`, is one of them.
+    fn hold<E>(self, held: Expr, nullable: bool) -> Condition<E>;
+}
+
+impl<T: Listed, L: IntoIterator<Item: Given<T>>> Values<T> for L {
+    fn hold<E>(self, held: Expr, _: bool) -> Condition<E> {
+        compare(held, Op::In, list(self))
+    }
+}
+
+/// What a select of one `T` answers: it, or an `Option` where it may be null.
+pub trait OneValue<T> {}
+
+#[diagnostic::do_not_recommend]
+impl<T: Scalar + Whole> OneValue<T> for T {}
+
+#[diagnostic::do_not_recommend]
+impl<T: Scalar + Whole> OneValue<T> for Option<T> {}
+
 fn compare<E>(left: impl Into<Expr>, op: Op, right: Expr) -> Condition<E> {
     Condition::new(Node::compare(left.into(), op, right))
 }
@@ -318,25 +344,13 @@ macro_rules! comparisons {
             }
 
             /// It is one of `values`; an empty list matches nothing.
-            pub fn is_in(
-                self,
-                values: impl IntoIterator<Item: Given<T::Scalar>>,
-            ) -> Condition<E>
-            where
-                T::Scalar: Listed,
-            {
-                compare(self, Op::In, list(values))
+            pub fn is_in(self, values: impl Values<T::Scalar>) -> Condition<E> {
+                values.hold(self.into(), T::NULLABLE)
             }
 
             /// It is none of `values`; an empty list matches everything.
-            pub fn not_in(
-                self,
-                values: impl IntoIterator<Item: Given<T::Scalar>>,
-            ) -> Condition<E>
-            where
-                T::Scalar: Listed,
-            {
-                compare(self, Op::NotIn, list(values))
+            pub fn not_in(self, values: impl Values<T::Scalar>) -> Condition<E> {
+                !self.is_in(values)
             }
 
             /// It is inside `range`, whose end is out (`1..10`) or in (`1..=10`).

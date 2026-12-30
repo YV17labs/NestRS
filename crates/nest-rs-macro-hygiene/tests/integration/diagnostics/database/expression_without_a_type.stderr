@@ -16,7 +16,7 @@ error: `expression!`: say what it answers: `expression!("..." as i64)`
 8 |     let _ = expression!("random()" as);
   |                         ^^^^^^^^^^
 
-error: `expression!` holds no `SELECT` — a table is read by a select of the ORM alone, which carries its rows' filter
+error: `expression!` holds no `SELECT` — a table is read by a select of the ORM alone, which carries its rows' filter: ask it with `.is_in(…)`
  --> tests/integration/diagnostics/database/expression_without_a_type.rs:9:25
   |
 9 |     let _ = expression!("(SELECT 1)" as i64);

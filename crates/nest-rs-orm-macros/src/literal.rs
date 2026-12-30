@@ -82,7 +82,7 @@ fn written(literal: &LitStr, by: &str) -> syn::Result<TokenStream> {
             literal.span(),
             format!(
                 "`{by}!` holds no `{}` — a table is read by a select of the ORM alone, which \
-                 carries its rows' filter",
+                 carries its rows' filter: ask it with `.is_in(…)`",
                 word.to_uppercase()
             ),
         ),

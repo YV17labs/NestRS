@@ -203,6 +203,8 @@ mod stored_as;
 #[cfg(feature = "postgres")]
 mod subject;
 #[cfg(feature = "postgres")]
+mod subquery;
+#[cfg(feature = "postgres")]
 mod table;
 #[cfg(feature = "postgres")]
 mod table_shape;
@@ -266,7 +268,7 @@ pub mod __private {
         column_list::ColumnList,
         column_name::ColumnName,
         column_size::ColumnSize,
-        comparison::{Bounds, Compared, Containing, Given},
+        comparison::{Bounds, Compared, Containing, Given, OneValue, Values},
         condition::{Condition, Unequal},
         config::{DatabaseConfig, Pooler},
         criteria::Criteria,
@@ -284,7 +286,7 @@ pub mod __private {
             written_at,
         },
         erased_condition::ErasedCondition,
-        expression::{Expression, generated},
+        expression::{Expr, Expression, generated},
         field::{
             Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed,
             left_to_its_table, member, place,
@@ -326,6 +328,7 @@ pub mod __private {
         statement::Statement,
         stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
         subject::Subject,
+        subquery::{OfCaller, Subquery},
         table::Table,
         table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape},
         tenanted::Tenanted,

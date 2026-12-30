@@ -3,8 +3,8 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Aggregated, Condition, Criteria, Entity, Groupable, Grouped, NullsSaid, OrderBy, ReadAs,
-    RowCount, Rows, Statement,
+    Aggregated, Condition, Criteria, Entity, Expr, Groupable, Grouped, Listed, NullsSaid, OneValue,
+    OrderBy, ReadAs, RowCount, Rows, Statement, Values,
 };
 
 use crate::error::RepoError;
@@ -132,5 +132,13 @@ impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
         let read = self.read;
         let groups = Told::Groups(*self.groups);
         self.rows.all(groups, |row| read.read(row)).await
+    }
+}
+
+/// What a condition looks in: the key of each group.
+#[diagnostic::do_not_recommend]
+impl<F: Entity, T: Listed, R: OneValue<T>> Values<T> for RepoGroupBy<F, R> {
+    fn hold<E>(self, held: Expr, nullable: bool) -> Condition<E> {
+        self.rows.subquery(Some(self.groups)).holds(held, nullable)
     }
 }

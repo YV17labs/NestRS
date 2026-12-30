@@ -8,6 +8,7 @@ use crate::entity::{ColumnInfo, EntityInfo};
 use crate::expression::{Expr, written};
 use crate::relation::{Origin, Related};
 use crate::sql::{Row, Sql, operator};
+use crate::subquery::Subquery;
 use crate::table;
 use crate::value::Value;
 
@@ -83,6 +84,8 @@ pub(crate) enum Node {
     All(Vec<Node>),
     Any(Vec<Node>),
     Not(Box<Node>),
+    /// That it is one of the values a select answers, which may be null where that is said.
+    Among(Expr, bool, Box<Subquery>),
     /// That it reaches a row of another entity, which meets what is asked of it.
     Related(Box<Related>),
     /// That it is one a relation reaches from the row of another entity.
@@ -105,7 +108,6 @@ pub(crate) enum Op {
     Gt,
     Gte,
     In,
-    NotIn,
     Like,
     ILike,
 }
@@ -121,7 +123,6 @@ impl Op {
             Self::Gt => (operator!(">"), ""),
             Self::Gte => (operator!(">="), ""),
             Self::In => (concat!(operator!("="), "ANY("), ")"),
-            Self::NotIn => (concat!(operator!("<>"), "ALL("), ")"),
             Self::Like => (operator!("~~"), ""),
             Self::ILike => (operator!("~~*"), ""),
         }
@@ -189,10 +190,7 @@ impl<E> Not for Condition<E> {
 impl Node {
     /// Both sides in lower case where either is.
     pub(crate) fn compare(left: Expr, op: Op, right: Expr) -> Self {
-        if matches!(
-            (&left, &right),
-            (Expr::Caseless(_), _) | (_, Expr::Caseless(_))
-        ) {
+        if left.is_caseless() || right.is_caseless() {
             return Self::Compare(left.caseless(), op, right.caseless());
         }
         Self::Compare(left, op, right)
@@ -248,6 +246,7 @@ impl Node {
             Self::Sure(_, slots) => slots.iter().any(Expr::can_fail),
             Self::All(nodes) | Self::Any(nodes) => nodes.iter().any(Self::can_fail),
             Self::Not(node) | Self::OfOld(node) => node.can_fail(),
+            Self::Among(held, _, select) => held.can_fail() || select.can_fail(),
             Self::Related(related) => related.can_fail(),
             Self::ReachedFrom(origin) => origin.related.can_fail(),
             Self::After { .. } => false,
@@ -267,6 +266,10 @@ impl Node {
                 nodes.iter().for_each(|node| node.asks(entity, columns));
             }
             Self::Not(node) | Self::OfOld(node) => node.asks(entity, columns),
+            Self::Among(held, _, select) => {
+                held.asks(entity, columns);
+                select.asks(columns);
+            }
             Self::Related(related) => related.asks(entity, columns),
             Self::ReachedFrom(origin) => {
                 let Origin {
@@ -310,11 +313,15 @@ impl Node {
             Self::Sure(texts, slots) => written(texts, slots, sql),
             Self::All(nodes) => group(nodes, " AND ", "TRUE", sql),
             Self::Any(nodes) => group(nodes, " OR ", "FALSE", sql),
-            Self::Not(node) => {
-                sql.push("NOT (");
-                sql.negated(|sql| node.write(sql));
-                sql.push(")");
-            }
+            Self::Not(node) => match *node {
+                Self::Among(held, true, select) => table::outside(held, *select, sql),
+                node => {
+                    sql.push("NOT (");
+                    sql.negated(|sql| node.write(sql));
+                    sql.push(")");
+                }
+            },
+            Self::Among(held, nullable, select) => table::among(held, nullable, *select, sql),
             Self::Related(related) => table::related(*related, sql),
             Self::ReachedFrom(origin) => table::reached_from(*origin, sql),
             Self::OfOld(node) => sql.off(Row::Old, |sql| node.write(sql)),

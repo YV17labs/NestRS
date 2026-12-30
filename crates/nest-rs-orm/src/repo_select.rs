@@ -3,9 +3,9 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, Groupable, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs,
-    Relation, RelationKind, RowCount, RowLock, Rows, Selectable, SoftDeletable, Statement,
-    Writable, keyed,
+    Condition, Criteria, Entity, Expr, Groupable, Lengthens, Listed, NullsSaid, OfSelect, OneValue,
+    OrderBy, ReadAs, Relation, RelationKind, RowCount, RowLock, Rows, Selectable, SoftDeletable,
+    Statement, Values, Writable, keyed,
 };
 
 use crate::error::RepoError;
@@ -474,5 +474,13 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         Ok(lease
             .one(statement, E::info(), |row| self.read.read(row))
             .await?)
+    }
+}
+
+/// What a condition looks in: the values it answers, the nulls of them being none.
+#[diagnostic::do_not_recommend]
+impl<F: Entity, T: Listed, R: OneValue<T>> Values<T> for RepoSelect<F, R> {
+    fn hold<E>(self, held: Expr, nullable: bool) -> Condition<E> {
+        self.rows.subquery(None).holds(held, nullable)
     }
 }

@@ -6,13 +6,14 @@ use std::marker::PhantomData;
 use crate::asked_columns::{AskedColumns, words};
 use crate::column::Column;
 use crate::column_name::ColumnName;
-use crate::entity::EntityInfo;
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::order::Nulls;
 use crate::sql::Sql;
 use crate::value::{ColumnType, Value};
 
 /// A value of one row, as a statement writes it.
 #[derive(Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Expr {
     /// One a caller holds, bound.
     Value(Value),
@@ -36,11 +37,24 @@ pub enum Expr {
 }
 
 impl Expr {
+    /// The value of `column`.
+    pub(crate) fn of(column: &ColumnInfo) -> Self {
+        match column.generated {
+            true => Self::Generated(column.name),
+            false => Self::Column(column.name),
+        }
+    }
+
     pub(crate) fn caseless(self) -> Self {
         match self {
             Self::Caseless(_) => self,
             cased => Self::Caseless(Box::new(cased)),
         }
+    }
+
+    /// Whether it is a text in lower case, as is whatever it is compared with.
+    pub(crate) fn is_caseless(&self) -> bool {
+        matches!(self, Self::Caseless(_))
     }
 
     /// Whether it is computed from the column `group`, or from a member of that group.

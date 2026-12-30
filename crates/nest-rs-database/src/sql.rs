@@ -375,6 +375,11 @@ impl Sql {
         self.voice = around;
     }
 
+    /// Whether what is written here is the word of a rule.
+    pub(crate) fn is_ruled(&self) -> bool {
+        self.voice != Voice::Asked
+    }
+
     /// Say whether it locks the rows it reads.
     pub(crate) fn locking(&mut self, locks: bool) {
         self.locks = locks;

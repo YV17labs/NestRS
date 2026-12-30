@@ -1,5 +1,7 @@
 //! [`Criteria`] — what a caller asks of the rows a statement finds.
 
+use std::borrow::Cow;
+
 use crate::asked_columns::AskedColumns;
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
@@ -156,6 +158,16 @@ impl Criteria {
         read.iter().all(is_key)
     }
 
+    /// What it answers of each row of `entity`: what it chooses, or else every column of it.
+    pub(crate) fn answered(&self, entity: &EntityInfo) -> Cow<'_, [Member]> {
+        if self.chosen {
+            return Cow::Borrowed(&self.members);
+        }
+        let columns = entity.columns.iter();
+        let columns = columns.map(|column| Member::Value(Expr::of(column), column.sql));
+        columns.collect()
+    }
+
     /// The keys of its groups.
     pub(crate) fn keys(&self) -> impl Iterator<Item = &Expr> {
         let keys = self.members[..self.keys].iter();
@@ -299,6 +311,19 @@ impl Criteria {
         self.chosen = false;
     }
 
+    /// The same rows, whose order is asked where they are counted off alone.
+    pub(crate) fn unordered(&mut self) {
+        if !self.counts_off() {
+            self.orders.clear();
+            self.closing.clear();
+        }
+    }
+
+    /// Whether the first value it answers is a text in lower case.
+    pub(crate) fn is_caseless(&self) -> bool {
+        matches!(self.members.first(), Some(Member::Value(by, _)) if by.is_caseless())
+    }
+
     /// Whether there is one alone, whichever it is.
     pub(crate) fn any(&mut self) {
         self.bare();
@@ -404,7 +429,7 @@ impl Criteria {
 
 impl Member {
     /// Whether answering it of a row may fail.
-    fn can_fail(&self) -> bool {
+    pub(crate) fn can_fail(&self) -> bool {
         match self {
             Self::Related(related) => related.can_fail(),
             Self::Value(by, _) => by.can_fail(),

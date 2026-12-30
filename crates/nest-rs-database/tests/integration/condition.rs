@@ -148,7 +148,7 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::votes.not_in(vec![1]),
-            r#"t1."votes" <> ALL($1::int8[])"#,
+            r#"NOT (t1."votes" = ANY($1::int8[]))"#,
             vec![ones],
         ),
         (
@@ -403,4 +403,64 @@ fn a_condition_said_in_thousands_of_calls_costs_no_more_for_each() {
     let took = began.elapsed();
     drop((any, all));
     assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+/// Which plan a server takes of it no answer tells: it joins an `EXISTS`, and an `= ANY`.
+#[test]
+fn a_select_in_a_condition_is_written_as_a_server_joins_it() {
+    let written = |select: RepoSelect<Post>| {
+        let statement = select.statement().unwrap();
+        let text = unqualified(statement.text());
+        let (_, asked) = text.split_once(" WHERE ").expect("a condition");
+        asked.to_owned()
+    };
+    let posts = || Repo::<Post>::unscoped().limit(None);
+    let voted = || posts().filter(Post::votes.gt(1));
+    let [key, null] = [r#"t1."id""#, r#"t1."likes""#];
+    let exists = |held: &str| {
+        format!(
+            r#"EXISTS (SELECT 1 FROM (SELECT t3."id" FROM "post" AS t3 WHERE t3."votes" > $1::int8) AS t2 (v) WHERE t2."v" = {held})"#
+        )
+    };
+    let is_in = written(posts().filter(Post::id.is_in(voted().select(Post::id))));
+    assert_eq!(is_in, exists(key));
+    let not_in = written(posts().filter(Post::id.not_in(voted().select(Post::id))));
+    assert_eq!(not_in, format!("NOT ({})", exists(key)));
+    let is_in = written(posts().filter(Post::likes.is_in(voted().select(Post::id))));
+    let any = r#"t1."likes" = ANY (SELECT t2."v" FROM (SELECT t3."id" FROM "post" AS t3 WHERE t3."votes" > $1::int8) AS t2 (v) WHERE t2."v" IS NOT NULL)"#;
+    assert_eq!(is_in, any);
+    let none = |exists: String| {
+        let several = r#"EXISTS (SELECT 1 FROM (SELECT t5."id" FROM "post" AS t5 WHERE t5."votes" > $2::int8) AS t4 (v) WHERE t4."v" IS NOT NULL)"#;
+        format!(r#"(NOT ({exists}) AND (t1."likes" IS NOT NULL OR NOT ({several}) OR NULL))"#)
+    };
+    let not_in = written(posts().filter(Post::likes.not_in(voted().select(Post::id))));
+    assert_eq!(not_in, none(exists(null)));
+
+    // Joined to nothing, an `ANY` is every value read for each row, past what the server hashes.
+    let held = posts().filter(Post::likes.is_in(voted().select(Post::id)));
+    let held = unqualified(held.for_update().statement().unwrap().text());
+    let (_, held) = held.split_once(" WHERE ").expect("a condition");
+    let asked = none(format!("{} IS TRUE", exists(null)));
+    assert_eq!(
+        held,
+        format!(r#"NOT {asked} ORDER BY t1."id" ASC FOR NO KEY UPDATE"#)
+    );
+
+    // An order is written where a bound follows it, and nowhere else.
+    let last = || voted().order_by(Post::votes.desc());
+    let every = written(posts().filter(Post::id.is_in(last().select(Post::id))));
+    assert_eq!(every, exists(key));
+    let few = written(posts().filter(Post::id.is_in(last().limit(2).select(Post::id))));
+    assert!(
+        few.contains(r#" ORDER BY t3."votes" DESC, t3."id" DESC LIMIT "#),
+        "{few}"
+    );
+    // What may fail is computed of the rows it keeps alone, and asked of the rows its statement does.
+    let failing = Comment::id.is_in(voted().select(Post::score));
+    let failing = Repo::<Comment>::unscoped().limit(None).filter(failing);
+    let failing = unqualified(failing.statement().unwrap().text());
+    let shield = r#"CASE WHEN t1."deleted_at" IS NULL THEN EXISTS (SELECT 1 FROM ("#;
+    assert!(failing.contains(shield), "{failing}");
+    let fence = r#" > $1::int8 OFFSET 0) AS t2 (v)"#;
+    assert!(failing.contains(fence), "{failing}");
 }

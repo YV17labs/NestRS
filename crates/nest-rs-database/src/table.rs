@@ -20,6 +20,7 @@ use crate::relation_info::RelationInfo;
 use crate::row_filter::RowFilter;
 use crate::sql::{ROW, Row, Selected, Sql, operator, quoted};
 use crate::statement::{Kind, Statement};
+use crate::subquery::Subquery;
 use crate::timestamp::Timestamp;
 use crate::value::{SqlType, Value};
 
@@ -190,36 +191,14 @@ impl Statement {
     pub fn groups(
         entity: &'static EntityInfo,
         filter: RowFilter,
-        mut asked: Criteria,
-        mut groups: Criteria,
+        asked: Criteria,
+        groups: Criteria,
     ) -> Self {
         let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, "SELECT ");
-        let keys: Vec<_> = groups.keys().cloned().collect();
-        // A server asks a `HAVING` of no aggregate among the conditions, and may add up below a join:
-        // of a row they leave out too.
-        let narrowed = is_narrowed(entity, &filter) || !asked.conditions.is_empty();
-        let fenced = !keys.is_empty() && groups.can_fail() && narrowed;
-        selecting(entity, &filter, &mut groups, &mut sql);
-        let conditions = mem::take(&mut asked.conditions);
-        let meeting = |sql: &mut Sql| held(entity, &filter, conditions, " WHERE ", sql);
-        let bounded = asked.counts_off();
-        if bounded || fenced {
-            let fence = if bounded {
-                ""
-            } else {
-                asked.bare();
-                " OFFSET 0"
-            };
-            let own = sql.row();
-            sql.push(" FROM ");
-            whole((entity, &filter), meeting, asked, &mut sql);
-            sql.push(fence);
-            sql.called(")", own);
-        } else {
-            sql.push(&texts(entity).from);
-            meeting(&mut sql);
-        }
-        grouped(&keys, groups, &mut sql);
+        let answering = |groups: &mut Criteria, sql: &mut Sql| {
+            selecting(entity, &filter, groups, sql);
+        };
+        by_group((entity, &filter), asked, groups, answering, &mut sql);
         sql.ended("SELECT")
     }
 
@@ -361,6 +340,160 @@ fn beside(
             });
         });
     }
+}
+
+/// Write what `groups` asks of the rows of `entity` that `filter` reaches and `asked` asks for, read
+/// under the name of the row read here: what it answers of each group as `answering` does.
+fn by_group(
+    (entity, filter): (&'static EntityInfo, &RowFilter),
+    mut asked: Criteria,
+    mut groups: Criteria,
+    answering: impl FnOnce(&mut Criteria, &mut Sql),
+    sql: &mut Sql,
+) {
+    let keys: Vec<_> = groups.keys().cloned().collect();
+    // A server asks a `HAVING` of no aggregate among the conditions, and may add up below a join:
+    // of a row they leave out too.
+    let narrowed = is_narrowed(entity, filter) || !asked.conditions.is_empty();
+    let fenced = !keys.is_empty() && groups.can_fail() && narrowed;
+    answering(&mut groups, sql);
+    let conditions = mem::take(&mut asked.conditions);
+    let meeting = |sql: &mut Sql| held(entity, filter, conditions, " WHERE ", sql);
+    let (bounded, row) = (asked.counts_off(), sql.row());
+    sql.push(" FROM ");
+    if bounded || fenced {
+        let fence = if bounded {
+            ""
+        } else {
+            asked.bare();
+            " OFFSET 0"
+        };
+        whole((entity, filter), meeting, asked, sql);
+        sql.push(fence);
+        sql.called(")", row);
+    } else {
+        sql.called(&texts(entity).table, row);
+        meeting(sql);
+    }
+    grouped(&keys, groups, sql);
+}
+
+const NO_VALUE: &str = "a select inside a statement answers values, and no row of a relation";
+
+/// Write `members`, values of the row read here, or of the group, each bare, a relation of theirs
+/// being held to what `filter` holds it to.
+fn values(filter: &RowFilter, members: Vec<Member>, sql: &mut Sql) {
+    sql.reaching(filter.reaches, |sql| {
+        let mut joint = "";
+        for member in members {
+            sql.push(joint);
+            match member {
+                Member::Value(by, _) => by.write(sql),
+                Member::Related(_) => sql.bind(Value::Refused(SqlType::Bool, NO_VALUE)),
+            }
+            joint = ", ";
+        }
+    });
+}
+
+/// Write `select` from its `(` on, or say why the statement holding it is never sent.
+fn inner(select: Subquery, sql: &mut Sql) -> Result<(), &'static str> {
+    let filter = select.filter(sql)?;
+    let Subquery {
+        entity,
+        mut asked,
+        groups,
+        ..
+    } = select;
+    let row = sql.another();
+    sql.push("(SELECT ");
+    sql.off(row, |sql| {
+        if let Some(mut groups) = groups {
+            groups.unordered();
+            let answering = |groups: &mut Criteria, sql: &mut Sql| {
+                values(&filter, mem::take(&mut groups.members), sql);
+            };
+            return by_group((entity, &filter), asked, *groups, answering, sql);
+        }
+        asked.unordered();
+        // Compared with, a value may be computed of a row before what else that row meets is asked.
+        let members = asked.answered(entity).into_owned();
+        let fenced = members.iter().any(Member::can_fail) && !asked.counts_off();
+        values(&filter, members, sql);
+        sql.push(" FROM ");
+        sql.called(&texts(entity).table, row);
+        finding(entity, &filter, (Vec::new(), None), asked, sql);
+        if fenced {
+            sql.push(" OFFSET 0");
+        }
+    });
+    Ok(())
+}
+
+/// Write `select` from its `(` on, or its refusal.
+fn inside(select: Subquery, sql: &mut Sql) {
+    if let Err(why) = inner(select, sql) {
+        sql.bind(Value::Refused(SqlType::Bool, why));
+    }
+}
+
+/// What the value of a select a condition looks in is called.
+const V: ColumnName = ColumnName::new("v");
+
+/// Write that what is read is each value `select` answers, under the name of `row`, and then which.
+fn each(select: Subquery, row: Row, sql: &mut Sql) {
+    sql.push(" FROM ");
+    inside(select, sql);
+    sql.called(")", row);
+    sql.push(" (v) WHERE ");
+}
+
+/// Write whether `held`, which may be null where `nullable`, is one of the values `select` answers:
+/// what it is of a list of them, the nulls of which are none.
+pub(crate) fn among(mut held: Expr, nullable: bool, select: Subquery, sql: &mut Sql) {
+    if nullable && sql.locks() {
+        // Joined to nothing, an `ANY` reads every value for each row, past what the server hashes.
+        sql.push("NOT ");
+        return sql.negated(|sql| outside(held, select, sql));
+    }
+    let mut value = Expr::Column(V);
+    if held.is_caseless() || select.is_caseless() {
+        (held, value) = (held.caseless(), value.caseless());
+    }
+    let row = sql.another();
+    if nullable {
+        held.write(sql);
+        sql.push(concat!(operator!("="), "ANY (SELECT "));
+        sql.off(row, |sql| value.write(sql));
+        each(select, row, sql);
+        sql.off(row, |sql| sql.column(V));
+        sql.push(" IS NOT NULL)");
+        return;
+    }
+    sql.push("EXISTS (SELECT 1");
+    each(select, row, sql);
+    sql.off(row, |sql| value.write(sql));
+    sql.push(operator!("="));
+    held.write(sql);
+    closed(sql);
+}
+
+/// Write that `held`, which may be null, is none of the values `select` answers.
+pub(crate) fn outside(held: Expr, select: Subquery, sql: &mut Sql) {
+    // The server joins to a `NOT EXISTS`, and asks a `NOT … ANY` for each row once it holds more values
+    // than it hashes: `.claude/upstream/postgresql.md`.
+    sql.negated(|sql| {
+        sql.push("(NOT (");
+        among(held.clone(), false, select.clone(), sql);
+        sql.push(") AND (");
+        held.write(sql);
+        sql.push(" IS NOT NULL OR NOT (EXISTS (SELECT 1");
+        let row = sql.another();
+        each(select, row, sql);
+        sql.off(row, |sql| sql.column(V));
+        // Unknown of a null, as `NOT` keeps it.
+        sql.push(" IS NOT NULL)) OR NULL))");
+    });
 }
 
 /// Write the `keys` of `groups`, which of the groups are asked for and in what order.

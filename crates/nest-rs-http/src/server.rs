@@ -11,7 +11,7 @@
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
@@ -151,7 +151,6 @@ impl Server {
             None => (None, None),
         };
         let streams = TaskTracker::new();
-        let builder = Arc::new(builder(self.deadlines.send, streams.clone()));
         let shutdown = CancellationToken::new();
         let mut connections = JoinSet::new();
         let mut backoff = AcceptBackoff::default();
@@ -196,7 +195,7 @@ impl Server {
                 accepted,
                 deadlines: self.deadlines,
                 endpoint: self.endpoint.clone(),
-                builder: Arc::clone(&builder),
+                builder: builder(client(peer), self.deadlines.send, streams.clone()),
                 shutdown: shutdown.clone(),
             };
             let socket = self.drain.socket(stream, place, self.deadlines.send);
@@ -293,12 +292,23 @@ async fn join_all(connections: &mut JoinSet<()>, streams: &TaskTracker) {
     streams.wait().await;
 }
 
-/// The settings every connection is served with: hyper's timer, the HTTP/2
+/// Who a line about a connection alone names: its `peer`, as the access line
+/// reads an address, no header having been read.
+fn client(peer: SocketAddr) -> IpAddr {
+    peer.ip().to_canonical()
+}
+
+/// The settings `client`'s connection is served with: hyper's timer, the HTTP/2
 /// limits, the HTTP/1 buffer and its one write per flush, and each HTTP/2
 /// stream held to `send_timeout`. hyper's head deadline is off: [`Phases`]
 /// holds the head, the idle spell and the version sniff before both.
-fn builder(send_timeout: Duration, streams: TaskTracker) -> auto::Builder<Contained> {
+fn builder(
+    client: IpAddr,
+    send_timeout: Duration,
+    streams: TaskTracker,
+) -> auto::Builder<Contained> {
     let mut builder = auto::Builder::new(Contained {
+        client,
         send_timeout,
         streams,
     });
@@ -329,7 +339,7 @@ struct Connection {
     accepted: Instant,
     deadlines: Deadlines,
     endpoint: BoxEndpoint,
-    builder: Arc<auto::Builder<Contained>>,
+    builder: auto::Builder<Contained>,
     shutdown: CancellationToken,
 }
 
@@ -343,6 +353,7 @@ impl Connection {
             self.deadlines.header_read,
             self.deadlines.idle,
         );
+        let client = client(self.peer);
         let Some(acceptor) = tls else {
             return self.http(socket, Scheme::HTTP, phases).await;
         };
@@ -356,11 +367,13 @@ impl Connection {
             Ok(Ok(stream)) => self.http(stream, Scheme::HTTPS, phases).await,
             Ok(Err(error)) => tracing::debug!(
                 target: crate::target::HTTP,
+                client_ip = %client,
                 error = %nest_rs_core::error_message(&error),
                 "tls handshake failed; the connection is dropped",
             ),
             Err(_) => tracing::debug!(
                 target: crate::target::HTTP,
+                client_ip = %client,
                 header_read_timeout_ms = millis(self.deadlines.header_read),
                 "tls handshake unfinished at the head deadline; the connection is dropped",
             ),
@@ -374,6 +387,7 @@ impl Connection {
     where
         Io: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
+        let client = client(self.peer);
         let Self {
             peer,
             local,
@@ -415,6 +429,7 @@ impl Connection {
             phase = phases.expired() => {
                 tracing::debug!(
                     target: crate::target::HTTP,
+                    client_ip = %client,
                     phase = phase.name(),
                     "a connection outlived its phase deadline; it is closed",
                 );
@@ -429,12 +444,14 @@ impl Connection {
             Ok(()) => {}
             Err(error) if send_stalled(&*error) => tracing::warn!(
                 target: crate::target::HTTP,
+                client_ip = %client,
                 send_timeout_ms = millis(deadlines.send),
                 error = %nest_rs_core::error_message(&*error),
                 "the peer took nothing within the send deadline; it is cut off",
             ),
             Err(error) => tracing::debug!(
                 target: crate::target::HTTP,
+                client_ip = %client,
                 error = %nest_rs_core::error_message(&*error),
                 "connection ended on an error",
             ),
@@ -500,6 +517,7 @@ async fn contained(future: impl Future<Output = ()>) {
 /// way down: a stream whose connection is cut is reset and ends with it.
 #[derive(Clone)]
 struct Contained {
+    client: IpAddr,
     send_timeout: Duration,
     streams: TaskTracker,
 }
@@ -510,6 +528,7 @@ where
     F::Output: Send + 'static,
 {
     fn execute(&self, future: F) {
+        let client = self.client;
         let send_timeout = self.send_timeout;
         self.streams.spawn(async move {
             let ended = nest_rs_core::panic::contain(window::within(future, send_timeout)).await;
@@ -517,6 +536,7 @@ where
                 Ok(Some(_)) => {}
                 Ok(None) => tracing::warn!(
                     target: crate::target::HTTP,
+                    client_ip = %client,
                     send_timeout_ms = millis(send_timeout),
                     "the peer took nothing within the send deadline; it is cut off",
                 ),
@@ -782,13 +802,14 @@ mod tests {
                 .expect("a free place"),
             deadlines.send,
         );
+        let peer = SocketAddr::from(([127, 0, 0, 1], 50_000));
         let connection = Connection {
-            peer: SocketAddr::from(([127, 0, 0, 1], 50_000)),
+            peer,
             local: SocketAddr::from(([127, 0, 0, 1], 3_000)),
             accepted: Instant::now(),
             deadlines,
             endpoint: BoxEndpoint::new(endpoint),
-            builder: Arc::new(builder(deadlines.send, TaskTracker::new())),
+            builder: builder(client(peer), deadlines.send, TaskTracker::new()),
             shutdown: CancellationToken::new(),
         };
         (socket, connection)
@@ -853,6 +874,7 @@ mod tests {
         served.await.expect("the connection ends");
 
         let ended = logs.expect_one(crate::target::HTTP, "connection ended on an error");
+        assert_eq!(ended.field("client_ip").as_deref(), Some("127.0.0.1"));
         let error = ended.field("error").expect("the error is said");
         assert!(error.contains("connection error received"), "{error}");
         assert!(

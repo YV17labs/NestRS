@@ -32,7 +32,10 @@ impl<N, L: Loadable<N>> Loading<L, N> {
         let held = rows.held(relation.held());
         let (related, read) = relation.parted();
         let mut bound = Binding::of(<L::Of as Entity>::info());
-        bound.related.push(RelatedAt::Apart(0));
+        bound.related.push(RelatedAt::Apart {
+            place: 0,
+            keyed: false,
+        });
         Self {
             rows,
             follow: Follow::new(related, filter, held.iter()),

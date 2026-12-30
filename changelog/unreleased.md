@@ -830,6 +830,14 @@ beside the `code` of each rule its attributes write, `must be a valid email addr
 feature or without it.
 ([Wording the framework's sentences](https://nestrs.dev/main/i18n/#wording-the-frameworks-sentences))
 
+#### `App::system_unit` — a binary runs its services in one unit of work
+
+`app.system_unit(|| index.rebuild()).await` runs what a one-shot command does as one unit of
+system work: `Repo` answers there, and a run that fails undoes all it wrote, where a command
+injected the raw connection and kept half of it. `.transactional(false)` is for work that lasts.
+It files one `lifecycle.system_unit` line, in a trace of its own.
+([Running without serving](https://nestrs.dev/main/fundamentals/lifecycle/#running-without-serving))
+
 #### The benchmark contract reads a database
 
 `bench/` gains two tiers over Postgres: T6 answers the 50 newest chirps with their
@@ -1409,6 +1417,13 @@ A developer runs it on their own machine, like every other provider
   ([Answering errors](https://nestrs.dev/main/i18n/#answering-errors))
   **Breaking** for a caller keeping the reference, and for an alert reading a denial's message
   off its `error` field (upgrading, step 49).
+- **A resource's check is attached from the kernel.** `IndicatorEntry`, `IndicatorFuture` and
+  `IndicatorRun` are `nest_rs::core`'s, beside `ProbeKind`, so a package attaches one without the
+  `health` feature. `nest-rs-redis`, `nest-rs-seaorm` and `nest-rs-storage` attach theirs whatever
+  features are on.
+  ([Attaching a check from a module](https://nestrs.dev/main/health/#attaching-a-check-from-a-module))
+  **Breaking** for a module importing the three names from `nest_rs::health`, and for a manifest
+  naming the `health` feature of one of those crates, which is gone (upgrading, step 50).
 
 ### Security
 
@@ -1528,6 +1543,19 @@ A developer runs it on their own machine, like every other provider
   its transaction able to commit outside an `atomic`. **Breaking** for a service matching
   that `NotFound`, and for a `BEFORE` trigger rewriting such a value into the caller's own:
   move that line to the entity's `before_save` (upgrading, step 34).
+
+- **A write that waited for its row asks its rule of the row as it is.** Where another
+  transaction moved a row while a `Repo` write waited for it, a `cannot` through a relation was
+  asked of the parent the row had left: a page moved into a locked folder was deleted, though
+  no caller may delete a page there, and an update that `.from` bars there was made. So with a
+  `has_many` starting from another column than the primary key, and with a `belongs_to` on
+  PostgreSQL 19. The rule is now asked of the row as the other transaction left it, by
+  `delete`, `soft_delete`, `update` and `update_many`. A row moved between two parents its
+  caller may both reach was left out of the write, and is now written. A subquery in the
+  condition given to `update_many` had both faults, and holds as a rule now does. What either
+  reads in the other table stays as it was when the write began. Also fixed in 7.2.0, but for
+  `update_many`, which 7.x has not.
+  ([Relational scoping](https://nestrs.dev/main/authz/#relational-scoping))
 
 - **A rule on a relation holds what its relation says.** Where the filter handed to
   `related` is an `any`, the relation's own `on_condition` was one more way into it, so
@@ -1766,6 +1794,24 @@ A developer runs it on their own machine, like every other provider
   captured before it was narrowed included. So does a job opened by what was captured under an
   ability and runs in a request reading under none, which lost it.
   ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
+- **The access line names who sent the request.** Since 7.0 no line and no span held the
+  client's address, and the access line had lost its user agent, so nothing traced an attack, or
+  a run of failed sign-ins, back to its source. `http.request` says `client_ip` and `user_agent`
+  however the request ended, its span `client.address` beside `user_agent.original`, and a
+  guard's denial of a request, the rate limit's among them, `client_ip`; every other line inside
+  the request holds the same `trace_id`. A request the CORS policy refuses gets no access line,
+  so its refusal says both fields itself, and the lines of a connection dropped or cut off say
+  `client_ip`. The address is the one `ClientIp` answers, read from a forwarding header behind a
+  trusted proxy alone. The user agent is the client's own text: it is cut at 512 bytes, on the
+  span too, and escaped as every value is, so it forges no line. `cx.peer()` gains `proxy`, the
+  trusted proxy that named no client: a denial and the access line both say it then, and
+  `address` stays empty, so a guard admitting an address admits no caller for its proxy's.
+  **After the update your app writes its clients' addresses, which are personal data**: bound
+  how long you keep those lines and spans, and behind a proxy list it in
+  `<PREFIX>_HTTP__TRUSTED_PROXIES`, or every line names the proxy.
+  Also fixed in 7.2.0, but for `cx.peer()`'s `proxy` and an HTTP/2 stream cut at the send
+  deadline, which 7.x has not.
+  ([Tracing a request to its source](https://nestrs.dev/main/logging/#tracing-a-request-to-its-source))
 
 ### Fixed
 
@@ -1967,6 +2013,11 @@ A developer runs it on their own machine, like every other provider
   ASCII, in the caller's spelling, where `http` 1.6 dropped them in silence. One no
   header carries is said at `error` on `nest_rs::http`, naming the header, and leaves
   none standing, the body's own included.
+- The `Link` to the next page keeps the caller's query, `first` and `after` replaced: a
+  client following it from `/posts?tag=rust` read the next page of every post. A page's
+  head now repeats that query, which a proxy's buffer must hold (nginx's
+  `proxy_buffer_size`, 4 or 8 KB by default). Also fixed in 7.2.0.
+  ([Following the next link](https://nestrs.dev/main/seaorm/#following-the-next-link))
 - A Server-Timing description outside ASCII leaves whole, where `http` 1.6 refused it
   and the whole header with it.
 - A record of the `log` crate is exported under its own target, as its line names it,

@@ -28,7 +28,9 @@ mod ended;
 mod lab;
 mod migrations;
 mod relay;
+mod repo_aggregate;
 mod repo_deletion;
+mod repo_group_by;
 mod repo_insert;
 mod repo_insert_many;
 mod repo_insert_many_or_existing;
@@ -37,7 +39,14 @@ mod repo_load;
 mod repo_scope;
 mod repo_select;
 mod repo_update;
+#[path = "../harness/sales.rs"]
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+mod sales;
 mod search_path;
+mod slug;
 mod testing;
 
 /// The blog of two orgs, as its entities declare it and filled alike for both.

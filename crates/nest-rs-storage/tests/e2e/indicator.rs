@@ -1,4 +1,4 @@
-//! The indicator `StorageModule` attaches (`src/health/`), against the live
+//! The indicator `StorageModule` attaches (`src/indicator.rs`), against the live
 //! store: a bucket removed under a running app drops readiness and startup to
 //! `503` naming `storage`, and liveness waits on nothing. The bucket is the
 //! test's own, created and removed through the store's API: the suite's

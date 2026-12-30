@@ -147,3 +147,23 @@ what follows, then performance.
 - The pool's close waits for work held for a commit as long as it runs: the app's shutdown budget
   bounds it.
 - A lone write on the pool takes three round trips, a `BEGIN` and a `COMMIT` around it.
+
+## 2026-12-30 — the pool serves an app
+
+`DatabaseModule` is the one import: it opens the pool, binds the app's unit of work to it and attaches
+its check, which the first limits above said was missing. No app is handed it yet.
+
+- The two waits of the pool, for a connection and for a statement, are declared ambient: `Repo` reaches
+  the pool through the unit it runs in, so every net around an app's code is held above them, a guard's
+  whose strategy names no pool among them. Correctness decided it.
+- The check, `database`, takes a connection and gives it back, in one attempt: a lease dials again
+  until its timeout, which a probe's ceiling cuts before any cause is said. The pool takes none that
+  has not answered within the second or that it did not just open, so the check sends nothing of its
+  own.
+
+**Refused:** the check written in `nest-rs-orm`, away from the module that opens the pool; a round trip
+of the check's own.
+
+**Known limits:** a check waits its turn where every connection is lent, and reads down past its
+ceiling, as SeaORM's and Redis's do: a replica that lends none serves none. The outbox and the
+occurrence lock do not run on this pool yet.

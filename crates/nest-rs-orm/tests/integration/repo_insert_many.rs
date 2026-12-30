@@ -251,7 +251,7 @@ async fn a_row_its_callers_grants_refuse_is_told_by_its_place_and_nothing_is_sen
             panic!("a refusal");
         };
         let said = format!(
-            "rows[{place}]: the caller may not write {}",
+            "rows[{place}]: the caller's grants do not cover {}",
             refused.join(", ")
         );
         assert_eq!(met.to_string(), said);

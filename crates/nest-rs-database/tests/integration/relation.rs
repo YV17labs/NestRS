@@ -185,7 +185,7 @@ fn plain(statement: &Statement) -> String {
 }
 
 /// The read of the rows `filter` reaches, and of `member` beside each.
-fn beside<E: Entity>(filter: RowFilter, member: impl Lengthens<E>) -> Statement {
+fn beside<E: Entity>(filter: RowFilter, member: impl Lengthens<E, E>) -> Statement {
     let mut asked = Criteria::new();
     drop(member.lengthen(ReadAs::new(E::read), &mut asked));
     Statement::rows(E::info(), filter, asked)

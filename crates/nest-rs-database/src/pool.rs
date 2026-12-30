@@ -74,16 +74,20 @@ impl Shared {
 
     async fn lend(self: &Arc<Self>, wait: Duration) -> Result<Lease, EngineError> {
         let began = Instant::now();
-        let place = within(wait, Arc::clone(&self.places).acquire_owned()).await;
-        let Ok(Ok(place)) = place else {
-            return Err(EngineError::met(
-                ErrorClass::Exhausted,
-                "no connection came free within the connect timeout",
-            ));
-        };
+        let place = self.place(wait).await?;
         let left = wait.saturating_sub(began.elapsed());
         let (connection, untried) = retried(left, || self.connection()).await?;
         Ok(Lease::new(Arc::clone(self), connection, untried, place))
+    }
+
+    async fn place(&self, wait: Duration) -> Result<OwnedSemaphorePermit, EngineError> {
+        let place = within(wait, Arc::clone(&self.places).acquire_owned()).await;
+        place.ok().and_then(Result::ok).ok_or_else(|| {
+            EngineError::met(
+                ErrorClass::Exhausted,
+                "no connection came free within the connect timeout",
+            )
+        })
     }
 
     /// An idle connection, `true` beside it, or one dialled where none answers: another
@@ -209,6 +213,19 @@ impl DatabasePool {
             pool.timeouts.fetch_add(1, Ordering::Relaxed);
         }
         lent
+    }
+
+    /// Whether the database answers, in one attempt: what refuses it is said at once, where a
+    /// lease waits for it to clear.
+    pub(crate) async fn check(&self) -> Result<(), EngineError> {
+        let pool = &self.0;
+        let answered = async {
+            let place = pool.place(self.lease_wait()).await?;
+            let (connection, _) = pool.connection().await?;
+            pool.give_back(connection, place);
+            Ok(())
+        };
+        pool.until_closed(answered).await
     }
 
     /// Wait for every transaction settling and the work held for its commit, then lend nothing

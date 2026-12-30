@@ -344,9 +344,16 @@ impl<E: Endpoint> Endpoint for EdgeEndpoint<E> {
         let span = trace_context::request_span(&req, &correlation, origin, &method);
         // Filled by the table's entry the router matched.
         let matched = MatchedRoute::default();
-        let log = self
-            .access_log
-            .then(|| AccessLog::open(method.clone(), &matched, arrival.into_std(), probe));
+        let log = self.access_log.then(|| {
+            AccessLog::open(
+                &req,
+                origin,
+                method.clone(),
+                &matched,
+                arrival.into_std(),
+                probe,
+            )
+        });
         req.extensions_mut().insert(matched.clone());
         // The peer a unit's context names, resolved once.
         req.extensions_mut().insert(origin);

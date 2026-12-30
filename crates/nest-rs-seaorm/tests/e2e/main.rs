@@ -23,8 +23,8 @@ mod events;
 mod executor;
 #[cfg(feature = "graphql")]
 mod graphql;
-mod health;
 mod http;
+mod indicator;
 mod lazy;
 mod lifecycle_hooks;
 mod mcp;
@@ -48,6 +48,7 @@ mod statements;
 mod system_store;
 mod unique_key;
 mod unit;
+mod waited_write;
 mod worker;
 mod ws;
 

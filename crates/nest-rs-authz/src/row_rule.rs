@@ -148,6 +148,35 @@ pub fn row_condition(
     each.collect::<Option<_>>().map(ErasedCondition::all)
 }
 
+/// The grants of `action` on `entity`, whichever rule set of `ability` they are of.
+fn grants<'a>(
+    ability: &'a Ability,
+    action: Action,
+    entity: &EntityInfo,
+) -> impl Iterator<Item = &'a RowRule> + use<'a> {
+    let id = entity.id;
+    let rules = ability.sets().flat_map(move |set| set.rows.of(action, id));
+    rules.filter(|rule| !rule.inverted)
+}
+
+/// Of `columns` of `entity`, those a grant of the caller of `ability` to read it leaves out,
+/// whichever rule set it is of: they read a row where it gives them, and no condition says which
+/// rows those are. None of its key's, by which a row is named, nor any where no row is read.
+pub fn withheld_columns(
+    ability: &Ability,
+    entity: &'static EntityInfo,
+    columns: &[ColumnName],
+) -> Vec<ColumnName> {
+    let mut columns = columns.to_vec();
+    columns.retain(|column| !entity.is_of_key(*column));
+    if columns.is_empty() || !ability.grants(Action::Read, entity.id) {
+        return Vec::new();
+    }
+    let grants: Vec<&RowRule> = grants(ability, Action::Read, entity).collect();
+    columns.retain(|column| !grants.iter().all(|grant| grant.permits(column)));
+    columns
+}
+
 /// What a row of `entity` meets for each rule set of `ability` to let its caller read it, in their
 /// order: nothing meets that of one with no grant opening it.
 pub fn read_by_each(ability: &Ability, entity: &'static EntityInfo) -> Vec<ErasedCondition> {
@@ -204,12 +233,9 @@ pub fn pinned_columns(ability: &Ability, entity: &'static EntityInfo) -> Vec<(Co
     if !ability.grants(Action::Create, entity.id) {
         return Vec::new();
     }
-    let rules = ability
-        .sets()
-        .flat_map(|set| set.rows.of(Action::Create, entity.id));
     let mut agreed: Vec<(ColumnName, Value)> = Vec::new();
     let (mut pinned, mut contested) = (Vec::new(), Vec::new());
-    for grant in rules.filter(|rule| !rule.inverted) {
+    for grant in grants(ability, Action::Create, entity) {
         grant.when.pins(&mut pinned, &mut contested);
         for (column, value) in pinned.drain(..) {
             match agreed.iter().find(|(held, _)| *held == column) {

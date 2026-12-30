@@ -12,7 +12,7 @@
 )]
 
 mod client;
-mod health;
+mod indicator;
 mod store;
 mod transfer;
 

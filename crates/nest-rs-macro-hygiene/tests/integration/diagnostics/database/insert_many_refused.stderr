@@ -94,23 +94,17 @@ note: required by a bound in `NewTag::set`
  9 | pub struct Tag {
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: an insert computes nothing from a row of `Tag`
-  --> tests/integration/diagnostics/database/insert_many_refused.rs:45:17
+error[E0277]: a write of `Tag` does not set a `nest_rs::database::__private::Column<Tag, i32>` to a `nest_rs::database::__private::Expression<Tag, i32>`
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:45:43
    |
-45 |     let _ = tag.set(Tag::position, Tag::position + 1);
-   |                 ^^^ computed from a row, and an insert finds none
+45 |     let _ = Repo::<Tag>::insert_many([tag.set(Tag::position, Tag::position + 1)]);
+   |                                           ^^^ ------------- `nest_rs::database::__private::Column<Tag, i32>` doesn't satisfy the trait bound
+   |                                           |
+   |                                           no such write
    |
-help: the trait `nest_rs::database::__private::Inserting` is not implemented for `Tag`
-  --> tests/integration/diagnostics/database/insert_many_refused.rs:9:1
-   |
- 9 | pub struct Tag {
-   | ^^^^^^^^^^^^^^
-   = note: give a value, `.set(Post::position, 1)`; an upsert computes from the row it meets: `.or_update(Post::slug).set(Post::views, Post::views + 1)`
-help: the trait `nest_rs::database::__private::Inserting` is implemented for `()`
-  --> $WORKSPACE/crates/nest-rs-database/src/settable.rs
-   |
-   | impl Inserting for () {}
-   | ^^^^^^^^^^^^^^^^^^^^^
+   = help: the trait `nest_rs::database::__private::Settable<Tag, nest_rs::database::__private::Granted, nest_rs::database::__private::Expression<Tag, i32>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Tag, i32>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
 note: required by a bound in `NewTag::set`
   --> tests/integration/diagnostics/database/insert_many_refused.rs:8:1
    |

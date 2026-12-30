@@ -18,6 +18,8 @@ use sea_orm::{
     TransactionTrait,
 };
 
+use crate::harness::waiting_on_a_lock;
+
 use super::{
     ClaimsMigrator, PostgresDouble, Relay, WITHIN, claims_database, pool_pinged_never,
     pool_pinged_never_at, pool_pinged_never_bounded,
@@ -167,19 +169,6 @@ async fn uncommitted_claim(db: &DatabaseConnection, token: &str) -> DatabaseTran
         .await
         .expect("the blocking row");
     blocking
-}
-
-/// The sessions on the test's database waiting on a lock.
-async fn waiting_on_a_lock(db: &DatabaseConnection) -> i64 {
-    db.query_one_raw(Statement::from_string(
-        DbBackend::Postgres,
-        "SELECT count(*) AS waiting FROM pg_stat_activity \
-         WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    ))
-    .await
-    .expect("Postgres answers")
-    .and_then(|row| row.try_get::<i64>("", "waiting").ok())
-    .expect("a count")
 }
 
 /// Set `database`'s default isolation to `SERIALIZABLE`, for every session

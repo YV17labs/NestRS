@@ -93,13 +93,13 @@
 //!
 //! ## Health
 //!
-//! Under the `health` feature, [`StorageModule`] attaches the store's
-//! indicator, which an app importing `HealthModule` runs on the readiness and
-//! startup probes: one attempt of that proof, under the name `storage`. A
-//! store reached over verified TLS reads up, even one answering a `403` that
-//! names no rejected key, as it boots — and the probe that first meets that
-//! refusal files the boot's `warn`. A store rejecting the key reads down, and
-//! so does a credential fetch that fails.
+//! [`StorageModule`] attaches the store's indicator, which an app importing
+//! `HealthModule` runs on the readiness and startup probes: one attempt of
+//! that proof, under the name `storage`. A store reached over verified TLS
+//! reads up, even one answering a `403` that names no rejected key, as it
+//! boots — and the probe that first meets that refusal files the boot's
+//! `warn`. A store rejecting the key reads down, and so does a credential fetch
+//! that fails.
 //!
 //! ## Mail
 //!
@@ -138,8 +138,7 @@ mod client;
 mod config;
 mod credentials;
 mod error;
-#[cfg(feature = "health")]
-mod health;
+mod indicator;
 #[cfg(feature = "mail")]
 mod mail;
 mod module;

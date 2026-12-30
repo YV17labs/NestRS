@@ -9,6 +9,7 @@
     reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
 )]
 
+mod asked_columns;
 mod condition;
 mod dialer;
 mod difference;

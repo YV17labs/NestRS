@@ -1,7 +1,7 @@
 //! `nest-rs-storage`'s suite in process: an app importing `StorageModule` over
 //! `memory:///`, which boots with no server and holds every object in memory,
-//! the store's indicator answering the probes, in `health/`, and the files a mail
-//! carries, in `mail/`.
+//! the store's indicator answering the probes, and the files a mail carries, in
+//! `mail/`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -11,7 +11,7 @@
 
 mod client;
 mod config;
-mod health;
+mod indicator;
 mod mail;
 mod module;
 

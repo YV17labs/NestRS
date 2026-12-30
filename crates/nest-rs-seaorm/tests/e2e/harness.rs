@@ -264,6 +264,20 @@ pub(crate) async fn starved_pool() -> DatabaseConnection {
     pool
 }
 
+/// How many statements on `db`'s database wait for a lock another holds.
+pub(crate) async fn waiting_on_a_lock(db: &DatabaseConnection) -> i64 {
+    db.query_one_raw(sea_orm::Statement::from_string(
+        sea_orm::DatabaseBackend::Postgres,
+        "SELECT count(*) AS waiting FROM pg_stat_activity \
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    ))
+    .await
+    .expect("the server's activity is read")
+    .expect("a row")
+    .try_get("", "waiting")
+    .expect("a count")
+}
+
 /// The backend pid serving `executor`, so a probe can have the server close that
 /// exact session out from under it.
 pub(crate) async fn backend_pid(executor: &impl ConnectionTrait) -> i32 {

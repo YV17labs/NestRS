@@ -41,11 +41,6 @@ graphql = [
     "nest-rs-authz/graphql",
     "nest-rs-seaorm-macros/graphql",
 ]
-# The pool's readiness and startup indicator, `seaorm`, attached by
-# `SeaOrmModule::for_root` as `nest-rs-health` metadata. The connection's
-# `ping` round-trips a `SELECT 1`, so an unreachable DB drops both probes to
-# `503`.
-health = ["dep:nest-rs-health"]
 # The queue port's transactional outbox in the app's Postgres: `SeaOrmOutbox`,
 # which `SeaOrmDatabaseModule` binds as `dyn OutboxStore` beside the relay's
 # `QueueOutboxModule`, and `OutboxMigration`, which creates its table. The
@@ -58,7 +53,7 @@ queue = ["dep:nest-rs-queue", "dep:futures-util"]
 # table. The umbrella's `seaorm-schedule` feature forwards it.
 schedule = ["dep:nest-rs-schedule"]
 # Convenience for tests and exemplars.
-full = ["http", "graphql", "health", "queue", "schedule"]
+full = ["http", "graphql", "queue", "schedule"]
 
 [dependencies]
 # `logging`: the console `migrate` installs.
@@ -126,7 +121,6 @@ tokio-util.workspace = true
 # `seaorm` reads `Uuid` as a GraphQL scalar, which `changelog/7.0.md` promises.
 async-graphql = { workspace = true, optional = true, features = ["uuid", "chrono"] }
 nest-rs-graphql = { workspace = true, optional = true }
-nest-rs-health = { workspace = true, optional = true }
 # Behind `queue`: the relay's `QueueOutboxModule`, which the binding imports beside
 # the store it binds.
 nest-rs-queue = { workspace = true, optional = true }
@@ -165,6 +159,8 @@ nest-rs-authz = { path = "../nest-rs-authz", features = ["graphql", "ws", "mcp"]
 # `queue` arms the outbox of a test app binding a queue backend, as the relay
 # does at boot.
 nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "http", "orm", "queue", "tls", "ws"] }
+# The suite mounts the probes the pool's indicator answers on.
+nest-rs-health = { path = "../nest-rs-health" }
 # The pool's default budget is pinned below the authentication guard's net.
 nest-rs-authn = { path = "../nest-rs-authn" }
 # The `executor` e2e emits under a caller's own transaction, a live `BEGIN`: the

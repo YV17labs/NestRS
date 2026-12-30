@@ -13,7 +13,7 @@ use nest_rs_core::operation_log::{Kind, Unit};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, Lease, Pooler,
-    Statement, UnitTurn, with_executor,
+    Statement, UnitTurn, run_unit_bounded, with_executor,
 };
 use nest_rs_database::{
     AtomicBlock, AtomicError, Executor, ExecutorScope, HeldPool, Holds, OutboxKept,
@@ -712,7 +712,7 @@ async fn a_pool_closes_once_a_commit_and_all_it_held_have_ended() {
     }
     let panicked = "after-commit work panicked; the transaction had already committed";
     assert_eq!(logs.find(ORM, panicked).len(), 2);
-    logs.expect_one(ORM, "after-commit work outlived the unit's deadline");
+    logs.expect_one(ORM, "after-commit work outlived the time its caller had");
 }
 
 /// A block that is a transaction of its own: nothing says whether what it wrote stands, so nothing
@@ -892,6 +892,49 @@ async fn a_unit_cut_while_what_its_block_held_runs_is_in_no_doubt() {
             "writes: {writes}, at once: {at_once}"
         );
     }
+}
+
+/// A block on the pool answers what it committed as its unit's time ends, in place of being cut
+/// there: a unit whose own timeout is its deadline, a job's, succeeds.
+#[tokio::test]
+async fn a_block_answers_as_its_units_time_ends_while_what_it_held_runs() {
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
+    let peer = PostgresPeer::start().await;
+    let binding: Arc<dyn UnitOfWork> = Arc::new(DatabaseUnitOfWork::new(peer.pool()));
+    let (ran, mut runs) = oneshot::channel();
+    let started = Arc::new(Notify::new());
+    let running = Arc::clone(&started);
+    let unit = tokio::spawn(async move {
+        run_unit_bounded(
+            Some(&binding),
+            UnitSpec::new(MESSAGE, ExecutorScope::Job, TransactionPolicy::Pool),
+            Instant::now() + Duration::from_secs(1),
+            async {
+                let block = atomic(async {
+                    write().await;
+                    let held = async move {
+                        running.notify_one();
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        ran.send(()).expect("it is waited for");
+                    };
+                    after_commit(held).await;
+                    Ok::<_, AtomicError>("posted")
+                });
+                block.await.map_err(|met| met.to_string())
+            },
+            Result::is_ok,
+            |why| Err(why.to_string()),
+            || Err("the job timed out".to_owned()),
+        )
+        .await
+    });
+    started.notified().await;
+    let waited = clock.advance_until(|| unit.is_finished()).await;
+    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    assert_eq!(unit.await.expect("a unit that ends"), Ok("posted"));
+    runs.try_recv().expect_err("it runs on");
+    logs.expect_one(ORM, "after-commit work outlived the time its caller had");
+    clock.advance_until(|| runs.try_recv().is_ok()).await;
 }
 
 #[tokio::test]

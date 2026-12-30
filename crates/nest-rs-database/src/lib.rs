@@ -126,6 +126,7 @@ mod expression;
 mod field;
 #[cfg(feature = "postgres")]
 mod finite;
+mod held_work;
 #[cfg(feature = "postgres")]
 mod indicator;
 #[cfg(feature = "postgres")]
@@ -236,6 +237,7 @@ pub use executor::{
     Deferred, Executor, ExecutorScope, HeldPool, HeldTransaction, Holds, after_commit,
     current_executor, current_executor_scope,
 };
+pub use held_work::wait_for_held_work;
 pub use outbox::{ClaimedRecord, Outbox, OutboxClaim, OutboxKept, OutboxRecord, OutboxStore};
 pub use unit::{
     BACKEND_REMEDY, JobRef, OpenUnit, Settlement, TransactionPolicy, UnitOfWork, UnitSpec,

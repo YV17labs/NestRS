@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::atomic::AtomicBlock;
 use crate::engine_error::EngineError;
 use crate::executor::{Executor, HeldPool, Holds};
+use crate::held_work::wait_for_held_work;
 use crate::lease::Lease;
 use crate::outbox::OutboxKept;
 use crate::pool::DatabasePool;
@@ -72,7 +73,7 @@ impl UnitPool {
         });
         let ended = ended.await;
         if ended.kept() {
-            drop(task.await);
+            wait_for_held_work(task, None, ATOMIC).await;
         }
         ended
     }

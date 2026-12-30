@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use futures_util::future::{BoxFuture, ready};
 use nest_rs_core::Edge;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
 use crate::error::UnhonouredError;
 use crate::executor::Executor;
+use crate::held_work::wait_for_held_work;
 use crate::pool::DatabasePool;
-use crate::target::ORM;
 use crate::unit::{OpenUnit, Settlement, TransactionPolicy, UnitOfWork, UnitSpec};
 use crate::unit_pool::UnitPool;
 use crate::unit_transaction::{Around, Ended, Installed, UnitTransaction};
@@ -109,21 +109,10 @@ impl OpenUnit for InTransaction {
         let (ended, task) = transaction.settling(ok, escaped, |_| {});
         Box::pin(async move {
             let ended = ended.await;
-            if !ended.kept() {
-                return settlement(ended, ok);
+            if ended.kept() {
+                wait_for_held_work(task, deadline, transport).await;
             }
-            let Some(deadline) = deadline else {
-                drop(task.await);
-                return Settlement::Settled;
-            };
-            if timeout_at(deadline, task).await.is_err() {
-                tracing::debug!(
-                    target: ORM,
-                    transport,
-                    "after-commit work outlived the unit's deadline",
-                );
-            }
-            Settlement::Settled
+            settlement(ended, ok)
         })
     }
 }

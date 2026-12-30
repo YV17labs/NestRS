@@ -11,6 +11,7 @@ use nest_rs_core::{Continuation, TaskContext, Unanswered, within};
 use nest_rs_database::__private::UnseenCommits;
 use nest_rs_database::{
     ExecutorScope, OpenUnit, Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
+    wait_for_held_work,
 };
 use sea_orm::{DatabaseConnection, DbErr};
 use tokio::sync::oneshot;
@@ -240,7 +241,9 @@ impl Settles {
             unseen.said();
             return FinalizeOutcome::InDoubt;
         };
-        drop(finished.await);
+        if let FinalizeOutcome::Committed | FinalizeOutcome::NoTransaction = outcome {
+            wait_for_held_work(finished, None, transport).await;
+        }
         outcome
     }
 
@@ -316,7 +319,6 @@ impl OpenUnit for InTransaction {
         let (answered, finished) = settles.settling(lazy, ok, move |outcome| {
             classify(outcome, ok, transport, observe_conflicts)
         });
-        let finished = async move { drop(finished.await) };
         let net = settles.net;
         Box::pin(told(ok, transport, net, deadline, answered, finished))
     }
@@ -331,22 +333,13 @@ async fn told(
     net: Duration,
     deadline: Option<Instant>,
     answered: impl Future<Output = Result<Settlement, oneshot::error::RecvError>>,
-    finished: impl Future<Output = ()>,
+    finished: impl Future,
 ) -> Settlement {
     let Some(settlement) = heard(ok, transport, net, answered).await else {
         return unanswered(ok);
     };
-    match deadline {
-        Some(deadline) => {
-            if tokio::time::timeout_at(deadline, finished).await.is_err() {
-                tracing::debug!(
-                    target: crate::target::ORM,
-                    transport,
-                    "after-commit work outlived the unit's deadline",
-                );
-            }
-        }
-        None => finished.await,
+    if ok && settlement == Settlement::Settled {
+        wait_for_held_work(finished, deadline, transport).await;
     }
     settlement
 }
@@ -579,7 +572,7 @@ mod tests {
             NET,
             Some(started + Duration::from_secs(1)),
             std::future::pending(),
-            std::future::pending(),
+            std::future::pending::<()>(),
         )
         .await;
         assert_eq!(settled, Settlement::Unhonoured(UnhonouredError::IN_DOUBT));
@@ -601,7 +594,7 @@ mod tests {
             NET,
             None,
             std::future::pending(),
-            std::future::pending(),
+            std::future::pending::<()>(),
         )
         .await;
         assert_eq!(settled, Settlement::Settled);
@@ -649,7 +642,7 @@ mod tests {
         assert_eq!(started.elapsed(), Duration::from_secs(1));
         let line = logs.expect_one(
             crate::target::ORM,
-            "after-commit work outlived the unit's deadline",
+            "after-commit work outlived the time its caller had",
         );
         assert_eq!(line.level, "debug");
 

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::module;
+use nest_rs_database::__private::run_unit_bounded;
 use nest_rs_database::{
     AtomicError, ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
     after_commit, atomic, current_executor, run_unit,
@@ -34,18 +35,30 @@ static LISTENED: AtomicBool = AtomicBool::new(false);
 #[controller(path = "/probe")]
 struct ProbeController;
 
+async fn listen() {
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    LISTENED.store(true, Ordering::SeqCst);
+}
+
 #[routes]
 impl ProbeController {
     #[post("/")]
     #[public]
     async fn write(&self) -> StatusCode {
-        nest_rs_database::after_commit(async {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            LISTENED.store(true, Ordering::SeqCst);
-        })
-        .await;
+        after_commit(listen()).await;
         tokio::time::sleep(Duration::from_millis(900)).await;
         StatusCode::CREATED
+    }
+
+    /// On the pool, in an atomic block of its own.
+    #[get("/")]
+    #[public]
+    async fn read(&self) -> StatusCode {
+        let block = atomic(async {
+            after_commit(listen()).await;
+            Ok::<_, AtomicError>(StatusCode::OK)
+        });
+        block.await.expect("a block that sends nothing settles")
     }
 }
 
@@ -62,7 +75,7 @@ impl ProbeController {
 struct ProbeModule;
 
 #[tokio::test(start_paused = true)]
-async fn a_post_whose_listener_outlives_the_request_timeout_is_answered_at_the_deadline() {
+async fn a_request_whose_listener_outlives_its_timeout_is_answered_at_the_deadline() {
     let app = TestApp::builder()
         .provide(DatabaseConnection::default())
         .provide(SeaOrmConfig::default())
@@ -71,19 +84,25 @@ async fn a_post_whose_listener_outlives_the_request_timeout_is_answered_at_the_d
         .await
         .expect("the binding boots over a seeded pool");
 
-    let started = Instant::now();
-    let resp = app.http().post("/probe").send().await;
-    resp.assert_status(StatusCode::CREATED);
-    assert_eq!(
-        started.elapsed(),
-        Duration::from_secs(1),
-        "the listener was waited for until the deadline, and no longer"
-    );
-    assert!(
-        !LISTENED.load(Ordering::SeqCst),
-        "it runs on past the answer"
-    );
-    nest_rs_testing::wait_until(Duration::from_secs(5), || LISTENED.load(Ordering::SeqCst)).await;
+    for (asked, answered) in [
+        (app.http().post("/probe"), StatusCode::CREATED),
+        (app.http().get("/probe"), StatusCode::OK),
+    ] {
+        LISTENED.store(false, Ordering::SeqCst);
+        let started = Instant::now();
+        asked.send().await.assert_status(answered);
+        assert_eq!(
+            started.elapsed(),
+            Duration::from_secs(1),
+            "the listener was waited for until the deadline, and no longer"
+        );
+        assert!(
+            !LISTENED.load(Ordering::SeqCst),
+            "it runs on past the answer"
+        );
+        nest_rs_testing::wait_until(Duration::from_secs(5), || LISTENED.load(Ordering::SeqCst))
+            .await;
+    }
 }
 
 /// Whether what the running unit's handle holds downcasts, through the port's
@@ -166,14 +185,12 @@ async fn no_handle_a_unit_installs_downcasts_to_an_executor_a_service_can_name()
     );
 }
 
-/// What a unit of a job answers over a Postgres double meeting its statements
-/// with what `meets` answers, its body succeeding on `Ok`.
-pub(crate) async fn job_on(
-    policy: TransactionPolicy,
+/// The binding over a Postgres double meeting each statement with what `meets` answers, and the
+/// file of the authority it trusts, held while it connects.
+async fn binding_on(
     meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
-    body: impl Future<Output = Result<(), ServiceError>> + Send,
-) -> Result<(), Option<UnhonouredError>> {
-    let (url, _root) = crate::postgres_double(meets).await;
+) -> (Arc<dyn UnitOfWork>, tempfile::NamedTempFile) {
+    let (url, root) = crate::postgres_double(meets).await;
     let mut options = sea_orm::ConnectOptions::new(url);
     options.connect_lazy(true).sqlx_logging(false);
     let db = sea_orm::Database::connect(options)
@@ -183,7 +200,17 @@ pub(crate) async fn job_on(
         statement_timeout: Duration::from_secs(1),
         ..SeaOrmConfig::default()
     };
-    let binding: Arc<dyn UnitOfWork> = Arc::new(SeaOrmUnitOfWork::new(Arc::new(db), &config));
+    (Arc::new(SeaOrmUnitOfWork::new(Arc::new(db), &config)), root)
+}
+
+/// What a unit of a job answers over a Postgres double meeting its statements
+/// with what `meets` answers, its body succeeding on `Ok`.
+pub(crate) async fn job_on(
+    policy: TransactionPolicy,
+    meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
+    body: impl Future<Output = Result<(), ServiceError>> + Send,
+) -> Result<(), Option<UnhonouredError>> {
+    let (binding, _root) = binding_on(meets).await;
     let spec = UnitSpec::new(nest_rs_core::unit::HOOK, ExecutorScope::Job, policy);
     let body = async { body.await.map_err(|_failed| None) };
     run_unit(Some(&binding), spec, body, Result::is_ok, |why| {
@@ -412,6 +439,45 @@ async fn a_unit_cut_while_what_its_block_held_runs_is_in_no_doubt() {
         .await;
         assert_eq!(told, Err(None), "writes: {writes}, at once: {at_once}");
     }
+}
+
+/// A block on the pool answers what it committed as its unit's time ends, in place of being cut
+/// there: a unit whose own timeout is its deadline, a job's, succeeds.
+#[tokio::test]
+async fn a_block_answers_as_its_units_time_ends_while_what_it_held_runs() {
+    let (binding, _root) = binding_on(|_| Reply::Done).await;
+    let clock = crate::StillClock::hold();
+    let started = Arc::new(Notify::new());
+    let running = Arc::clone(&started);
+    let job = run_unit_bounded(
+        Some(&binding),
+        UnitSpec::new(
+            nest_rs_core::unit::HOOK,
+            ExecutorScope::Job,
+            TransactionPolicy::Pool,
+        ),
+        Instant::now() + Duration::from_secs(1),
+        async {
+            let block = atomic(async {
+                write().await?;
+                after_commit(async move {
+                    running.notify_one();
+                    std::future::pending::<()>().await;
+                })
+                .await;
+                Ok::<_, ServiceError>("posted")
+            });
+            block.await.map_err(|met| met.to_string())
+        },
+        Result::is_ok,
+        |why| Err(why.to_string()),
+        || Err("the job timed out".to_owned()),
+    );
+    let told = tokio::select! {
+        told = job => told,
+        never = clock.run_from(&started) => match never {},
+    };
+    assert_eq!(told, Ok("posted"));
 }
 
 /// The server undid all of it with the connection, so a body that swallowed a

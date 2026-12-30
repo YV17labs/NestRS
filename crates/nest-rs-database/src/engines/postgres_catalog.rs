@@ -83,6 +83,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
                     AND conkey[1] = a.attnum),
             'required', required,
             'generated', a.attgenerated <> '' OR a.attidentity = 'a',
+            'stored', a.attgenerated <> 'v',
             'filled', given NOT LIKE 'NULL::%' OR a.attidentity <> '' OR a.attgenerated <> ''
                 OR c.triggered,
             'defaulted', given NOT LIKE 'NULL::%',

@@ -264,6 +264,8 @@ pub struct ColumnInfo {
     pub nullable: bool,
     /// Whether the database computes it, so that it is read and never written.
     pub generated: bool,
+    /// Whether its table keeps it, rather than computes it as it is read, which may fail.
+    pub stored: bool,
     /// Whether what its caller is granted fills it, so that no upsert overwrites it unasked.
     pub granted: bool,
     /// Whether an insert leaves it to the database.

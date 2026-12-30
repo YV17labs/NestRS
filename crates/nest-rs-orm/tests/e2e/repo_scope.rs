@@ -1069,7 +1069,7 @@ struct Weighed {
     author_id: Option<i64>,
     author: BelongsTo<Author>,
     title: String,
-    #[column(generated)]
+    #[column(generated = virtual)]
     weight: i64,
     deleted_at: Option<Timestamp>,
 }

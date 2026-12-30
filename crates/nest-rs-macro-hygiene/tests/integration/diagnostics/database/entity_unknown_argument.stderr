@@ -51,3 +51,15 @@ error: #[column] `key` takes no value
    |
 32 |     #[column(key = true)]
    |              ^^^
+
+error: unknown #[column] generated `stored`; expected `virtual`
+  --> tests/integration/diagnostics/database/entity_unknown_argument.rs:40:26
+   |
+40 |     #[column(generated = stored)]
+   |                          ^^^^^^
+
+error: unknown #[column] generated `"virtual"`; expected `virtual`
+  --> tests/integration/diagnostics/database/entity_unknown_argument.rs:42:26
+   |
+42 |     #[column(generated = "virtual")]
+   |                          ^^^^^^^^^

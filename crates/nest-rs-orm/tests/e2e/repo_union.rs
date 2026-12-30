@@ -280,7 +280,7 @@ struct Heavy {
     labels: Vec<String>,
     settings: Json<serde_json::Value>,
     token: Secret<String>,
-    #[column(generated)]
+    #[column(generated = virtual)]
     weight: i64,
     deleted_at: Option<Timestamp>,
 }

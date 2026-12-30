@@ -40,9 +40,10 @@ of its builders and of `RowRules` says how each is written.
   the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition
   and in an order; what cannot is a closed list, `Node::can_fail`, whose `match` a new kind of
-  condition must enter. A generated column can, since PostgreSQL 18 computes it as it reads it
-  unless its table stores it; a key cannot, being stored always. What a group computes is fenced in
-  its place (`the-orm-selects-values.md`).
+  condition must enter. A virtual column can, since PostgreSQL 18 computes it as it reads it, and one
+  its table stores cannot: the entity says which, `#[column(generated = virtual)]` or
+  `#[column(generated)]`, and the boot holds it to the table. What a group computes is fenced in its
+  place (`the-orm-selects-values.md`).
 - A deleted row fails nothing either, whoever asks, an unscoped statement as one whose grant asks
   nothing: a filter's `CASE` holds that the row is live. An index of the live rows on what the filter
   computes, read a page at a time, failed on a deleted one (`.claude/upstream/postgresql.md`). An
@@ -342,9 +343,8 @@ Of the rest:
 - What is asked behind the `CASE` no longer finds its rows by an index of its own: the tenant's
   serves it, and where nobody's grant narrows it, none does. Of 500,000 rows, 50 found by such an
   index took 0.3 milliseconds and take 50; a scan costs the same with the `CASE` as without. It is of
-  a condition written in SQL, and of a generated column its table stores, which could not fail: the
-  entity does not say yet which of the two it is, and the word that does comes with the search on a
-  text, before an app reads by one.
+  a condition written in SQL: a column the table computes and stores, `#[column(generated)]`, says the
+  same and keeps its index.
 - That `CASE` says the caller's grant again, so a grant through a relation asks for its row twice.
 - Not run: PostgreSQL behind a real PgBouncer, on a managed server, or in plaintext. MariaDB is
   designed and not built: it answers no row to an update, so its engine reads the rows locked,

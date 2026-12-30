@@ -20,7 +20,7 @@ struct Post {
     labels: Vec<String>,
     notes: Option<Vec<String>>,
     digest: Vec<u8>,
-    #[column(generated)]
+    #[column(generated = virtual)]
     score: i64,
 }
 

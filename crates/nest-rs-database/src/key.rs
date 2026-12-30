@@ -86,10 +86,18 @@ impl PartialOrd for Key<'_> {
 
 impl Ord for Key<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
-        let each = self.0.iter().zip(other.0);
+        let told = self.against(other.0);
+        told.then_with(|| self.0.len().cmp(&other.0.len()))
+    }
+}
+
+impl Key<'_> {
+    /// Its order against one whose values are `held`, as many.
+    pub fn against<'v>(&self, held: impl IntoIterator<Item = &'v Value>) -> Ordering {
+        let each = self.0.iter().zip(held);
         let mut each = each.map(|(one, other)| order(one, other));
         let told = each.find(|order| order.is_ne());
-        told.unwrap_or_else(|| self.0.len().cmp(&other.0.len()))
+        told.unwrap_or(Ordering::Equal)
     }
 }
 

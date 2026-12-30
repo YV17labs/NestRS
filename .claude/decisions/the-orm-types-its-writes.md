@@ -172,3 +172,8 @@ columns nobody says.
 - `MERGE` takes neither a table with a `CREATE RULE` nor a foreign one.
 - A statement over 1 GiB is refused unsent, so a thousand documents of over a mebibyte: call in parts.
 - An array of texts is read whole for each row: 200 ms for a thousand rows of two hundred.
+- It costs a quarter of a microsecond a row over the same statement written by hand, for six columns: 4 to
+  13 % of a call, against a server beside it. A row is held value by value until it is written, so that one
+  left out is told by the path of one row; typed lists built at once would leave nothing to tell it from.
+- `.or_update` sends a statement for each set of columns its rows say, since one unsaid is no null: an
+  `Option` column that some rows leave out makes two.

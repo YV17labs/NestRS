@@ -351,17 +351,24 @@ impl<E: Entity, W> Filled<E, W> {
             None => (&[][..], None),
         };
         let places: Vec<usize> = key.iter().map(|name| entity.place(*name)).collect();
+        let mut next = 0;
         let read = |row: &mut RowReader<'_>| {
-            let held = places.iter().map(|place| row.held(*place).cloned());
-            let held: Option<Vec<Value>> = held.collect();
+            let held = |fresh: &Fresh| {
+                let held = places.iter().filter_map(|place| row.held(*place));
+                let key = fresh.key.as_deref().unwrap_or_default();
+                Key(key).against(held)
+            };
+            // The server most often answers them as they are sent: in the order of their keys.
+            let met = || match piece.get(next).is_some_and(|fresh| held(fresh).is_eq()) {
+                true => Some(next),
+                false => piece.binary_search_by(held).ok(),
+            };
+            let met = (!places.is_empty()).then(met).flatten();
+            next = met.map_or(next, |met| met + 1);
             let read = E::read(row)?;
-            let at = match held.filter(|_| !places.is_empty()) {
-                // They are in the order of their keys.
-                Some(held) => {
-                    let place = |fresh: &Fresh| fresh.key().cmp(&Some(Key(&held)));
-                    piece.binary_search_by(place).ok()
-                }
-                None => usize::try_from(row.read::<i64>()?).ok(),
+            let at = match places.is_empty() {
+                true => usize::try_from(row.read::<i64>()?).ok(),
+                false => met,
             };
             Ok::<_, EngineError>(Wrote {
                 row: read,
@@ -454,8 +461,9 @@ fn by_key(mut rows: Vec<Fresh>) -> (Vec<Fresh>, Vec<Fresh>) {
     let again = |pair: &[Fresh]| pair[0].key.is_some() && pair[0].key() == pair[1].key();
     let again: Vec<bool> = rows.windows(2).map(again).collect();
     let mut again = iter::once(false).chain(again);
-    rows.into_iter()
-        .partition(|_| !again.next().unwrap_or_default())
+    let again = rows.extract_if(.., |_| again.next().unwrap_or_default());
+    let again = again.collect();
+    (rows, again)
 }
 
 /// `rows` as statements hold them, each of one group, in the order of the first of each.

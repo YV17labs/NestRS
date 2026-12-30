@@ -56,14 +56,11 @@ impl Workspace {
         workspace
     }
 
-    /// Have its `cargo` print `text`, whatever it is asked.
-    pub(super) fn answering(self, text: &str) -> Self {
-        let answer = self.dir.path().join("answer");
-        fs::write(&answer, text).unwrap();
+    /// Have its `cargo` run `script`, whatever it is asked.
+    pub(super) fn running(self, script: &str) -> Self {
         let cargo = self.dir.path().join("bin/cargo");
         let stub = fs::read_to_string(&cargo).unwrap();
-        let printed = format!("cat '{}'", answer.display());
-        let stub = stub.replace("echo 'Post.slug: no column \"slug\"; added'", &printed);
+        let stub = stub.replace("echo 'Post.slug: no column \"slug\"; added'", script);
         fs::write(&cargo, stub).unwrap();
         self
     }
@@ -357,7 +354,7 @@ fn a_squash_takes_the_place_of_the_list_and_of_its_files() {
     assert!(!said.contains("hunter2"), "{said}");
     assert_eq!(files_under(&workspace.root()), before);
 
-    // What the list was read from is what it replaces.
+    // What the list was read from is what a squash replaces, and what a draft was made over.
     let lib = workspace.root().join(LIB);
     for edited in [&lib, &workspace.file(old[1])] {
         let was = fs::read_to_string(edited).unwrap();
@@ -365,13 +362,14 @@ fn a_squash_takes_the_place_of_the_list_and_of_its_files() {
         let stub = fs::read_to_string(&cargo).unwrap();
         let writes = format!("printf '\\n' >> '{}'\nexit 0\n", edited.display());
         fs::write(&cargo, stub.replace("exit 0\n", &writes)).unwrap();
-        let output = workspace.run(&["a", "--squash"], &[]);
-        let said = String::from_utf8_lossy(&output.stderr);
-        let why = "nothing was written: the migrations were edited while they were dumped: run it \
-                   again";
-        assert!(!output.status.success() && said.contains(why), "{said}");
-        assert_eq!(fs::read_to_string(edited).unwrap(), was.clone() + "\n");
-        fs::write(edited, was).unwrap();
+        for words in [&["a", "--squash"][..], &["c"]] {
+            let output = workspace.run(words, &[]);
+            let said = String::from_utf8_lossy(&output.stderr);
+            let why = "nothing was written: the migrations were edited meanwhile: run it again";
+            assert!(!output.status.success() && said.contains(why), "{said}");
+            assert_eq!(fs::read_to_string(edited).unwrap(), was.clone() + "\n");
+            fs::write(edited, &was).unwrap();
+        }
         fs::write(&cargo, stub).unwrap();
     }
     assert_eq!(files_under(&workspace.root()), before);

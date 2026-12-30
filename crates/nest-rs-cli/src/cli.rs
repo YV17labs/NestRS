@@ -402,6 +402,12 @@ pub enum GenerateCommand {
 }
 
 pub fn run(cli: Cli) -> CliResult<()> {
+    dispatch(cli)?;
+    // It did all it was asked, and a signal may have come meanwhile.
+    crate::process::unless_stopped()
+}
+
+fn dispatch(cli: Cli) -> CliResult<()> {
     match cli.command {
         Command::New {
             name,

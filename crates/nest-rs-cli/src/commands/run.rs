@@ -5,8 +5,7 @@
 //! recipes shipped in the scaffolded `Justfile`; the developer edits it freely
 //! and adds their own — `nestrs run <recipe>` runs both the same way.
 //!
-//! Ctrl-C is the recipe's: the command ends after it, with its code, and says nothing more
-//! (see [`crate::process`]).
+//! `just` takes the place of the command: its signals and its code are its own.
 
 use std::process::{Command, Stdio};
 
@@ -35,18 +34,12 @@ pub(crate) fn run(opts: RunOptions) -> CliResult<()> {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
 
-    let status = process::run(&mut cmd, "just").map_err(|err| match err {
+    Err(match process::replaced_by(&mut cmd, "just") {
         CliError::Spawn { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             CliError::Anyhow(anyhow::anyhow!(
                 "`just` not found on PATH — run `nestrs run` again to bootstrap it, or install it with `cargo install --locked just`"
             ))
         }
         err => err,
-    })?;
-
-    match status.success() {
-        true => Ok(()),
-        // Scripts and CI see just's own code.
-        false => Err(process::ended_as(status)),
-    }
+    })
 }

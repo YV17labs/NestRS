@@ -209,8 +209,11 @@ redis = { version = "=1.8", default-features = false, features = [
 ] }
 
 clap = { version = "4.6", features = ["derive", "env"] }
-# Ctrl-C heard on Unix and on Windows, and never ignored: a child inherits what is ignored.
-ctrlc = "3.5"
+# The two signals that ask the CLI to stop, told apart, and never ignored: a child inherits what is
+# ignored. A flag each, with no handler of ours to write.
+signal-hook = { version = "0.4", default-features = false }
+# The two calls of the system std has none of: a signal to a process, and a terminal's input dropped.
+rustix = "1.1"
 toml_edit = "0.25"
 # Cargo's own requirement grammar: the CLI asks it whether the version a
 # `Cargo.lock` holds still satisfies a manifest's `nest-rs` requirement.

@@ -61,6 +61,22 @@ async fn a_schema_is_drafted_applied_and_drafted_again_as_its_entities_change() 
     let said = draft("nothing");
     assert!(said.starts_with("Nothing to draft."), "{said}");
     assert_eq!(app.g_migration(&["--check"], database.url()), said);
+
+    // Written in place of the two the database holds, it is their history.
+    app.g_migration(&["start", "--squash"], database.url());
+    let squashed = app.migrations();
+    assert_ne!(squashed, before);
+    for words in [
+        &["start", "--remove"][..],
+        &["start", "--remove", "--dry-run"],
+    ] {
+        let (_, said) = app.g_migration_ends(words, database.url(), 1);
+        assert!(
+            said.contains("_start` stands for the migrations it replaced"),
+            "{said}"
+        );
+        assert_eq!(app.migrations(), squashed);
+    }
 }
 
 #[tokio::test]
@@ -71,6 +87,27 @@ async fn a_draft_is_taken_back_where_the_database_holds_none_of_it() {
     let bare = app.migrations();
     app.g_migration(&["create_post"], url);
     let before = app.migrations();
+
+    // The app does not compile with either: a line is left to write.
+    app.g_migration(&["by_hand", "--empty"], url);
+    app.g_migration(&["by_hand", "--remove"], url);
+    assert_eq!(app.migrations(), before);
+    let ranked = POST.replace("String,\n", "String,\n    rank: i64,\n");
+    app.write("crates/features/src/lib.rs", &ranked);
+    app.g_migration(&["add_rank"], url);
+    let unfinished = app.migrations();
+    // Named as it was printed: its day, its place, its name.
+    let mut names = unfinished
+        .keys()
+        .filter_map(|path| path.file_stem()?.to_str());
+    let first = names.find(|name| name.ends_with("_add_rank"));
+    let said = app.g_migration(&[first.expect("its file"), "--remove"], url);
+    assert!(
+        said.contains("\n-- to write: the rank of each row"),
+        "{said}"
+    );
+    assert_eq!(app.migrations(), before);
+
     let entity = POST.replace(
         "    title: String,\n",
         "    #[column(index)]\n    title: String,\n    #[column(index)]\n    slug: Option<String>,\n",

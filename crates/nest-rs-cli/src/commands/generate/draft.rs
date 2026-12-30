@@ -1,7 +1,7 @@
 //! `nestrs g migration <name>` where the migrations are files of SQL: drafted by the app's own
 //! `draft` binary, which alone reads its entities, then dated, listed and written here.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
@@ -9,7 +9,7 @@ use tempfile::TempDir;
 use super::migration::next_seq;
 use crate::commands::doctor::{cascade_environment, process_env};
 use crate::context::NestrsWorkspace;
-use crate::error::{CliError, CliResult, FileAction};
+use crate::error::{CliError, CliResult, FileAction, read_if_exists};
 use crate::migration_list::{MigrationList, add_migrations};
 use crate::process;
 use crate::scaffold::{Scaffold, rel, rustfmt};
@@ -57,7 +57,7 @@ const EMPTY: &str = "\
 const TO_WRITE: &str = "-- to write: ";
 
 /// A file of a draft: its name, and its SQL.
-type Drafted = (String, String);
+pub(super) type Drafted = (String, String);
 
 /// Write one file, to be filled by hand.
 pub(super) fn empty(
@@ -77,7 +77,7 @@ pub(super) fn draft(
     answers: &Answers,
     dry_run: bool,
 ) -> CliResult<()> {
-    let folder = asked(ws, name, &answers.flags())?;
+    let folder = asked(ws, list, name, &answers.flags())?;
     match drafted(folder.path())? {
         files if files.is_empty() => Ok(()),
         files => {
@@ -89,24 +89,46 @@ pub(super) fn draft(
 
 /// Have the app say what a draft would be, and end as it does where a migration is missing.
 pub(super) fn check(ws: &NestrsWorkspace) -> CliResult<()> {
-    ran(binary(ws)?.arg("--check"))
+    Err(process::replaced_by(binary(ws)?.arg("--check"), "cargo"))
 }
 
-/// Run the app's own `draft` binary with these `flags`: the folder it wrote in.
-pub(super) fn asked(ws: &NestrsWorkspace, name: &str, flags: &[&str]) -> CliResult<TempDir> {
+/// Run the app's own `draft` binary with these `flags`: the folder it wrote in. What it was made over
+/// still stands then.
+pub(super) fn asked(
+    ws: &NestrsWorkspace,
+    list: &MigrationList,
+    name: &str,
+    flags: &[&str],
+) -> CliResult<TempDir> {
     let folder = tempfile::tempdir().map_err(|err| CliError::Anyhow(err.into()))?;
     let mut draft = binary(ws)?;
     draft.args([name, "--into"]).arg(folder.path()).args(flags);
-    ran(&mut draft)?;
-    Ok(folder)
+    let before = sources(ws, &list.names)?;
+    let status = process::run(&mut draft, "cargo")?;
+    match status.success() {
+        // It said why.
+        false => Err(process::ended_as(status)),
+        true if sources(ws, &list.names)? != before => Err(CliError::MigrationsEdited),
+        true => Ok(folder),
+    }
 }
 
-/// Run `draft`. Where it fails it said why, and this command ends as it did.
-fn ran(draft: &mut Command) -> CliResult<()> {
-    let status = process::run(draft, "cargo")?;
-    match status.success() {
-        true => Ok(()),
-        false => Err(process::ended_as(status)),
+/// The source that holds the list, then the file of each of `names`; none for one that is not there.
+pub(super) fn sources(ws: &NestrsWorkspace, names: &[String]) -> CliResult<Vec<Option<String>>> {
+    let files = names.iter().map(|name| file(ws, name));
+    let sources = [ws.migrations_lib()].into_iter().chain(files);
+    sources.map(|path| read_if_exists(&path)).collect()
+}
+
+/// Where the SQL of the migration `name` is.
+pub(super) fn file(ws: &NestrsWorkspace, name: &str) -> PathBuf {
+    ws.migrations_sql().join(format!("{name}.sql"))
+}
+
+/// Print each of `files`, its name above it.
+pub(super) fn print_sql(files: &[Drafted]) {
+    for (name, sql) in files {
+        println!("-- {name}.sql\n{}\n", sql.trim_end());
     }
 }
 
@@ -196,7 +218,7 @@ fn write(
     let mut s = Scaffold::new();
     let mut left = Vec::new();
     for (name, sql) in &files {
-        let path = ws.migrations_sql().join(format!("{name}.sql"));
+        let path = file(ws, name);
         left.extend(to_write(sql).map(|(line, what)| {
             let at = rel(&path, &ws.root);
             format!("  {at}:{line}: {what}")
@@ -256,10 +278,8 @@ pub(super) fn written(
     }
     report.print(&ws.root);
     if dry_run {
-        for (name, sql) in files {
-            println!("\n-- {name}.sql\n{}", sql.trim_end());
-        }
         println!();
+        print_sql(files);
     }
     Ok(())
 }

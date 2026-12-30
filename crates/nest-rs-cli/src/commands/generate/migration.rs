@@ -225,14 +225,21 @@ pub(crate) fn run(opts: MigrationOptions) -> CliResult<()> {
     let ws = ctx.workspace.ok_or(CliError::NotNestrsWorkspace)?;
 
     let name = opts.name.as_deref();
-    let valid = name.map_or(Ok(()), crate::naming::validate_feature_name);
-    valid.map_err(CliError::InvalidFeatureName)?;
+    if let Some(name) = name
+        && !opts.remove
+    {
+        crate::naming::validate_feature_name(name).map_err(CliError::InvalidFeatureName)?;
+    }
     let lib = ws.migrations_lib();
     let source = read_if_exists(&lib)?.unwrap_or_default();
     let shown = lib.trim_prefix(&ws.root);
     let list = MigrationList::read(&source, shown)?;
     let name = match (name, list) {
         (None, Some(_)) => return draft::check(&ws),
+        // Said as it was typed: it may be dated.
+        (Some(name), Some(list)) if opts.remove => {
+            return take_back(&ws, &list, name, opts.dry_run);
+        }
         (Some(name), Some(list)) => {
             return in_sql(&ws, &list, &Names::parse(name).snake, &opts);
         }
@@ -263,9 +270,6 @@ fn in_sql(
     if opts.squash {
         // Each name listed leaves with its file.
         return squash(ws, list, name, opts.dry_run);
-    }
-    if opts.remove {
-        return take_back(ws, list, name, opts.dry_run);
     }
     if let Some(listed) = list.listed(name) {
         let path = ws.migrations_sql().join(format!("{listed}.sql"));

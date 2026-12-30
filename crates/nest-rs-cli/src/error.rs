@@ -189,14 +189,34 @@ pub enum CliError {
     )]
     MigrationsHeld(usize),
 
+    /// A migration to take back, which the database of development holds for good.
+    #[error(
+        "nothing was removed: the database of `development` holds `{name}`, which cannot be undone: \
+         {why}. Go on from it with a migration of its own"
+    )]
+    MigrationKept { name: String, why: String },
+
+    /// A migration to take back, written in place of others.
+    #[error(
+        "nothing was removed: `{0}` stands for the migrations it replaced, and this gives none of \
+         them back. Git does"
+    )]
+    MigrationStandsForOthers(String),
+
+    /// An answer of the app's `migrate` that is none.
+    #[error(
+        "nothing was removed: `migrate status` did not say what the database of `development` holds"
+    )]
+    StatusUnread,
+
     /// A name of the framework's own, for a migration that is a file of SQL.
     #[error("`{0}` starts with `nestrs_`, which names the framework's own: take another name")]
     ReservedMigration(String),
 
     /// What only a list of SQL files takes, asked of a workspace whose migrations are not.
     #[error(
-        "`--rename`, `--keep`, `--drop`, `--empty`, `--squash`, `--remove` and `--check` belong \
-         to a list of SQL files, `migrations![…]`, and `{}` holds none",
+        "`--rename`, `--new`, `--keep`, `--drop`, `--reorder`, `--empty`, `--squash`, `--remove` and \
+         `--check` belong to a list of SQL files, `migrations![…]`, and `{}` holds none",
         path.display()
     )]
     NoMigrationList { path: PathBuf },
@@ -226,8 +246,8 @@ pub enum CliError {
     #[error("nothing was written: what `pg_dump` says is no migration, which {0}")]
     NoSquash(String),
 
-    /// The list, or a file of it, is no longer what a squash made its own of.
-    #[error("nothing was written: the migrations were edited while they were dumped: run it again")]
+    /// The list, or a file of it, is no longer what the app was run over.
+    #[error("nothing was written: the migrations were edited meanwhile: run it again")]
     MigrationsEdited,
 
     /// A draft, or one to take back, asked for in a deployed environment.

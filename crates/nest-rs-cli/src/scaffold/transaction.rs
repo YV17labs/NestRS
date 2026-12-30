@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use super::manifest::ManifestEdit;
 use super::wiring::Transform;
 use crate::error::{CliError, CliResult, FileAction};
+use crate::process;
 
 enum Action {
     Create {
@@ -264,6 +265,7 @@ impl Scaffold {
 
         // Phase 3 — commit, undoing every step taken when one is refused.
         if !dry_run {
+            process::hold()?;
             let mut undo = Vec::new();
             for write in planned {
                 if let Err(refused) = write.commit(&mut undo) {
@@ -457,13 +459,17 @@ pub(crate) fn rustfmt(paths: &[PathBuf]) {
     if paths.is_empty() {
         return;
     }
-    let outcome = std::process::Command::new("rustfmt")
+    let mut rustfmt = std::process::Command::new("rustfmt");
+    rustfmt
         .arg("--edition")
         .arg("2024")
         .args(paths)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+        .stderr(std::process::Stdio::null());
+    // It writes the files in place: Ctrl-C is not its own.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut rustfmt, 0);
+    let outcome = rustfmt.status();
     match outcome {
         Ok(status) if status.success() => {}
         Ok(status) => {

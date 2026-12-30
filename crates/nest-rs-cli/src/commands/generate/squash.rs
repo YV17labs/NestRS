@@ -2,11 +2,9 @@
 //! those SeaORM applied where none is. The app's own `draft` binary dumps the database they make,
 //! and what `pg_dump` wrote is cut into a migration here.
 
-use std::path::PathBuf;
-
 use nest_rs_codegen::__private::{MigrationFile, read_sql, sql_pieces};
 
-use super::draft::{asked, dated, written};
+use super::draft::{asked, dated, file, written};
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
 use crate::migration_list::{MigrationList, replace_migrations};
@@ -18,25 +16,11 @@ pub(super) fn squash(
     name: &str,
     dry_run: bool,
 ) -> CliResult<()> {
-    let file = |name: &str| ws.migrations_sql().join(format!("{name}.sql"));
-    let read = |path: PathBuf| {
+    let folder = asked(ws, list, name, &["--squash"])?;
+    let of = |name: &str| {
+        let path = folder.path().join(name);
         std::fs::read_to_string(&path).map_err(CliError::file(FileAction::Read, &path))
     };
-    // The list, and each file that leaves with it.
-    let sources = || -> CliResult<Vec<String>> {
-        let files = list.names.iter().map(|name| file(name));
-        [ws.migrations_lib()]
-            .into_iter()
-            .chain(files)
-            .map(read)
-            .collect()
-    };
-    let before = sources()?;
-    let folder = asked(ws, name, &["--squash"])?;
-    if sources()? != before {
-        return Err(CliError::MigrationsEdited);
-    }
-    let of = |name: &str| read(folder.path().join(name));
     let (dump, names, role) = (of("dump.sql")?, of("replaces.txt")?, of("role.txt")?);
     let names: Vec<&str> = names.lines().collect();
     let Cut { sql, left_out } = cut(&dump, &names, &role).map_err(CliError::NoSquash)?;
@@ -44,11 +28,11 @@ pub(super) fn squash(
     let mut s = Scaffold::new();
     let files = dated(list, vec![(name.to_owned(), sql)]);
     for (name, sql) in &files {
-        s.create(file(name), sql.clone());
+        s.create(file(ws, name), sql.clone());
         s.edit(ws.migrations_lib(), replace_migrations(name.clone()));
     }
     for listed in &list.names {
-        s.remove(file(listed));
+        s.remove(file(ws, listed));
     }
     let what = match list.names.len() {
         0 => "1 file".to_owned(),

@@ -108,7 +108,7 @@ async fn the_keys_of_all_of_them_are_asked_for_once_each() {
             "AS nestrs_new (place, c1, c2, c3, c4, c6, c7) WHERE NOT EXISTS (SELECT 1 FROM ",
             "ROWS FROM (unnest($8::int8[])) AS nestrs_from (key) WHERE NOT EXISTS ",
             r#"(SELECT 1 FROM "author" AS t2 WHERE t2."id" = nestrs_from.key "#,
-            r#"AND t2."deleted_at" IS NULL AND t2."org_id" = $9::int8 FOR KEY SHARE))"#
+            r#"AND t2."deleted_at" IS NULL AND t2."org_id" = $9::int8 FOR KEY SHARE) IS TRUE)"#
         )
     );
     assert!(

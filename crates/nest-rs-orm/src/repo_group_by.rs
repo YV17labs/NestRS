@@ -129,6 +129,8 @@ impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
     }
 
     async fn run(self) -> Result<Vec<R>, RepoError> {
-        self.rows.all(Told::Groups(*self.groups), self.read).await
+        let read = self.read;
+        let groups = Told::Groups(*self.groups);
+        self.rows.all(groups, |row| read.read(row)).await
     }
 }

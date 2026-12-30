@@ -48,9 +48,7 @@ impl AskedColumns {
     /// And those of `entity` that `text`, SQL an app wrote, names by hand: each word of it that is
     /// one's name, whatever its case and between quotes or not.
     pub(crate) fn named(&mut self, entity: &'static EntityInfo, text: &str) {
-        let cuts =
-            |letter: char| letter.is_ascii() && !letter.is_ascii_alphanumeric() && letter != '_';
-        for word in text.split(cuts) {
+        for word in words(text) {
             let mut columns = entity.columns.iter().map(|column| column.name);
             if let Some(column) = columns.find(|name| name.reads_as(word)) {
                 self.add(entity, column);
@@ -73,4 +71,9 @@ impl AskedColumns {
         let mut asked = self.by_entity().filter(|(of, _)| of.id == entity.id);
         asked.any(|(_, columns)| !columns.iter().all(|column| entity.is_of_key(*column)))
     }
+}
+
+/// Each word of `text`, SQL an app wrote.
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|letter: char| letter.is_ascii() && !letter.is_ascii_alphanumeric() && letter != '_')
 }

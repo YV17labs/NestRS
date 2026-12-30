@@ -90,7 +90,8 @@ impl RepoDeletion {
             let stands = match (self, done.await?) {
                 (Self::Erase, 0) => return Err(unfound(lease, scope, entity, asked).await),
                 (Self::Erase | Self::Stamp, 1) => return Ok(None),
-                (Self::Stamp, 0) => reached.with_deleted(),
+                // One found live since then was not theirs to delete.
+                (Self::Stamp, 0) => reached.deleted_alone(),
                 (Self::Restore, 0) => reached,
                 // Its caller reached it deleted, and their grant may ask that it is.
                 (Self::Restore, 1) => RowFilter::unscoped(),

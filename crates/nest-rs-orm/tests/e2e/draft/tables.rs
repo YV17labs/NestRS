@@ -135,3 +135,24 @@ async fn two_tables_that_point_at_each_other_are_closed_once_both_stand() {
     ]);
     bench.holds(1, &entities).await;
 }
+
+#[tokio::test]
+async fn two_indexes_of_a_new_table_that_derive_one_name_are_told_apart() {
+    #[entity(index(author, kind))]
+    struct Post {
+        id: i64,
+        author: i64,
+        kind: i64,
+        #[column(index)]
+        author_kind: i64,
+    }
+    let mut bench = Bench::new("").await;
+    let (files, _) = bench.drawn(&[Post::info()]).await;
+    for made in [
+        "CREATE INDEX post_author_kind_idx ON post (author, kind);",
+        "CREATE INDEX post_author_kind_idx1 ON post (author_kind);",
+    ] {
+        assert!(files[0].sql.contains(made), "{}", files[0].sql);
+    }
+    bench.holds(1, &[Post::info()]).await;
+}

@@ -1,8 +1,6 @@
 //! [`Answers`] — what the developer answered, each found among what stands, and what is done of it.
 
-use nest_rs_database::__private::{
-    Differing, EntityInfo, IndexShape, Leftover, TableShape, leftovers,
-};
+use nest_rs_database::__private::{Differing, Leftover, leftovers, needed};
 
 use super::answer::Answer;
 use super::drafting::Drafting;
@@ -478,26 +476,4 @@ impl Drafting {
         self.say(&format!("{said}: {words}"));
         self.read().await
     }
-}
-
-/// The indexes `entities`, all of a table, say, but one that another of them does the work of.
-fn needed(entities: &[&'static EntityInfo]) -> Vec<IndexShape> {
-    let Some(first) = entities.first() else {
-        return Vec::new();
-    };
-    let said = entities.iter().map(|entity| TableShape::from(*entity));
-    let mut said: Vec<_> = said.flat_map(|shape| shape.indexes).collect();
-    for (nth, index) in said.iter_mut().enumerate() {
-        index.name = Some(format!("{nth:06}"));
-    }
-    let whole = TableShape {
-        indexes: said.clone(),
-        ..TableShape::from(*first)
-    };
-    let left = leftovers(entities, &whole);
-    said.retain(|index| {
-        let name = index.name.clone().unwrap_or_default();
-        !left.contains(&Leftover::Index(name))
-    });
-    said
 }

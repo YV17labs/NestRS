@@ -8,40 +8,44 @@ use super::piece::{Piece, Place};
 use super::rehearsal::Reading;
 use super::standing::StandingIndex;
 
-/// What the draft names `index`, one of `table`'s.
-fn named(reading: &Reading, table: &Name, index: &IndexShape) -> Name {
+/// What the draft names `index`, one of `table`'s, beside those it has just `named`.
+pub(super) fn name(reading: &Reading, table: &Name, index: &IndexShape, named: &[Name]) -> Name {
     let columns: Vec<_> = index.columns.iter().flatten().cloned().collect();
     let suffix = Suffix::of(index.unique, index.live.is_some());
-    let taken = |name: &str| reading.standing.taken.contains(&table.beside(name));
-    table.beside(&free(&derived(&table.name, &columns, suffix), taken))
+    let name = free(&derived(&table.name, &columns, suffix), |name| {
+        let name = table.beside(name);
+        reading.standing.taken.contains(&name) || named.contains(&name)
+    });
+    table.beside(&name)
 }
 
-/// The statement making `index` on `table`, and its name.
+/// The statement making `index` on `table`, called `name`.
 pub(super) fn creation(
     reading: &Reading,
     table: &Name,
     index: &IndexShape,
+    name: &Name,
     concurrently: bool,
-) -> (String, Name) {
-    let (names, named) = (reading.names(), named(reading, table, index));
+) -> String {
+    let names = reading.names();
     let columns: Vec<_> = index.columns.iter().flatten().cloned().collect();
     let live = index.live.as_ref();
     let live = live.map(|column| format!(" WHERE {} IS NULL", names.one(column)));
-    let made = format!(
+    format!(
         "CREATE {}INDEX {}{} ON {} ({}){};",
         if index.unique { "UNIQUE " } else { "" },
         if concurrently { "CONCURRENTLY " } else { "" },
-        names.one(&named.name),
+        names.one(&name.name),
         names.relation(table),
         names.list(&columns),
         live.unwrap_or_default()
-    );
-    (made, named)
+    )
 }
 
 /// `index`, on `table`, which stood: built while the app goes on.
 pub(super) fn build(reading: &Reading, table: &Name, index: &IndexShape) -> Piece {
-    let (made, named) = creation(reading, table, index, true);
+    let name = name(reading, table, index, &[]);
+    let made = creation(reading, table, index, &name, true);
     let columns: Vec<_> = index.columns.iter().flatten().map(String::as_str).collect();
     let fails = index.unique.then(|| {
         let columns = columns.join(", ");
@@ -49,7 +53,7 @@ pub(super) fn build(reading: &Reading, table: &Name, index: &IndexShape) -> Piec
             "fails while two rows that stand hold the same {columns}"
         ))
     });
-    let gone = reading.names().relation(&named);
+    let gone = reading.names().relation(&name);
     Piece {
         place: Place::Outside,
         ..Piece::shared(

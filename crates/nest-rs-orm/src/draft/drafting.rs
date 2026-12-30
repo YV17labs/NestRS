@@ -172,7 +172,9 @@ impl Drafting {
         self.read().await?;
         let table = self.reading.table_of(settles.entity);
         match &settles.what {
-            Differing::NoTable(_) if ran => self.complete(table).await?,
+            Differing::NoTable(_) if ran => {
+                self.made.insert(table);
+            }
             Differing::NoIndex(index) | Differing::LiveIndex(index) if ran => {
                 self.replace(&table, index, &mut words).await?;
             }
@@ -230,43 +232,6 @@ impl Drafting {
             same.sort_unstable();
             same == columns && held.plain && left.contains(&Leftover::Index(held.name.clone()))
         })
-    }
-
-    /// Add to the last piece, which made `table`, each index its entities say.
-    async fn complete(&mut self, table: Name) -> Result<(), Ended> {
-        self.made.insert(table.clone());
-        loop {
-            let mut wanted: Vec<_> = self
-                .differences()
-                .into_iter()
-                .filter(|met| self.reading.table_of(met.entity) == table)
-                .filter_map(|met| match &met.what {
-                    Differing::NoIndex(index) | Differing::LiveIndex(index) => {
-                        Some((index.clone(), met))
-                    }
-                    _ => None,
-                })
-                .collect();
-            wanted.sort_by_key(|(index, _)| order(index));
-            let Some((index, met)) = wanted.first() else {
-                return Ok(());
-            };
-            if self.settled.insert(key(met), true).is_some() {
-                return Err(self.in_turn(met));
-            }
-            let (made, named) = indexes::creation(&self.reading, &table, index, false);
-            let gone = format!("DROP INDEX {};", self.reading.names().relation(&named));
-            let mut piece = Piece::shared(named.name, vec![made], vec![gone]);
-            let played = self.rehearsal.play(&mut piece).await?;
-            if let Played::Refused(_) = played {
-                self.pieces.push(piece);
-                return Ok(());
-            }
-            if let Some(last) = self.pieces.last_mut() {
-                last.up.append(&mut piece.up);
-            }
-            self.read().await?;
-        }
     }
 
     pub(super) fn say(&mut self, line: &str) {
@@ -523,16 +488,15 @@ impl Drafting {
                 }
             }
             Differing::NoIndex(index) if self.is_key_of(entity, index) => Stage::Key,
-            Differing::NoIndex(index) | Differing::LiveIndex(index) => Stage::Index(order(index)),
+            Differing::NoIndex(index) | Differing::LiveIndex(index) => Stage::Index(index.turn()),
         }
     }
 
     /// Whether `index` is the key of `entity`, and that of its table with it.
     fn is_key_of(&self, entity: &'static EntityInfo, index: &IndexShape) -> bool {
         let key: Vec<_> = columns::named(entity, entity.key);
-        let same = index.columns.iter().flatten().eq(&key) && index.unique && index.live.is_none();
         let of = self.reading.entities_of(&self.reading.table_of(entity));
-        same && tables::keyed(of).id == entity.id
+        index.is_key(&key) && tables::keyed(of).id == entity.id
     }
 
     fn is_unfilled(&self, table: &Name, column: &str) -> bool {
@@ -611,7 +575,7 @@ enum Stage {
     /// The rows that stand are given their value, which is then held to them.
     Fill,
     Key,
-    Index(Order),
+    Index((bool, Reverse<usize>)),
     /// A foreign key whose target no whole unique index finds yet.
     Waiting,
 }
@@ -629,14 +593,6 @@ fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
 
 fn key(met: &Difference) -> Key {
     (met.entity.id, met.to_string())
-}
-
-/// Which index is made first: a unique one, then one of more columns, for each may do the work of those
-/// after it.
-type Order = (bool, Reverse<usize>);
-
-fn order(index: &IndexShape) -> Order {
-    (!index.unique, Reverse(index.columns.len()))
 }
 
 fn refused(met: &Difference) -> Ended {

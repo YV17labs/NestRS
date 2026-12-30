@@ -1,5 +1,7 @@
 //! [`Leftover`] — what a table holds and none of its entities says.
 
+use std::cmp::Reverse;
+
 use crate::difference::answers;
 use crate::entity::EntityInfo;
 use crate::table_shape::{IndexShape, TableShape};
@@ -60,6 +62,38 @@ pub fn leftovers(entities: &[&'static EntityInfo], held: &TableShape) -> Vec<Lef
     let names = unsaid(&held.foreign_keys, &said, |key| key.name.as_ref());
     left.extend(names.into_iter().map(Leftover::ForeignKey));
     left
+}
+
+/// The indexes a table of `entities` needs, its key's among them: each one they say, but one that
+/// another does the work of, in the order they are built.
+pub fn needed(entities: &[&'static EntityInfo]) -> Vec<IndexShape> {
+    let shapes: Vec<_> = entities.iter().map(|of| TableShape::from(*of)).collect();
+    let said = shapes.iter().flat_map(|shape| {
+        let indexes = shape.indexes.iter();
+        indexes.map(move |index| (shape, index))
+    });
+    let mut said: Vec<_> = said.collect();
+    said.sort_by_key(|(_, index)| index.turn());
+    let mut needed: Vec<IndexShape> = Vec::new();
+    for (shape, index) in said {
+        if !needed.iter().any(|held| answers(shape, index, held)) {
+            needed.push(index.clone());
+        }
+    }
+    needed
+}
+
+impl IndexShape {
+    /// When it is built among others: a unique one first, then one of more columns, for each may do
+    /// the work of those after it.
+    pub fn turn(&self) -> (bool, Reverse<usize>) {
+        (!self.unique, Reverse(self.columns.len()))
+    }
+
+    /// Whether it is the unique index of every row by `columns` alone.
+    pub fn is_key(&self, columns: &[String]) -> bool {
+        self.unique && self.live.is_none() && self.columns.iter().flatten().eq(columns)
+    }
 }
 
 /// The names of `held` but those `said`, in order.

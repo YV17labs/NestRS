@@ -251,7 +251,7 @@ pub mod __private {
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
         lease::Lease,
-        leftover::{Leftover, leftovers},
+        leftover::{Leftover, leftovers, needed},
         literal::{Literal, Slot},
         local_date_time::LocalDateTime,
         minted::{Minted, counted},

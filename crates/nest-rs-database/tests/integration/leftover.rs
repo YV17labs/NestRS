@@ -2,7 +2,7 @@
 
 use nest_rs_database::__private::{
     BelongsTo, ColumnShape, Entity as _, ForeignKeyShape, IndexShape, Leftover, TableShape,
-    Timestamp, leftovers,
+    Timestamp, leftovers, needed,
 };
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
@@ -197,4 +197,29 @@ fn what_no_entity_says_is_left_over_and_what_one_says_is_said_by_one_alone() {
     };
     let left = leftovers(&[Rating::info()], &rating);
     assert_eq!(left, [of_index("rating_author_id_idx")]);
+}
+
+#[test]
+fn what_a_table_needs_is_each_index_said_but_one_another_does_the_work_of() {
+    let unnamed = |columns, unique, live| IndexShape {
+        name: None,
+        ..index("", columns, unique, live)
+    };
+    let of_article = [
+        unnamed(&["id"], true, false),
+        unnamed(&["slug"], true, true),
+        unnamed(&["title"], false, false),
+        unnamed(&["author_id"], false, false),
+    ];
+    assert_eq!(needed(&[Article::info()]), of_article);
+    // The key of the other is a unique index of every row, which the live ones' does not stand for.
+    let mut of_both = of_article.to_vec();
+    of_both.insert(2, unnamed(&["slug"], true, false));
+    assert_eq!(needed(&[Article::info(), Preview::info()]), of_both);
+    // Said first, the index of the relation is still that of the unique one.
+    let of_rating = [
+        unnamed(&["author_id", "score"], true, false),
+        unnamed(&["id"], true, false),
+    ];
+    assert_eq!(needed(&[Rating::info()]), of_rating);
 }

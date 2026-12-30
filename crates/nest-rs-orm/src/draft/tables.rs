@@ -1,9 +1,10 @@
 //! A table, as its entities say it.
 
-use nest_rs_database::__private::{EntityInfo, RelationInfo};
+use nest_rs_database::__private::{EntityInfo, RelationInfo, needed};
 
 use super::columns::{Definition, definition, name, named};
 use super::foreign_keys::{inline, may_point};
+use super::indexes;
 use super::names::{Name, Names, Suffix, derived, free};
 use super::notes::{commented, note, reads, stops};
 use super::object::Object;
@@ -18,7 +19,7 @@ pub(super) fn keyed(entities: &[&'static EntityInfo]) -> &'static EntityInfo {
 }
 
 /// `table`, which nothing is yet, as each of its `entities` says it: the columns of the first are
-/// followed by those the others alone read.
+/// followed by those the others alone read, and by its indexes.
 pub(super) fn create(reading: &Reading, table: &Name, entities: &[&'static EntityInfo]) -> Piece {
     let names = reading.names();
     let key = named(keyed(entities), keyed(entities).key);
@@ -61,6 +62,12 @@ pub(super) fn create(reading: &Reading, table: &Name, entities: &[&'static Entit
         format!("{named} PRIMARY KEY ({})", names.list(&key))
     });
     let table_name = names.relation(table);
+    let (mut indexes, mut named) = (Vec::new(), Vec::new());
+    for index in needed(entities).iter().filter(|index| !index.is_key(&key)) {
+        let name = indexes::name(reading, table, index, &named);
+        indexes.push(indexes::creation(reading, table, index, &name, false));
+        named.push(name);
+    }
     let whole = |stands_in: bool| {
         let last = said.len() + usize::from(closing.is_some());
         let mut lines: Vec<String> = Vec::new();
@@ -77,14 +84,15 @@ pub(super) fn create(reading: &Reading, table: &Name, entities: &[&'static Entit
                 .iter()
                 .map(|line| format!("    {}", line.trim_start())),
         );
-        format!("CREATE TABLE {table_name} (\n{}\n);", lines.join("\n"))
+        let made = format!("CREATE TABLE {table_name} (\n{}\n);", lines.join("\n"));
+        [vec![made], indexes.clone()].concat()
     };
     let to_write = said.iter().any(|(_, column)| column.to_write.is_some());
     Piece {
-        rehearsed: to_write.then(|| vec![whole(true)]),
+        rehearsed: to_write.then(|| whole(true)),
         ..Piece::shared(
             format!("create_{}", table.name),
-            vec![whole(false)],
+            whole(false),
             vec![format!("DROP TABLE {table_name};")],
         )
     }

@@ -6,6 +6,7 @@
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
 mod draft;
+mod embedded_probe;
 mod ended;
 mod error;
 mod exposure;
@@ -45,6 +46,7 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft};
+    pub use crate::embedded_probe::{EmbeddedProbe, EmbeddedProbeFallback};
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
     pub use crate::exposure::{Alone, Complete, Exposable, Expose, Exposes, nullable_schema};

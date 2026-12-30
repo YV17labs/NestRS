@@ -1,9 +1,7 @@
 //! `#[expose]` — what of a row goes out, the struct it goes out as, and each wire the row itself is
 //! refused.
 
-use nest_rs_codegen::__private::{
-    last_segment_ident, nth_generic_type, parse_each, site, type_label, ungrouped_type,
-};
+use nest_rs_codegen::__private::{nth_generic_type, parse_each, site, ungrouped_type};
 use nest_rs_codegen::{Grammar, Refusals, snake_case};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
@@ -13,7 +11,7 @@ use syn::spanned::Spanned as _;
 use syn::{Attribute, Expr, Field, ItemStruct, LitStr, Meta, Type, Visibility};
 
 use crate::entity::{Column, derived, place, quiet, taken};
-use crate::relation::{self, Kind};
+use crate::relation;
 
 /// Every key `#[expose]` takes on a field.
 const FIELD: Grammar = Grammar::new("expose", &["complexity", "embed", "nullable"]);
@@ -117,27 +115,47 @@ impl Exposure {
                 format!("{at_key}: {why} — take it off"),
             ));
         }
-        let mut before: Vec<&Exposed> = vec![];
-        for field in self.embedded() {
-            let Some(first) = before.iter().find(|first| first.added() == field.added()) else {
-                before.push(field);
-                continue;
-            };
-            let (one, other) = (type_label(&first.ty), type_label(&field.ty));
-            let are = if one == other {
-                format!("both `{one}`")
-            } else {
-                format!("a `{one}` and a `{other}`")
-            };
-            let why = format!(
-                "{}: `{}` and `{}` are {are}, which a row read with them cannot tell apart: name \
-                 each in a DTO",
-                site("expose", Some("embed")),
-                first.ident.unraw(),
-                field.ident.unraw(),
-            );
-            refusals.push(syn::Error::new(field.ident.span(), why));
-        }
+    }
+
+    /// What only the compiler tells, an alias hiding it from a macro: that each document says its
+    /// shape, and that no two embedded relations add the same to a row.
+    fn asked_of_types(&self) -> TokenStream {
+        let columns = self.fields.iter().filter(|field| field.embed.is_none());
+        let documents = columns.map(|field| {
+            let (at, ty) = (Span::call_site().located_at(field.ty.span()), &field.ty);
+            quote_spanned!(at=> ::nest_rs_database::__private::DocumentProbe::<#ty>::new().goes_out();)
+        });
+        let embedded: Vec<_> = self.embedded().collect();
+        let pairs = embedded.iter().enumerate();
+        let pairs =
+            pairs.flat_map(|(at, field)| embedded[..at].iter().map(move |one| (one, field)));
+        let relations = pairs.map(|(one, other)| {
+            let at = Span::call_site().located_at(other.ty.span());
+            let (one, other) = (one.added(), other.added());
+            quote_spanned!(at=>
+                ::nest_rs_orm::__private::EmbeddedProbe::<#one, #other>::new().told_apart();
+            )
+        });
+        let asked = [
+            (
+                quote!(::nest_rs_database::__private::DocumentProbeFallback),
+                documents.collect::<Vec<_>>(),
+            ),
+            (
+                quote!(::nest_rs_orm::__private::EmbeddedProbeFallback),
+                relations.collect(),
+            ),
+        ];
+        let asked = asked.into_iter().filter(|(_, asked)| !asked.is_empty());
+        let asked = asked.map(|(fallback, asked)| {
+            quote! {
+                const _: fn() = || {
+                    use #fallback as _;
+                    #(#asked)*
+                };
+            }
+        });
+        quote!(#(#asked)*)
     }
 
     /// The relations whose rows go out inside.
@@ -202,10 +220,7 @@ impl Exposure {
         let (whole, parted) = if embedded.is_empty() {
             (quote!(Self), quote!(row))
         } else {
-            let added = embedded.iter().map(|field| {
-                let (at, kind, to) = field.relation();
-                quote_spanned!(at=> #kind::Added<<#to as ::nest_rs_orm::__private::Exposable>::Row>)
-            });
+            let added = embedded.iter().map(|field| field.added());
             let locals = embedded.iter().map(|field| field.local());
             (quote!((Self, #(#added),*)), quote!((row, #(#locals),*)))
         };
@@ -227,6 +242,7 @@ impl Exposure {
         } else {
             (quote!(), quote!(), quote!())
         };
+        let asked = self.asked_of_types();
         let no_object = (cfg!(feature = "graphql") && !self.graphql).then(|| {
             let asked = quote!(::nest_rs_orm::__private::AnExposedRowIsNoObject<#exposed>);
             let row = quote!(::nest_rs_orm::__private::StoredRow);
@@ -277,6 +293,8 @@ impl Exposure {
             #exposes
 
             #no_object
+
+            #asked
 
             // Every key is written, a withheld one as `null`, once the row proved that it answers
             // the caller being written for.
@@ -384,11 +402,6 @@ impl Exposed {
             }
             (false, None) => {}
         }
-        if is_any_document(&field.ty) {
-            let why = "#[expose]: a document goes out by its type: declare it `Json<Preferences>`, \
-                       an `#[output]` of yours";
-            refusals.push(syn::Error::new_spanned(mark, why));
-        }
         let docs = field
             .attrs
             .iter()
@@ -494,9 +507,10 @@ impl Exposed {
         format_ident!("__{}", self.ident.unraw())
     }
 
-    /// Whether it reaches a list, and of which entity: what one like it adds to a row is alike.
-    fn added(&self) -> Option<(bool, &Type)> {
-        Kind::of(&self.ty).map(|(kind, to)| (kind == Kind::HasMany, to))
+    /// What it adds to a row, a relation being one.
+    fn added(&self) -> TokenStream {
+        let (at, kind, to) = self.relation();
+        quote_spanned!(at=> #kind::Added<<#to as ::nest_rs_orm::__private::Exposable>::Row>)
     }
 
     fn is_an_option(&self) -> bool {
@@ -597,15 +611,6 @@ fn exposes(entity: &Ident, exposed: &Ident, whole: bool) -> TokenStream {
             }
         }
     }
-}
-
-/// Whether `ty` is written as a document of any shape, `Json<serde_json::Value>`, an `Option` of
-/// one included.
-fn is_any_document(ty: &Type) -> bool {
-    let ty = ungrouped_type(ty);
-    let ty = nth_generic_type(ty, "Option", 0).unwrap_or(ty);
-    let held = nth_generic_type(ungrouped_type(ty), "Json", 0).map(ungrouped_type);
-    matches!(held, Some(Type::Path(held)) if last_segment_ident(&held.path) == "Value")
 }
 
 /// Refuse each derive among `attrs` that carries a row of `entity` across a wire.

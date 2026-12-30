@@ -107,6 +107,8 @@ mod difference;
 #[cfg(feature = "postgres")]
 mod direct_dialer;
 #[cfg(feature = "postgres")]
+mod document_probe;
+#[cfg(feature = "postgres")]
 mod engine;
 #[cfg(feature = "postgres")]
 mod engine_error;
@@ -284,6 +286,7 @@ pub mod __private {
         declared::Declared,
         difference::{Difference, Differing, differences},
         direct_dialer::{DirectDialer, SessionId},
+        document_probe::{DocumentProbe, DocumentProbeFallback},
         engine::Catalog,
         engine_error::{EngineError, ErrorClass},
         engines::{MIGRATION_LOCK, catalog},

@@ -1,7 +1,7 @@
 //! What `#[expose]` says that a column makes meaningless, and a derive that would write or read the
 //! row itself: each is refused where it is written.
 
-use nest_rs::database::__private::{BelongsTo, HasMany, HasOne, Json};
+use nest_rs::database::__private::{BelongsTo, HasMany};
 use nest_rs_orm_macros::entity;
 use serde::{Deserialize, Serialize};
 
@@ -17,10 +17,6 @@ pub struct Post {
     #[expose]
     #[expose(nullable)]
     pub body: String,
-    #[expose]
-    pub received: Json<serde_json::Value>,
-    #[expose]
-    pub answered: Option<Json<serde_json::Value>>,
     #[cfg_attr(windows, expose)]
     pub notes: String,
 }
@@ -49,13 +45,6 @@ pub struct BlogPost {
     pub editor_id: i64,
     #[expose(embed, nullable)]
     pub editor: BelongsTo<User>,
-    pub reviewer_id: i64,
-    #[expose(embed)]
-    pub reviewer: BelongsTo<User>,
-    #[expose(embed)]
-    pub first_reader: HasOne<User>,
-    #[expose(embed)]
-    pub readers: HasMany<User>,
     #[expose(embed = true)]
     pub banned: HasMany<User>,
 }

@@ -1,0 +1,201 @@
+error[E0277]: a document goes out by its type, and `nest_rs::database::__private::Json<JsonValue>` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:30:24
+   |
+23 | #[entity]
+   | --------- in this attribute macro expansion
+...
+30 |     pub written_whole: Json<serde_json::Value>,
+   |                        ^^^^ this goes out whole, whatever a later write puts there
+   |
+   = help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `nest_rs::database::__private::Json<JsonValue>`
+   = note: declare it `Json<Preferences>`, an `#[output]` of yours
+note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::goes_out`
+  --> $WORKSPACE/crates/nest-rs-database/src/document_probe.rs
+   |
+   | impl<T: AnyDocument> DocumentProbe<T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn goes_out(&self)
+   |     where
+   |         T: OfItsShape,
+   |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a document goes out by its type, and `nest_rs::database::__private::Json<JsonValue>` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:32:18
+   |
+23 | #[entity]
+   | --------- in this attribute macro expansion
+...
+32 |     pub aliased: Received,
+   |                  ^^^^^^^^ this goes out whole, whatever a later write puts there
+   |
+   = help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `nest_rs::database::__private::Json<JsonValue>`
+   = note: declare it `Json<Preferences>`, an `#[output]` of yours
+note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::goes_out`
+  --> $WORKSPACE/crates/nest-rs-database/src/document_probe.rs
+   |
+   | impl<T: AnyDocument> DocumentProbe<T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn goes_out(&self)
+   |     where
+   |         T: OfItsShape,
+   |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a document goes out by its type, and `std::option::Option<nest_rs::database::__private::Json<JsonValue>>` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:34:18
+   |
+23 | #[entity]
+   | --------- in this attribute macro expansion
+...
+34 |     pub perhaps: Perhaps<Received>,
+   |                  ^^^^^^^ this goes out whole, whatever a later write puts there
+   |
+   = help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `std::option::Option<nest_rs::database::__private::Json<JsonValue>>`
+   = note: declare it `Json<Preferences>`, an `#[output]` of yours
+note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::goes_out`
+  --> $WORKSPACE/crates/nest-rs-database/src/document_probe.rs
+   |
+   | impl<T: AnyDocument> DocumentProbe<T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn goes_out(&self)
+   |     where
+   |         T: OfItsShape,
+   |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a document goes out by its type, and `nest_rs::database::__private::Json<Vec<JsonValue>>` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:36:17
+   |
+23 | #[entity]
+   | --------- in this attribute macro expansion
+...
+36 |     pub listed: Json<Vec<Anything>>,
+   |                 ^^^^ this goes out whole, whatever a later write puts there
+   |
+   = help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `nest_rs::database::__private::Json<Vec<JsonValue>>`
+   = note: declare it `Json<Preferences>`, an `#[output]` of yours
+note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::goes_out`
+  --> $WORKSPACE/crates/nest-rs-database/src/document_probe.rs
+   |
+   | impl<T: AnyDocument> DocumentProbe<T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn goes_out(&self)
+   |     where
+   |         T: OfItsShape,
+   |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a document goes out by its type, and `nest_rs::database::__private::Json<BTreeMap<std::string::String, JsonValue>>` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:38:18
+   |
+23 | #[entity]
+   | --------- in this attribute macro expansion
+...
+38 |     pub by_name: Json<BTreeMap<String, Value>>,
+   |                  ^^^^ this goes out whole, whatever a later write puts there
+   |
+   = help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `nest_rs::database::__private::Json<BTreeMap<std::string::String, JsonValue>>`
+   = note: declare it `Json<Preferences>`, an `#[output]` of yours
+note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::goes_out`
+  --> $WORKSPACE/crates/nest-rs-database/src/document_probe.rs
+   |
+   | impl<T: AnyDocument> DocumentProbe<T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn goes_out(&self)
+   |     where
+   |         T: OfItsShape,
+   |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a document goes out by its type, and `nest_rs::database::__private::Json<serde_json::Map<std::string::String, JsonValue>>` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:40:17
+   |
+23 | #[entity]
+   | --------- in this attribute macro expansion
+...
+40 |     pub object: Json<serde_json::Map<String, Value>>,
+   |                 ^^^^ this goes out whole, whatever a later write puts there
+   |
+   = help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `nest_rs::database::__private::Json<serde_json::Map<std::string::String, JsonValue>>`
+   = note: declare it `Json<Preferences>`, an `#[output]` of yours
+note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::goes_out`
+  --> $WORKSPACE/crates/nest-rs-database/src/document_probe.rs
+   |
+   | impl<T: AnyDocument> DocumentProbe<T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn goes_out(&self)
+   |     where
+   |         T: OfItsShape,
+   |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a document goes out by its type, and `Payload` says none
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:42:18
+   |
+23 | #[entity]
+   | --------- in this attribute macro expansion
+...
+42 |     pub payload: Payload,
+   |                  ^^^^^^^ this goes out whole, whatever a later write puts there
+   |
+help: the trait `nest_rs::queue::__private::nest_rs_database::document_probe::OfItsShape` is not implemented for `Payload`
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:15:1
+   |
+15 | pub struct Payload(Json<Value>);
+   | ^^^^^^^^^^^^^^^^^^
+   = note: declare it `Json<Preferences>`, an `#[output]` of yours
+note: required by a bound in `nest_rs::database::__private::DocumentProbe::<T>::goes_out`
+  --> $WORKSPACE/crates/nest-rs-database/src/document_probe.rs
+   |
+   | impl<T: AnyDocument> DocumentProbe<T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn goes_out(&self)
+   |     where
+   |         T: OfItsShape,
+   |            ^^^^^^^^^^ required by this bound in `DocumentProbe::<T>::goes_out`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: two embedded relations add a `std::option::Option<users::User>`, which a row read with them cannot tell apart
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:70:17
+   |
+60 | #[entity]
+   | --------- in this attribute macro expansion
+...
+70 |     pub editor: BelongsTo<Reader>,
+   |                 ^^^^^^^^^ another relation above adds the same
+   |
+   = help: the trait `nest_rs_orm::embedded_probe::AddedOnce` is not implemented for `std::option::Option<users::User>`
+   = note: name each in a DTO
+note: required by a bound in `nest_rs_orm::__private::EmbeddedProbe::<T, T>::told_apart`
+  --> $WORKSPACE/crates/nest-rs-orm/src/embedded_probe.rs
+   |
+   | impl<T> EmbeddedProbe<T, T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn told_apart(&self)
+   |     where
+   |         T: AddedOnce,
+   |            ^^^^^^^^^ required by this bound in `EmbeddedProbe::<T, T>::told_apart`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: two embedded relations add a `std::option::Option<users::User>`, which a row read with them cannot tell apart
+  --> tests/integration/diagnostics/database/exposed_told_by_its_type.rs:72:23
+   |
+60 | #[entity]
+   | --------- in this attribute macro expansion
+...
+72 |     pub first_reader: HasOne<Reader>,
+   |                       ^^^^^^ another relation above adds the same
+   |
+   = help: the trait `nest_rs_orm::embedded_probe::AddedOnce` is not implemented for `std::option::Option<users::User>`
+   = note: name each in a DTO
+note: required by a bound in `nest_rs_orm::__private::EmbeddedProbe::<T, T>::told_apart`
+  --> $WORKSPACE/crates/nest-rs-orm/src/embedded_probe.rs
+   |
+   | impl<T> EmbeddedProbe<T, T> {
+   |     /// Refused, by a bound no type meets.
+   |     pub fn told_apart(&self)
+   |     where
+   |         T: AddedOnce,
+   |            ^^^^^^^^^ required by this bound in `EmbeddedProbe::<T, T>::told_apart`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

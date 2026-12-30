@@ -63,6 +63,9 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   handler answers misses a field of a DTO, a map and a body written by hand.
 - **What a column is on the wire is read off its type.** Correctness: a word read by its spelling
   loses GraphQL's `ID` under an alias.
+- **What is refused by a type is asked of the compiler** (`document_probe.rs`, `embedded_probe.rs`): a
+  document of any shape, whatever list, map or `#[column_type]` keeps it, and two embedded relations
+  that add the same. Security: read by its spelling, an alias opened the whole document.
 - **`ExposedPost` in Rust, `Post` on every wire.** The owner's, 2026-12-22.
 - **The proof, its refusals and its lines are one code for both ORMs.** Correctness: of two copies of
   a guard, one drifts.
@@ -90,10 +93,9 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 - A `#[column_type]` whose `TryFrom` changes what it reads is judged on the value it kept, not on the
   one the column holds.
 - An infinite `f64` is `null` in JSON, which has no word for it, and the schema does not say so.
-- The macro reads two things by their spelling: a `Json<serde_json::Value>` under an alias goes out,
-  which review holds, and an `Option` under an alias counts as a column no grant may withhold, so a
-  grant withholding it is refused when it is built. Two embedded relations of one entity, written by
-  two paths, are not told alike; each is judged by its own rules still.
+- An `Option` under an alias counts as a column no grant may withhold, so a grant withholding it is
+  refused when it is built, naming the column: write `Option` whole. The sentence its schema says is
+  written before any type is known, so the compiler does not tell it in time.
 - An embedded list is whole. `.with(Post::comments.limit(20))` bounds it in the service, and what
   grows without end is a page of its own.
 

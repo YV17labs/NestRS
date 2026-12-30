@@ -1538,7 +1538,8 @@ A developer runs it on their own machine, like every other provider
   `delete`, `soft_delete`, `update` and `update_many`. A row moved between two parents its
   caller may both reach was left out of the write, and is now written. A subquery in the
   condition given to `update_many` had both faults, and holds as a rule now does. What either
-  reads in the other table stays as it was when the write began.
+  reads in the other table stays as it was when the write began. Also fixed in 7.2.0, but for
+  `update_many`, which 7.x has not.
   ([Relational scoping](https://nestrs.dev/main/authz/#relational-scoping))
 
 - **A rule on a relation holds what its relation says.** Where the filter handed to

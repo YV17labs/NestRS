@@ -17,7 +17,9 @@ impl Drafting {
         let mut met = self.differences();
         // An answer said that a trigger fills one computed.
         met.retain(|met| {
-            let computed = met.column.is_some_and(|place| is_computed(met.entity, place));
+            let computed = met
+                .column
+                .is_some_and(|place| is_computed(met.entity, place));
             !computed && self.is_left_to_a_trigger(met)
         });
         for met in met {

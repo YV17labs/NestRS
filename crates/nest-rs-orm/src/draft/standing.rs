@@ -283,12 +283,14 @@ THEN json_build_object(
                             WHERE a.attcollation <> o.rule)
                         AND NOT EXISTS (
                             SELECT FROM pg_constraint
-                            WHERE conindid = i.indexrelid AND contype IN ('p', 'u')
+                            WHERE conrelid = c.oid AND conindid = i.indexrelid
+                                AND contype IN ('p', 'u')
                                 AND condeferrable),
                     'definition', pg_get_indexdef(i.indexrelid, 0, true),
                     'constraint', (
                         SELECT pg_get_constraintdef(oid, true) FROM pg_constraint
-                        WHERE conindid = i.indexrelid AND contype IN ('p', 'u', 'x')))
+                        WHERE conrelid = c.oid AND conindid = i.indexrelid
+                            AND contype IN ('p', 'u', 'x')))
                 FROM pg_index i
                 JOIN pg_class r ON r.oid = i.indexrelid
                 JOIN pg_am m ON m.oid = r.relam

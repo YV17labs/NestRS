@@ -3,8 +3,10 @@
 use std::any::TypeId;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use nest_rs_core::__private::LineSafe;
+use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     ColumnInfo, Difference, Differing, EntityInfo, IndexShape, Leftover, SqlType, TableShape,
     differences, leftovers,
@@ -17,9 +19,9 @@ use super::columns;
 use super::file::files;
 use super::foreign_keys::{self, may_point};
 use super::indexes;
+use super::joined::{self, Retyped, joined};
 use super::labels::{self, Said};
 use super::names::Name;
-use super::joined::{self, Retyped, joined};
 use super::object::Object;
 use super::outcome::Outcome;
 use super::piece::Piece;
@@ -102,10 +104,10 @@ pub(super) struct Drafting {
 /// What settles one difference: its pieces, in the order they are applied in, none where it is left.
 struct Step {
     settles: Difference,
-    pieces: Vec<Piece>,
-    /// What its line says was done, where it has one.
     /// The others its pieces settle.
     also: Vec<Difference>,
+    pieces: Vec<Piece>,
+    /// What its line says was done, where it has one.
     words: Option<String>,
 }
 
@@ -130,8 +132,10 @@ impl Drafting {
 
     /// Settle each difference, one after the other: what stands is read again after each.
     async fn settle(&mut self) -> Result<(), Ended> {
+        let mut last = Instant::now();
         while let Some(step) = self.next()? {
             self.take(step).await?;
+            self.told(&mut last);
         }
         Ok(())
     }
@@ -161,11 +165,11 @@ impl Drafting {
     async fn take(&mut self, step: Step) -> Result<(), Ended> {
         let Step {
             settles,
+            also,
             pieces,
             words,
         } = step;
         let says = words.is_some();
-            also,
         let mut words = words.unwrap_or_default();
         let mut ran = !pieces.is_empty();
         for piece in pieces {
@@ -261,8 +265,23 @@ impl Drafting {
 
     /// Each of them, and when it is settled.
     fn staged(&self) -> Vec<(Stage, Difference)> {
+        let turns = self.turns();
         let met = self.differences().into_iter();
-        met.map(|met| (self.stage(&met), met)).collect()
+        met.map(|met| (self.stage(&met, &turns), met)).collect()
+    }
+
+    /// Say how far it is, where the last line is old.
+    fn told(&self, last: &mut Instant) {
+        const EVERY: Duration = Duration::from_secs(2);
+        if last.elapsed() < EVERY {
+            return;
+        }
+        let staged = self.staged().into_iter();
+        let left = staged
+            .filter(|(stage, met)| *stage != Stage::Kept && !self.settled.contains_key(&key(met)));
+        let settled = self.settled.len();
+        tracing::info!(target: ORM, settled, left = left.count(), "drafting");
+        *last = Instant::now();
     }
 
     /// The next difference to settle, and how; `None` once each is.
@@ -309,6 +328,7 @@ impl Drafting {
             Some(Step {
                 pieces: vec![labels::add(&self.reading, name, label, &said.labels)],
                 settles,
+                also: Vec::new(),
                 words: Some("added".into()),
             })
         })
@@ -328,7 +348,6 @@ impl Drafting {
                 pieces.push(tables::create(reading, &table, entities));
                 (pieces, "created".into())
             }
-                also: Vec::new(),
             Differing::NoColumn => {
                 let mut pieces = self.made_for(None, [entity.columns[place].sql], types);
                 let (piece, words) = columns::add(reading, &table, entity, place);
@@ -344,6 +363,7 @@ impl Drafting {
                     let pieces = [fill].into_iter().chain(required).collect();
                     return Ok(Step {
                         settles: met,
+                        also: Vec::new(),
                         pieces,
                         words: None,
                     });
@@ -363,7 +383,6 @@ impl Drafting {
                 columns::loosen(reading, &table, name, false),
                 "may be null from now on",
             ),
-                        also: Vec::new(),
             Differing::Unfilled => match columns::unfilled(entity, place) {
                 None => one(
                     columns::count(reading, &table, entity, place),
@@ -428,31 +447,12 @@ impl Drafting {
         };
         Ok(Step {
             settles: met,
+            also: Vec::new(),
             pieces,
             words: Some(words),
         })
     }
 
-    /// Whether `met` is what its entity does without, and another of the table asks for.
-    fn is_read(&self, met: &Difference) -> bool {
-        let column = met.column.map(|place| columns::name(met.entity, place));
-        let (name, asks): (_, fn(&ColumnInfo) -> bool) = match (&met.what, column) {
-            (Differing::UnknownRequired(name), _) => (name.clone(), |_| true),
-            (Differing::Nullable(false), Some(column)) => (column, |other| !other.nullable),
-            (Differing::Defaulted, Some(column)) => (column, |other| !other.given),
-            _ => return false,
-        };
-        let of = self.reading.entities_of(&self.reading.table_of(met.entity));
-        let mut others = of.iter().filter(|one| one.id != met.entity.id);
-        others.any(|one| {
-            let mut columns = one.columns.iter();
-            columns.any(|other| other.name.to_string() == name && asks(other))
-            also: Vec::new(),
-        })
-    }
-
-    /// Whether `met`, a column nothing fills but a trigger may, stays so: one computed is asked, for
-    /// its values.
     /// What gives the column of `met` its field's type, and each one a foreign key joins to it.
     fn retyped(&self, met: Difference, types: &BTreeMap<Name, Said>) -> Step {
         let reading = &self.reading;
@@ -495,6 +495,25 @@ impl Drafting {
         }
     }
 
+    /// Whether `met` is what its entity does without, and another of the table asks for.
+    fn is_read(&self, met: &Difference) -> bool {
+        let column = met.column.map(|place| columns::name(met.entity, place));
+        let (name, asks): (_, fn(&ColumnInfo) -> bool) = match (&met.what, column) {
+            (Differing::UnknownRequired(name), _) => (name.clone(), |_| true),
+            (Differing::Nullable(false), Some(column)) => (column, |other| !other.nullable),
+            (Differing::Defaulted, Some(column)) => (column, |other| !other.given),
+            _ => return false,
+        };
+        let of = self.reading.entities_of(&self.reading.table_of(met.entity));
+        let mut others = of.iter().filter(|one| one.id != met.entity.id);
+        others.any(|one| {
+            let mut columns = one.columns.iter();
+            columns.any(|other| other.name.to_string() == name && asks(other))
+        })
+    }
+
+    /// Whether `met`, a column nothing fills but a trigger may, stays so: one computed is asked, for
+    /// its values.
     pub(super) fn is_left_to_a_trigger(&self, met: &Difference) -> bool {
         let table = self.reading.table_of(met.entity);
         let (Differing::Unfilled, Some(place)) = (&met.what, met.column) else {
@@ -506,7 +525,7 @@ impl Drafting {
     }
 
     /// When `met` is settled among the others.
-    fn stage(&self, met: &Difference) -> Stage {
+    fn stage(&self, met: &Difference, turns: &BTreeMap<Name, (usize, usize)>) -> Stage {
         let entity = met.entity;
         let column = |name| Object::Column(self.reading.table_of(entity), name);
         match &met.what {
@@ -531,7 +550,11 @@ impl Drafting {
                 Stage::Kept
             }
             Differing::UnknownRequired(_) => Stage::Null,
-            Differing::NoTable(_) => self.turn(self.reading.table_of(entity)),
+            Differing::NoTable(_) => {
+                let table = self.reading.table_of(entity);
+                let (points_to, pointed_by) = turns.get(&table).copied().unwrap_or_default();
+                Stage::Table(points_to, Reverse(pointed_by), table)
+            }
             Differing::NoColumn if entity.columns[met.column.unwrap_or_default()].generated => {
                 Stage::Computed
             }
@@ -573,21 +596,33 @@ impl Drafting {
         unfilled.any(|(of, name)| of == table && name == column)
     }
 
-    /// When `table`, a missing one, is made: first the one that points to the fewest others, then the
-    /// one the most point to. A key that points to none yet is added once it stands.
-    fn turn(&self, table: Name) -> Stage {
+    /// Of each missing table, how many others it points to and how many point to it: first is made
+    /// the one that points to the fewest, then the one the most point to. A key that points to none
+    /// yet is added once it stands.
+    fn turns(&self) -> BTreeMap<Name, (usize, usize)> {
         let reading = &self.reading;
         let held = reading.entities.iter().zip(&reading.catalog.tables);
         let missing = held.filter(|(_, held)| held.is_none());
-        let missing: BTreeSet<_> = missing.map(|(of, _)| reading.table_of(of)).collect();
-        let waits = |from: &Name, to: &Name| {
-            let of = reading.entities_of(from).iter();
-            let mut relations = of.flat_map(|entity| entity.relations);
-            from != to && relations.any(|by| reading.table_of((by.target)()) == *to)
-        };
-        let waiting = missing.iter().filter(|other| waits(&table, other));
-        let waited = missing.iter().filter(|other| waits(other, &table));
-        Stage::Table(waiting.count(), Reverse(waited.count()), table)
+        let missing: Vec<_> = missing.map(|(of, _)| (*of, reading.table_of(of))).collect();
+        let mut turns: BTreeMap<_, _> = missing
+            .iter()
+            .map(|(_, table)| (table.clone(), (0, 0)))
+            .collect();
+        let points = missing.iter().flat_map(|(of, from)| {
+            let to = of
+                .relations
+                .iter()
+                .map(|by| reading.table_of((by.target)()));
+            to.map(move |to| (from, to))
+        });
+        let points: BTreeSet<_> = points.filter(|(from, to)| *from != to).collect();
+        for (from, to) in points {
+            if let Some((_, pointed_by)) = turns.get_mut(&to) {
+                *pointed_by += 1;
+                turns.entry(from.clone()).or_default().0 += 1;
+            }
+        }
+        turns
     }
 
     pub(super) fn types(&self) -> BTreeMap<Name, Said> {

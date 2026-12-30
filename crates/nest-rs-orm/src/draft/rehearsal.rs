@@ -129,7 +129,8 @@ impl Rehearsal {
             session,
             entities: entities.to_vec(),
         };
-        let quiet = "SET client_min_messages = error";
+        // The catalog is read after each statement: the server would compile what it runs in no time.
+        let quiet = "SET client_min_messages = error; SET jit = off";
         rehearsal.run(quiet).await.map_err(|met| unread(&met))?;
         let reading = rehearsal.read().await?;
         let filled = reading.standing.tables.iter().filter(|table| table.filled);

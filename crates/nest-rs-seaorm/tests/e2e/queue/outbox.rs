@@ -29,7 +29,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::harness::{NoMigrations, answered};
+use crate::harness::{NoMigrations, answered, waiting_on_a_lock};
 
 /// How long a test waits for the relay or for Postgres.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -571,20 +571,6 @@ async fn a_cancel_inside_a_unit_deletes_the_record_no_relay_filed() {
     .expect("committed");
     assert!(kept(&app).await.is_empty());
     app.close().await;
-}
-
-/// How many statements on `db`'s database wait for a lock another holds.
-async fn waiting_on_a_lock(db: &DatabaseConnection) -> i64 {
-    db.query_one_raw(Statement::from_string(
-        sea_orm::DatabaseBackend::Postgres,
-        "SELECT count(*) AS waiting FROM pg_stat_activity \
-         WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    ))
-    .await
-    .expect("the server's activity is read")
-    .expect("a row")
-    .try_get("", "waiting")
-    .expect("a count")
 }
 
 /// Cancel `receipt` inside a unit of `app`'s while the relay holds its record

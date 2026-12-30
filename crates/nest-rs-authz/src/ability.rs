@@ -208,7 +208,7 @@ impl When {
         }
     }
 
-    /// What an update's `RETURNING` asks of it, or `None` when a predicate is not the keyed
+    /// What a write asks of it for its one row, or `None` when a predicate is not the keyed
     /// subject's.
     fn written<E: EntityTrait>(&self) -> Option<Condition> {
         Some(match self {
@@ -1156,20 +1156,18 @@ pub fn columns_read<E: EntityTrait>(ability: &Ability, action: Action) -> Vec<E:
     E::Column::iter().filter(|&column| read(column)).collect()
 }
 
-/// The condition the row of `E` a write stored must meet, for that write's `RETURNING` alone:
-/// the rules of `action`, a concrete one, permitting each column of `chosen`, its caller's.
+/// The condition the one row of `E` a write finds, or stored, must meet: the rules of `action`,
+/// a concrete one, permitting each column of `chosen`, its caller's
+/// ([`Ability::condition_for_columns`]), asked of the row by its own keys.
 pub fn condition_as_written<E: EntityTrait>(
     ability: &Ability,
     action: Action,
     chosen: &[E::Column],
-) -> Condition {
+) -> Result<Condition, ColumnsRefused> {
     let chosen: Vec<&'static str> = chosen.iter().map(IdenStatic::as_str).collect();
-    ability
-        .condition_setting(&chosen, |rules| {
-            rules.condition_of_columns(action, TypeId::of::<E>(), &chosen, Rule::written::<E>)
-        })
-        // A column no grant permits is refused before the write: closed all the same.
-        .unwrap_or_else(|_| no_row())
+    ability.condition_setting(&chosen, |rules| {
+        rules.condition_of_columns(action, TypeId::of::<E>(), &chosen, Rule::written::<E>)
+    })
 }
 
 #[cfg(test)]
@@ -3457,11 +3455,10 @@ mod tests {
 
             let held = |column| {
                 post::Entity::find()
-                    .filter(condition_as_written::<post::Entity>(
-                        &both,
-                        Action::Update,
-                        &[column],
-                    ))
+                    .filter(
+                        condition_as_written::<post::Entity>(&both, Action::Update, &[column])
+                            .unwrap_or_else(|_| no_row()),
+                    )
                     .build(DatabaseBackend::Postgres)
                     .to_string()
             };

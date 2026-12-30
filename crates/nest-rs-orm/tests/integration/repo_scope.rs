@@ -138,10 +138,45 @@ async fn what_a_row_can_fail_is_asked_of_those_its_caller_reads_alone() {
     let (_, order) = ordered.split_once(" ORDER BY ").expect("an order");
     let by = r#"CASE WHEN t1."deleted_at" IS NULL AND t1."org_id" = $2::int8 THEN (t1."id" + ($3::int8)) END DESC, t1."id" DESC"#;
     assert_eq!(order, by);
-    // One who reads every row learns nothing of them by an error.
-    let every = text(asked(For::Job, Repo::unscoped().filter(sum())).await);
-    let bare = format!(r#"{LIVE} AND (t1."id" + ($1::int8)) > $2::int8"#);
-    assert_eq!(every, bare);
+}
+
+/// A deleted row is out of the reach of one who reads every row too.
+#[tokio::test]
+async fn what_a_row_can_fail_is_asked_of_the_live_ones_whoever_asks() {
+    let every = || For::Caller(ability(|rules| rules.can(Read, (Post, Author, Line))));
+    let sum = || (Post::id + 1).gt(2);
+    let shield =
+        |row: &str, asks: &str| format!(r#"CASE WHEN {row}."deleted_at" IS NULL THEN {asks} END"#);
+    let of_posts = format!(
+        "{LIVE} AND {}",
+        shield("t1", r#"(t1."id" + ($1::int8)) > $2::int8"#)
+    );
+    for (of, posts) in [
+        (every(), Repo::<Post>::scoped(Read)),
+        (For::Job, Repo::<Post>::unscoped().limit(20)),
+    ] {
+        // A row is found live before it is put in an order.
+        let select = posts.filter(sum()).order_by((Post::id + 1).desc());
+        let asked = text(asked(of, select).await);
+        let (filter, order) = asked.split_once(" ORDER BY ").expect("an order");
+        assert_eq!(filter, of_posts);
+        assert!(
+            order.starts_with(r#"(t1."id" + ($3::int8)) DESC"#),
+            "{order}"
+        );
+    }
+    let related = Repo::<Post>::unscoped().filter(Post::author.has((Author::id + 1).gt(2)));
+    let related = text(asked(For::Job, related).await);
+    let of_authors = shield("t2", r#"(t2."id" + ($1::int8)) > $2::int8"#);
+    assert!(related.contains(&of_authors), "{related}");
+    // One no soft delete keeps hides none.
+    let lines = unserved(every(), async {
+        Repo::<Line>::scoped(Read)
+            .filter(Line::each.gt(1))
+            .statement()
+    });
+    let lines = unqualified(lines.await.expect("a statement").text());
+    assert!(lines.contains(r#" WHERE t1."each" > $1::int8"#), "{lines}");
 }
 
 /// The server computes a generated column as it reads it, unless its table stores it, which it does

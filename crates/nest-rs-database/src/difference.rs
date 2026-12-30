@@ -185,10 +185,10 @@ fn unlike(
 /// That `relation` points to a column by which several rows of its entity may be found.
 fn not_a_key(relation: &RelationInfo) -> Option<(Option<usize>, Differing)> {
     let (target, to) = ((relation.target)(), relation.found_by().name);
-    if target.is_unique(&[to]) && (target.deleted_at.is_none() || target.is_key(to)) {
+    let live = target.is_unique(&[to]);
+    if live && (target.deleted_at.is_none() || target.is_key(to)) {
         return None;
     }
-    let live = target.is_unique(&[to]);
     Some((
         Some(relation.key),
         Differing::NotAKey(target.column(to), live),

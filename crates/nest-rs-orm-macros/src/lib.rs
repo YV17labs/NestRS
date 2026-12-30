@@ -94,8 +94,8 @@ mod relation;
 /// relation, under the field's name and visibility: a method of the entity cannot take a
 /// column's name. A condition asks something of the rows a relation finds,
 /// `Post::author.has(User::banned.eq(false))`, or whether there is any,
-/// `Post::comments.exists()`. `Post` is a value too, which a rule on its rows names. Any other derive stands under `#[entity]`: above it, it would read the relations,
-/// which are taken off.
+/// `Post::comments.exists()`. `Post` is a value too, which a rule on its rows names. Any other
+/// derive stands under `#[entity]`: above it, it would read the relations, which are taken off.
 #[proc_macro_attribute]
 pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entity::entity(args.into(), input.into())).into()

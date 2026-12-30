@@ -45,7 +45,7 @@ impl<E: Entity> Repo<E> {
     }
 
     /// The same rows, those deleted among them: an administrator's view of what was deleted, never
-    /// a read that means to show what stands.
+    /// a read that means to show what stands. What a relation reaches from them is live all the same.
     pub fn with_tombstones<A: ActionMarker>(action: A) -> RepoSelect<E>
     where
         E: SoftDeletable,

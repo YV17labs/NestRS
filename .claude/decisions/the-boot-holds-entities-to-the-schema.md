@@ -128,3 +128,11 @@ deleted ones.
 The limit on the app's search path narrows to what the app writes itself, its own texts and its
 triggers: a statement of the ORM names the schema of each operator and function it calls
 (`the-orm-holds-every-row-to-its-caller.md`).
+
+## 2026-12-30 — what a relation goes by
+
+Three more refuse the boot, each naming the relation and the line that corrects it: a `HasMany` or
+a `HasOne` that no relation of the other entity answers, by that key and to that column; a `HasOne`
+with no order whose key several rows may hold; and a relation pointing to a column that is not
+unique over every row, deleted ones included, since a foreign key is held to those too
+(`the-orm-loads-its-relations.md`).

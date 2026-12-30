@@ -132,7 +132,8 @@ impl<E, K: RelationKind, R> Clone for Relation<E, K, R> {
 }
 
 impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
-    /// Of the rows it reaches, those that meet `condition` too.
+    /// Of the rows it reaches, those that meet `condition` too. A row left with none stays: a select
+    /// drops it where it asks [`exists`](Self::exists).
     pub fn filter(mut self, condition: Condition<K::To>) -> Self {
         self.asked.filter(condition);
         self

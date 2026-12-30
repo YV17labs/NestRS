@@ -38,8 +38,10 @@ names any of it until apps are handed the ORM.
 - The command printed to be pasted leaves in place all that may be: a rename or a drop in it would
   be a guess one paste away.
 - What destroys is written where `--drop` names it, and nowhere else. What no entity says and no
-  answer drops stays, and is listed with what it still does. Neither SeaORM's record nor a check or a
-  view is ever mentioned; a trigger is, where it may fill a column the table does not.
+  answer drops stays, and is listed with what it still does. So is a foreign key no relation
+  says, which the boot tells too: no one's rules hold what a write gives it. Neither SeaORM's record
+  nor a check or a view is ever mentioned; a trigger is, where it may fill a column the table does
+  not.
 - What holds another leaves before it, in whatever order the drops are named: a key before the index
   and the columns it stands on, a column before its type. Where nothing says that it leaves, the
   refusal names it.

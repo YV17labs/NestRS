@@ -174,23 +174,23 @@ async fn a_required_column_is_filled_by_the_developer_then_held_to_its_rows() {
         id: Uuid,
         title: String,
         votes: i32,
-        org_id: Uuid,
-        org: BelongsTo<Org>,
+        owner_id: Uuid,
+        owner: BelongsTo<Org>,
         deleted_at: Option<Timestamp>,
     }
     let files = Change {
         entities: vec![Org::info(), Post::info()],
         said: &[
-            r#"Post.org_id: no column "org_id"; added as uuid; to write: the org_id of each row that stands"#,
-            "Post.org_id: no index on (org_id); built",
+            r#"Post.owner_id: no column "owner_id"; added as uuid; to write: the owner_id of each row that stands"#,
+            "Post.owner_id: no index on (owner_id); built",
         ],
         written: &[
             (
-                "-- UPDATE post SET org_id = … WHERE org_id IS NULL;",
-                "UPDATE post SET org_id = (SELECT id FROM org) WHERE org_id IS NULL;",
+                "-- UPDATE post SET owner_id = … WHERE owner_id IS NULL;",
+                "UPDATE post SET owner_id = (SELECT id FROM org) WHERE owner_id IS NULL;",
             ),
         ],
-        holds: "(SELECT count(*) = 9 FROM post JOIN org ON org.id = org_id)",
+        holds: "(SELECT count(*) = 9 FROM post JOIN org ON org.id = owner_id)",
         ..Change::of::<Post>(POST, POSTS)
     }
     .drafted()
@@ -198,26 +198,26 @@ async fn a_required_column_is_filled_by_the_developer_then_held_to_its_rows() {
     assert_eq!(
         files,
         [
-            "ALTER TABLE post ADD COLUMN org_id uuid REFERENCES org (id) ON DELETE RESTRICT;\n\n\
+            "ALTER TABLE post ADD COLUMN owner_id uuid REFERENCES org (id) ON DELETE RESTRICT;\n\n\
              -- from the moment this is applied, a release still running that says nothing of \
-             org_id is refused its inserts, and its updates of a row whose org_id is null\n\
+             owner_id is refused its inserts, and its updates of a row whose owner_id is null\n\
              -- to have none refused, take two releases: in the first the field is an Option, \
              which it writes, and the rows that stand are filled; in the second it is required\n\
-             ALTER TABLE post ADD CONSTRAINT post_org_id_not_null NOT NULL org_id NOT VALID;\n\n\
-             -- down\nALTER TABLE post ALTER COLUMN org_id DROP NOT NULL;\n\n\
-             ALTER TABLE post DROP COLUMN org_id;\n",
-            "-- to write: the org_id of each row of post that stands. If one value is right \
+             ALTER TABLE post ADD CONSTRAINT post_owner_id_not_null NOT NULL owner_id NOT VALID;\n\n\
+             -- down\nALTER TABLE post ALTER COLUMN owner_id DROP NOT NULL;\n\n\
+             ALTER TABLE post DROP COLUMN owner_id;\n",
+            "-- to write: the owner_id of each row of post that stands. If one value is right \
              for every row: write #[column(default = …)], delete these files and their lines in \
              the list, then draft again\n\
-             -- UPDATE post SET org_id = … WHERE org_id IS NULL;\n\n\
+             -- UPDATE post SET owner_id = … WHERE owner_id IS NULL;\n\n\
              -- down\n-- nothing: the column leaves with the file that added it\n",
             "-- reads every row of post, which is read and written meanwhile\n\
-             -- fails if a row still has a null org_id; nothing is changed\n\
-             ALTER TABLE post VALIDATE CONSTRAINT post_org_id_not_null;\n\n\
+             -- fails if a row still has a null owner_id; nothing is changed\n\
+             ALTER TABLE post VALIDATE CONSTRAINT post_owner_id_not_null;\n\n\
              -- down\n-- nothing: the constraint leaves with the file that added it\n",
             "-- outside a transaction\n\
-             CREATE INDEX CONCURRENTLY post_org_id_idx ON post (org_id);\n\n\
-             -- down\nDROP INDEX CONCURRENTLY post_org_id_idx;\n",
+             CREATE INDEX CONCURRENTLY post_owner_id_idx ON post (owner_id);\n\n\
+             -- down\nDROP INDEX CONCURRENTLY post_owner_id_idx;\n",
         ]
     );
 }

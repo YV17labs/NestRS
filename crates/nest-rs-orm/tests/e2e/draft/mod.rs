@@ -1,5 +1,8 @@
 //! Covers `src/draft/`: what is drafted is applied, undone and applied again by the very runner an
 //! app's `migrate` binary is.
+//!
+//! Its entities are linked beside the suite's others: the key of a relation they say of `post` is a
+//! key of the blog's `Post` too, where it has that column.
 
 mod answer;
 mod drafting;

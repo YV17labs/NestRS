@@ -1,7 +1,5 @@
 //! [`ErasedCondition`] — a condition whose entity its keeper knows, and not its type.
 
-use std::collections::HashSet;
-
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node, Op};
@@ -62,17 +60,25 @@ impl ErasedCondition {
 
     /// The columns of its row it reads, but in `old`, each once.
     pub fn columns(&self) -> Vec<ColumnName> {
-        let mut columns = Vec::new();
-        self.0.columns(&mut columns);
-        let mut named = HashSet::new();
-        columns.retain(|column| named.insert(*column));
-        columns
+        let (mut read, mut each) = (Vec::new(), Vec::new());
+        self.0.columns(&mut read);
+        for column in read {
+            if !each.contains(&column) {
+                each.push(column);
+            }
+        }
+        each
     }
 
     /// Whether the values `set` sets say alone that no row holding them meets it: that one of them
     /// is not what it holds its column to. What it asks otherwise is the database's to say.
     pub(crate) fn excludes(&self, set: &Changeset) -> bool {
         self.0.excludes(set)
+    }
+
+    /// Whether its shape alone says that every row meeting it holds `value` in `column`.
+    pub(crate) fn holds(&self, column: ColumnName, value: &Value) -> bool {
+        self.0.holds(column, value)
     }
 
     /// The columns a row meeting it holds one value in, `pinned` with it, and in `other` those
@@ -121,6 +127,19 @@ impl Node {
         }
     }
 
+    fn holds(&self, column: ColumnName, value: &Value) -> bool {
+        match self {
+            Self::Compare(Expr::Column(held), Op::Eq, Expr::Value(to)) => {
+                *held == column && to == value
+            }
+            Self::All(nodes) => nodes.iter().any(|node| node.holds(column, value)),
+            Self::Any(nodes) => {
+                !nodes.is_empty() && nodes.iter().all(|node| node.holds(column, value))
+            }
+            _ => false,
+        }
+    }
+
     fn columns(&self, columns: &mut Vec<ColumnName>) {
         match self {
             Self::Compare(left, _, right) | Self::Distinct(left, right) => {
@@ -161,6 +180,40 @@ impl Node {
             // The row its key points to is asked of, and not the key.
             Self::Related(_) => {}
             constrained => constrained.columns(other),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_condition_holds_a_column_to_a_value_where_every_row_meeting_it_has_it() {
+        let [key, other] = ["author_id", "org_id"].map(ColumnName::new);
+        let asked = |column, op, value| {
+            Node::Compare(Expr::Column(column), op, Expr::Value(Value::BigInt(value)))
+        };
+        let one = || asked(key, Op::Eq, 1);
+        let two = || asked(key, Op::Eq, 2);
+        let org = || asked(other, Op::Eq, 1);
+        for (node, held) in [
+            (one(), true),
+            (two(), false),
+            (org(), false),
+            (asked(key, Op::Ne, 1), false),
+            (Node::All(vec![org(), one()]), true),
+            (Node::All(vec![org(), two()]), false),
+            (Node::All(vec![]), false),
+            (Node::Any(vec![one(), Node::All(vec![org(), one()])]), true),
+            (Node::Any(vec![one(), org()]), false),
+            (Node::Any(vec![]), false),
+            (Node::Not(Box::new(one())), false),
+            // Asked of the row an update found, and not of the one it leaves.
+            (Node::OfOld(Box::new(one())), false),
+        ] {
+            let holds = ErasedCondition(node).holds(key, &Value::BigInt(1));
+            assert_eq!(holds, held);
         }
     }
 }

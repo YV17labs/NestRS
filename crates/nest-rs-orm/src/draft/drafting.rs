@@ -476,6 +476,7 @@ impl Drafting {
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
             | Differing::UnknownDeletedAt(..)
+            | Differing::UnknownForeignKey(_)
             | Differing::UnknownTenant(_)
             | Differing::UnlikeOnDelete(..) => return Err(refused(&met)),
         };
@@ -571,6 +572,7 @@ impl Drafting {
             | Differing::Unwritable(_)
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
+            | Differing::UnknownForeignKey(_)
             | Differing::UnknownDeletedAt(_, false) => Stage::Kept,
             _ if self.is_read(met) => Stage::Kept,
             Differing::Nullable(false) => {

@@ -1,15 +1,19 @@
 //! Covers `src/repo_insert.rs`, `src/repo_insert_or_existing.rs` and
 //! `src/repo_insert_or_update.rs`: what an insert keeps for its caller, and which row it meets.
 
-use nest_rs_authz::{Ability, Action, Create, Read, Update};
+use nest_rs_authz::{Ability, Action, Create, Manage, Read, Update};
+use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{BelongsTo, Timestamp};
 use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, RepoInsert, Upsertion};
-use nest_rs_orm_macros::{column_group, entity, expression};
+use nest_rs_orm_macros::{column_enum, column_group, entity, expression};
+use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
+use crate::accounts::{self, ACCOUNTS, ExternalAccount};
 use crate::blog::{
-    Author, Failed, For, GROUPS, Lot, NewLot, NewPost, Owner, Post, PostStatus, Zone, ability,
-    coded, forbidden, unit, unit_under,
+    Author, Comment, Failed, For, GROUPS, Lot, NewComment, NewLot, NewPost, NewVote, Owner, Post,
+    PostStatus, Vote, Zone, ability, coded, forbidden, unit, unit_under, unknown,
 };
 use crate::lab::Lab;
 
@@ -50,7 +54,6 @@ async fn a_row_is_kept_where_its_caller_may_create_it() {
     assert_eq!(news(&mut lab).await, 1);
     for (insert, refused) in [
         (post("a", 5), &["author_id"][..]),
-        (post("b", 2), &["author_id"]),
         (post("c", 1).set(Post::org_id, 2), &["org_id", "author_id"]),
     ] {
         let kept = unit(lab.pool(), ada(), async {
@@ -80,6 +83,434 @@ async fn a_row_is_kept_where_its_caller_may_create_it() {
     });
     let everyones = everyones.await.expect("a row");
     assert_eq!((everyones.id, everyones.org_id), (1, 2));
+}
+
+#[tokio::test]
+async fn a_key_out_of_reach_is_answered_as_one_that_is_not_there() {
+    let logs = LogCapture::install();
+    let mut lab = Lab::holding(BLOG).await;
+    // An author of org 2, a deleted one, and none.
+    for author in [3, 2, 999] {
+        // One no post holds, and one a post of org 2 does.
+        for slug in ["free", "p210"] {
+            let kept = unit(lab.pool(), ada(), async {
+                post("lost", 1).await?;
+                let refused = post(slug, author).await.map(drop);
+                let said = refused
+                    .as_ref()
+                    .expect_err("it is out of reach")
+                    .to_string();
+                assert_eq!(said, "author_id points to no row the caller may read");
+                assert_eq!(unknown(refused), ["author_id"]);
+                Ok(())
+            });
+            assert!(matches!(kept.await, Err(Failed::Unit(_))));
+        }
+    }
+    assert_eq!(news(&mut lab).await, 0);
+    // The operator is told of the one that stands.
+    let said = "access denied — a key the write gives points outside the caller's scope";
+    let said = logs.find(ORM, said);
+    assert_eq!(said.len(), 2);
+    for (field, holds) in [
+        ("entity", "post"),
+        ("action", "create"),
+        ("columns", "author_id"),
+        ("points_to", "author"),
+    ] {
+        assert_eq!(said[0].field(field).as_deref(), Some(holds));
+    }
+    assert_eq!(said[0].field("hint"), None);
+}
+
+/// The row met is answered or updated as its caller may, and is not the one its keys are asked of.
+#[tokio::test]
+async fn a_row_met_that_its_caller_reads_is_answered_whatever_the_keys_said() {
+    let mut lab = Lab::holding(BLOG).await;
+    let met = unit(lab.pool(), ada(), async {
+        post("p110", 3).or_existing(Post::slug).await
+    });
+    let Ok(Insertion::Existing(met)) = met.await else {
+        panic!("it was there");
+    };
+    assert_eq!(met.author_id, Some(1));
+    for slug in ["free", "p210"] {
+        let refused = unit(lab.pool(), ada(), async {
+            let met = post(slug, 3).or_existing(Post::slug).await;
+            assert_eq!(unknown(met), ["author_id"]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+    for slug in ["free", "p110", "p210"] {
+        let refused = unit(lab.pool(), ada(), async {
+            let met = post(slug, 3).or_update(Post::slug).set(Post::title, "New");
+            assert_eq!(unknown(met.await), ["author_id"]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+    assert_eq!(news(&mut lab).await, 0);
+}
+
+#[tokio::test]
+async fn an_aggregate_of_the_row_inserts_none_where_its_key_is_out_of_reach() {
+    let mut lab = Lab::holding(BLOG).await;
+    for (author, kept) in [(3, false), (1, true)] {
+        let written = unit(lab.pool(), ada(), async {
+            let count = expression!("'New' || (count(*) - count(*))::text" as String);
+            let written = post("count", author).set(Post::title, count).await;
+            if kept {
+                assert_eq!(written?.title, "New0");
+            } else {
+                assert_eq!(unknown(written), ["author_id"]);
+            }
+            Ok(())
+        });
+        assert_eq!(written.await.is_ok(), kept);
+        let counted = "SELECT count(*) FROM post WHERE slug = 'count'";
+        let counted: Vec<(i64,)> = lab.rows(counted).await;
+        assert_eq!(counted, [(i64::from(kept),)]);
+    }
+}
+
+#[tokio::test]
+async fn a_row_a_trigger_keeps_out_is_no_success() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "CREATE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
+         CREATE TRIGGER nothing BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION nothing()",
+    )
+    .await;
+    // One that asks for its author, and one that asks for nothing.
+    for author in [Some(1), None] {
+        let of = || For::Caller(ability(|rules| rules.tenant(1).can(Manage, (Author, Post))));
+        let kept = unit(lab.pool(), of(), async {
+            let out = post("out", 1).set(Post::author_id, author).await.map(drop);
+            let said = out.expect_err("no row stands").to_string();
+            assert!(said.contains("a trigger of its table kept"), "{said}");
+            assert!(said.ends_with("nothing it wrote is kept"), "{said}");
+            Ok(())
+        });
+        assert!(matches!(kept.await, Err(Failed::Unit(_))));
+    }
+}
+
+#[column_enum(type = "mood")]
+enum Mood {
+    Calm,
+}
+
+/// Apart from the blog, whose every deletion reads the tables pointing to its own.
+#[expect(dead_code, reason = "none of its rows is read")]
+#[entity]
+struct Diarist {
+    id: i64,
+}
+
+#[entity]
+struct Journal {
+    id: i64,
+    diarist_id: i64,
+    diarist: BelongsTo<Diarist>,
+    mood: Mood,
+}
+
+/// What a source writes takes the type of its column beside a key as it does without one.
+#[tokio::test]
+async fn a_text_of_the_source_goes_into_a_column_of_another_type_beside_a_key() {
+    let mut lab = Lab::new().await;
+    lab.execute(
+        "CREATE TYPE mood AS ENUM ('calm'); CREATE TABLE diarist (id bigint PRIMARY KEY); \
+         CREATE TABLE journal (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+         diarist_id bigint NOT NULL REFERENCES diarist, mood mood NOT NULL); \
+         INSERT INTO diarist VALUES (1)",
+    )
+    .await;
+    let writer = For::Caller(ability(|rules| {
+        rules.can(Create, Journal);
+        rules.can(Read, Diarist);
+    }));
+    let kept = unit(lab.pool(), writer, async {
+        let new = NewJournal {
+            diarist_id: 1,
+            mood: Mood::Calm,
+        };
+        let new = Repo::<Journal>::insert(new);
+        new.set(Journal::mood, expression!("'calm'" as Mood)).await
+    });
+    let kept = kept.await.expect("a journal");
+    assert_eq!((kept.id, kept.diarist_id, kept.mood), (1, 1, Mood::Calm));
+}
+
+/// The comments of the blog, whose relations another entity says.
+#[entity(table = "comment")]
+struct Note {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    post_id: i64,
+    body: String,
+}
+
+#[tokio::test]
+async fn a_key_is_asked_for_whichever_entity_of_its_table_says_what_it_points_to() {
+    let lab = Lab::holding(BLOG).await;
+    let member = || {
+        For::Caller(ability(|rules| {
+            rules.can(Create, Vote);
+            let mut org = rules.tenant(1);
+            org.can(Read, (Post, Author));
+            org.can((Create, Read), Note);
+        }))
+    };
+    let note = |post_id| {
+        Repo::<Note>::insert(NewNote {
+            post_id,
+            body: "said".into(),
+        })
+    };
+    let vote = |post_id, author_id| Repo::<Vote>::insert(NewVote { post_id, author_id });
+    let kept = unit(lab.pool(), member(), async {
+        let vote = vote(110, 1).await?;
+        assert_eq!((vote.post_id, vote.author_id), (110, 1));
+        note(110).await
+    });
+    let kept = kept.await.expect("a post of theirs");
+    assert_eq!((kept.org_id, kept.post_id, &*kept.body), (1, 110, "said"));
+    assert!(kept.id > 0);
+    for post in [210, 111, 999] {
+        let refused = unit(lab.pool(), member(), async {
+            assert_eq!(unknown(note(post).await), ["post_id"]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+    for (post, author, columns) in [
+        (210, 1, &["post_id"][..]),
+        (110, 2, &["author_id"]),
+        (999, 3, &["post_id", "author_id"]),
+    ] {
+        let refused = unit(lab.pool(), member(), async {
+            assert_eq!(unknown(vote(post, author).await), columns);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+}
+
+/// Another reading of `post`, each by the author 2, who is deleted, where nothing else is said.
+#[expect(dead_code, reason = "none of its rows is kept")]
+#[entity(table = "post")]
+struct Byline {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    #[column(default = 2)]
+    author_id: i64,
+    slug: String,
+    title: String,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+/// A key no one is asked to read the row of, by a default of the app's, by the grant that holds it,
+/// or by a unit that is no caller's, points to a live one all the same.
+#[tokio::test]
+async fn a_key_its_caller_does_not_answer_for_points_to_a_live_row() {
+    let lab = Lab::holding(BLOG).await;
+    let byline = || {
+        let (slug, title) = ("byline".into(), "New".into());
+        Repo::<Byline>::insert(NewByline { slug, title })
+    };
+    let member = || For::Caller(ability(|rules| drop(rules.tenant(1).can(Create, Byline))));
+    let held_to = |author: i64| {
+        For::Caller(ability(move |rules| {
+            let mut org = rules.tenant(1);
+            org.can(Create, Post).when(Post::author_id.eq(author));
+        }))
+    };
+    let refused = unit(lab.pool(), member(), async {
+        assert_eq!(unknown(byline().await), ["author_id"]);
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    let refused = unit(lab.pool(), held_to(2), async {
+        assert_eq!(unknown(post("pinned", 2).await), ["author_id"]);
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    // Whoever is held to an author reads none, and is one.
+    let kept = unit(lab.pool(), held_to(1), async { post("pinned", 1).await });
+    assert_eq!(kept.await.expect("their own").author_id, Some(1));
+
+    let of = |post_id| {
+        let new = NewComment {
+            post_id,
+            reply_to: Some(7),
+            pinned_by: None,
+            body: "said".into(),
+        };
+        let new = Repo::<Comment>::unscoped().insert(new);
+        new.set(Comment::org_id, 1).set(Comment::id, 7)
+    };
+    let refused = unit(lab.pool(), For::Job, async {
+        let Err(RepoError::ForeignKeyViolation(said)) = of(111).await.map(drop) else {
+            panic!("the post is deleted");
+        };
+        assert_eq!(
+            said.to_string(),
+            "`post_id` points to no live row of `post`"
+        );
+        assert_eq!(
+            (said.table(), said.column()),
+            (Some("comment"), Some("post_id"))
+        );
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    let kept = unit(lab.pool(), For::Job, async {
+        // It answers itself.
+        assert_eq!(of(210).await?.reply_to, Some(7));
+        let gone = of(111).set(Comment::id, 8).set(Comment::reply_to, None);
+        gone.set(Comment::deleted_at, Timestamp::now()).await
+    });
+    assert!(
+        kept.await
+            .expect("one that is deleted")
+            .deleted_at
+            .is_some()
+    );
+}
+
+/// Account 1, of org 1, is the 2 of another system, and account 2, of org 2, its 1.
+#[tokio::test]
+async fn a_row_is_looked_for_by_the_key_its_relation_points_to() {
+    let mut lab = Lab::new().await;
+    lab.execute(ACCOUNTS).await;
+    let holder = || {
+        For::Caller(ability(|rules| {
+            rules.can(Create, accounts::Badge);
+            rules.tenant(1).can(Read, ExternalAccount);
+        }))
+    };
+    let badge = |external_id| {
+        let badge = accounts::NewBadge { external_id };
+        // No table default numbers it.
+        Repo::<accounts::Badge>::insert(badge)
+    };
+    lab.execute("ALTER TABLE badge ALTER id ADD GENERATED BY DEFAULT AS IDENTITY")
+        .await;
+    let kept = unit(lab.pool(), holder(), async { badge(2).await });
+    assert_eq!(kept.await.expect("an account of theirs").external_id, 2);
+    let refused = unit(lab.pool(), holder(), async {
+        assert_eq!(unknown(badge(1).await), ["external_id"]);
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
+}
+
+/// What the pages stand on. Another's delete looks for no row of theirs, the blog's holding none.
+#[expect(dead_code, reason = "none is read")]
+#[entity]
+struct Shelf {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+/// A page is met by its code, or by its slug, which its table lets no two hold, one deleted among
+/// them.
+#[expect(dead_code, reason = "none is read")]
+#[entity]
+struct Page {
+    #[column(key)]
+    code: String,
+    #[column(tenant)]
+    org_id: i64,
+    shelf_id: i64,
+    shelf: BelongsTo<Shelf>,
+    #[column(unique)]
+    slug: String,
+    deleted_at: Option<Timestamp>,
+}
+
+/// Its index holds the deleted rows too: met by one, an upsert is refused as a plain insert is, and
+/// running it again would change nothing.
+#[tokio::test]
+async fn an_upsert_met_by_a_deleted_row_is_a_key_held() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "CREATE TABLE shelf (id bigint PRIMARY KEY, org_id bigint NOT NULL, deleted_at timestamptz); \
+         INSERT INTO shelf VALUES (1, 1), (2, 2); \
+         CREATE TABLE page (code text PRIMARY KEY, org_id bigint NOT NULL, \
+         shelf_id bigint NOT NULL REFERENCES shelf, slug text NOT NULL, deleted_at timestamptz); \
+         CREATE UNIQUE INDEX page_slug ON page (slug) WHERE deleted_at IS NULL; \
+         CREATE UNIQUE INDEX page_slug_ever ON page (slug); \
+         INSERT INTO page VALUES ('gone', 1, 1, 'gone', now()), \
+         ('theirs', 2, 2, 'theirs', NULL), ('theirs gone', 2, 2, 'theirs gone', now())",
+    )
+    .await;
+    let member = || {
+        For::Caller(ability(|rules| {
+            rules.tenant(1).can(Manage, (Shelf, Page));
+        }))
+    };
+    let page = |code: &str, slug: &str| NewPage {
+        code: code.into(),
+        shelf_id: 1,
+        slug: slug.into(),
+    };
+    for there in ["gone", "theirs", "theirs gone"] {
+        for write in 0..4 {
+            let refused = unit(lab.pool(), member(), async {
+                let of = |code, slug| Repo::<Page>::insert(page(code, slug));
+                match write {
+                    0 => of(there, "new").or_update(Page::code).await.map(drop),
+                    1 => of(there, "new").or_existing(Page::code).await.map(drop),
+                    2 => of("new", there).or_update(Page::slug).await.map(drop),
+                    _ => of("new", there).or_existing(Page::slug).await.map(drop),
+                }
+            });
+            let Err(Failed::Repo(RepoError::UniqueViolation(held))) = refused.await else {
+                panic!("{there}, {write}: a key held");
+            };
+            if write < 2 {
+                assert_eq!(held.constraint(), Some("page_pkey"));
+            }
+        }
+    }
+    for there in ["gone", "theirs gone"] {
+        for write in 0..2 {
+            let refused = unit(lab.pool(), For::Job, async {
+                let of = |code, slug| {
+                    let new = Repo::<Page>::unscoped().insert(page(code, slug));
+                    new.set(Page::org_id, 1)
+                };
+                match write {
+                    0 => of(there, "new").or_update(Page::code).await.map(drop),
+                    _ => of("new", there).or_update(Page::slug).await.map(drop),
+                }
+            });
+            let refused = refused.await;
+            let held = matches!(refused, Err(Failed::Repo(RepoError::UniqueViolation(_))));
+            assert!(held, "{there}, {write}: {refused:?}");
+        }
+    }
+    let refused = unit(lab.pool(), For::Job, async {
+        let again = Repo::<Comment>::unscoped().insert(NewComment {
+            post_id: 110,
+            reply_to: None,
+            pinned_by: None,
+            body: "again".into(),
+        });
+        let again = again.set(Comment::org_id, 1).set(Comment::id, 1101);
+        again.or_update(Comment::id).await.map(drop)
+    });
+    let refused = refused.await;
+    let held = matches!(refused, Err(Failed::Repo(RepoError::UniqueViolation(_))));
+    assert!(held, "{refused:?}");
 }
 
 /// The slug of a post of org 2, of one whose author is banned, of one by a deleted author.
@@ -189,6 +620,7 @@ async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update(
     let apart = || {
         For::Caller(ability(|rules| {
             let mut org = rules.tenant(1);
+            org.can(Read, Author);
             org.can(Create, Post).when(Post::author_id.eq(1));
             org.can(Update, Post).when(Post::author_id.eq(3));
         }))
@@ -208,7 +640,7 @@ async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update(
     };
     assert_eq!(forbidden::<()>(Err(refused)), ["author_id"]);
     let reads = For::Caller(ability(|rules| {
-        rules.tenant(1).can((Read, Create), Post);
+        rules.tenant(1).can((Read, Create), (Author, Post));
     }));
     let held = unit(lab.pool(), reads, async { upsert("p110", 1).await });
     let held = held.await.map(drop);

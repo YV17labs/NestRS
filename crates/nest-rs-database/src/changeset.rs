@@ -98,11 +98,22 @@ impl Changeset {
         }
     }
 
+    /// What it sets `column` to, where it sets it whole.
+    pub(crate) fn whole(&self, column: ColumnName) -> Option<&Expr> {
+        let whole = |change: &&Change| change.column == column && change.keys.is_empty();
+        self.changes.iter().find(whole).map(|change| &change.to)
+    }
+
+    /// Whether its caller said something of `column`.
+    pub(crate) fn says(&self, column: ColumnName) -> bool {
+        let mut changes = self.changes.iter();
+        changes.any(|change| change.said && change.column == column)
+    }
+
     /// The value it sets `column` to, where its column holds it as it is: one that rounds may hold
     /// another.
     pub(crate) fn kept_as_given(&self, column: ColumnName) -> Option<&Value> {
-        let whole = |change: &&Change| change.column == column && change.keys.is_empty();
-        match &self.changes.iter().find(whole)?.to {
+        match self.whole(column)? {
             Expr::Value(
                 value @ (Value::Null(_)
                 | Value::Uuid(_)
@@ -233,10 +244,7 @@ impl Changeset {
     /// The fields of `entity` its caller said something of: a group is one value, said by any
     /// member of it.
     pub(crate) fn said(&self, entity: &EntityInfo) -> Vec<&'static str> {
-        let said = |column: &&ColumnInfo| {
-            let mut changes = self.changes.iter();
-            changes.any(|change| change.said && change.column == column.name)
-        };
+        let said = |column: &&ColumnInfo| self.says(column.name);
         let said = entity.columns.iter().filter(said);
         said.map(|column| column.field).collect()
     }

@@ -15,7 +15,7 @@ struct Author {
 
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
-struct Article {
+struct Essay {
     id: Uuid,
     #[column(unique)]
     slug: String,
@@ -26,9 +26,9 @@ struct Article {
     deleted_at: Option<Timestamp>,
 }
 
-/// It reads the rows of [`Article`] too, by a column of its own and by the same key.
+/// It reads the rows of [`Essay`] too, by a column of its own and by the same key.
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
-#[entity(table = "article")]
+#[entity(table = "essay")]
 struct Preview {
     #[column(key)]
     slug: String,
@@ -64,17 +64,17 @@ fn foreign_key(name: &str, on_delete: &str) -> ForeignKeyShape {
     }
 }
 
-/// The table of [`Article`] as a draft creates it, each index and key under its name.
-fn article() -> TableShape {
+/// The table of [`Essay`] as a draft creates it, each index and key under its name.
+fn essay() -> TableShape {
     TableShape {
         indexes: vec![
-            index("article_pkey", &["id"], true, false),
-            index("article_slug_live_key", &["slug"], true, true),
-            index("article_title_idx", &["title"], false, false),
-            index("article_author_id_idx", &["author_id"], false, false),
+            index("essay_pkey", &["id"], true, false),
+            index("essay_slug_live_key", &["slug"], true, true),
+            index("essay_title_idx", &["title"], false, false),
+            index("essay_author_id_idx", &["author_id"], false, false),
         ],
-        foreign_keys: vec![foreign_key("article_author_id_fkey", "restrict")],
-        ..TableShape::from(Article::info())
+        foreign_keys: vec![foreign_key("essay_author_id_fkey", "restrict")],
+        ..TableShape::from(Essay::info())
     }
 }
 
@@ -82,39 +82,39 @@ fn article() -> TableShape {
 fn what_no_entity_says_is_left_over_and_what_one_says_is_said_by_one_alone() {
     let column = |name: &str| ColumnShape {
         name: name.into(),
-        ..article().columns[1].clone()
+        ..essay().columns[1].clone()
     };
     let added = |added: &[IndexShape]| {
-        let mut held = article();
+        let mut held = essay();
         held.indexes.extend_from_slice(added);
         held
     };
     let without = |gone: &str, added: IndexShape| {
-        let mut held = article();
+        let mut held = essay();
         held.indexes
             .retain(|index| index.name.as_deref() != Some(gone));
         held.indexes.push(added);
         held
     };
-    let mut wider = article();
+    let mut wider = essay();
     wider.columns.extend([column("summary"), column("legacy")]);
-    let mut pointed = article();
+    let mut pointed = essay();
     pointed
         .foreign_keys
         .insert(0, foreign_key("a_cascade", "cascade"));
-    let mut otherwise = article();
+    let mut otherwise = essay();
     otherwise.foreign_keys = vec![
         foreign_key("z_nothing", "set null"),
         foreign_key("b_cascade", "cascade"),
     ];
-    let mut elsewhere = article();
+    let mut elsewhere = essay();
     elsewhere.foreign_keys[0].columns[0].0 = "id".into();
 
     let of_index = |name: &str| Leftover::Index(name.into());
     let of_key = |name: &str| Leftover::ForeignKey(name.into());
     let of_column = |name: &str| Leftover::Column(name.into());
     for (case, held, left) in [
-        ("as drafted", article(), vec![]),
+        ("as drafted", essay(), vec![]),
         (
             "two columns",
             wider.clone(),
@@ -128,28 +128,28 @@ fn what_no_entity_says_is_left_over_and_what_one_says_is_said_by_one_alone() {
         (
             "of two equal ones, the first by name",
             added(&[index("a_title", &["title"], false, false)]),
-            vec![of_index("article_title_idx")],
+            vec![of_index("essay_title_idx")],
         ),
         (
             "a unique one no unique one says still refuses two equal rows",
             without(
-                "article_title_idx",
-                index("article_title_key", &["title"], true, false),
+                "essay_title_idx",
+                index("essay_title_key", &["title"], true, false),
             ),
-            vec![of_index("article_title_key")],
+            vec![of_index("essay_title_key")],
         ),
         (
             "a unique one said by a unique one",
             without(
-                "article_title_idx",
-                index("article_slug_idx", &["slug"], false, false),
+                "essay_title_idx",
+                index("essay_slug_idx", &["slug"], false, false),
             ),
-            vec![of_index("article_slug_idx")],
+            vec![of_index("essay_slug_idx")],
         ),
         (
             "unique over the deleted rows too",
-            added(&[index("article_slug_key", &["slug"], true, false)]),
-            vec![of_index("article_slug_key")],
+            added(&[index("essay_slug_key", &["slug"], true, false)]),
+            vec![of_index("essay_slug_key")],
         ),
         (
             "of the live rows alone, where a deletion looks through it",
@@ -169,16 +169,16 @@ fn what_no_entity_says_is_left_over_and_what_one_says_is_said_by_one_alone() {
         (
             "by another column",
             elsewhere,
-            vec![of_key("article_author_id_fkey")],
+            vec![of_key("essay_author_id_fkey")],
         ),
     ] {
-        assert_eq!(leftovers(&[Article::info()], &held), left, "{case}");
+        assert_eq!(leftovers(&[Essay::info()], &held), left, "{case}");
     }
 
     // Its key is a unique index of every row, which stands for no other entity's.
-    let both = [Article::info(), Preview::info()];
+    let both = [Essay::info(), Preview::info()];
     assert_eq!(leftovers(&both, &wider), [of_column("legacy")]);
-    let held = added(&[index("article_slug_key", &["slug"], true, false)]);
+    let held = added(&[index("essay_slug_key", &["slug"], true, false)]);
     assert_eq!(leftovers(&both, &held), []);
 
     let rating = TableShape {
@@ -205,17 +205,17 @@ fn what_a_table_needs_is_each_index_said_but_one_another_does_the_work_of() {
         name: None,
         ..index("", columns, unique, live)
     };
-    let of_article = [
+    let of_essay = [
         unnamed(&["id"], true, false),
         unnamed(&["slug"], true, true),
         unnamed(&["title"], false, false),
         unnamed(&["author_id"], false, false),
     ];
-    assert_eq!(needed(&[Article::info()]), of_article);
+    assert_eq!(needed(&[Essay::info()]), of_essay);
     // The key of the other is a unique index of every row, which the live ones' does not stand for.
-    let mut of_both = of_article.to_vec();
+    let mut of_both = of_essay.to_vec();
     of_both.insert(2, unnamed(&["slug"], true, false));
-    assert_eq!(needed(&[Article::info(), Preview::info()]), of_both);
+    assert_eq!(needed(&[Essay::info(), Preview::info()]), of_both);
     // Said first, the index of the relation is still that of the unique one.
     let of_rating = [
         unnamed(&["author_id", "score"], true, false),

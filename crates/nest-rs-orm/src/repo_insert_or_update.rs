@@ -12,7 +12,7 @@ use crate::error::RepoError;
 use crate::insertion::Insertion;
 use crate::repo_insert::RepoInsert;
 use crate::repo_scope::RepoScope;
-use crate::repo_write::{RepoWrite, judged};
+use crate::repo_write::{LOST, RepoWrite, unwritten};
 use crate::upsertion::Upsertion;
 
 /// An insert, or the live row it meets updated: every column the insert is given is set but the
@@ -120,22 +120,30 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             });
         }
         let (write, entity) = (RepoWrite::begin().await?, E::info());
-        let upsert = self.statement()?;
+        let mut upsert = self.statement()?;
         let read = |row: &mut RowReader<'_>| -> Result<_, EngineError> {
             Ok((E::read(row)?, row.read::<bool>()?, row.is_kept()?))
         };
-        let work = async |lease: &mut Lease| match lease.one(upsert, entity, read).await? {
-            Some((row, true, kept)) => self.insert.kept((row, kept)).map(Upsertion::New),
-            Some((row, false, true)) => Ok(Upsertion::Updated(row)),
-            Some((_, false, false)) => {
-                Err(self.updating().outside(entity, &self.changes().columns()))
-            }
-            // The row it met is not its caller's to update: the plain insert says which key it
-            // broke.
-            None => {
-                let plain = self.insert.statement()?;
-                let new = lease.inserted(plain, entity, judged::<E>).await?;
-                self.insert.kept(new).map(Upsertion::New)
+        let work = async |lease: &mut Lease| {
+            let asked = upsert.take_references();
+            match lease.one(upsert, entity, read).await? {
+                Some((row, true, kept)) => self.insert.kept((row, kept)).map(Upsertion::New),
+                Some((row, false, true)) => Ok(Upsertion::Updated(row)),
+                Some((_, false, false)) => {
+                    Err(self.updating().outside(entity, &self.changes().columns()))
+                }
+                None => {
+                    let keyed = !asked.is_empty();
+                    unwritten(lease, self.insert.scope, entity, asked, None).await?;
+                    let met = self.updating().changing(entity, &self.changes())?;
+                    let met = met.unwrap_or_else(RepoScope::nothing);
+                    if keyed && !self.insert.meets_out_of(met, &self.key, lease).await? {
+                        return Err(lease.lost(LOST).into());
+                    }
+                    // The plain insert says which key it broke.
+                    let plain = self.insert.statement()?;
+                    self.insert.sent(lease, plain).await.map(Upsertion::New)
+                }
             }
         };
         write.run(work).await

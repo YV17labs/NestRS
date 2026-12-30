@@ -275,8 +275,15 @@ impl Drafting {
                     Leftover::ForeignKey(key) => {
                         let held = self.reading.standing.foreign_key(&table.name, key);
                         if held.is_some_and(|held| !held.columns.iter().any(goes)) {
-                            let note = "it still refuses a row that points at nothing";
-                            keep(Object::ForeignKey(name(), key.clone()), Some(note.into()));
+                            let mut note =
+                                "it still refuses a row that points at nothing".to_owned();
+                            if self.is_unheld(&table.name, key) {
+                                note.push_str(
+                                    ", and a key written there is held to no one's rules: \
+                                     declare it with a `BelongsTo`",
+                                );
+                            }
+                            keep(Object::ForeignKey(name(), key.clone()), Some(note));
                         }
                     }
                 }
@@ -298,6 +305,14 @@ impl Drafting {
             }
         }
         kept
+    }
+
+    /// Whether the boot finds the foreign key `name` of `table` said by no relation.
+    fn is_unheld(&self, table: &Name, name: &str) -> bool {
+        self.differences().iter().any(|met| {
+            matches!(&met.what, Differing::UnknownForeignKey(key) if key.name.as_deref() == Some(name))
+                && self.reading.table_of(met.entity) == *table
+        })
     }
 
     /// What is said of `column`, which stays on `table`, where this draft made one of its name on

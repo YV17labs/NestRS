@@ -85,7 +85,7 @@ impl Run {
                 "remedy",
                 format!(
                     "it may have been applied without being recorded: check, then UPDATE \
-                     nestrs_migrations SET applied_at = now() WHERE name = '{}'",
+                     nestrs_migrations SET applied_at = pg_catalog.now() WHERE name = '{}'",
                     migration.name
                 ),
             ),

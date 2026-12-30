@@ -83,7 +83,8 @@ of its builders and of `RowRules` says how each is written.
 - A column of the key marked `granted` or `tenant` is set by a caller's insert as any other one
   marked so, and judged; the rest of the key is an unscoped insert's to say.
 - `.or_existing` answers the live row met where its caller reads it, `.or_update` changes it
-  where they may update it. Met out of reach, both answer the unique violation of a plain insert.
+  where they may update it. Met out of reach, or deleted, which the index of a
+  key may hold too, both answer the unique violation of a plain insert.
 - `NotFound` says the same words of a row that is gone and of one out of reach. The operator alone
   is told of the second, by its id where that is a `Uuid` or a number.
 - A refusal names to its caller the columns they set, and to the operator every column the rules
@@ -94,6 +95,61 @@ of its builders and of `RowRules` says how each is written.
 - A write is one statement. More are sent where an insert meets a row, to read it or to say what
   keeps it out; where a key finds no row, for the operator's line; and by a soft delete and a
   restore, which go on as the next section says.
+
+## What a key points at
+
+A relation is the declaration, and nothing else is written: a key a write gives points to a live row
+its caller may read, or nothing is written.
+
+**What it guarantees** (`nest-rs-database/src/reference.rs`, `Reference::all`):
+
+- The row is asked for inside the statement that writes, first among its conditions, and by the
+  column the relation points to. So a key out of reach is answered before a unique key is looked up,
+  and the same way whether that key is free or held. A read sent before would be raced.
+- Whoever writes the key, it is held: a second entity of the table that declares no relation gives
+  it under the first one's, by a field of its own or by a member of a group. A `ColumnName` is equal
+  to another that names the same column, however either is made.
+- An insert asks in the `HAVING` of `INSERT … SELECT`, and with nothing to ask stays a `VALUES`. A
+  `WHERE` would not do: `SELECT count(*), $1 WHERE false` answers a row, so an aggregate in an
+  `expression!` went past it.
+- Each of the caller's policies is asked in turn whether it lets them read the row, never the merged
+  `Read` of all. One is excused where its own rules hold the key to that very value, by an equality:
+  a caller inserts under their own id with no right to read themselves. Merged, the equality of one
+  policy would lift what another withholds.
+- Missing, deleted and out of reach are one answer, `UnknownReference`, naming each key at fault and
+  no value. The operator alone is told, at `warn`, of a live row out of reach, by the entity it is
+  of, and that no rule reads that entity where none does.
+- A write is sent once. Where it wrote nothing, one read says why: a key at fault, else an update
+  that no row met. Where the row is there and every key stands, its parent came back meanwhile, and
+  the write is lost to a conflict, to run again. Sent a second time, it did what its triggers do
+  twice, for a race. Three other causes answer as that race does, no row in each, and every time:
+  a `BEFORE` trigger that answers `NULL`, row security that lets the row be read and not updated,
+  and an `expression!` of an insert that answers none. Nothing tells them apart, so the attempts are
+  bounded by whoever runs them.
+- An update by its key gives a row back the key it holds, wherever that one points by now: nothing
+  new is pointed at, and PostgreSQL asks nothing of a foreign key that did not change. A form that
+  sends every field would else be refused because an author left. It takes one condition of the row,
+  read again where the row changed meanwhile, and its parent is neither read nor locked where an
+  index finds the row. An `update_many` asks for the key all the same: of the rows it finds some may
+  hold it and others not, and those would be passed over in silence.
+- A default of the app's, a key every policy holds, and any value given under `unscoped()`, are asked
+  for a live row alone, and only where the entity pointed to keeps its deleted rows: the foreign key
+  says the rest. Unscoped, one at fault is a `ForeignKeyViolation`, and one the statement computes is
+  not asked for. A row inserted already deleted asks nothing, nor does a row given its own key, by an
+  upsert too where that key is what meets the row.
+- The row pointed to is locked `FOR KEY SHARE` where it can be soft-deleted, which an ordinary
+  update of it does not wait for, and a soft delete takes its rows `FOR UPDATE`, whether or not an
+  entity of its binary points to them: another binary's may. A write meeting a soft delete under way
+  waits for it and is then refused; one that came first holds the delete back until its transaction
+  ends, and the delete then takes its row too.
+- A key the statement computes is refused unsent for a caller: its value is known once the row is
+  written, past the unique keys. `.given()` is read as what the insert gives.
+- `.or_existing` answers a row its caller reads as it stands, its keys unasked. `.or_update` asks for
+  those of the insert and those of the row it would meet, whichever happens.
+
+A key costs one index lookup, run once a statement, and no round trip. Measured on 18.6, prepared, an
+insert takes 23 µs with one key asked for and 21 with none, 39 with three against 30, and an update of
+a key 33 against 29: what the same SQL written by hand takes, within 4 %.
 
 ## What a delete takes with it
 
@@ -190,9 +246,6 @@ Of what a caller learns:
   key first: a value the database computes or a trigger writes, one `.or_update` brings from its
   insert, one its column rounds, a date or a document, and a grant asking anything else, a denial
   or a relation among them.
-- A key may point to a row its writer may not read, another tenant's or one just deleted, and so
-  tells that it exists; a row inserted once the delete began stays live on a deleted parent.
-  Closing it takes the parent locked `FOR KEY SHARE` in the insert itself, which is not built.
 - `Repo` answers whole rows. A condition, an order or a value set may read a column its caller's
   `Read` grant withholds, and the last may copy it into one they read. Closing it comes with the
   projections: a statement already knows the columns an expression reads.
@@ -206,6 +259,30 @@ Of what is judged:
   `update_many` under one to its own table judges each row against the others as they were.
   Closing it takes `SERIALIZABLE`, or a lock on the related row at each write.
 - A denial through a relation does not bar a row whose key is null: it points to nothing.
+
+- A key is asked as the write gives it: one a trigger, a default of the table or a generated column
+  sets is not asked. Closing it takes a statement that reads what it wrote.
+- A row is excused for pointing to itself by the key its insert gives. Where a `BEFORE INSERT`
+  trigger names it otherwise, it points to whichever row bears that key, one out of its caller's
+  reach among them.
+- What becomes of the row pointed to once it was asked for, but its soft delete, is not held: it may
+  go to another tenant. Closing it takes a lock that every update of a parent waits for.
+- An erase racing the write answers the server's `ForeignKeyViolation`. A parent that comes after its
+  child is refused, one inserted under a deferred foreign key or by a trigger of the child's own: the
+  parent goes first.
+- The lock and the walk of a soft delete hold under READ COMMITTED, the default. Under a database's
+  own `repeatable read`, the delete reads the snapshot its unit began with, and leaves live a row put
+  there since.
+- A write that gives several keys, or that waits on a unique key, may meet a delete of one of their
+  parents in a deadlock. It is a `SerializationFailure`, to run again: a delete goes from the parent
+  down, and no order of the keys follows it.
+- A key says nothing of its row's tenant: a caller of two, and a job, may point from the one to the
+  other. A rule that asks it says so, `Post::author.has(Author::org_id.eq(id))`.
+- An update that gives back the key its row holds is not refused where another value is, so it tells
+  a caller who may write a column and not read it that they guessed right. An `.or_update` asks for
+  every key it gives: the row it meets is not known yet.
+- The lock takes `UPDATE` on one column of the entity pointed to, where it keeps its deleted rows. The
+  boot says a right withheld.
 
 Of a delete:
 

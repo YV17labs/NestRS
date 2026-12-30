@@ -101,6 +101,11 @@ milliseconds: it reads the authors once, hashed, as the join did.
 `soft_delete` answered that the post was deleted, and left it live: what it finds nothing of is now
 answered as deleted only where it stands deleted.
 
+A relation that chooses its rows (`Author::latest_post`, `Author::posts.limit(5)`) says which by their
+key, which a row that changed keeps. So a lock over `.of` one asks of the row itself, again, the column
+that relation goes by and what it filters. Its order and its bound are those of when the statement
+began.
+
 **Refused:**
 
 - **`OFFSET 0` in the `EXISTS`**, which locks had first. It holds as much, and looks for each row alone:

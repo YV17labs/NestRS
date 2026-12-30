@@ -1,8 +1,10 @@
 //! Covers `src/repo_lock.rs`: what a lock sends, and what it refuses unsent.
 
+use nest_rs_authz::Read;
 use nest_rs_orm::__private::{Repo, RepoError, RepoLock, RepoSelect, unqualified};
+use nest_rs_orm_macros::expression;
 
-use crate::blog::{Author, Failed, For, Post, Vote};
+use crate::blog::{Author, Failed, For, Post, Vote, ability};
 use crate::unserved;
 
 fn posts() -> RepoSelect<Post> {
@@ -61,6 +63,37 @@ async fn nothing_is_joined_to_a_row_that_is_locked() {
         written.matches(") IS TRUE").count(),
     );
     assert_eq!((asked, fenced), (3, 3), "{written}");
+}
+
+/// Its key alone says which row a relation chose, and it holds it still where it is one no more. What
+/// a row can fail is asked behind what its reader reaches.
+#[tokio::test]
+async fn a_row_a_bounded_relation_chose_is_asked_what_it_asked_again() {
+    let reader = || {
+        For::Caller(ability(|rules| {
+            rules.tenant(1).can(Read, (Author, Post));
+        }))
+    };
+    let posts = || {
+        let light = expression!("100 / {Post::id}" as i64).gt(1);
+        let few = Author::posts.filter(Post::title.eq("T") & light).limit(5);
+        Repo::<Post>::scoped(Read).limit(None).of(few, 1)
+    };
+    let held = unserved(reader(), async { posts().for_update().statement() });
+    let read = unserved(reader(), async { posts().statement() });
+    let [held, read] = [held.await, read.await].map(|written| {
+        let written = unqualified(written.expect("a statement").text());
+        let (reached, chosen) = written.split_once(" AS t4 WHERE ").expect("those chosen");
+        let shield = r#"AND CASE WHEN t1."deleted_at" IS NULL AND t1."org_id" = $2::int8 THEN EX"#;
+        assert!(reached.contains(shield), "{reached}");
+        chosen.to_owned()
+    });
+    let one_of_them = r#"t4."id" = t1."id" AND t2."deleted_at" IS NULL AND t2."org_id" = $8::int8 AND t2."id" = $9::int8"#;
+    assert_eq!(read, format!("{one_of_them}) END"));
+    let again =
+        r#"t1."author_id" = t2."id" AND (t1."title" = $10::text AND (100 / t1."id") > $11::int8)"#;
+    let ends = r#") IS TRUE END ORDER BY t1."id" ASC FOR NO KEY UPDATE"#;
+    assert_eq!(held, format!("{one_of_them} AND {again}{ends}"));
 }
 
 /// Sent, it would say that no server answers.

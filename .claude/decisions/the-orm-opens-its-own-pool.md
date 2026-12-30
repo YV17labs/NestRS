@@ -156,8 +156,10 @@ its check, which the first limits above said was missing. No app is handed it ye
 - The two waits of the pool, for a connection and for a statement, are declared ambient: `Repo` reaches
   the pool through the unit it runs in, so every net around an app's code is held above them, a guard's
   whose strategy names no pool among them. Correctness decided it.
-- The check, `database`, takes a connection and gives it back. The pool lends none that has not
-  answered within the second or that it did not just open, so the check sends nothing of its own.
+- The check, `database`, takes a connection and gives it back, in one attempt: a lease dials again
+  until its timeout, which a probe's ceiling cuts before any cause is said. The pool takes none that
+  has not answered within the second or that it did not just open, so the check sends nothing of its
+  own.
 
 **Refused:** the check written in `nest-rs-orm`, away from the module that opens the pool; a round trip
 of the check's own.

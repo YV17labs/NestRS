@@ -15,7 +15,7 @@ use nest_rs_health::{HealthConfig, HealthModule, HealthService, IndicatorStatus,
 use nest_rs_http::Request;
 use nest_rs_seaorm::SeaOrmDatabaseModule;
 
-use crate::postgres_peer::{Login, PostgresPeer, Reply};
+use crate::postgres_peer::{Login, PostgresPeer, Refusal, Reply};
 use pooled::{GuardedModule, OtherModule, PoolModule, ProbedModule, SharedPoolModule};
 
 /// Away from this suite's entities: an app is held to those below its modules' folders.
@@ -225,10 +225,42 @@ async fn read(health: &HealthService, kind: ProbeKind) -> (IndicatorStatus, Opti
 }
 
 #[tokio::test]
-async fn the_probes_answer_database_and_liveness_waits_on_nothing() {
+async fn a_server_that_lets_nobody_in_reads_down_at_once_and_its_line_says_why() {
+    let logs = nest_rs_testing::LogCapture::install();
     let peer = PostgresPeer::start().await;
     let app = App::builder()
         .provide(peer.config())
+        .module::<ProbedModule>()
+        .build()
+        .await
+        .expect("the peer answers");
+    let health = app.container().get::<HealthService>().expect("imported");
+    let pool = app.container().get::<DatabasePool>().expect("imported");
+    let _lent = pool.lease().await.expect("the boot's connection");
+    let opened = peer.accepted();
+
+    // What may clear, which a lease dials again until its timeout.
+    let starting = Refusal::fatal("57P03", "the database system is starting up");
+    peer.script(|script| script.login = Login::Refused(starting));
+    let (status, why) = read(&health, ProbeKind::Readiness).await;
+
+    assert_eq!(status, IndicatorStatus::Down);
+    assert_ne!(why.as_deref(), Some("timed out"));
+    assert_eq!(peer.accepted() - opened, 1, "one attempt a probe");
+    let line = logs.expect_one("nest_rs::health", "health indicator failed");
+    assert_eq!(line.field("indicator").as_deref(), Some("database"));
+    let error = line.field("error").expect("its cause");
+    assert!(error.contains("57P03"), "{error}");
+}
+
+#[tokio::test]
+async fn the_probes_answer_database_and_liveness_waits_on_nothing() {
+    let peer = PostgresPeer::start().await;
+    let app = App::builder()
+        .provide(DatabaseConfig {
+            max_connections: 1,
+            ..peer.config()
+        })
         .provide(HealthConfig {
             indicator_timeout: Duration::from_millis(200),
             ..HealthConfig::default()
@@ -241,6 +273,7 @@ async fn the_probes_answer_database_and_liveness_waits_on_nothing() {
     for kind in [ProbeKind::Readiness, ProbeKind::Startup] {
         assert_eq!(read(&health, kind).await, (IndicatorStatus::Up, None));
     }
+    assert_eq!(peer.accepted(), 1, "the boot's connection, given back");
 
     peer.script(|script| {
         script.answers_sync = false;

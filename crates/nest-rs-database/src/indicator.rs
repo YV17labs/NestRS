@@ -1,4 +1,4 @@
-//! The pool's indicator, on the readiness and startup probes: whether it lends a connection.
+//! The pool's indicator, on the readiness and startup probes: whether the database answers it.
 
 use nest_rs_core::{
     Container, ContainerBuilder, IndicatorEntry, IndicatorFuture, Module, ProbeKind,
@@ -13,18 +13,19 @@ const NAME: &str = "database";
 /// never waits on it: a database outage is no reason to restart the process.
 pub(crate) fn register<M: Module>(builder: ContainerBuilder) -> ContainerBuilder {
     builder
-        .provide_meta(IndicatorEntry::new::<M>(NAME, ProbeKind::Readiness, lent))
-        .provide_meta(IndicatorEntry::new::<M>(NAME, ProbeKind::Startup, lent))
+        .provide_meta(IndicatorEntry::new::<M>(
+            NAME,
+            ProbeKind::Readiness,
+            answers,
+        ))
+        .provide_meta(IndicatorEntry::new::<M>(NAME, ProbeKind::Startup, answers))
 }
 
-/// Take a connection and give it back: the pool lends none but one that answered within the
-/// second or answers now, so the check sends nothing of its own.
-fn lent(container: &Container) -> IndicatorFuture<'_> {
+fn answers(container: &Container) -> IndicatorFuture<'_> {
     Box::pin(async {
         let pool = container.get::<DatabasePool>().ok_or_else(|| {
             anyhow::anyhow!("the pool the `database` indicator asks is not in the container")
         })?;
-        pool.lease().await?;
-        Ok(())
+        Ok(pool.check().await?)
     })
 }

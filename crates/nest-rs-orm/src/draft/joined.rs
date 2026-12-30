@@ -1,6 +1,8 @@
 //! [`joined`] — the columns foreign keys join. One changes type with the others: Postgres compares
 //! them, and reads each table whole for a key that stands meanwhile.
 
+use std::collections::BTreeSet;
+
 use nest_rs_database::__private::EntityInfo;
 
 use super::columns::{name, retype};
@@ -95,9 +97,7 @@ pub(super) fn change(
     if keys.is_empty() {
         return (vec![whole], words);
     }
-    let mut held: Vec<_> = keys.iter().flat_map(|(of, key)| [*of, &key.to]).collect();
-    held.sort_unstable();
-    held.dedup();
+    let held: BTreeSet<_> = keys.iter().flat_map(|(of, key)| [*of, &key.to]).collect();
     let held: Vec<_> = held
         .into_iter()
         .map(|table| names.relation(table))
@@ -133,8 +133,9 @@ pub(super) fn change(
     whole.rehearsed = whole.rehearsed.map(|lines| around(lines, " NOT VALID"));
     whole.up = [vec![holds.clone()], around(whole.up, " NOT VALID")].concat();
     if let Undone::By(down) = whole.undone {
-        let read = keys.iter().map(|(of, _)| reads(&names.relation(of)));
-        let read: Vec<_> = read.collect();
+        let read: BTreeSet<_> = keys.iter().map(|(of, _)| *of).collect();
+        let read = read.into_iter().map(|of| reads(&names.relation(of)));
+        let read = read.collect();
         whole.undone = Undone::By([vec![holds], read, around(down, "")].concat());
     }
     let valid = keys

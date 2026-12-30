@@ -103,10 +103,10 @@ impl Asking<'_> {
     fn tables(&self) -> Vec<Asked> {
         let missing = self.differences.iter();
         let missing = missing.filter(|met| matches!(met.what, Differing::NoTable(_)));
-        let mut missing: Vec<_> = missing
+        // Two entities may read one table.
+        let missing: BTreeMap<_, _> = missing
             .map(|met| (self.reading.table_of(met.entity), met.entity.name))
             .collect();
-        missing.dedup_by(|one, before| one.0 == before.0);
         let standing = self.reading.standing.tables.iter();
         let unsaid = standing.filter(|table| self.reading.entities_of(&table.name).is_empty());
         let unsaid = unsaid.filter(|_| !missing.is_empty());
@@ -122,10 +122,7 @@ impl Asking<'_> {
             };
             let of = Object::Table(table.name.clone());
             let old = of.said(self.reading);
-            let mut new: Vec<_> = missing
-                .iter()
-                .map(|(name, _)| (shared(name), name))
-                .collect();
+            let mut new: Vec<_> = missing.keys().map(|name| (shared(name), name)).collect();
             new.sort_by_key(|(shared, _)| Reverse(*shared));
             let renames = new.into_iter().map(|(shared, new)| {
                 let new_place = match new.schema == table.name.schema {
@@ -140,7 +137,7 @@ impl Asking<'_> {
                 let rename = Answer::Rename(old.clone(), beside(&table.name, new));
                 Way::new([rename], does)
             });
-            let entities: Vec<_> = missing.iter().map(|(_, entity)| *entity).collect();
+            let entities: Vec<_> = missing.values().copied().collect();
             let has = if entities.len() == 1 { "has" } else { "have" };
             let said = format!(
                 "{old} is the table of no entity, and {} {has} no table",

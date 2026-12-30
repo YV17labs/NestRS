@@ -4,7 +4,6 @@
 use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -25,6 +24,7 @@ use crate::atomic::{AtomicExecutor, PoolCommit};
 use crate::executor::{FinalizeOutcome, Installed, LazyTransaction, SeaOrmExecutor};
 #[cfg(any(feature = "http", feature = "graphql"))]
 use crate::unique_key::UniqueKeys;
+use crate::unseen_commits::UnseenCommits;
 
 // What could not be done, never why the database refused: `finalize` already
 // logs that, with the error.
@@ -217,11 +217,30 @@ impl Settles {
     }
 
     /// Commit `lazy`, an atomic block's own transaction, then wait for the work
-    /// it held.
-    pub(crate) async fn commit(&self, lazy: Arc<LazyTransaction>) -> FinalizeOutcome {
+    /// it held: `unseen` counts that commit until it is answered, whether or not the
+    /// block still waits.
+    pub(crate) async fn commit(
+        &self,
+        lazy: Arc<LazyTransaction>,
+        unseen: Arc<UnseenCommits>,
+    ) -> FinalizeOutcome {
         let transport = lazy.transport();
-        let (answered, finished) = self.settling(lazy, true, std::convert::identity);
+        // Where no statement opened one, there is no `COMMIT` to doubt.
+        let commits = lazy.is_opened();
+        if commits {
+            unseen.sent();
+        }
+        let counted = Arc::clone(&unseen);
+        let (answered, finished) = self.settling(lazy, true, move |outcome| {
+            match outcome {
+                FinalizeOutcome::InDoubt => counted.said(),
+                _ if commits => counted.answered(),
+                _ => {}
+            }
+            outcome
+        });
         let Some(outcome) = heard(true, transport, self.net, answered).await else {
+            unseen.said();
             return FinalizeOutcome::InDoubt;
         };
         drop(finished.await);
@@ -237,7 +256,7 @@ impl Settles {
 }
 
 /// A unit on the pool: each statement commits on its own, and nothing settles
-/// but a failure over an atomic block's own commit nothing confirmed.
+/// but a failure over an atomic block's own commit left in doubt.
 struct OnPool {
     unit: Arc<PoolUnit>,
     transport: &'static str,
@@ -249,18 +268,11 @@ impl OpenUnit for OnPool {
     }
 
     fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> {
-        if !ok && self.unit.commits_unseen() {
-            tracing::error!(
-                target: crate::target::ORM,
-                transport = self.transport,
-                outcome = "in_doubt",
-                "the unit failed over a commit it saw no answer to; its writes may have landed",
-            );
-            return Box::pin(std::future::ready(Settlement::Unhonoured(
-                Unhonoured::IN_DOUBT,
-            )));
+        let unseen = self.unit.unseen.get().filter(|_| !ok);
+        match unseen.and_then(|unseen| unseen.doubt(self.transport)) {
+            Some(why) => Box::pin(std::future::ready(Settlement::Unhonoured(why))),
+            None => Box::pin(Settled),
         }
-        Box::pin(Settled)
     }
 }
 
@@ -270,9 +282,8 @@ impl OpenUnit for OnPool {
 pub(crate) struct PoolUnit {
     pool: Arc<Installed>,
     settles: Settles,
-    /// The commits of the blocks the body opened that it has not seen answered,
-    /// or that nothing confirmed; allocated by the first block.
-    unseen: OnceLock<Arc<AtomicUsize>>,
+    /// Allocated by the first block.
+    unseen: OnceLock<Arc<UnseenCommits>>,
     /// The outbox a block of its own writes a push's jobs into; a push on the
     /// pool itself is filed at once.
     #[cfg(feature = "queue")]
@@ -296,13 +307,6 @@ impl PoolUnit {
     pub(crate) fn keeping(mut self, outbox: Option<Arc<crate::queue::SeaOrmOutbox>>) -> Self {
         self.outbox = outbox;
         self
-    }
-
-    /// Whether the body ended over a block's commit it never saw answered.
-    fn commits_unseen(&self) -> bool {
-        self.unseen
-            .get()
-            .is_some_and(|unseen| unseen.load(Ordering::Relaxed) > 0)
     }
 
     /// The outbox a cancel on the pool deletes a kept record from: the
@@ -607,8 +611,8 @@ mod tests {
                 let block = nest_rs_database::Executor::atomic(&*unit)
                     .expect("a pool unit offers a block of its own");
                 assert!(matches!(seaorm(&(block as _)), SeaOrmExecutor::Lazy(_)));
-                let count = unit.unseen.get().expect("the block counts its commit");
-                count.fetch_add(unseen, Ordering::Relaxed);
+                let commits = unit.unseen.get().expect("the block counts its commit");
+                (0..unseen).for_each(|_| commits.sent());
             }
             let open = Box::new(OnPool {
                 unit,

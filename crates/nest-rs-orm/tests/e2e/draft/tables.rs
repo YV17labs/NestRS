@@ -6,8 +6,8 @@
     reason = "an entity is declared for its table, and no test reads a row of one"
 )]
 
-use nest_rs_database::__private::{BelongsTo, Entity as _, HasMany, HasOne, Timestamp};
-use nest_rs_orm_macros::{column_enum, entity};
+use nest_rs_database::__private::{BelongsTo, Decimal, Entity as _, HasMany, HasOne, Timestamp};
+use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
 
 use super::Bench;
@@ -300,4 +300,99 @@ async fn a_relation_that_is_to_be_corrected_drafts_nothing() {
             assert!(ended.contains(line), "{line}: {ended}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_new_table_and_a_new_column_have_the_sizes_their_fields_say() {
+    #[column_group]
+    struct Place {
+        #[column(length = 2)]
+        country: String,
+        city: String,
+    }
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        #[column(length = 200)]
+        name: String,
+        #[column(precision = 10, scale = 2)]
+        price: Decimal,
+        notes: String,
+        made_in: Place,
+    }
+    #[entity(table = "article")]
+    struct Priced {
+        id: Uuid,
+        #[column(length = 12)]
+        code: Option<String>,
+    }
+    let mut bench = Bench::new("").await;
+    let (files, _) = bench.drawn(&[Article::info()]).await;
+    let [file] = &files[..] else {
+        panic!("one file: {files:#?}");
+    };
+    assert_eq!(
+        file.sql,
+        "CREATE TABLE article (
+    id uuid PRIMARY KEY,
+    name varchar(200) NOT NULL,
+    price numeric(10,2) NOT NULL,
+    notes text NOT NULL,
+    made_in_country varchar(2) NOT NULL,
+    made_in_city text NOT NULL
+);
+
+-- down
+DROP TABLE article;
+"
+    );
+    bench.up();
+    let entities = [Article::info(), Priced::info()];
+    let (files, said) = bench.drawn(&entities).await;
+    assert_eq!(
+        said,
+        [r#"Priced.code: no column "code"; added as varchar(12), may be null"#]
+    );
+    let added = "ALTER TABLE article ADD COLUMN code varchar(12);";
+    assert!(files[0].sql.starts_with(added), "{}", files[0].sql);
+    bench.holds(1, &entities).await;
+}
+
+/// Two entities read one column, and the first of them says no size.
+#[tokio::test]
+async fn a_column_is_made_of_the_size_any_entity_of_its_table_says() {
+    #[entity(table = "article")]
+    struct Article {
+        id: Uuid,
+        name: String,
+        code: Option<String>,
+    }
+    #[entity(table = "article")]
+    struct Named {
+        id: Uuid,
+        #[column(length = 16)]
+        name: String,
+        #[column(length = 8)]
+        code: Option<String>,
+    }
+    let entities = [Article::info(), Named::info()];
+    let mut bench = Bench::new("").await;
+    let (files, _) = bench.drawn(&entities).await;
+    assert_eq!(files.len(), 1, "{files:#?}");
+    assert!(
+        files[0].sql.contains("name varchar(16) NOT NULL"),
+        "{files:#?}"
+    );
+    let stands = "CREATE TABLE article (id uuid PRIMARY KEY, name uuid NOT NULL);";
+    let mut bench = Bench::new(stands).await;
+    let (files, said) = bench.drawn(&entities).await;
+    assert_eq!(
+        said,
+        [
+            r#"Article.code: no column "code"; added as varchar(8), may be null"#,
+            "Article.name: the column is uuid, and the field reads text; made varchar(16), where \
+             every value fits",
+        ]
+    );
+    assert_eq!(files.len(), 2, "{files:#?}");
 }

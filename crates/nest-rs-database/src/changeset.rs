@@ -6,6 +6,7 @@ use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::comparison::list;
+use crate::engine_error::EngineError;
 use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::expression::Expr;
 use crate::field::Field;
@@ -190,6 +191,22 @@ impl Changeset {
             ..filled
         }));
         self
+    }
+
+    /// That each column of `entity` it sets whole to a value holds it as it is: the database rounds a
+    /// number, and cuts the spaces a text ends with, in silence.
+    pub fn fits(&self, entity: &EntityInfo) -> Result<(), EngineError> {
+        for (place, column) in entity.columns.iter().enumerate() {
+            let Some(size) = column.size else {
+                continue;
+            };
+            if let Some(Expr::Value(value)) = self.whole(column.name)
+                && !size.takes(value)
+            {
+                return Err(entity.unfit(place, size));
+            }
+        }
+        Ok(())
     }
 
     /// Whether it sets `column`, or a place in it.

@@ -5,8 +5,9 @@ use std::fmt;
 
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
+use crate::column_size::ColumnSize;
 use crate::condition::{Condition, Node, Op};
-use crate::engine_error::{EngineError, ErrorClass};
+use crate::engine_error::{EngineError, ErrorClass, Names};
 use crate::expression::Expr;
 use crate::field::{FieldInfo, place};
 use crate::relation_info::{InverseInfo, RelationInfo};
@@ -131,6 +132,19 @@ impl EntityInfo {
         )
     }
 
+    /// That a write gives the column at `place` more than its `size` holds: never what it gives.
+    pub(crate) fn unfit(&self, place: usize, size: ColumnSize) -> EngineError {
+        let said = format!(
+            "`{}` is {size}, and what it is given does not fit",
+            self.field(place)
+        );
+        EngineError::met(ErrorClass::Rejected, said).naming(Names {
+            constraint: None,
+            table: Some(self.table.to_string().into()),
+            column: Some(self.columns[place].name.to_string().into()),
+        })
+    }
+
     /// That several of its rows hold what one alone is found by: never what they hold.
     pub(crate) fn several(&self) -> EngineError {
         let said = format!(
@@ -238,6 +252,8 @@ pub struct ColumnInfo {
     pub name: ColumnName,
     /// Its type.
     pub sql: SqlType,
+    /// How much it holds at most, where its field says so.
+    pub size: Option<ColumnSize>,
     /// Whether it may be null.
     pub nullable: bool,
     /// Whether the database computes it, so that it is read and never written.

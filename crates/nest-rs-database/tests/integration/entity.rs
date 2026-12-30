@@ -56,6 +56,7 @@ fn column(field: &'static str, name: &'static str, sql: SqlType, nullable: bool)
         field,
         name: ColumnName::new(name),
         sql,
+        size: None,
         nullable,
         generated: false,
         granted: false,

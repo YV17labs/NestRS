@@ -7,7 +7,7 @@ use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
-use crate::blog::{Author, Failed, For, NewPost, Post, PostStatus, ability, unit};
+use crate::blog::{Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit};
 use crate::lab::Lab;
 use crate::repo_insert::{TAKEN, ada};
 
@@ -127,9 +127,9 @@ async fn a_row_met_out_of_reach_is_a_key_held_whose_place_is_told() {
     lab.execute("DELETE FROM post WHERE title = 'New'; CREATE UNIQUE INDEX ON post (slug)")
         .await;
     let met = unit(lab.pool(), ada(), async {
-        posts([("a", 1), ("p111", 1), ("b", 1)]).await
+        posts([("a", 1), ("p121", 1), ("p111", 1), ("b", 1)]).await
     });
-    assert_eq!(held(met.await), Some(1));
+    assert_eq!(held(met.await), Some(2));
     let kept: Vec<(i64,)> = lab
         .rows("SELECT count(*) FROM post WHERE title = 'New'")
         .await;
@@ -172,6 +172,38 @@ async fn a_row_met_whose_key_is_out_of_reach_stops_no_other() {
         refused.to_string(),
         "rows[2]: author_id points to no row the caller may read"
     );
+}
+
+/// The trigger lowers a slug, and gives another org what is `away`.
+#[tokio::test]
+async fn a_row_given_away_is_refused_whether_or_not_its_key_is_kept() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "CREATE FUNCTION edited() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            NEW.slug := lower(NEW.slug);
+            IF NEW.slug = 'away' THEN NEW.org_id := 2; END IF;
+            RETURN NEW; END $$;
+        CREATE TRIGGER edited BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION edited()",
+    )
+    .await;
+    for (slugs, place) in [
+        ([("a", 1), ("away", 1)], Some(1)),
+        ([("a", 1), ("Away", 1)], None),
+        ([("B", 1), ("Away", 1)], None),
+        ([("B", 1), ("away", 1)], Some(1)),
+    ] {
+        let refused = unit(lab.pool(), ada(), async {
+            let met = posts(slugs).await;
+            let row = match &met {
+                Err(RepoError::Forbidden { row, .. }) => *row,
+                _ => None,
+            };
+            assert_eq!(row, place, "{slugs:?}");
+            assert_eq!(forbidden(met), ["author_id"]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
 }
 
 #[tokio::test]

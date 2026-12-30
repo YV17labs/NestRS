@@ -41,6 +41,14 @@ fn of_another_type(tag: NewTag) {
     let _ = tag.set(Tag::position, "first");
 }
 
+fn computed(tag: NewTag) {
+    let _ = tag.set(Tag::position, Tag::position + 1);
+}
+
+fn read_already(tags: Vec<Tag>) {
+    let _ = Repo::<Tag>::insert_many(tags);
+}
+
 fn taken(tag: NewTag, then: Timestamp) {
     let _ = Repo::<Tag>::insert_many([tag.clone().set(Tag::position, 1), tag.clone().into()]);
     let _ = Repo::<Tag>::unscoped().insert_many([tag.clone().set(Tag::created_at, then)]);

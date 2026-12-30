@@ -8,7 +8,9 @@ use nest_rs_orm_macros::{entity, expression};
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
-use crate::blog::{Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit};
+use crate::blog::{
+    Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unknown,
+};
 use crate::lab::Lab;
 
 #[entity(unique(page_id, day))]
@@ -240,9 +242,9 @@ async fn a_row_met_that_its_caller_may_not_update_is_a_key_held_whose_place_is_t
             org.can((Create, Update), Post).when(Post::author_id.eq(1));
         }))
     };
-    let posts = |slugs: [&str; 4]| {
-        let rows = slugs.map(|slug| {
-            let (slug, title) = (slug.into(), "New".into());
+    let posts = |slugs: &[&str]| {
+        let rows = slugs.iter().map(|slug| {
+            let (slug, title) = ((*slug).into(), "New".into());
             NewPost { slug, title }.set(Post::status, PostStatus::Draft)
         });
         Repo::<Post>::insert_many(rows).or_update(Post::slug)
@@ -252,17 +254,21 @@ async fn a_row_met_that_its_caller_may_not_update_is_a_key_held_whose_place_is_t
         (["a", "p110", "b", "p120"], 3),
         (["p210", "a", "p110", "b"], 0),
     ] {
-        let refused = unit(lab.pool(), member(), async { posts(slugs).await.map(drop) });
+        let refused = unit(lab.pool(), member(), async {
+            posts(&slugs).await.map(drop)
+        });
         let Err(Failed::Repo(RepoError::UniqueViolation(refused))) = refused.await else {
             panic!("a key held");
         };
         assert_eq!(refused.row(), Some(place));
     }
     // What the row met becomes is asked for before anything is sent, and of what the table keeps.
-    let own = || posts(["a", "p110", "b", "c"]);
+    let own = || posts(&["a", "p110", "b", "c"]);
+    let given_away = || expression!("{2_i64}" as i64);
     for (upsert, place) in [
         (own().set(Post::org_id, 2), 0),
-        (own().set(Post::org_id, expression!("{2_i64}" as i64)), 1),
+        (own().set(Post::org_id, given_away()), 1),
+        (posts(&["p110"]).set(Post::org_id, given_away()), 0),
     ] {
         let refused = unit(lab.pool(), member(), async {
             let refused = upsert.await;
@@ -277,7 +283,7 @@ async fn a_row_met_that_its_caller_may_not_update_is_a_key_held_whose_place_is_t
         assert!(matches!(refused.await, Err(Failed::Unit(_))));
     }
     let done = unit(lab.pool(), member(), async {
-        posts(["a", "p110", "b", "c"]).await
+        posts(&["a", "p110", "b", "c"]).await
     });
     let done = done.await.expect("each row");
     let new = done.iter().map(|met| matches!(met, Upsertion::New(_)));
@@ -286,6 +292,108 @@ async fn a_row_met_that_its_caller_may_not_update_is_a_key_held_whose_place_is_t
         .rows("SELECT count(*) FROM post WHERE title = 'New'")
         .await;
     assert_eq!(kept, [(4,)]);
+}
+
+/// The author 3 is of another org.
+#[tokio::test]
+async fn a_key_a_row_met_becomes_is_asked_of_who_gives_it() {
+    let lab = Lab::holding(BLOG).await;
+    let member = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can((Read, Create, Update), Post);
+            org.can(Read, Author);
+        }))
+    };
+    let posts = || {
+        let rows = ["p110", "p120"].map(|slug| {
+            let (slug, title) = (slug.into(), "New".into());
+            NewPost { slug, title }.set(Post::author_id, 1)
+        });
+        Repo::<Post>::insert_many(rows).or_update(Post::slug)
+    };
+    let refused = unit(lab.pool(), member(), async {
+        assert_eq!(
+            unknown(posts().set(Post::author_id, 3).await),
+            ["author_id"]
+        );
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    let computed = || expression!("{Post::author_id}" as Option<i64>);
+    let refused = unit(lab.pool(), member(), async {
+        posts().set(Post::author_id, computed()).await.map(drop)
+    });
+    let Err(Failed::Repo(refused)) = refused.await else {
+        panic!("a key computed");
+    };
+    let said = refused.to_string();
+    assert!(
+        said.starts_with("`Post.author_id` is not written: a key is checked"),
+        "{said}"
+    );
+}
+
+/// The trigger gives every new post to another org, and 110 stands. `author_id` is the insert's to
+/// say, and `title` the update's.
+#[tokio::test]
+async fn a_row_is_refused_by_the_rules_of_what_was_done_with_it() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "CREATE FUNCTION away() RETURNS trigger LANGUAGE plpgsql AS
+            'BEGIN NEW.org_id := 2; RETURN NEW; END';
+        CREATE TRIGGER away BEFORE INSERT OR UPDATE ON post FOR EACH ROW EXECUTE FUNCTION away()",
+    )
+    .await;
+    for (slugs, place, columns) in [
+        (["a", "b"], 0, ["author_id"]),
+        (["p110", "p120"], 0, ["title"]),
+    ] {
+        let member = For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, (Post, Author));
+            org.can(Create, Post).when(Post::author_id.eq(1));
+            org.can(Update, Post).when(Post::title.ne("kept"));
+        }));
+        let refused = unit(lab.pool(), member, async {
+            let rows = slugs.map(|slug| {
+                let (slug, title) = (slug.into(), "New".into());
+                NewPost { slug, title }.set(Post::author_id, 1)
+            });
+            let refused = Repo::<Post>::insert_many(rows).or_update(Post::slug).await;
+            let row = match &refused {
+                Err(RepoError::Forbidden { row, .. }) => *row,
+                _ => None,
+            };
+            assert_eq!(row, Some(place));
+            assert_eq!(forbidden(refused), columns);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+}
+
+/// The server says of both that a command met one row twice.
+#[tokio::test]
+async fn an_expression_of_several_rows_is_no_key_given_twice() {
+    let mut lab = Lab::new().await;
+    lab.execute(VISITS).await;
+    lab.execute(
+        "CREATE FUNCTION several() RETURNS bigint LANGUAGE plpgsql AS
+            'BEGIN RETURN (SELECT views FROM visit); END'",
+    )
+    .await;
+    let several = || expression!("several()" as i64);
+    let refused = unit(lab.pool(), For::Job, async {
+        let visits = Repo::<Visit>::unscoped().insert_many([1, 3].map(visit));
+        let visits = visits.or_update((Visit::page_id, Visit::day));
+        visits.set(Visit::views, several()).await.map(drop)
+    });
+    let refused = refused.await;
+    assert!(
+        matches!(refused, Err(Failed::Repo(RepoError::Other { .. }))),
+        "{refused:?}"
+    );
 }
 
 /// Each waits for the rows the other holds: in the orders given, they would wait in a circle.

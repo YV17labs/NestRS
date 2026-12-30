@@ -3,7 +3,7 @@
 
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Create, Read};
-use nest_rs_database::__private::{Statement, Timestamp, Value};
+use nest_rs_database::__private::{Json, Statement, Timestamp, Value};
 use nest_rs_orm::__private::{Repo, RepoError, unqualified};
 use nest_rs_orm_macros::entity;
 
@@ -156,6 +156,76 @@ async fn rows_go_apart_where_they_say_other_columns_and_not_where_one_is_null() 
     // In the order of the first of each.
     let held: Vec<usize> = sent.iter().map(|sent| numbers(sent)[0].len()).collect();
     assert_eq!(held, [4, 6]);
+}
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Shelf {
+    id: i64,
+    #[column(unique)]
+    code: Option<String>,
+    #[column(unique)]
+    words: Vec<String>,
+    #[column(unique)]
+    held: Json<Vec<String>>,
+    #[column(default)]
+    rank: i32,
+    #[column(default)]
+    size: i32,
+}
+
+fn shelf(word: &str) -> NewShelf {
+    NewShelf {
+        code: None,
+        words: vec![word.into()],
+        held: Json(vec![word.into()]),
+    }
+}
+
+#[tokio::test]
+async fn a_column_is_the_one_a_row_names_wherever_it_says_it() {
+    let sent = |rows| Repo::<Shelf>::unscoped().insert_many(rows).statements();
+    let apart = sent([
+        shelf("a").set(Shelf::rank, 1),
+        shelf("b").set(Shelf::size, 2),
+    ]);
+    let apart = apart.expect("statements");
+    let said = apart.iter().map(|sent| {
+        (
+            sent.text().contains(r#""rank") "#),
+            sent.text().contains(r#""size") "#),
+        )
+    });
+    assert_eq!(said.collect::<Vec<_>>(), [(true, false), (false, true)]);
+    let together = sent([
+        shelf("a").set(Shelf::rank, 1).set(Shelf::size, 2),
+        shelf("b").set(Shelf::size, 3).set(Shelf::rank, 4),
+    ]);
+    let together = together.expect("a statement");
+    assert_eq!(together.len(), 1);
+    let held = numbers(&together[0]);
+    assert!(held.ends_with(&[vec![1, 4], vec![2, 3]]), "{held:?}");
+}
+
+/// A null, an array and a document: each row is asked for as one alone.
+#[tokio::test]
+async fn rows_whose_key_no_list_holds_go_apart() {
+    let shelves = || {
+        let rows = [shelf("a"), shelf("b")];
+        Repo::<Shelf>::unscoped().insert_many(rows)
+    };
+    for sent in [
+        shelves().or_update(Shelf::code).statements(),
+        shelves().or_existing(Shelf::code).statements(),
+        shelves().or_existing(Shelf::words).statements(),
+        shelves().or_existing(Shelf::held).statements(),
+    ] {
+        let sent = sent.expect("statements");
+        assert_eq!(sent.len(), 2);
+        for sent in sent {
+            assert!(sent.text().contains(" VALUES "), "{}", sent.text());
+        }
+    }
 }
 
 #[tokio::test]

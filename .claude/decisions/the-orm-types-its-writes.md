@@ -144,7 +144,9 @@ columns nobody says.
   points to in the write itself, once however many give it.
 - A row its statement leaves out is looked for by halves, down to one row alone, which goes as
   `insert`, `.or_existing` or `.or_update` sends it. Each refusal is so said in one place, and has the
-  place of its row, `rows[17]`, counted from 0.
+  place of its row, `rows[17]`, counted from 0. A plain insert asks for its keys once for a whole
+  statement, so one that answers some of its rows lost the others to a trigger: it is refused at once,
+  as a row sent again might be let in.
 - `.or_existing(key)` answers the row already there, and one row for all of a call that give one key.
   `.or_update(key)` refuses a key given twice: what is left would depend on an order.
 - The rows met by a key are sent in the order of their keys, or two calls over the same rows would wait
@@ -170,6 +172,9 @@ columns nobody says.
   may be refused where the loop takes it, or taken where it refuses: insert the parents first. And where
   `.or_update` sets the very key the rows are met by, each goes in a statement of its own, in the order of
   the keys given.
+- Rows go by statement, those saying what the first says before the others. So one may go before the row
+  it points to, given before it and saying other columns: that is a `23503` where a loop takes it.
+  Declare the `BelongsTo` of that key, and the two go in their order.
 - A key its column rounds, or a trigger rewrites, is refused by the two forms that meet a row, where
   `insert` takes it: nothing would say which row became which.
 - `MERGE` takes neither a table with a `CREATE RULE` nor a foreign one.

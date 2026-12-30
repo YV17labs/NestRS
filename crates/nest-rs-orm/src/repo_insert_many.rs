@@ -314,7 +314,7 @@ impl<E: Entity, W> Filled<E, W> {
             let later = left.split_off(left.len().div_ceil(2));
             pieces.extend([later, left]);
         }
-        Ok(answers.into_iter().flatten().collect())
+        whole(answers)
     }
 
     /// `fresh`, as an insert of it alone does.
@@ -379,38 +379,79 @@ impl<E: Entity, W> Filled<E, W> {
         };
         let wrote = lease.answered(self.statement(piece), read).await;
         let mut answers: Vec<_> = piece.iter().map(|_| None).collect();
-        // The first of those their caller may not leave so.
+        // The first of those their caller may not leave so, one at no place told being the last.
         let mut refused: Option<(usize, bool)> = None;
+        let mut otherwise = false;
         for wrote in wrote.map_err(|met| entity.stored_twice(key, met))? {
-            let at = wrote.at.ok_or_else(|| entity.kept_otherwise(key))?;
+            let at = wrote.at.unwrap_or(piece.len());
             if !wrote.kept && refused.is_none_or(|(first, _)| at < first) {
                 refused = Some((at, wrote.new));
             }
-            answers[at] = Some((wrote.row, wrote.new));
+            match answers.get_mut(at) {
+                Some(answer) => *answer = Some((wrote.row, wrote.new)),
+                None if self.meets.is_some() => otherwise = true,
+                None => return Err(misplaced()),
+            }
+        }
+        let left: Vec<usize> = (0..piece.len())
+            .filter(|at| answers[*at].is_none())
+            .collect();
+        let first = left.first().filter(|_| left.len() < piece.len());
+        // Its keys are asked for once for all of them, so a trigger alone keeps some of them out: sent
+        // again, one might be let in.
+        if let (None, Some(&out)) = (&self.meets, first)
+            && refused.is_none_or(|(at, _)| out < at)
+        {
+            let mut alone = self.statement(slice::from_ref(&piece[out]));
+            let keyed = !alone.take_references().is_empty();
+            let refused = RepoInsert::<E, W>::kept_out(lease, keyed);
+            return Err(refused.of_row(piece[out].place));
         }
         if let Some((at, new)) = refused {
-            let Fresh { place, row, .. } = &piece[at];
+            let fresh = piece.get(at);
             let refused = match updates.filter(|_| !new) {
                 Some((_, changes)) => {
                     let scope = self.scope.by(Action::Update);
                     scope.outside(entity, &changes.columns())
                 }
-                None => self.scope.outside(entity, &row.chosen(entity)),
+                None => {
+                    let chosen = fresh.unwrap_or(&piece[0]).row.chosen(entity);
+                    self.scope.outside(entity, &chosen)
+                }
             };
-            return Err(refused.of_row(*place));
+            return Err(match fresh {
+                Some(fresh) => refused.of_row(fresh.place),
+                None => refused,
+            });
         }
-        let left: Vec<usize> = (0..piece.len())
-            .filter(|at| answers[*at].is_none())
-            .collect();
+        if otherwise {
+            return Err(entity.kept_otherwise(key).into());
+        }
         if let Some(met) = self.read(left.iter().map(|at| &piece[*at]))? {
             let read = |row: &mut RowReader<'_>| Ok((E::read(row)?, row.read::<i64>()?));
             for (row, at) in lease.answered(met, read).await? {
-                let at = usize::try_from(at).unwrap_or_default();
-                answers[left[at]] = Some((row, false));
+                answers[nth(&left, at)?] = Some((row, false));
             }
         }
         Ok(answers)
     }
+}
+
+/// That the server answered a row, and no place a call has.
+fn misplaced() -> RepoError {
+    RepoError::other("the server answers a row at no place of the call: nothing it wrote is kept")
+}
+
+/// The one of `places` that the server says is at `at`.
+fn nth(places: &[usize], at: i64) -> Result<usize, RepoError> {
+    let place = usize::try_from(at).ok().and_then(|at| places.get(at));
+    place.copied().ok_or_else(misplaced)
+}
+
+/// What is answered of each row, each being answered.
+fn whole<T>(answers: Vec<Option<T>>) -> Result<Vec<T>, RepoError> {
+    let answers = answers.into_iter().collect::<Option<_>>();
+    answers.ok_or_else(misplaced)
 }
 
 /// The place among `groups` of the one that `row` goes with, `alike` being what those saying the same
@@ -519,5 +560,20 @@ impl<E: Entity, W: 'static> IntoFuture for RepoInsertMany<E, W> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.run())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{nth, whole};
+
+    /// No server is known to: one that did would shift each row after it, or hand one for another.
+    #[test]
+    fn a_row_answered_at_no_place_is_refused() {
+        assert_eq!(nth(&[4, 7], 1).ok(), Some(7));
+        assert!(nth(&[4, 7], -1).is_err());
+        assert!(nth(&[4, 7], 2).is_err());
+        assert_eq!(whole(vec![Some(1), Some(2)]).ok(), Some(vec![1, 2]));
+        assert!(whole(vec![Some(1), None]).is_err());
     }
 }

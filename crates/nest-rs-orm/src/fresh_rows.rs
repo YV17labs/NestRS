@@ -42,9 +42,8 @@ impl FreshRows {
         }
     }
 
-    /// What the rows that say what `given` does share, by its place in `alike`, `filled` being what fills
-    /// a column of them by itself.
-    fn shared(&mut self, given: &Changeset, filled: &Changeset) -> Result<usize, RepoError> {
+    /// What the rows that say what `given` does share, by its place in `alike`.
+    fn shared(&mut self, given: &Changeset) -> Result<usize, RepoError> {
         let known = |alike: &Alike| alike.outline.iter().copied().eq(given.outline());
         if let Some(place) = self.alike.iter().position(known) {
             return Ok(place);
@@ -62,7 +61,7 @@ impl FreshRows {
             beside.fill(*column, value.clone());
         }
         beside.beside(entity, given);
-        let decided = |column| [&beside, given, filled].iter().any(|row| row.gives(column));
+        let decided = |column| beside.gives(column) || given.gives(column);
         let undecided = entity.columns.iter().filter(|column| column.granted);
         let undecided: Vec<_> = undecided.filter(|column| !decided(column.name)).collect();
         match self.scope {
@@ -93,15 +92,15 @@ impl FreshRows {
         &mut self,
         given: Changeset,
     ) -> Result<(usize, Changeset), RepoError> {
-        let mut filled = Changeset::default();
-        E::fill(&mut filled);
-        let place = self.shared(&given, &filled)?;
+        let place = self.shared(&given)?;
         let Alike {
             chosen,
             allowed,
             beside,
             ..
         } = &self.alike[place];
+        let mut filled = Changeset::default();
+        E::fill(&mut filled);
         let row = given.completed(beside, filled);
         // Sent, it would meet the unique keys first, and tell of one held out of its caller's reach.
         if allowed.excludes(&row) {

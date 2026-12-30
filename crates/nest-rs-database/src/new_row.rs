@@ -56,7 +56,7 @@ impl<E, W, N: Insertable<Entity = E>> From<N> for NewRow<E, W> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no row of `{E}` to insert here",
     label = "no such row",
-    note = "write `NewPost {{ title, body }}`, the struct `#[entity]` makes beside `Post`, and `.set(Post::position, 1)` on it for what one row alone says",
+    note = "write `NewPost {{ title, body }}`, the struct `#[entity]` makes beside `Post`, and `.set(Post::position, 1)` on it for what one row alone says; `NewPost::from(post)` copies a row",
     note = "a row that says its key or a date is inserted by `Repo::<Post>::unscoped()` alone"
 )]
 pub trait IntoNewRow<E, W> {

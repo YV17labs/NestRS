@@ -161,12 +161,14 @@ Why one binary instead of `tests/e2e_users.rs`, `tests/e2e_orgs.rs`:
 `ephemeral_database::<Migrator>()` is how a suite boots on a database: the
 harness creates a uniquely-named Postgres database at the boot, runs the
 migrations, seeds its connection in place of the pool `SeaOrmModule` would
-open, and drops it after the app, closed or dropped — even on panic, and even
-after a crashed previous run, whose `nest_rs_e2e_*` databases older than five
-minutes the next boot reaps. The admin URL comes from `<PREFIX>_SEAORM__URL`,
-and every connection the fixture opens is the app's pool's: TLS verified, or off
-by `sslmode=disable` in the URL or libpq's `PGSSLMODE=disable` beside a URL naming
-no mode, an `sslmode` that encrypts without verifying refused.
+open, and drops it after the app, closed or dropped, even on panic. A
+`nest_rs_e2e_*` database a killed run left is dropped by the next boot once it is
+five minutes old; one whose test still runs never is, however long it takes: the
+harness holds an advisory lock for it, on a session it keeps open. The admin URL
+comes from `<PREFIX>_SEAORM__URL`, and every connection the fixture opens is the
+app's pool's: TLS verified, or off by `sslmode=disable` in the URL or libpq's
+`PGSSLMODE=disable` beside a URL naming no mode, an `sslmode` that encrypts without
+verifying refused.
 
 ```rust title="crates/features/tests/e2e/main.rs (from the demo)"
 pub(crate) async fn data_app() -> TestApp {

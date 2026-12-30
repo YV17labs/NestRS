@@ -76,12 +76,15 @@ pub(crate) async fn seeded(
 /// in the URL or libpq's `PGSSLMODE=disable` beside a URL naming no mode, and a
 /// mode asking for TLS without verification refused.
 ///
-/// Orphans from crashed runs are reaped on the next [`create`](Self::create).
+/// The next [`create`](Self::create) on the server drops what a killed run left
+/// there once it is five minutes old, and never a database whose guard lives.
 pub struct EphemeralDatabase {
     admin_url: String,
     name: String,
     url: String,
     connection: Arc<DatabaseConnection>,
+    /// The session holding `name`, which ends with the process at the latest.
+    _held: DatabaseConnection,
 }
 
 impl EphemeralDatabase {
@@ -106,9 +109,13 @@ impl EphemeralDatabase {
     /// the server refuses, a migration's statement included, is a [`RepoError`]:
     /// said by its SQLSTATE, never by the value its message quotes.
     pub async fn create_with<M: MigratorTrait>(admin_url: &str) -> Result<Self> {
-        let admin = Database::connect(options(admin_url)?)
-            .await
-            .map_err(RepoError::from)?;
+        let mut session = options(admin_url)?;
+        // One connection, never closed while idle: the lock is its session's.
+        session
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None);
+        let admin = Database::connect(session).await.map_err(RepoError::from)?;
         let name = unique_name();
 
         // Concurrent CREATEs fail with "source database template1 is being
@@ -116,6 +123,11 @@ impl EphemeralDatabase {
         {
             let _guard = CREATE_LOCK.lock().await;
             reap_stale(&admin).await;
+            let key = key(&format!("'{name}'::text"));
+            admin
+                .execute_unprepared(&format!("SELECT pg_advisory_lock({key})"))
+                .await
+                .map_err(RepoError::from)?;
             admin
                 .execute_unprepared(&format!("CREATE DATABASE \"{name}\""))
                 .await
@@ -133,6 +145,7 @@ impl EphemeralDatabase {
             name,
             url,
             connection: Arc::new(connection),
+            _held: admin,
         })
     }
 
@@ -182,20 +195,32 @@ impl Drop for EphemeralDatabase {
 
 static CREATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Past this a [`PREFIX`]`*` database is an orphan, not a concurrent sibling's.
+/// Past this a [`PREFIX`]`*` database no session holds is an orphan.
 const STALE_AFTER_NANOS: u128 = 5 * 60 * 1_000_000_000;
 
 /// The namespace every ephemeral database is created under, and the one the
-/// reaper sweeps: the reaper reads the creation time after it, so a mismatch
-/// drops a concurrent sibling's live database.
+/// reaper sweeps, reading the creation time after it.
 const PREFIX: &str = "nest_rs_e2e";
 
+/// The key of the lock a database named `name`, an SQL `text`, is held by.
+fn key(name: &str) -> String {
+    format!("hashtextextended({name}, 0::bigint)")
+}
+
+/// Drop every ephemeral database past its age that no session holds: `pg_locks`
+/// shows every session's locks, whatever database of the server it is on.
+///
 /// `LIKE` takes a `text`: a `name LIKE name` another role left in the admin's
-/// database would be nearer, and a `true` from it drops every database.
+/// database would be nearer, and a `true` from it takes in every other database.
 async fn reap_stale(admin: &DatabaseConnection) {
     let stmt = Statement::from_string(
         DbBackend::Postgres,
-        format!("SELECT datname FROM pg_database WHERE datname::text LIKE '{PREFIX}\\_%'"),
+        format!(
+            "SELECT datname FROM pg_database WHERE datname::text LIKE '{PREFIX}\\_%' \
+             AND NOT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' \
+             AND ((classid::bigint << 32) | objid::bigint) = {})",
+            key("datname::text"),
+        ),
     );
     let Ok(rows) = admin.query_all_raw(stmt).await else {
         return;

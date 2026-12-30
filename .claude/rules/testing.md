@@ -90,8 +90,10 @@ nextest prints each test's time: compare before and after.
   protocol, never a record; the client under test trusts both authorities.
 - **`TestAppBuilder::ephemeral_database::<Migrator>()`** (`orm` feature) —
   the one boot on a database of the test's own: created and migrated for the
-  test, held by the app and dropped after it; a test seeding rows, or booting a
-  second app on it, reads the connection back from the booted app's container.
+  test, held by the app and dropped after it, or by a later run once it is five
+  minutes old and no session holds its advisory lock; a test seeding rows, or
+  booting a second app on it, reads the connection back from the booted app's
+  container.
   `EphemeralDatabase` alone is for a test that boots no app, or whose subject
   is a pool opening its URL.
 - **`TestApp::unit(ability, || …)` / `system_unit(|| …)`** (`authz`,

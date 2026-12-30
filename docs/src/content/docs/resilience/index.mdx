@@ -230,6 +230,12 @@ of its chain, the first that says a class deciding:
 | a header `http` refused, so the request was never built ([`is_unbuilt`](/reqwest/#the-error-of-a-call)) | neither | no | does not answer |
 | no class | a failure | yes | answers |
 
+A [commit in doubt](/database/#a-deadline-cuts-the-body-never-the-commit) anywhere in
+the chain is never sent again, whatever stands above it and whatever `retry_if` says:
+the rows may be there, and a second attempt would write them twice. An attempt its own
+timeout cuts while it commits answers no `Err` to read and is sent again, so give such
+a write an idempotency key.
+
 A timeout is always a failure. An `Err` counted in neither direction is no success
 either: a probe answering it leaves the breaker half-open. An answer that is no
 error to you can be the call's `Ok`, `Ok(None)` for a page the upstream does not

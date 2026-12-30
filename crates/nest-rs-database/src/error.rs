@@ -55,6 +55,12 @@ impl UnhonouredError {
     }
 }
 
+/// Whether `error`'s chain holds [`UnhonouredError::IN_DOUBT`]: what is never run
+/// again, whatever status or disposition stands above it.
+pub fn is_in_doubt(error: &(dyn Error + 'static)) -> bool {
+    find_in_chain::<UnhonouredError>(error) == Some(&UnhonouredError::IN_DOUBT)
+}
+
 impl std::fmt::Display for UnhonouredError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.reason)
@@ -242,19 +248,26 @@ mod tests {
         );
     }
 
-    /// A queue reads the doubt off the chain, and a line says it once.
+    /// A queue reads the doubt off the chain, whether the driver hands it bare or
+    /// below an error of its own, and a line says it once.
     #[test]
     fn a_blocks_commit_in_doubt_is_found_below_its_error_and_said_once() {
-        let met = AtomicError::Database(Box::new(UnhonouredError::IN_DOUBT));
-        assert_eq!(
-            find_in_chain::<UnhonouredError>(&met),
-            Some(&UnhonouredError::IN_DOUBT)
-        );
-        let said = nest_rs_core::error_message(&met);
-        assert_eq!(
-            said.matches(UnhonouredError::IN_DOUBT.reason).count(),
-            1,
-            "{said}"
-        );
+        #[derive(Debug, thiserror::Error)]
+        #[error("the driver met")]
+        struct Met(#[source] UnhonouredError);
+
+        for source in [
+            Box::new(UnhonouredError::IN_DOUBT) as Box<dyn Error + Send + Sync>,
+            Box::new(Met(UnhonouredError::IN_DOUBT)),
+        ] {
+            let met = AtomicError::Database(source);
+            assert!(is_in_doubt(&met));
+            let said = nest_rs_core::error_message(&met);
+            assert_eq!(
+                said.matches(UnhonouredError::IN_DOUBT.reason).count(),
+                1,
+                "{said}"
+            );
+        }
     }
 }

@@ -28,6 +28,7 @@ mod http;
 mod module;
 mod page;
 mod repo;
+mod resilience;
 mod savepoint;
 mod schedule;
 mod service;

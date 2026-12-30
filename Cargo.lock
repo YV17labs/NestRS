@@ -3252,6 +3252,7 @@ dependencies = [
  "nest-rs-http",
  "nest-rs-orm",
  "nest-rs-orm-macros",
+ "nest-rs-resilience",
  "nest-rs-seaorm",
  "nest-rs-testing",
  "rust_decimal",

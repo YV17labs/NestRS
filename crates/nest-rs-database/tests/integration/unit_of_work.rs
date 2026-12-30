@@ -34,7 +34,7 @@ const INSERT: Statement =
 const ASKED: Statement = Statement::read("SELECT", None, "SELECT 1");
 
 /// What a unit on `pool` answers, `body` saying whether it succeeds.
-async fn unit(
+pub(crate) async fn unit(
     pool: DatabasePool,
     policy: TransactionPolicy,
     body: impl Future<Output = bool> + Send,
@@ -53,7 +53,7 @@ async fn run(
     run_unit(Some(&binding), spec, body, |ok| matches!(ok, Ok(true)), Err).await
 }
 
-async fn write() {
+pub(crate) async fn write() {
     let mut turn = UnitTurn::to_write().await.expect("a unit runs here");
     let lease = turn.lease().await.expect("a server that answers");
     lease.run(&INSERT).await.expect("a server that answers");
@@ -61,7 +61,7 @@ async fn write() {
 }
 
 /// A write in a transaction of its own, where its unit has none.
-async fn write_alone() -> Result<(), EngineError> {
+pub(crate) async fn write_alone() -> Result<(), EngineError> {
     let mut turn = UnitTurn::to_write().await?;
     let work = async |lease: &mut Lease| lease.run(&INSERT).await.map(drop);
     turn.lease().await?.in_transaction(work).await?;

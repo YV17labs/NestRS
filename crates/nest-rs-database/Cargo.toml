@@ -95,6 +95,8 @@ nest-rs-testing = { path = "../nest-rs-testing", features = ["orm", "tls"] }
 # neither.
 nest-rs-authn = { path = "../nest-rs-authn" }
 nest-rs-http = { path = "../nest-rs-http" }
+# A policy reads doubt off what a call of this pool failed on. Path-only, as above.
+nest-rs-resilience = { path = "../nest-rs-resilience" }
 # The other pool an app may run beside this one. Path-only, as above.
 nest-rs-seaorm = { path = "../nest-rs-seaorm" }
 # The e2e suite's own database, created and migrated.

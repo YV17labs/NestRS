@@ -32,6 +32,7 @@ mod pool;
 mod postgres_peer;
 mod reference;
 mod relation;
+mod resilience;
 mod still_clock;
 mod stored_as;
 mod table;

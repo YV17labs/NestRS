@@ -167,7 +167,8 @@ the failures of every caller. ([Resilience](https://nestrs.dev/main/resilience/)
   failure, and nothing is read on a call that answers. The rule whole:
   [what counts as a failure](https://nestrs.dev/main/resilience/#what-counts-as-a-failure).
 - **Classifying an answer, key by key.** A key written decides its axis alone,
-  whatever the class. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an
+  whatever the class, but for a database commit in doubt in the `Err`'s chain, which
+  nothing sends again: the call could write twice. `retry_if = F` (`Fn(&E) -> bool`) says which `Err` is sent again, an
   `Err` it refuses ending the run, and `retry_ok_if = F` (`Fn(&T) -> bool`)
   which `Ok` is — a dependency answering "not ready yet" as a success — the
   last `Ok` answering once the retries are spent, both beside `idempotent`
@@ -1783,6 +1784,8 @@ A developer runs it on their own machine, like every other provider
 - A job whose body went on past an `atomic` block failed by a connection lost on its `RELEASE` or
   its `ROLLBACK TO` is retried, as after any other statement, where it was dead-lettered.
   Also fixed in 7.2.0.
+- A `#[resilient]` method is not sent again over a commit in doubt either, SeaORM's or our own
+  ORM's, which only a version holding `#[resilient]` needs: 7.2.0 has neither.
 - What a factory opened closes before all it declared it reads, and what a listed provider
   opened before all it injects, whatever the order of `imports`: a client could find its pool
   closed.

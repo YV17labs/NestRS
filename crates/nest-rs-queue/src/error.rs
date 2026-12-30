@@ -264,8 +264,7 @@ impl JobError {
     /// may have landed
     /// ([`UnhonouredError::IN_DOUBT`](nest_rs_database::UnhonouredError::IN_DOUBT)).
     pub(crate) fn is_in_doubt(&self) -> bool {
-        nest_rs_core::__private::find_in_chain::<nest_rs_database::UnhonouredError>(&*self.source)
-            .is_some_and(|why| *why == nest_rs_database::UnhonouredError::IN_DOUBT)
+        nest_rs_database::__private::is_in_doubt(&*self.source)
     }
 
     /// Attach structured detail to a failure — what a rejected pipe knows about
@@ -357,6 +356,20 @@ mod tests {
             let printed = nest_rs_testing::printed(&refused);
             assert!(!printed.contains(marked), "{printed}");
         }
+    }
+
+    /// The commit of an atomic block, below whatever the job made of it, a
+    /// disposition it chose included.
+    #[test]
+    fn a_job_holding_a_commit_in_doubt_is_in_doubt_though_it_asks_for_a_retry() {
+        use nest_rs_database::{AtomicError, UnhonouredError};
+
+        let over = |why: UnhonouredError| {
+            let block = AtomicError::Database(Box::new(why));
+            JobError::retry(anyhow::Error::new(block).context("the ledger failed"))
+        };
+        assert!(over(UnhonouredError::IN_DOUBT).is_in_doubt());
+        assert!(!over(UnhonouredError::retryable("a conflict")).is_in_doubt());
     }
 
     #[test]

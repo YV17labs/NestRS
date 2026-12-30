@@ -166,7 +166,7 @@ async fn no_handle_a_unit_installs_downcasts_to_an_executor_a_service_can_name()
 
 /// What a unit of a job answers over a Postgres double meeting its statements
 /// with what `meets` answers, its body succeeding on `Ok`.
-async fn job_on(
+pub(crate) async fn job_on(
     policy: TransactionPolicy,
     meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
     body: impl Future<Output = Result<(), ServiceError>> + Send,
@@ -190,7 +190,7 @@ async fn job_on(
     .await
 }
 
-async fn write() -> Result<(), ServiceError> {
+pub(crate) async fn write() -> Result<(), ServiceError> {
     nest_rs_seaorm::__private::current_executor()
         .expect("a unit runs here")
         .execute_unprepared("INSERT INTO notes DEFAULT VALUES")
@@ -199,7 +199,7 @@ async fn write() -> Result<(), ServiceError> {
 }
 
 /// A double meeting the `COMMIT` alone with `reply`.
-fn committing(
+pub(crate) fn committing(
     reply: impl Fn() -> Reply + Send + Sync + 'static,
 ) -> impl Fn(&str) -> Reply + Send + Sync + 'static {
     move |statement| match statement {

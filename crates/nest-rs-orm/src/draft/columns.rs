@@ -383,7 +383,8 @@ pub(super) fn rename(
     };
     let now = |column: &str| if column == old { new } else { column }.to_owned();
     let mut followed = follow(reading, table, table, now);
-    let mut up = vec![stops(old), renamed(old, new)];
+    let mut up = stops(reading, old, old);
+    up.push(renamed(old, new));
     up.append(&mut followed.up);
     followed.down.push(renamed(new, old));
     let name = format!("rename_{}_{old}", table.name);
@@ -394,7 +395,7 @@ pub(super) fn rename(
 pub(super) fn drop(reading: &Reading, table: &Name, column: &str) -> Piece {
     let names = reading.names();
     let mut up = leaves(reading, table, column);
-    up.push(stops(column));
+    up.extend(stops(reading, column, column));
     up.push(format!(
         "ALTER TABLE {} DROP COLUMN {};",
         names.relation(table),

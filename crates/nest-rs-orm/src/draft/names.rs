@@ -196,7 +196,7 @@ mod tests {
         let standing = json!({
             "path": ["app", "public"], "schemas": [], "words": ["order"], "tables": [],
             "taken": [name("app", "post"), name("public", "post"), name("public", "invoice")],
-            "types": [state],
+            "types": [state], "functions": [],
         });
         serde_json::from_value(standing).expect("what stands")
     }

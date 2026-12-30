@@ -2,6 +2,8 @@
 
 use nest_rs_core::__private::LineSafe;
 
+use super::rehearsal::Reading;
+
 /// `said` as a comment of its own, on its line whatever name it holds.
 pub(super) fn note(said: &str) -> String {
     format!("-- {}", LineSafe(said))
@@ -36,11 +38,19 @@ pub(super) fn reads_unwritten(of: &str) -> String {
     ))
 }
 
-/// That a release still running fails on `what`, which this takes from it.
-pub(super) fn stops(what: &str) -> String {
-    note(&format!(
-        "a release still running that reads {what} fails from the moment this is applied"
-    ))
+/// That a release still running fails on `what`, called `name`, which this takes from it, and so
+/// may each function: Postgres reads none before it runs, and the scratch database runs none.
+pub(super) fn stops(reading: &Reading, what: &str, name: &str) -> Vec<String> {
+    let released =
+        format!("a release still running that reads {what} fails from the moment this is applied");
+    let functions = reading.standing.naming(name).map(|function| {
+        let function = &function.name;
+        format!(
+            "the function {function} names {name}: where it is this one, change it in this file"
+        )
+    });
+    let said = [released].into_iter().chain(functions);
+    said.map(|said| note(&said)).collect()
 }
 
 /// That a statement fails whole on a row that `holds` what it refuses.

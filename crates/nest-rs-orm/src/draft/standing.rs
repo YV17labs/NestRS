@@ -23,6 +23,8 @@ pub(super) struct Standing {
     pub(super) tables: Vec<StandingTable>,
     /// Each type of labels but an extension's.
     pub(super) types: Vec<StandingType>,
+    /// Each function whose source Postgres reads when it runs, and never before.
+    pub(super) functions: Vec<StandingFunction>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,6 +93,13 @@ pub(super) struct StandingType {
     pub(super) stored_in: Vec<Stored>,
 }
 
+#[derive(Debug, Deserialize)]
+pub(super) struct StandingFunction {
+    /// Its name and what it takes.
+    pub(super) name: String,
+    source: String,
+}
+
 /// A column a type of labels is stored in.
 #[derive(Clone, Debug, Deserialize)]
 pub(super) struct Stored {
@@ -108,7 +117,28 @@ impl StandingColumn {
     }
 }
 
+impl StandingFunction {
+    /// Whether its source holds `word`: what it is there, a plain search does not say.
+    fn holds(&self, word: &str) -> bool {
+        // Postgres reads a name in any case.
+        let (source, word) = (self.source.to_lowercase(), word.to_lowercase());
+        let inside = |next: Option<char>| next.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let mut found = source.match_indices(&word);
+        !word.is_empty()
+            && found.any(|(at, _)| {
+                let after = source[at + word.len()..].chars().next();
+                !inside(source[..at].chars().next_back()) && !inside(after)
+            })
+    }
+}
+
 impl Standing {
+    /// The functions whose source holds `word`.
+    pub(super) fn naming(&self, word: &str) -> impl Iterator<Item = &StandingFunction> {
+        let functions = self.functions.iter();
+        functions.filter(move |function| function.holds(word))
+    }
+
     pub(super) fn table(&self, name: &Name) -> Option<&StandingTable> {
         self.tables.iter().find(|table| table.name == *name)
     }
@@ -316,5 +346,32 @@ THEN json_build_object(
         WHERE e.typtype = 'e' AND NOT EXISTS (
             SELECT FROM pg_depend
             WHERE classid = 'pg_type'::regclass AND objid = e.oid AND deptype = 'e')
-        ORDER BY n.nspname, e.typname)
+        ORDER BY n.nspname, e.typname),
+    'functions', ARRAY(
+        SELECT json_build_object('name', p.oid::regprocedure::text, 'source', p.prosrc)
+        FROM pg_proc p
+        JOIN ours n ON n.oid = p.pronamespace
+        JOIN pg_language l ON l.oid = p.prolang
+        WHERE l.lanname NOT IN ('c', 'internal') AND NOT EXISTS (
+            SELECT FROM pg_depend
+            WHERE classid = 'pg_proc'::regclass AND objid = p.oid AND deptype = 'e')
+        ORDER BY n.nspname, p.proname, p.oid)
 ) END::text"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_function_holds_a_name_written_whole_in_any_case() {
+        let holds = |source: &str, word| {
+            let (name, source) = (String::new(), source.to_owned());
+            StandingFunction { name, source }.holds(word)
+        };
+        assert!(holds("NEW.Title := lower(NEW.Title);", "title"));
+        assert!(holds("SELECT \"Title\"", "Title"));
+        assert!(holds("subtitle, title", "title"));
+        assert!(!holds("NEW.subtitle, NEW.title_fr", "title"));
+        assert!(!holds("NEW.body", ""));
+    }
+}

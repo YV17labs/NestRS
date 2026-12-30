@@ -107,7 +107,8 @@ pub(super) fn drop(reading: &Reading, name: &Name, label: &str) -> Piece {
     let held: Vec<_> = held.iter().map(String::as_str).collect();
     let left: Vec<_> = held.iter().copied().filter(|one| *one != label).collect();
     let written = text_in_sql(label);
-    let mut up = vec![stops(&written), holds(label)];
+    let mut up = stops(reading, &written, label);
+    up.push(holds(label));
     // One it was the default of is left without any.
     up.extend(remade(reading, name, &left, |stored| {
         stood(stored).filter(|default| *default != written)
@@ -136,9 +137,11 @@ pub(super) fn rename(reading: &Reading, name: &Name, old: &str, new: &str) -> Pi
     let of = reading.names().of_type(name);
     let (old_label, new_label) = (text_in_sql(old), text_in_sql(new));
     let renamed = |from: &str, to: &str| format!("ALTER TYPE {of} RENAME VALUE {from} TO {to};");
+    let mut up = stops(reading, &old_label, old);
+    up.push(renamed(&old_label, &new_label));
     Piece::shared(
         format!("rename_{}_{old}", name.name),
-        vec![stops(&old_label), renamed(&old_label, &new_label)],
+        up,
         vec![renamed(&new_label, &old_label)],
     )
 }
@@ -147,7 +150,7 @@ pub(super) fn rename(reading: &Reading, name: &Name, old: &str, new: &str) -> Pi
 pub(super) fn rename_type(reading: &Reading, old: &Name, new: &Name) -> Piece {
     let names = reading.names();
     let (mut up, down) = renames::renamed(names, "TYPE", old, new, Names::of_type);
-    up.insert(0, stops(&names.said(old)));
+    up.splice(0..0, stops(reading, &names.said(old), &old.name));
     Piece::shared(format!("rename_{}", old.name), up, down)
 }
 

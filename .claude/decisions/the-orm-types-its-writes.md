@@ -163,10 +163,13 @@ columns nobody says.
 
 - A unique key, a foreign key or a check that the server refuses of several rows names none of them: the
   transaction is over. `.or_existing(key)` says which are there.
-- Of two bad rows, the later may be the one told, where the two say other columns, or are met by a key.
-- Rows met by a key are not written in the order given. So one that points to another of its call may be
-  refused where the loop takes it, or taken where it refuses: insert the parents first. And where
-  `.or_update` sets the very key the rows are met by, each goes in a statement of its own.
+- Of two bad rows, the later may be the one told, unless the same check refuses both, they say the same
+  columns and no key meets them.
+- Rows met by a key are not written in the order given, and what one becomes is seen by none of its
+  statement. So one that points to another of its call, or that the rules judge by a row the call updates,
+  may be refused where the loop takes it, or taken where it refuses: insert the parents first. And where
+  `.or_update` sets the very key the rows are met by, each goes in a statement of its own, in the order of
+  the keys given.
 - A key its column rounds, or a trigger rewrites, is refused by the two forms that meet a row, where
   `insert` takes it: nothing would say which row became which.
 - `MERGE` takes neither a table with a `CREATE RULE` nor a foreign one.

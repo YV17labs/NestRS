@@ -439,6 +439,66 @@ async fn a_default_no_field_leaves_to_its_table_goes() {
     );
 }
 
+/// The child has the column the moment its parent does, by a statement that names the parent alone.
+#[tokio::test]
+async fn a_table_that_inherits_what_another_is_given_is_not_given_it_again() {
+    #[entity(table = "paper")]
+    struct Paper {
+        id: Uuid,
+        title: Option<String>,
+    }
+    #[entity(table = "report")]
+    struct Report {
+        id: Uuid,
+        title: Option<String>,
+    }
+    let files = Change {
+        entities: vec![Paper::info(), Report::info()],
+        said: &[r#"Paper.title: no column "title"; added as text, may be null"#],
+        ..Change::of::<Paper>(
+            "CREATE TABLE paper (id uuid PRIMARY KEY);
+             CREATE TABLE report (PRIMARY KEY (id)) INHERITS (paper);",
+            "",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(files.len(), 1, "{files:#?}");
+}
+
+/// An index built outside a transaction leaves no trace of what a trigger of the database's did.
+#[tokio::test]
+async fn what_a_trigger_changes_behind_an_index_is_found_before_the_draft_ends() {
+    #[entity(table = "leaf")]
+    struct Leaf {
+        id: Uuid,
+        body: Option<String>,
+    }
+    #[entity(table = "tree")]
+    struct Tree {
+        id: Uuid,
+        #[column(index)]
+        name: String,
+    }
+    let mut bench = Bench::new(
+        "CREATE TABLE leaf (id uuid PRIMARY KEY, body text);
+         CREATE TABLE tree (id uuid PRIMARY KEY, name text NOT NULL);
+         CREATE FUNCTION fall() RETURNS event_trigger LANGUAGE plpgsql AS $$
+         BEGIN ALTER TABLE leaf DROP COLUMN IF EXISTS body; END $$;
+         CREATE EVENT TRIGGER fall ON ddl_command_end WHEN TAG IN ('CREATE INDEX')
+             EXECUTE FUNCTION fall();",
+    )
+    .await;
+    let (_, said) = bench.drawn(&[Leaf::info(), Tree::info()]).await;
+    assert_eq!(
+        said,
+        [
+            "Tree.name: no index on (name); built",
+            r#"Leaf.body: no column "body"; added as text, may be null"#,
+        ]
+    );
+}
+
 /// No default of an integer is one of a boolean.
 #[tokio::test]
 async fn a_default_leaves_or_is_said_again_before_its_column_takes_another_type() {
@@ -610,6 +670,7 @@ async fn what_a_foreign_key_joins_changes_type_in_one_file_and_is_checked_in_the
         id: i64,
         parent_id: Option<i64>,
         parent: BelongsTo<Team>,
+        name: Option<String>,
     }
     #[entity(table = "event")]
     struct Event {
@@ -620,6 +681,7 @@ async fn what_a_foreign_key_joins_changes_type_in_one_file_and_is_checked_in_the
     let files = Change {
         entities: vec![Event::info(), Team::info()],
         said: &[
+            r#"Team.name: no column "name"; added as text, may be null"#,
             "Event.team_id: the column is integer, and the field reads bigint; made bigint, \
                  and team.id with it, and team.parent_id with it; the keys that join them are \
                  checked again by themselves",
@@ -640,8 +702,8 @@ async fn what_a_foreign_key_joins_changes_type_in_one_file_and_is_checked_in_the
     }
     .drafted()
     .await;
-    assert_eq!(files.len(), 4, "{files:#?}");
-    let (up, down) = files[0].split_once("\n-- down\n").expect("a way down");
+    assert_eq!(files.len(), 5, "{files:#?}");
+    let (up, down) = files[1].split_once("\n-- down\n").expect("a way down");
     let held = "-- no one reads nor writes event, log, team while this is applied: each key that \
                 joins them is dropped, and added back\n";
     assert!(up.starts_with(held), "{up}");
@@ -668,7 +730,7 @@ ALTER TABLE team ADD CONSTRAINT team_parent_id_fkey FOREIGN KEY (parent_id) REFE
     let checked = "-- reads every row of event, which is read and written meanwhile\n\
                    -- fails if a row points at nothing; nothing is changed\n\
                    ALTER TABLE event VALIDATE CONSTRAINT event_team_id_fkey;\n";
-    assert!(files[1].starts_with(checked), "{}", files[1]);
+    assert!(files[2].starts_with(checked), "{}", files[2]);
 }
 
 /// A view holds `team.id` to its type: neither column changes, and one file says why.

@@ -70,7 +70,7 @@ impl<E: Entity> RepoSelect<E> {
         self
     }
 
-    /// `values` of each row, in the place of the row: a column, an expression, or a tuple of two to
+    /// `values` of each row, in the place of the row: a column, an `expression!`, or a tuple of two to
     /// eight of them. All else stands, the order, the bounds and what `with` adds, after the values.
     ///
     /// ```

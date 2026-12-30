@@ -202,7 +202,9 @@ pub fn condition(input: TokenStream) -> TokenStream {
 }
 
 /// Writes a value the database computes for each row in SQL, with the type it answers,
-/// one a column holds: `expression!("length({Post::title})" as i32)`.
+/// one a column holds: `expression!("length({Post::title})" as i32)`. It stands where a column does,
+/// in a filter and in an order, in a `select`, as what `with` adds to a row, and in a group, as a key
+/// of it or as what it adds up to.
 ///
 /// Its text is held to what `condition!` holds one to. A function that answers several rows,
 /// such as `generate_series`, has no place in it: each row read would be answered once per

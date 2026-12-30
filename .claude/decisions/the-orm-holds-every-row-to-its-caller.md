@@ -42,8 +42,41 @@ of its builders and of `RowRules` says how each is written.
   and in an order; what cannot is a closed list, `Node::can_fail`, whose `match` a new kind of
   condition must enter. A generated column can, since PostgreSQL 18 computes it as it reads it
   unless its table stores it; a key cannot, being stored always. An unscoped statement has no
-  `CASE`.
+  `CASE`. What a group computes is fenced in its place (`the-orm-selects-values.md`).
 - How many calls say a rule changes nothing of what it grants, nor of what it fills.
+
+## What a statement asks is read
+
+A `fields` grant said what a reply shows and let a filter ask the rest: `.filter(User::salary.gt(n))`
+told the salary by halving, an order by it told who earns more, and an update copied it into a column
+one reads.
+
+**What it guarantees** (`nest-rs-database/src/`: `criteria.rs`, `asked_columns.rs`;
+`nest-rs-authz/src/row_rule.rs`; `nest-rs-orm/src/repo_scope.rs`):
+
+- A scoped statement that asks for a column some `Read` grant of its caller's leaves out answers
+  `RepoError::Forbidden`, which names each of them, and nothing is sent. One grant is enough,
+  whichever policy says it, since which grant opens a row is known row by row, and the statement is
+  one. A key is never left out.
+- Asked for are the columns of a filter, an order, a chosen or computed value, a group's key, an
+  aggregate and a `having`; those a relation adds, at every depth, and the two it goes by; those a
+  write computes a value from; and the key an upsert meets a row by.
+- A column that a text of `condition!` or `expression!` names by hand is asked for as one in its
+  slots.
+- Not asked for are the columns of a row answered whole, which are the edge's to mask, a policy's own
+  conditions, `.given()`, and a document of which a write sets a place.
+- A write that asks for a column of its row past the key reaches only the rows its caller may `Read`
+  too, as PostgreSQL's own row security does: the number of rows it changed would tell of the others.
+  Asking for none, it is sent as it was, and so it is where both actions are granted alike.
+- `unscoped()` asks nothing of anyone.
+
+**Refused:**
+
+- **A null in place of the column, or the rows narrowed to those whose grant gives it.** A total, a
+  page or an order that passes rows over in silence is wrong, and a refusal names what to write in the
+  policy.
+- **An exception for `votes = votes + 1`.** PostgreSQL's own rights ask `SELECT` for it, for a `WHERE`
+  and for the target of a conflict, and nothing for `votes = 3`.
 
 ## What a write leaves
 
@@ -246,9 +279,8 @@ Of what a caller learns:
   key first: a value the database computes or a trigger writes, one `.or_update` brings from its
   insert, one its column rounds, a date or a document, and a grant asking anything else, a denial
   or a relation among them.
-- `Repo` answers whole rows. A condition, an order or a value set may read a column its caller's
-  `Read` grant withholds, and the last may copy it into one they read. Closing it comes with the
-  projections: a statement already knows the columns an expression reads.
+- `Repo` answers whole rows, the columns its caller's `Read` grant withholds among them: a service is
+  handed them, and the edge masks them.
 - A policy's own `condition!`, or a generated column it reads, that fails on a row fails every
   statement it holds, whoever's the row is.
 

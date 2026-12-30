@@ -18,16 +18,24 @@ pub enum RepoError {
     /// caller is never told. A line at `warn` says it of one that stands.
     #[error("the row is gone, or outside the caller's scope")]
     NotFound,
-    /// The write is not its caller's to do: it sets a column no grant of theirs permits, leaves one
-    /// they grant undecided, or would leave a row where their rules let none be. Nothing of it is
-    /// kept, and its unit commits nothing after it.
+    /// The statement is not its caller's to send.
+    ///
+    /// A write sets a column no grant of theirs permits, leaves one they grant undecided, or would
+    /// leave a row where their rules let none be. Nothing of it is kept, and its unit commits nothing
+    /// after it.
+    ///
+    /// A statement, a read as a write, asks of the rows it finds a column that a `Read` grant of
+    /// theirs leaves out: in a filter, an order, a chosen or a computed value, a key of a group, what
+    /// a group adds up to, a relation it goes by, the value a write computes of its row, or the key an
+    /// upsert meets a row by. Nothing is sent. The columns of a row answered whole are not asked, nor
+    /// is the key of an entity, and `unscoped()` asks nothing of anyone.
     #[error("{}", uncovered(.columns))]
     #[non_exhaustive]
     Forbidden {
-        /// The columns that say so, as their table names them: of those the write sets, the ones no
-        /// grant permits or a rule reads, else those an insert leaves undecided. A rule reading
-        /// others is said to the operator alone, so none is named where it reads none of those set,
-        /// nor where no grant opens the entity.
+        /// The columns that say so, as their table names them: every one asked for and withheld; or, of
+        /// those the write sets, the ones no grant permits or a rule reads, else those an insert leaves
+        /// undecided. A rule reading others is said to the operator alone, so none is named where it
+        /// reads none of those set, nor where no grant opens the entity.
         columns: Vec<String>,
     },
     /// A key the write gives points to no row its caller may read: one that is not there, that is

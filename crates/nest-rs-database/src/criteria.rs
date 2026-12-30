@@ -110,7 +110,8 @@ impl Criteria {
     /// Whether asking it of a row may fail.
     pub(crate) fn can_fail(&self) -> bool {
         let fails = self.conditions.iter().any(Node::can_fail);
-        fails || self.orders.iter().any(|order| order.by.can_fail())
+        let fails = fails || self.orders.iter().any(|order| order.by.can_fail());
+        fails || self.with.iter().any(Related::can_fail)
     }
 
     /// Whether the rows it asks for are put in an order, or counted off.

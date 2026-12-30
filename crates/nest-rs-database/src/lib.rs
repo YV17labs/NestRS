@@ -133,6 +133,8 @@ mod lease;
 #[cfg(feature = "postgres")]
 mod literal;
 #[cfg(feature = "postgres")]
+mod loaded_rows;
+#[cfg(feature = "postgres")]
 mod local_date_time;
 #[cfg(feature = "postgres")]
 mod minted;

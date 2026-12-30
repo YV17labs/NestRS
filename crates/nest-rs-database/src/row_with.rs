@@ -4,7 +4,7 @@ use crate::criteria::Criteria;
 use crate::entity::Entity;
 use crate::read_as::ReadAs;
 use crate::relation::{Related, Relation};
-use crate::relation_kind::BelongsTo;
+use crate::relation_kind::RelationKind;
 
 /// A row an `N` is added to: the tuple of both, or the tuple it was, one member longer.
 #[diagnostic::on_unimplemented(
@@ -60,14 +60,16 @@ pub struct Added<T> {
     read: ReadAs<T>,
 }
 
-impl<E: Entity, T: Entity, R: Send + 'static> Adds for Relation<E, BelongsTo<T>, R> {
+impl<E: Entity, K: RelationKind, R: Send + 'static> Adds for Relation<E, K, R> {
     type Of = E;
-    type Added = Option<R>;
+    type Added = K::Added<R>;
 
     fn added(self) -> Added<Self::Added> {
         let (related, read) = self.parted();
-        let read = ReadAs::built(move |row| row.one(&read));
-        Added { related, read }
+        Added {
+            related,
+            read: K::added(read),
+        }
     }
 }
 

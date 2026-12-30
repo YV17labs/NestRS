@@ -1,5 +1,6 @@
 //! [`Lease`] — one connection of the pool, held by one caller.
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,10 +18,13 @@ use crate::dialer::{Dialer, retried};
 use crate::engine::{Answer, Catalog};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::EntityInfo;
+use crate::loaded_rows::{Following, Keys, LoadedRows};
 use crate::pool::Shared;
-use crate::row_reader::{self, RowReader};
-use crate::statement::{Kind, Statement};
+use crate::row_filter::RowFilter;
+use crate::row_reader::RowReader;
+use crate::statement::{Kind, ReadApart, Statement};
 use crate::target::ORM;
+use crate::value::Value;
 
 /// One connection of the pool, lent until it is dropped.
 pub struct Lease {
@@ -109,7 +113,7 @@ impl Lease {
     /// statement waits for that. One that opens or ends a transaction closes its connection
     /// instead, and the lease runs nothing more.
     pub async fn run(&mut self, statement: &Statement) -> Result<u64, EngineError> {
-        let counted = |answer: Answer| answer.values.map(|_| answer.rows);
+        let counted = |answer: Answer, _| answer.values.map(|_| answer.rows);
         self.read(&Arc::new(statement.clone()), counted).await
     }
 
@@ -162,11 +166,11 @@ impl Lease {
         check: impl FnOnce(Vec<T>) -> Result<A, EngineError>,
     ) -> Result<A, EngineError> {
         let statement = Arc::new(statement);
-        let read = |answer| match &statement.bound {
-            Some(bound) => check(row_reader::rows(answer, bound, read)?),
-            None => check(Vec::new()),
+        let rows = |answer: Answer, apart| {
+            let rows = LoadedRows::new(Arc::clone(&statement), answer.values?, apart);
+            check(rows.all(read)?)
         };
-        self.read(&statement, read).await
+        self.read(&statement, rows).await
     }
 
     /// What `work` writes and answers in the transaction open, or in one of its own, kept where it
@@ -265,7 +269,7 @@ impl Lease {
         }
     }
 
-    /// What `read` makes of the answer to `statement`.
+    /// What `read` makes of the answer to `statement`, and of what it reads apart for its rows.
     ///
     /// Outside a transaction, one of an entity's that may write runs in one of its own, so that
     /// nothing it wrote is kept where no field reads a row, or where its answer is lost. So does
@@ -274,12 +278,14 @@ impl Lease {
     async fn read<T>(
         &mut self,
         statement: &Arc<Statement>,
-        read: impl FnOnce(Answer) -> Result<T, EngineError>,
+        read: impl FnOnce(Answer, Vec<Following>) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
         let writes = statement.may_write();
         let run = async |lease: &mut Self| {
             let answer = lease.answer(statement).await?;
-            read(answer).map_err(|met| {
+            let apart = lease.followed(statement, &answer).await;
+            let read = apart.and_then(|apart| read(answer, apart));
+            read.map_err(|met| {
                 if !writes {
                     return met;
                 }
@@ -295,6 +301,43 @@ impl Lease {
             return self.in_transaction(run).await;
         }
         run(self).await
+    }
+
+    /// What `statement` reads apart for the rows of its `answer`.
+    async fn followed(
+        &mut self,
+        statement: &Statement,
+        answer: &Answer,
+    ) -> Result<Vec<Following>, EngineError> {
+        let mut apart = Vec::new();
+        if let (Some(bound), Ok(values)) = (&statement.bound, &answer.values) {
+            for read in &bound.apart {
+                let held = values.iter().skip(read.near).step_by(statement.width());
+                apart.push(self.following(read, Keys::of(held)).await?);
+            }
+        }
+        Ok(apart)
+    }
+
+    /// The rows `read` reads for each of `keys`, and what is read apart for them: nothing is sent
+    /// where there is no key, or where no rule opens the entity to its reader.
+    fn following<'l>(
+        &'l mut self,
+        read: &'l ReadApart,
+        (keys, each): (Keys, Vec<Value>),
+    ) -> Pin<Box<dyn Future<Output = Result<Following, EngineError>> + Send + 'l>> {
+        Box::pin(async move {
+            let filter = RowFilter::scoped((read.reaches)((read.related.target)()), read.reaches);
+            let sent = !each.is_empty() && !filter.is_never();
+            let statement = Statement::rows_by_keys(read.related.clone(), &filter, each);
+            let statement = Arc::new(statement);
+            let answer = match sent {
+                true => self.answer(&statement).await?,
+                false => Answer::default(),
+            };
+            let apart = self.followed(&statement, &answer).await?;
+            Ok(Following::new(statement, answer.values?, apart, keys))
+        })
     }
 
     /// What the database holds under the table of each of `entities`.

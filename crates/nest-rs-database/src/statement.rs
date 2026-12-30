@@ -7,6 +7,8 @@ use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::inventory;
 use crate::reference::Reference;
+use crate::relation::Related;
+use crate::row_filter::Reaches;
 use crate::sql::{Row, quoted};
 use crate::table;
 use crate::value::{SqlType, Value};
@@ -54,6 +56,8 @@ pub(crate) struct Binding {
     pub(crate) readings: Vec<Reading>,
     /// Where what a relation reaches is, each before what is read beside it.
     pub(crate) related: Vec<RelatedAt>,
+    /// What is read in a statement of its own for the rows it answers, in the order they say.
+    pub(crate) apart: Vec<ReadApart>,
     /// What each row it answers holds after them.
     pub(crate) beside: Vec<SqlType>,
     /// Whether it holds SQL written out, which may call what writes.
@@ -92,13 +96,28 @@ pub(crate) struct Reading {
     pub(crate) at: usize,
 }
 
-/// Where the row a relation reaches is, joined to the one it is added to.
+/// Where what a relation reaches from a row is.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RelatedAt {
-    /// How many values its columns take, and those of what is read beside it.
-    pub(crate) values: usize,
-    /// How many of these after it are read beside it, or beside one that is.
-    pub(crate) within: usize,
+pub(crate) enum RelatedAt {
+    /// In the row itself.
+    Joined {
+        /// How many values its columns take, and those of what is read beside it.
+        values: usize,
+        /// How many of these after it are read beside it, or beside one that is.
+        within: usize,
+    },
+    /// In the statement [`ReadApart`] at this place.
+    Apart(usize),
+}
+
+/// What a statement of its own reads for the rows another answers.
+#[derive(Clone, Debug)]
+pub(crate) struct ReadApart {
+    /// Where each of them holds the key it goes by.
+    pub(crate) near: usize,
+    pub(crate) related: Related,
+    /// What the rows it reaches are held to.
+    pub(crate) reaches: Reaches,
 }
 
 /// That what follows, in a text and in its values, is written into the column at `place`, or
@@ -275,6 +294,13 @@ impl Statement {
             text: Cow::Owned(text),
             ..Self::transaction(kind, operation, "")
         }
+    }
+
+    /// How many values each row it answers holds.
+    pub(crate) fn width(&self) -> usize {
+        self.bound
+            .as_ref()
+            .map_or(0, |bound| bound.answers().count())
     }
 
     /// Its text, `$1` and on standing where a value is bound, each with its type:

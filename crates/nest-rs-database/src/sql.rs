@@ -7,8 +7,9 @@ use std::mem;
 use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::reference::Reference;
+use crate::relation::Related;
 use crate::row_filter::{Reaches, live_alone};
-use crate::statement::{Binding, Kind, Mark, Reading, RelatedAt, Statement};
+use crate::statement::{Binding, Kind, Mark, ReadApart, Reading, RelatedAt, Statement};
 use crate::value::{Named, SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
@@ -113,6 +114,7 @@ impl Sql {
                 written: Vec::new(),
                 readings: Vec::new(),
                 related: Vec::new(),
+                apart: Vec::new(),
                 beside: Vec::new(),
                 calls: false,
                 references: Vec::new(),
@@ -152,20 +154,27 @@ impl Sql {
         self.write(format_args!("{}", Selected(row, column)));
     }
 
-    /// Say that each row it answers holds one more that a relation reaches, and answer its place.
-    pub(crate) fn relates(&mut self) -> usize {
-        let related = &mut self.bound.related;
-        related.push(RelatedAt {
-            values: 0,
-            within: 0,
-        });
-        related.len() - 1
+    /// Say that each row it answers holds one more that a relation reaches, and what `beside` says is
+    /// read beside that one: it answers how many values they take.
+    pub(crate) fn joined(&mut self, beside: impl FnOnce(&mut Self) -> usize) {
+        let place = self.bound.related.len();
+        self.bound.related.push(RelatedAt::Apart(0));
+        let values = beside(self);
+        let within = self.bound.related.len() - place - 1;
+        self.bound.related[place] = RelatedAt::Joined { values, within };
     }
 
-    /// Say that the one at `place` takes `values`, with every one said since.
-    pub(crate) fn related(&mut self, place: usize, values: usize) {
-        let within = self.bound.related.len() - place - 1;
-        self.bound.related[place] = RelatedAt { values, within };
+    /// Say that a statement of its own reads what `related` reaches from the key each row it answers
+    /// holds at `near`.
+    pub(crate) fn reads_apart(&mut self, near: usize, related: Related) {
+        self.bound.calls |= related.can_fail();
+        let at = RelatedAt::Apart(self.bound.apart.len());
+        self.bound.related.push(at);
+        self.bound.apart.push(ReadApart {
+            near,
+            related,
+            reaches: self.reaches,
+        });
     }
 
     /// Say that each row it answers holds a `sql` after its columns, which is written next.

@@ -6,7 +6,7 @@ use std::net::IpAddr;
 
 use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{
-    BelongsTo, Condition, Date, Decimal, Json, LocalDateTime, Time, Timestamp,
+    BelongsTo, Condition, Date, Decimal, HasMany, Json, LocalDateTime, Time, Timestamp,
 };
 use nest_rs_orm::__private::{Repo, RepoError};
 use nest_rs_orm_macros::{column_enum, condition, entity, expression};
@@ -46,6 +46,8 @@ struct Parcel {
     #[relation(key = closed_by, on_delete = cascade)]
     lid: BelongsTo<Parcel>,
     deleted_at: Option<Timestamp>,
+    #[relation(key = inside)]
+    held: HasMany<Parcel>,
 }
 
 const PARCELS: &str = r#"
@@ -298,6 +300,15 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
     }
     let sample = unit(pool.clone(), For::Job, every_type_named());
     sample.await.expect("a sample");
+    let related = unit(pool.clone(), seven(), async {
+        let first = Parcel::held.order_by(Parcel::code.asc()).limit(1);
+        let read = Repo::<Parcel>::scoped(Read).filter(Parcel::code.eq("crate"));
+        let read = read.with(Parcel::held.with(Parcel::holder)).with(first);
+        Ok(read.one().await?.expect("the crate"))
+    });
+    let (_, held, first) = related.await.expect("what it holds");
+    assert!(matches!(&held[..], [(one, Some(of))] if one.code == "box" && of.code == "crate"));
+    assert!(matches!(&first[..], [one] if one.code == "box"));
     let written = unit(pool.clone(), seven(), async {
         let inserted = Repo::insert(new("bag", "C")).await?;
         let (weight, place) = (Parcel::weight + 1, Parcel::details.path(["a", "b"]));

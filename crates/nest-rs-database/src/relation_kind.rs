@@ -4,6 +4,7 @@
 use std::marker::PhantomData;
 
 use crate::entity::Entity;
+use crate::read_as::ReadAs;
 
 /// The field of an entity that points to a row of `T`, through a column of its own.
 pub struct BelongsTo<T>(PhantomData<fn() -> T>);
@@ -23,20 +24,30 @@ pub struct HasMany<T>(PhantomData<fn() -> T>);
 pub trait RelationKind: 'static {
     /// The entity it reaches.
     type To: Entity;
+    /// What it adds to a row, each it reaches being read as an `R`.
+    type Added<R: Send + 'static>: Send + 'static;
     /// Whether it reaches as many rows as there are.
     const MANY: bool;
+
+    /// What it adds to a row, `read` saying how each it reaches is.
+    fn added<R: Send + 'static>(read: ReadAs<R>) -> ReadAs<Self::Added<R>>;
 }
 
 macro_rules! kinds {
-    ($($kind:ident $many:literal),+) => {$(
+    ($($kind:ident $many:literal $added:ident $reads:ident),+) => {$(
         impl<T: Entity> RelationKind for $kind<T> {
             type To = T;
+            type Added<R: Send + 'static> = $added<R>;
             const MANY: bool = $many;
+
+            fn added<R: Send + 'static>(read: ReadAs<R>) -> ReadAs<$added<R>> {
+                ReadAs::built(move |row| row.$reads(&read))
+            }
         }
     )+};
 }
 
-kinds!(BelongsTo false, HasOne false, HasMany true);
+kinds!(BelongsTo false Option one, HasOne false Option one, HasMany true Vec many);
 
 /// A relation to many rows, which an order and a bound are said of.
 #[diagnostic::on_unimplemented(

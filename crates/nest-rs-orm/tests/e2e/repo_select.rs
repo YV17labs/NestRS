@@ -1,11 +1,12 @@
 //! Covers `src/repo_select.rs`: what a caller of each org is answered, and what they are not.
 
 use nest_rs_authz::{Create, Delete, Read, with_ability};
+use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{Condition, Entity};
 use nest_rs_database::after_commit;
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
 use nest_rs_orm_macros::{condition, entity};
-use nest_rs_testing::printed;
+use nest_rs_testing::{LogCapture, printed};
 use tokio::sync::oneshot;
 
 use crate::BLOG;
@@ -213,6 +214,236 @@ async fn a_row_is_read_with_each_it_points_to_and_what_these_do() {
                     named("ada")
                 ),
                 (4, Some((150, named("mal"))), Some((1, None)), named("ada")),
+            ]
+        );
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// How many reads were sent so far.
+fn reads(logs: &LogCapture) -> usize {
+    let sent = logs.find(ORM, "statement");
+    let sent = sent.iter().filter_map(|line| line.field("text"));
+    sent.filter(|text| text.starts_with("SELECT ")).count()
+}
+
+fn posts_of(posts: &[Post]) -> Vec<i64> {
+    posts.iter().map(|post| post.id).collect()
+}
+
+/// However many parents there are, and none where none holds a key or no rule opens the entity.
+#[tokio::test]
+async fn the_rows_of_every_parent_come_in_one_statement() {
+    let logs = LogCapture::install();
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "INSERT INTO author (id, org_id, name) SELECT id, 1, 'more' FROM generate_series(10, 59) id;
+         INSERT INTO post (id, org_id, author_id, slug, title, created_at, updated_at)
+         SELECT 1000 + id * 10 + n, 1, id, format('m%s-%s', id, n), 'More', now(), now()
+         FROM generate_series(10, 59) id, generate_series(1, 2) n",
+    )
+    .await;
+    let kept = unit(lab.pool(), of(1), async {
+        for (count, among) in [
+            (1, Author::id.eq(1)),
+            (50, Author::name.eq("more")),
+            (52, Author::id.gt(0)),
+        ] {
+            let before = reads(&logs);
+            let authors = Repo::<Author>::scoped(Read).filter(among);
+            let authors = authors.order_by(Author::id.asc());
+            let read = authors.with(Author::posts.order_by(Post::id.desc()));
+            let read = read.all().await?;
+            assert_eq!(read.len(), count);
+            assert_eq!(reads(&logs) - before, 2);
+            for (author, posts) in &read {
+                let id = author.id;
+                let own = match id {
+                    1 | 5 => vec![100 + 10 * id],
+                    _ => vec![1002 + id * 10, 1001 + id * 10],
+                };
+                assert_eq!(posts_of(posts), own, "{id}");
+            }
+        }
+        // What a joined row's own reads go by is null where it is not there.
+        let before = reads(&logs);
+        let none = Repo::<Post>::scoped(Read).filter(Post::id.eq(100) | Post::id.eq(120));
+        let none = none.with(Post::author.with(Author::posts.with(Post::comments)));
+        assert!(none.all().await?.iter().all(|(_, author)| author.is_none()));
+        assert_eq!(reads(&logs) - before, 1);
+        // Its caller reads no comment at all.
+        let mute = Repo::<Post>::scoped(Read)
+            .with(Post::comments)
+            .all()
+            .await?;
+        assert!(mute.iter().all(|(_, comments)| comments.is_empty()));
+        assert_eq!(reads(&logs) - before, 2);
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// To one who reads every author and the posts of org 1, `ada` has two of three, and the latest of
+/// `eve`'s, of org 2, is not hers.
+#[tokio::test]
+async fn a_bound_is_each_parents_own_and_counts_the_rows_their_reader_reads() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(MORE_AUTHORS).await;
+    let of = || {
+        For::Caller(ability(|rules| {
+            rules.can(Read, Author);
+            rules.tenant(1).can(Read, Post);
+        }))
+    };
+    let kept = unit(lab.pool(), of(), async {
+        let authors = || Repo::<Author>::scoped(Read).order_by(Author::id.asc());
+        let last = Author::posts.order_by(Post::id.desc());
+        let lists = |read: Vec<(Author, Vec<Post>)>| -> Vec<(i64, Vec<i64>)> {
+            let of = |(author, posts): &(Author, Vec<Post>)| (author.id, posts_of(posts));
+            read.iter().map(of).collect()
+        };
+        let one = lists(authors().with(last.clone().limit(1)).all().await?);
+        let none = Vec::new;
+        assert_eq!(
+            one,
+            [
+                (1, vec![112]),
+                (3, vec![130]),
+                (5, vec![150]),
+                (6, none()),
+                (7, none())
+            ]
+        );
+        let next = lists(
+            authors()
+                .with(last.clone().limit(5).offset(1))
+                .all()
+                .await?,
+        );
+        assert_eq!(
+            next,
+            [
+                (1, vec![110]),
+                (3, none()),
+                (5, none()),
+                (6, none()),
+                (7, none())
+            ]
+        );
+        let every = lists(authors().with(last).all().await?);
+        assert_eq!(every[0], (1, vec![112, 110]));
+        // The latest is chosen among those its declaration, its use and its reader let through.
+        let latest = authors().with(Author::latest_post).all().await?;
+        let latest = latest
+            .iter()
+            .map(|(_, post)| post.as_ref().map(|post| post.id));
+        assert_eq!(
+            latest.collect::<Vec<_>>(),
+            [Some(112), Some(130), Some(150), None, None]
+        );
+        let before = Author::latest_post.filter(Post::id.lt(112));
+        let before = authors().with(before).one().await?.expect("ada");
+        assert_eq!(before.1.map(|post| post.id), Some(110));
+        let published = lists(authors().with(Author::published_posts).all().await?);
+        assert_eq!((&*published[0].1, published[1].1.len()), (&[110][..], 0));
+        // One that asks for either of two keeps to them whatever else is asked.
+        let either = Author::posts.filter(Post::id.eq(110) | Post::id.eq(112));
+        let either = either.filter(Post::title.eq("Post 112"));
+        let either = lists(authors().with(either).all().await?);
+        assert_eq!(either[0], (1, vec![112]));
+        assert!(either[1..].iter().all(|(_, posts)| posts.is_empty()));
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// Two posts share an author, whose posts, and the comments on each, are given whole to both.
+#[tokio::test]
+async fn a_row_several_rows_reach_is_given_whole_to_each_with_what_it_reaches() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(MORE_AUTHORS).await;
+    lab.execute(
+        "INSERT INTO comment (id, org_id, post_id, reply_to, body) VALUES
+             (1, 1, 110, NULL, 'one'), (2, 1, 110, 1, 'two'), (3, 1, 112, NULL, 'three')",
+    )
+    .await;
+    let kept = unit(lab.pool(), of_all(1), async {
+        let comments = Post::comments.order_by(Comment::id.asc()).limit(2);
+        let comments = comments.with(Comment::latest_reply).with(Comment::replied);
+        let posts = Author::posts.order_by(Post::id.asc()).with(comments);
+        let read = Repo::<Post>::scoped(Read)
+            .filter(Post::author_id.eq(1))
+            .order_by(Post::id.asc())
+            .with(Post::author.with(posts).with(Author::latest_post))
+            .with(Post::comments.order_by(Comment::id.desc()))
+            .all()
+            .await?;
+        let told: Vec<_> = read
+            .iter()
+            .map(|(post, author, comments)| {
+                let (author, posts, latest) = author.as_ref().expect("ada");
+                let posts: Vec<_> = posts
+                    .iter()
+                    .map(|(post, comments)| {
+                        let of = |it: &Option<Comment>| it.as_ref().map(|it| it.id);
+                        let comments = comments.iter();
+                        let comments = comments.map(|(it, last, to)| (it.id, of(last), of(to)));
+                        (post.id, comments.collect::<Vec<_>>())
+                    })
+                    .collect();
+                let own: Vec<i64> = comments.iter().map(|it| it.id).collect();
+                (
+                    post.id,
+                    author.id,
+                    posts,
+                    latest.as_ref().map(|it| it.id),
+                    own,
+                )
+            })
+            .collect();
+        let posts = vec![
+            (110, vec![(1, Some(2), None), (2, None, Some(1))]),
+            (112, vec![(3, None, None)]),
+        ];
+        assert_eq!(
+            told,
+            [
+                (110, 1, posts.clone(), Some(112), vec![1100, 2, 1]),
+                (112, 1, posts, Some(112), vec![3]),
+            ]
+        );
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// An account has badges by the id another system gives it, which is another account's own id.
+#[tokio::test]
+async fn what_points_to_a_row_is_read_by_the_column_it_points_to() {
+    let mut lab = Lab::new().await;
+    lab.execute(ACCOUNTS).await;
+    let caller = For::Caller(ability(|rules| {
+        rules.can(Read, (Account, ExternalAccount, Session, Badge));
+    }));
+    let kept = unit(lab.pool(), caller, async {
+        let accounts = Repo::<Account>::scoped(Read).order_by(Account::id.asc());
+        let read = accounts.with(Account::sessions).with(Account::badges);
+        let read = read.all().await?;
+        let read: Vec<_> = read
+            .iter()
+            .map(|(it, sessions, badges)| {
+                let sessions: Vec<i64> = sessions.iter().map(|it| it.id).collect();
+                let badges: Vec<i64> = badges.iter().map(|it| it.id).collect();
+                (it.id, sessions, badges)
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (1, vec![10], vec![11]),
+                (2, vec![20], vec![21]),
+                (3, vec![], vec![])
             ]
         );
         Ok(())

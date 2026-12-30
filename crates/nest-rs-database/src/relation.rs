@@ -1,6 +1,7 @@
 //! [`Relation`] — the rows of another entity one of its own reaches, and what a condition asks of
 //! them.
 
+use std::fmt;
 use std::marker::PhantomData;
 
 use crate::column::Column;
@@ -176,7 +177,7 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it. One that
     /// chooses its rows is refused there, since deleting the row it chose would choose another.
     pub fn has(&self, condition: Condition<K::To>) -> Condition<E> {
-        let mut related = self.clone().related();
+        let mut related = self.asking();
         if related.asked.counts_off() {
             related.test = Some(condition.node);
         } else {
@@ -187,9 +188,16 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
 
     /// The rows it reaches one from, as [`has`](Self::has) says.
     pub fn exists(&self) -> Condition<E> {
-        let mut related = self.clone().related();
+        let mut related = self.asking();
         related.asked.any();
         Condition::new(Node::Related(Box::new(related)))
+    }
+
+    /// What a condition asks of it: nothing of what is read beside its rows.
+    fn asking(&self) -> Related {
+        let mut related = self.clone().related();
+        related.asked.with.clear();
+        related
     }
 
     /// What it asks for, and how each of its rows is read.
@@ -217,6 +225,7 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
                 target.columns[target.key[0]].name
             }),
             target: <K::To as Entity>::info,
+            many: K::MANY,
             asked,
             test: None,
         }
@@ -231,6 +240,8 @@ pub(crate) struct Related {
     /// The one of theirs that holds the same.
     pub(crate) far: ColumnName,
     pub(crate) target: fn() -> &'static EntityInfo,
+    /// Whether it reaches as many of them as there are.
+    pub(crate) many: bool,
     pub(crate) asked: Criteria,
     /// What is asked of those a bound of `asked` chose.
     pub(crate) test: Option<Node>,
@@ -243,6 +254,13 @@ impl Related {
     }
 }
 
+/// The table it reaches alone.
+impl fmt::Debug for Related {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Related({:?})", (self.target)().table)
+    }
+}
+
 /// Its entity is compared by what it is: two addresses may be one function's.
 impl PartialEq for Related {
     fn eq(&self, other: &Self) -> bool {
@@ -250,10 +268,12 @@ impl PartialEq for Related {
             near,
             far,
             target,
+            many,
             asked,
             test,
         } = other;
-        let by = self.near == *near && self.far == *far && (self.target)().id == target().id;
+        let by = (self.near, self.far, self.many) == (*near, *far, *many)
+            && (self.target)().id == target().id;
         by && self.asked == *asked && self.test == *test
     }
 }

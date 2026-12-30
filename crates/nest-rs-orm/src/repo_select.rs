@@ -67,14 +67,19 @@ impl<E: Entity> RepoSelect<E> {
 }
 
 impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
-    /// Each row, and beside it what `member` adds to it: the one a relation points to, as an
-    /// `Option`, or a row and what was added to that one in its turn.
+    /// Each row, and beside it what `member` adds to it: the one row a relation reaches, as an
+    /// `Option`, or a `Vec` of those one reaches, each a row or a row and what was added to it in
+    /// its turn.
     ///
     /// The rows, their number and their order are the same with it and without: a related row that is
-    /// deleted, that its caller may not read or that is not there is `None`, and the three are alike.
+    /// deleted, that its caller may not read or that is not there is `None`, or is not in the list,
+    /// and the three are alike.
+    ///
+    /// The row a key finds is joined, and a list read by one statement more, however many rows there
+    /// are: whole, unless the relation says a `limit`, which is each row's own.
     ///
     /// ```
-    /// use nest_rs_database::__private::BelongsTo;
+    /// use nest_rs_database::__private::{BelongsTo, HasMany};
     /// use nest_rs_orm::__private::{Repo, RepoError};
     /// use nest_rs_orm_macros::entity;
     ///
@@ -82,6 +87,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// struct Author {
     ///     id: i64,
     ///     name: String,
+    ///     posts: HasMany<Post>,
     /// }
     ///
     /// #[entity]
@@ -95,6 +101,10 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// let posts = Repo::<Post>::unscoped().with(Post::author).all().await?;
     /// for (post, author) in posts {
     ///     println!("{} {:?}", post.id, author.map(|author| author.name));
+    /// }
+    /// let last = Author::posts.order_by(Post::id.desc()).limit(3);
+    /// for (author, posts) in Repo::<Author>::unscoped().with(last).all().await? {
+    ///     println!("{} {}", author.name, posts.len());
     /// }
     /// # Ok(())
     /// # }

@@ -115,36 +115,55 @@ pub(crate) fn keys(entity: &'static EntityInfo) -> &'static [(usize, Pointer)] {
 }
 
 impl Statement {
-    /// The one reading the rows of `entity` that `filter` reaches and `criteria` asks for, and what
-    /// it adds to each.
-    pub fn rows(entity: &'static EntityInfo, filter: RowFilter, mut criteria: Criteria) -> Self {
+    /// The one reading the rows of `entity` that `filter` reaches and `asked` asks for, and what it
+    /// adds to each.
+    pub fn rows(entity: &'static EntityInfo, filter: RowFilter, mut asked: Criteria) -> Self {
+        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        let joins = selecting(entity, &filter, &mut asked, &mut sql);
+        sql.push(&texts(entity).from);
+        finding(entity, &filter, (joins, None), asked, &mut sql);
+        sql.ended(Kind::Read, "SELECT")
+    }
+
+    /// The one reading the rows that `related` reaches from each of `keys` and `filter` does, and
+    /// what it adds to each: last, which of the keys it is reached from, the first being 1.
+    pub(crate) fn rows_by_keys(related: Related, filter: &RowFilter, keys: Vec<Value>) -> Self {
+        let Related {
+            far,
+            target,
+            mut asked,
+            ..
+        } = related;
+        let entity = target();
         let texts = texts(entity);
         let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
-        let mut joins = Vec::new();
-        joined(mem::take(&mut criteria.with), &mut sql, &mut joins);
-        sql.reads(entity);
-        sql.push(&texts.columns);
-        for join in &joins {
-            let entity = (join.related.target)();
-            sql.off(join.row, |sql| {
-                for (place, column) in entity.columns.iter().enumerate() {
-                    sql.push(", ");
-                    if place == 0 {
-                        sql.reads(entity);
-                    }
-                    sql.selected(column);
-                }
-            });
+        let keys = Value::List(&entity.columns[entity.place(far)].sql, keys);
+        let from = |sql: &mut Sql| {
+            sql.push("nestrs_from.place FROM ");
+            unnested([keys], sql);
+            sql.push(" WITH ORDINALITY AS nestrs_from (key, place)");
+        };
+        // A bound is each key's own, so its rows are looked for key by key.
+        if asked.counts_off() {
+            sql.push("nestrs_rows.*, ");
+            from(&mut sql);
+            sql.push(" CROSS JOIN LATERAL (SELECT ");
+            let joins = selecting(entity, filter, &mut asked, &mut sql);
+            sql.push(&texts.from);
+            finding(entity, filter, (joins, Some(far)), asked, &mut sql);
+            sql.push(") AS nestrs_rows");
+        } else {
+            let joins = selecting(entity, filter, &mut asked, &mut sql);
+            sql.push(", ");
+            from(&mut sql);
+            sql.push(" JOIN ");
+            sql.called(&texts.table, Row::Of(1));
+            sql.push(" ON ");
+            sql.column(far);
+            sql.push(OF_KEY);
+            finding(entity, filter, (joins, None), asked, &mut sql);
         }
-        sql.push(&texts.from);
-        sql.reaching(filter.reaches, |sql| {
-            for join in joins {
-                join.write(sql);
-            }
-        });
-        let conditions = mem::take(&mut criteria.conditions);
-        held(entity, &filter, conditions, " WHERE ", &mut sql);
-        ordered(entity, &filter, criteria, &mut sql);
+        sql.answers(SqlType::BigInt);
         sql.ended(Kind::Read, "SELECT")
     }
 
@@ -200,6 +219,74 @@ impl Statement {
     }
 }
 
+/// That a row holds the key it is reached from.
+const OF_KEY: &str = concat!(operator!("="), "nestrs_from.key");
+
+/// Write the columns of a row of `entity`, then those of each that `asked` joins to it, which it
+/// answers: a column is written after the name of its row is given.
+fn selecting(
+    entity: &'static EntityInfo,
+    filter: &RowFilter,
+    asked: &mut Criteria,
+    sql: &mut Sql,
+) -> Joins {
+    let mut joins = Joins {
+        rows: Vec::new(),
+        values: entity.columns.len(),
+    };
+    let members = mem::take(&mut asked.with);
+    sql.reaching(filter.reaches, |sql| joins.add(members, (entity, 0), sql));
+    sql.reads(entity);
+    sql.push(&texts(entity).columns);
+    for join in &joins.rows {
+        let entity = (join.related.target)();
+        sql.off(join.row, |sql| {
+            for (place, column) in entity.columns.iter().enumerate() {
+                sql.push(", ");
+                if place == 0 {
+                    sql.reads(entity);
+                }
+                sql.selected(column);
+            }
+        });
+    }
+    joins
+}
+
+/// Bring in `joins`, keep to the rows that `filter` reaches and `asked` asks for, and that hold in
+/// `far`, where one is said, the key they are looked for by, and put them in their order.
+fn finding(
+    entity: &'static EntityInfo,
+    filter: &RowFilter,
+    (joins, far): (Joins, Option<ColumnName>),
+    mut asked: Criteria,
+    sql: &mut Sql,
+) {
+    sql.reaching(filter.reaches, |sql| {
+        for join in joins.rows {
+            join.write(sql);
+        }
+    });
+    let mut joint = " WHERE ";
+    if let Some(far) = far {
+        sql.push(joint);
+        sql.column(far);
+        sql.push(OF_KEY);
+        joint = " AND ";
+    }
+    let conditions = mem::take(&mut asked.conditions);
+    held(entity, filter, conditions, joint, sql);
+    ordered(entity, filter, asked, sql);
+}
+
+/// The rows of other entities read beside one.
+struct Joins {
+    /// Each before those read beside it.
+    rows: Vec<Join>,
+    /// How many values the row and they take.
+    values: usize,
+}
+
 /// A row of another entity read beside the one it is related to.
 struct Join {
     related: Related,
@@ -209,21 +296,32 @@ struct Join {
     row: Row,
 }
 
-/// Name the rows that `members` read beside the one whose columns are read here, each before those
-/// read beside it, and answer how many values they take. A column is written after the name of its
-/// row is given.
-fn joined(members: Vec<Related>, sql: &mut Sql, joins: &mut Vec<Join>) -> usize {
-    let mut all = 0;
-    for mut related in members {
-        let (near, row, place) = (sql.row(), sql.another(), sql.relates());
-        let mut values = (related.target)().columns.len();
-        let within = mem::take(&mut related.asked.with);
-        joins.push(Join { related, near, row });
-        sql.off(row, |sql| values += joined(within, sql, joins));
-        sql.related(place, values);
-        all += values;
+impl Joins {
+    /// Name the rows that `members` join to the one whose columns are read here, one of `entity`
+    /// whose values start `at`, and say what they read apart for it: a list, or the first of one,
+    /// would answer a row once for each it reaches.
+    fn add(
+        &mut self,
+        members: Vec<Related>,
+        (entity, at): (&'static EntityInfo, usize),
+        sql: &mut Sql,
+    ) {
+        for mut related in members {
+            if related.many || related.asked.is_ordered() {
+                sql.reads_apart(at + entity.place(related.near), related);
+                continue;
+            }
+            let (target, starts) = ((related.target)(), self.values);
+            let (near, row) = (sql.row(), sql.another());
+            let within = mem::take(&mut related.asked.with);
+            self.rows.push(Join { related, near, row });
+            self.values += target.columns.len();
+            sql.joined(|sql| {
+                sql.off(row, |sql| self.add(within, (target, starts), sql));
+                self.values - starts
+            });
+        }
     }
-    all
 }
 
 const SEVERAL: &str =
@@ -399,6 +497,7 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         target,
         mut asked,
         test,
+        ..
     } = related;
     let (entity, points) = (target(), sql.row());
     let filter = reachable(entity, sql);

@@ -124,6 +124,12 @@ impl EntityInfo {
         format!("{}.\"{name}\"", quoted(&self.table.to_string()))
     }
 
+    /// The place of the column `name`, one of its own.
+    pub(crate) fn place(&self, name: ColumnName) -> usize {
+        let before = self.columns.iter().take_while(|column| column.name != name);
+        before.count()
+    }
+
     /// Whether its key is the column `name` alone.
     pub(crate) fn is_key(&self, name: ColumnName) -> bool {
         matches!(self.key, [place] if self.columns[*place].name == name)

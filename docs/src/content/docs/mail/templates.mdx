@@ -11,7 +11,7 @@ A mail is two files that stand side by side: the struct, whose
 [`#[mail]`](/decorators/#mail) says `html`, and an HTML file named after it.
 `PostPublishedMail` is written in `post_published.html`:
 
-```rust title="crates/features/src/posts/mail.rs (from the demo)"
+```rust title="crates/features/src/posts/mail.rs"
 use nest_rs::mail::{MailAttachment, mail};
 
 #[mail(subject = "Your post is published", html)]
@@ -22,7 +22,7 @@ pub struct PostPublishedMail<'a> {
 }
 ```
 
-```html title="crates/features/src/posts/post_published.html (from the demo)"
+```html title="crates/features/src/posts/post_published.html"
 <h1>Your post is published</h1>
 <p>Hello {{ author }},</p>
 <p><strong>{{ title }}</strong> is now online. A copy of it comes with this mail.</p>
@@ -313,30 +313,45 @@ user typed is yours to sanitize first.
 
 ## Writing in several languages
 
-### Naming the languages
+### Saying it in each
 
-`subject` is written once per language, the mail's own first, and the field `language` says
-which one its reader reads:
+The subject is a [sentence of `locales/`](/i18n/), and the field `locale` says which language
+the mail's reader reads:
 
 ```rust title="crates/features/src/users/mails/welcome.rs"
-#[mail(
-    subject("en" = "Welcome, {name}", "fr" = "Bienvenue, {name}"),
-    html
-)]
+use nest_rs::i18n::t;
+use nest_rs::mail::mail;
+
+#[mail(subject = t!("mails.welcome", name), html)]
 pub struct WelcomeMail {
+    pub locale: Option<String>,
     pub name: String,
-    pub language: Option<String>,
 }
 ```
 
-A language is a tag, `fr` or `pt-BR`. `language` is a text or an `Option` of one, such as a
-column of your users.
+```toml title="crates/features/locales/fr.toml"
+[mails]
+welcome = "Bienvenue, %{name}"
+```
 
-### Translating the page
+`t!` takes the mail's fields. The reader's language is the mail's own, whatever the request
+that sends it speaks, so it is stored on the account and read from there:
 
-The first language is in `welcome.html`, and each other in a file saying its tag:
+```rust title="crates/features/src/posts/service.rs (from the demo, abridged)"
+                let mail = PostPublishedMail {
+                    locale: author.locale.as_deref(),
+                    // …
+                };
+```
 
-```html title="crates/features/src/users/mails/welcome.html"
+A mail with no language of its own, or one the app does not speak, is written in the default.
+Where the client is the reader, at a sign-up, `current_locale()` is the language to store.
+
+### Writing a page in each
+
+Each language has its page, whose name says it:
+
+```html title="crates/features/src/users/mails/welcome.en.html"
 <h1>Welcome, {{ name }}</h1>
 {% include "footer.html" %}
 ```
@@ -346,20 +361,23 @@ The first language is in `welcome.html`, and each other in a file saying its tag
 {% include "footer.html" %}
 ```
 
-A missing translation does not compile. The footer, the layout and an image are read in the
-same language where a file says it, `footer.fr.html`, `layout.fr.html` or `banner.fr.png`,
-and without one otherwise. Where you write a `text`, it takes the languages too:
-`text("en" = "…", "fr" = "…")`.
+A language the subject is said in and that has no page does not compile, and the other way
+round. The footer, the layout and an image are read in the same language where a file says it,
+`footer.fr.html`, `layout.fr.html` or `banner.fr.png`, and without one otherwise.
+
+A `text` you write is a sentence too: `text = t!("mails.welcome_text", name)`. A date or a
+number held in a field by [`date` and `number`](/i18n/#writing-numbers-and-dates) is written the
+way of the mail's language, the app's default in a mail said in one.
 
 ### Knowing which one is read
 
-The reader's language is taken, else the wider one, else the first:
+The reader's language is taken, else the wider one, else the app's default:
 
-| `language` | Read, of `en`, `fr` and `pt` |
+| `locale` | Read, of `en`, `fr` and `fr-CA`, with no `welcome.fr-CA.html` |
 |---|---|
-| `Some("fr")` | `fr` |
-| `Some("pt-BR")` | `pt` |
-| `Some("es")`, `None` | `en` |
+| `fr` | `welcome.fr.html` |
+| `fr-CA` | `welcome.fr.html` |
+| `None` | `welcome.en.html` |
 
 ## The plain-text version
 
@@ -407,8 +425,8 @@ use nest_rs::testing::preview;
 fn it_is_drawn_in_each_language() {
     for language in ["en", "fr"] {
         let mail = WelcomeMail {
+            locale: Some(language.into()),
             name: "Ada".into(),
-            language: Some(language.into()),
         };
         preview(&mail.to("ada@example.com").expect("a mail"));
     }
@@ -486,9 +504,11 @@ error: `nmae` is no field of `WelcomeMail`: its fields are `name`
 | `<img src="logo.png">` with no such file | `` an image beside this template, or in `src/mails`, is named here ``, and what the system answered |
 | `<img>` without its `alt` or its `width` | what each one is for |
 | a WebP, an SVG or an empty file | `every client shows a PNG, a JPEG or a GIF alone` |
-| `"fr"` in `subject`, and no `welcome.fr.html` | the file to write |
-| `welcome.fr.html`, and no `"fr"` in `subject` | `` `subject` names no `fr` ``, and the `subject` to write |
-| two languages and no field `language` | `` no field says which its reader reads: `language: String` `` |
+| `mails.welcome` said in `fr`, and no `welcome.fr.html` | `` the mail has no page in it: write `welcome.fr.html` `` |
+| `welcome.de.html`, and no `de.toml` | `` `welcome.de.html` is in `de`, which `mails.welcome` is not said in `` |
+| `welcome.html` beside a `t!` | `` names no language ``, and the name to give it |
+| a `t!` and no field `locale` | `` no field says which its reader reads: `locale: Option<&'a str>` `` |
+| `text = "…"` beside a `t!` subject | `` both are words, or both a `t!(…)` `` |
 | `<section>`, `display: flex` | which large clients drop it, and what to write |
 | `<script>`, `<form>`, `onclick` | `no client runs one` |
 

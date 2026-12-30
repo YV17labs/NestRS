@@ -1,4 +1,5 @@
 use nest_rs_authz::ActionMarker;
+use nest_rs_core::__private::sentence::ID_NOT_A_UUID;
 use nest_rs_core::{Container, Problem, code};
 use nest_rs_graphql::async_graphql::{Context, Error, Result};
 use nest_rs_graphql::problem_error;
@@ -18,7 +19,7 @@ use crate::{Access, Authorized, CrudService, ServiceError};
 )]
 pub fn parse_id(id: &str) -> Result<Uuid> {
     Uuid::parse_str(id).map_err(|_| {
-        problem_error(&Problem::new(400, code::INVALID_ARGUMENT).with_detail("id must be a UUID"))
+        problem_error(&Problem::new(400, code::INVALID_ARGUMENT).with_detail(ID_NOT_A_UUID))
     })
 }
 

@@ -427,7 +427,7 @@ async fn search_posts(
 
 ```json
 {"code":-32602,"message":"validation failed",
- "data":{"code":"INVALID_ARGUMENT","errors":{"query":[{"code":"length"}]}}}
+ "data":{"code":"INVALID_ARGUMENT","errors":{"query":[{"code":"length","message":"length must be between 1 and 100"}]}}}
 ```
 
 Arguments that do not decode are refused before the body as a tool error the

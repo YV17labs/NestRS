@@ -297,6 +297,7 @@ pub mod __private {
         join_path, literal_mount_path, normalize_mount_path, version_path, versions_declare,
     };
     pub use crate::trusted_proxy::literal as trusted_proxy_literal;
+    pub use crate::vary::vary_on;
     pub use crate::versioning::{VersionLocation, declared_versions, version_location};
     pub use crate::view::with_view;
     pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, PipeSpec, ValidateProbe};

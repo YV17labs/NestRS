@@ -57,7 +57,9 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
+use crate::locale::{in_locale, record_locale};
 use crate::opaque::{OPAQUE_CLIENT_MESSAGE, UNAVAILABLE_CLIENT_MESSAGE};
+use crate::sentence::{Sentence, said, said_errors};
 use crate::uri::is_uri_text;
 
 /// A stable, machine-readable outcome class a client branches on:
@@ -215,6 +217,8 @@ pub struct Problem {
     /// The type's URI and its title, which RFC 9457 pairs.
     problem_type: Option<(&'static str, &'static str)>,
     detail: Option<Cow<'static, str>>,
+    /// The sentence of the framework's `detail` holds filled, when it holds one.
+    sentence: Option<Box<Sentence>>,
     retry_after: Option<u32>,
     // Boxed so a `Result<_, Problem>` stays the size of the members most
     // problems carry.
@@ -241,6 +245,7 @@ impl Problem {
             code,
             problem_type: None,
             detail: None,
+            sentence: None,
             retry_after: None,
             errors: None,
         }
@@ -292,6 +297,17 @@ impl Problem {
     /// files at `error` when its answer withholds it.
     pub fn with_detail(mut self, detail: impl Into<Cow<'static, str>>) -> Self {
         self.detail = Some(detail.into());
+        self.sentence = None;
+        self
+    }
+
+    /// [`with_detail`](Self::with_detail), for a sentence of the framework's holding
+    /// values: its [`detail`](Self::detail) is in English, and its client reads it in
+    /// its own language.
+    #[doc(hidden)]
+    pub fn __saying(mut self, sentence: Sentence) -> Self {
+        self.detail = Some(sentence.to_string().into());
+        self.sentence = Some(Box::new(sentence));
         self
     }
 
@@ -314,7 +330,7 @@ impl Problem {
     ///
     /// let fields = serde_json::json!({ "email": [{ "code": "email" }] });
     /// let problem = Problem::new(422, code::INVALID_ARGUMENT).with_errors(fields.clone());
-    /// assert_eq!(problem.errors(), Some(&fields));
+    /// assert_eq!(problem.errors(), Some(fields));
     /// ```
     pub fn with_errors(mut self, errors: serde_json::Value) -> Self {
         self.errors = Some(Box::new(errors));
@@ -349,13 +365,20 @@ impl Problem {
         }
     }
 
-    /// The field map [`with_errors`](Self::with_errors) set on a `4xx`, and
-    /// `None` on a `5xx`, whatever was set.
-    pub fn errors(&self) -> Option<&serde_json::Value> {
+    /// The field map [`with_errors`](Self::with_errors) set on a `4xx`, each rule's
+    /// message in the reader's language, and `None` on a `5xx`, whatever was set.
+    pub fn errors(&self) -> Option<serde_json::Value> {
         if self.is_server_error() {
             return None;
         }
-        self.errors.as_deref()
+        self.errors.as_deref().cloned().map(said_errors)
+    }
+
+    /// The [`errors`](Self::errors) as a stored record keeps them, in the language an
+    /// operator reads whoever they were said to.
+    #[doc(hidden)]
+    pub fn __recorded_errors(&self) -> Option<serde_json::Value> {
+        in_locale(record_locale(), || self.errors())
     }
 
     /// The sentence the client reads: what [`with_detail`](Self::with_detail)
@@ -365,6 +388,17 @@ impl Problem {
             return None;
         }
         self.detail.as_deref()
+    }
+
+    /// The [`detail`](Self::detail) as an edge writes it: a sentence of the framework's
+    /// in the reader's language.
+    #[doc(hidden)]
+    pub fn __said_detail(&self) -> Option<Cow<'_, str>> {
+        let detail = self.detail()?;
+        Some(match &self.sentence {
+            Some(sentence) => Cow::Owned(sentence.said()),
+            None => said(detail),
+        })
     }
 
     /// The wait before a retry, in seconds, when one was given.
@@ -392,12 +426,12 @@ impl Problem {
     /// ```
     pub fn client_message(&self) -> Cow<'static, str> {
         match self.status {
-            503 => Cow::Borrowed(UNAVAILABLE_CLIENT_MESSAGE),
-            500..=599 => Cow::Borrowed(OPAQUE_CLIENT_MESSAGE),
-            _ => self
-                .detail
-                .clone()
-                .unwrap_or_else(|| Cow::Owned(self.code.in_words())),
+            503 => said(UNAVAILABLE_CLIENT_MESSAGE),
+            500..=599 => said(OPAQUE_CLIENT_MESSAGE),
+            _ => match self.__said_detail() {
+                Some(detail) => Cow::Owned(detail.into_owned()),
+                None => said(self.code.in_words()),
+            },
         }
     }
 }
@@ -682,7 +716,7 @@ mod tests {
             Some("https://example.com/problems/handle-taken")
         );
         assert_eq!(problem.title(), Some("Handle taken"));
-        assert_eq!(problem.errors(), Some(&fields));
+        assert_eq!(problem.errors(), Some(fields));
         assert_eq!(
             problem.to_string(),
             "409 CONFLICT",

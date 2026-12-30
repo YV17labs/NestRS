@@ -115,6 +115,7 @@ mod tests {
             email: "bob@example.com".into(),
             role: user::UserRole::User,
             password_hash: Some("argon2id$...".into()),
+            locale: None,
             created_at: now,
             updated_at: now,
             deleted_at: None,

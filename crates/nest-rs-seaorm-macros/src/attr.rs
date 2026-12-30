@@ -3,6 +3,7 @@
 
 use nest_rs_codegen::__private::{
     missing_argument, require_str_lit, site, takes_value, ungrouped_expr, unknown_value,
+    worded_rules,
 };
 use nest_rs_codegen::{Arg, Grammar};
 use proc_macro2::TokenStream as TokenStream2;
@@ -58,6 +59,8 @@ pub(crate) struct ResourceField {
     pub is_pk: bool,
     /// Re-emitted verbatim as `#[validate(...)]` on the input field.
     pub validate: Vec<TokenStream2>,
+    /// What says a rule's sentence in the reader's language, emitted once beside the inputs.
+    pub messages: TokenStream2,
     /// Detected `HasOne<T>` / `HasMany<T>` association; `None` on a scalar column.
     pub relation: Option<RelationKind>,
     /// Override async-graphql's per-field complexity for the auto-emitted
@@ -270,6 +273,7 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
         let mut in_create = false;
         let mut in_update = false;
         let mut validate = Vec::new();
+        let mut messages = TokenStream2::new();
         let mut complexity: Option<Expr> = None;
         let mut via: Option<LitStr> = None;
         let mut default: Option<Expr> = None;
@@ -409,7 +413,9 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
                         ));
                     }
                     validate_key = Some(arg.ident().clone());
-                    validate.push(content.parse()?);
+                    let (rules, items) = worded_rules(content.parse()?)?;
+                    validate.push(rules);
+                    messages.extend(items);
                 }
                 // A literal int or an expression string async-graphql parses,
                 // re-emitted verbatim; only a `HasMany` has `first`/`after` to name.
@@ -622,6 +628,7 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
             in_update,
             is_pk,
             validate,
+            messages,
             relation,
             complexity,
             nullable: nullable.is_some(),

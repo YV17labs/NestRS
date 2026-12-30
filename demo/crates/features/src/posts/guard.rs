@@ -1,5 +1,6 @@
 use nest_rs::core::{Layer, UnitContext, UnitView, async_trait, injectable};
 use nest_rs::guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
+use nest_rs::i18n::t;
 
 use crate::Claims;
 
@@ -13,10 +14,7 @@ impl Guard for PostAuthorGuard {
         let claims = cx.require::<Claims>()?;
         match claims.sub.user_id() {
             Some(_) => Ok(()),
-            None => Err(
-                Denial::forbidden("writing a post takes a token naming a user")
-                    .with_reason("not_a_user"),
-            ),
+            None => Err(Denial::forbidden(t!("posts.author_only")).with_reason("not_a_user")),
         }
     }
 

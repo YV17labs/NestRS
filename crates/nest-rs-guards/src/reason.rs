@@ -3,18 +3,26 @@
 //! in words, worded once for every in-band edge; its class ([`denial_code`])
 //! is every edge's, HTTP's problem document included.
 
+use std::borrow::Cow;
+
+use nest_rs_core::__private::said;
 use nest_rs_core::{Code, code};
 
 use crate::Denial;
 use crate::denial::Class;
 
-/// The one sentence an in-band edge answers a denial with: a `4xx`'s own
-/// reason, and a `5xx`'s condition — never what the refusal said of the server.
-pub fn client_message(denial: &Denial) -> &str {
-    match denial.class() {
+/// The one sentence an in-band edge answers a denial with, in the reader's
+/// language: a `4xx`'s own reason, and a `5xx`'s condition — never what the
+/// refusal said of the server.
+pub fn client_message(denial: &Denial) -> Cow<'_, str> {
+    let sentence = match denial.class() {
         Class::Internal => nest_rs_core::OPAQUE_CLIENT_MESSAGE,
         Class::Unavailable { .. } => nest_rs_core::UNAVAILABLE_CLIENT_MESSAGE,
         _ => denial.message(),
+    };
+    match denial.locale() {
+        Some(locale) => locale.answering(|| said(sentence)),
+        None => said(sentence),
     }
 }
 

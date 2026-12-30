@@ -220,7 +220,16 @@ test("a copy holding a page and a redirect to it builds, the redirect's page ref
   const added = ADDED.map((file) => `/${file.replace(/\.mdx$/, '')}/`);
   assert.deepEqual(
     groupLinksOf(page, 'Serving clients').filter((route) => !added.includes(route)),
-    ['/http/', '/openapi/', '/openapi/clients/', '/static-files/', '/graphql/', '/ws/', '/mcp/'],
+    [
+      '/http/',
+      '/openapi/',
+      '/openapi/clients/',
+      '/static-files/',
+      '/graphql/',
+      '/ws/',
+      '/mcp/',
+      '/i18n/',
+    ],
   );
   const links = linksOf(menuOf(page));
   const absent = added.filter((route) => !links.includes(route));

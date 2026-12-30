@@ -83,7 +83,8 @@ contract (`.claude/decisions/queue-redis-streams.md`).
   whose tenant names none refused rather than run for none; W3C `baggage` is
   carried, never trusted: kept within W3C's limits and written into every push
   the attempt makes, dropped at `warn` otherwise, and read by no decision of
-  the framework's (`.claude/decisions/ambient-carry.md`). Held by
+  the framework's (`.claude/decisions/ambient-carry.md`) but the language an
+  attempt speaks, its `locale` member, matched against the app's own. Held by
   `envelope.rs`'s tests.
 - **A job a worker cannot read is handed back, for a bounded time**: one a newer
   release sealed, or one encrypted under a key this process does not hold. The

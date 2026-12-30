@@ -224,7 +224,8 @@ never a design: a break worth making is made when it is found (`AGENTS.md`,
   meaning; every variable, its spellings and its default, and every `#[config]`
   field name; the wire and storage formats (the queue envelope, the
   problem-details body, the WebSocket envelope, every `nestrs:` key, every
-  header the framework reads or writes); span targets, unit names, the
+  header the framework reads or writes); an app's sentences (`locales/`, its
+  sections and keys, `%{name}`, the plural forms); span targets, unit names, the
   operation line's fields and the words a field takes; the umbrella's features.
   A refusal that turns a compiling program into a compile error, or a booting
   app or configuration into a boot refusal, is a break. Prose is not API: a

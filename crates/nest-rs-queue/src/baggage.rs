@@ -1,10 +1,10 @@
 //! A job's W3C Baggage: the `baggage` list its envelope carried, kept raw for
-//! the attempt and written back on every push the attempt makes — carried,
-//! never trusted, and never read by the framework.
+//! the attempt and written back on every push the attempt makes — carried, never
+//! trusted, and read by the framework for one member, the job's language.
 
 use std::sync::Arc;
 
-use nest_rs_core::__private::is_http_token;
+use nest_rs_core::__private::{Locale, is_http_token};
 use nest_rs_core::{AmbientValue, Continuation};
 
 /// The list-members W3C Baggage has every platform propagate: a list holding
@@ -13,6 +13,9 @@ const MAX_MEMBERS: usize = 64;
 
 /// The bytes W3C Baggage has every platform propagate.
 const MAX_BYTES: usize = 8192;
+
+/// The member naming a job's language, as OpenID Connect Core §5.1 names a person's.
+const LOCALE: &str = "locale";
 
 /// A W3C Baggage list a job carried, within the specification's limits, as it
 /// was written.
@@ -47,6 +50,27 @@ impl Baggage {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// `carried` naming `locale` and no other language; `None` where the member would
+    /// pass what every platform propagates.
+    pub(crate) fn speaking(carried: Option<&Self>, locale: Locale) -> Option<Self> {
+        let others = carried.into_iter().flat_map(|carried| carried.0.split(','));
+        let mut members: Vec<&str> = others
+            .filter(|member| language_in(member).is_none())
+            .collect();
+        let named = format!("{LOCALE}={locale}");
+        members.push(&named);
+        Self::parse(&members.join(",")).ok()
+    }
+
+    /// The language the list names, where the app speaks it: whoever wrote the list, no
+    /// other text of it is read.
+    pub(crate) fn locale(&self) -> Option<Locale> {
+        self.0
+            .split(',')
+            .find_map(language_in)
+            .and_then(Locale::matching)
+    }
 }
 
 /// Propagated wherever the attempt continues, a push included: W3C Baggage has
@@ -64,6 +88,13 @@ pub(crate) enum BaggageRefusal {
     Malformed,
     /// More list-members or bytes than every platform propagates.
     Oversized,
+}
+
+/// What a member naming a language says, without its properties.
+fn language_in(member: &str) -> Option<&str> {
+    let pair = member.split(';').next()?;
+    let (key, value) = pair.split_once('=')?;
+    (key.trim_matches(is_ows) == LOCALE).then(|| value.trim_matches(is_ows))
 }
 
 /// `key OWS "=" OWS value *( OWS ";" OWS property )`, its surrounding white

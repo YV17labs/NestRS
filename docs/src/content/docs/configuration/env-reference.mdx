@@ -338,6 +338,16 @@ no `aud` or no `iss` is refused. The MCP endpoint's `Host` allowlist admits
 | `RESOURCE_POLICY_URI` | `https` or `http` URL of this resource's privacy policy, advertised in the metadata document; userinfo fails the boot |
 | `RESOURCE_TOS_URI` | `https` or `http` URL of this resource's terms of service, advertised in the metadata document; userinfo fails the boot |
 
+## `i18n` — `<PREFIX>_I18N__*`
+
+The language spoken to a client asking for none of the app's, read once a module of a
+crate holding `locales/` is imported, and pinned through `I18nModule::for_root`
+([Internationalization](/i18n/)).
+
+| Key | Meaning |
+|---|---|
+| `DEFAULT_LOCALE` | one of the languages the app's files are in, as its file names it, `fr` or `fr-CA`; another fails the boot, naming those there are. Unset, it is `en` where the app speaks it, else its only language, and an app speaking several others fails the boot |
+
 ## `mcp` — `<PREFIX>_MCP__*`
 
 | Key | Meaning |

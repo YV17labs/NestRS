@@ -1,5 +1,5 @@
 use nest_rs_codegen::__private::{
-    path_label, residency_match, site, takes_value, type_label, ungrouped_expr,
+    path_label, residency_match, site, takes_value, type_label, ungrouped_expr, with_i18n,
 };
 use nest_rs_codegen::Refusals;
 use proc_macro::TokenStream;
@@ -79,7 +79,8 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
     });
 
     // Both phases, after the imports: what a host runs on is there when the
-    // fixpoint below builds a provider injecting it.
+    // fixpoint below builds a provider injecting it. The module leads, bringing
+    // what its crate's `locales/` runs on.
     let listed = groups.iter().map(|group| match group {
         ProviderGroup::Concrete(p) => p,
         ProviderGroup::Dyn { provider, .. } => provider,
@@ -87,7 +88,7 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
     let host_runtimes = quote! {
         builder = ::nest_rs_core::__private::import_host_runtime(
             builder,
-            &[#(::std::any::TypeId::of::<#listed>()),*],
+            &[::std::any::TypeId::of::<#name>(), #(::std::any::TypeId::of::<#listed>()),*],
         );
     };
 
@@ -160,9 +161,12 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
         }
     };
 
+    let locales = with_i18n(quote! { ::nest_rs_i18n::__private::locales! { #name } });
+
     let body = if groups.is_empty() {
         quote! {
             #(#import_calls)*
+            #host_runtimes
             ::nest_rs_core::__private::module_registered(#name_str);
             builder
         }
@@ -399,6 +403,8 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
         }
 
         #descriptor_submission
+
+        #locales
 
         #(#turbofish_refusals)*
     }

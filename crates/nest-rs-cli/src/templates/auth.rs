@@ -87,7 +87,7 @@ impl fmt::Display for Subject {
 // denials included — is attributable, and attaches the claims for the rest of
 // the request, where `Ambient<Claims>` in a handler on every edge reads them back.
 // A tenant claim takes `#[principal(tenant)]`, a `scope` claim
-// `#[principal(scopes)]`.
+// `#[principal(scopes)]`, a `locale` claim `#[principal(locale)]`.
 #[derive(Debug, Clone, Serialize, Deserialize, PrincipalIdentity)]
 pub struct Claims {
     #[principal(actor)]

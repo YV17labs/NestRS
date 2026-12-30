@@ -77,5 +77,5 @@ pub mod __private {
 
     pub use crate::registry::{PipeSpec, pipe, resolve_global_pipes};
     pub use crate::rules::{Declared, Rules, Through, check_each};
-    pub use crate::validate::{DeclaredRules, NoRules, ValidateProbe};
+    pub use crate::validate::{DeclaredRules, NoRules, ValidateProbe, written_details};
 }

@@ -1,6 +1,6 @@
 //! `#[mail]` on each shape it takes: named fields, a generic struct, a unit
 //! struct, one revealing a `Secret`, one writing every key and carrying files, one whose
-//! template reads a value each way it can, and one written in two languages.
+//! template reads a value each way it can, and one said in two languages.
 
 use nest_rs::core::Secret;
 use nest_rs::mail::{MailAttachment, MailError, MailMessage, mail};
@@ -58,18 +58,19 @@ pub struct HygienePost<'a> {
     pub score: f64,
 }
 
+#[cfg(feature = "i18n")]
 #[mail(
-    subject("en" = "Welcome, {name}", "pt-BR" = "Bem-vinda, {name}"),
-    text("pt-BR" = "Olá, {name}", "en" = "Hello, {name}"),
+    subject = nest_rs::i18n::t!("hygiene.greeting"),
+    text = nest_rs::i18n::t!("hygiene.welcomed", name),
     html
 )]
 pub struct HygieneWelcomeMail {
     pub name: String,
-    pub language: Option<String>,
+    pub locale: Option<nest_rs::i18n::Locale>,
 }
 
 /// What each `to` answers, by type.
-pub fn addressed(address: &str) -> Result<[MailMessage; 7], MailError> {
+pub fn addressed(address: &str) -> Result<[MailMessage; 6], MailError> {
     let published = HygienePublishedMail {
         author: "Ada",
         title: "Engines".into(),
@@ -95,10 +96,6 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 7], MailError> {
         chart: MailAttachment::new("chart.png", "PNG"),
         report: MailAttachment::new("report.pdf", "%PDF"),
     };
-    let welcome = HygieneWelcomeMail {
-        name: "Ada".into(),
-        language: None,
-    };
     Ok([
         published.to(address)?,
         order.to(address)?,
@@ -106,6 +103,15 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 7], MailError> {
         reset.to(address)?,
         answer.to(address)?,
         digest.to(address)?,
-        welcome.to(address)?,
     ])
+}
+
+/// What `to` answers for a mail said in two languages.
+#[cfg(feature = "i18n")]
+pub fn translated(address: &str) -> Result<MailMessage, MailError> {
+    let welcome = HygieneWelcomeMail {
+        name: "Ada".into(),
+        locale: None,
+    };
+    welcome.to(address)
 }

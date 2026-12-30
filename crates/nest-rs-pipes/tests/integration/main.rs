@@ -19,7 +19,9 @@ const SECRET: &str = "sk_live_51HsecretTOKEN";
 /// What an edge forwards of a refusal: its message, and the details it renders
 /// as `errors`.
 fn carried(refusal: &PipeError) -> String {
-    let details = refusal.details().map_or_default(ToString::to_string);
+    let details = refusal
+        .details()
+        .map_or_default(|details| details.to_string());
     format!("{} {details}", refusal.message())
 }
 

@@ -27,10 +27,10 @@ mod template;
 /// - `secrets(token)` — the fields holding a `Secret` the HTML, the text or the
 ///   unsubscribe link reveals.
 ///
-/// Each but `html` and `secrets` is a format string over the struct's fields, written by
-/// name (`{name}`, `{total:.2}`, `{{` for a brace), each field implementing `Display`. A
-/// field neither they nor the template read is attached: a `MailAttachment`, or an
-/// `Option` or a `Vec` of them.
+/// Each but `html` and `secrets`, and `subject` and `text` written as a `t!`, is a format
+/// string over the struct's fields, written by name (`{name}`, `{total:.2}`, `{{` for a
+/// brace), each field implementing `Display`. A field neither they nor the template read is
+/// attached: a `MailAttachment`, or an `Option` or a `Vec` of them.
 ///
 /// A placeholder naming no field is a compile error, and so is a control character
 /// among the words a key writes itself, a NUL alone among `text`'s: no mail holds
@@ -89,13 +89,16 @@ mod template;
 ///
 /// # In several languages
 ///
-/// `subject("en" = "Welcome, {name}", "fr" = "Bienvenue, {name}")` names each language the
-/// mail is written in by its tag (RFC 5646), its own first, and so does `text`. The field
-/// `language`, a text or an `Option` of one, says which its reader reads: that one, else the
-/// next wider, `pt` for `pt-BR`, else the first (RFC 4647, 3.4).
+/// `subject = t!("mails.welcome", name)` says a sentence of the crate's `locales/`, over the
+/// mail's fields, and so does `text`. The field `locale` says which language its reader reads, the
+/// tag their account holds, a `&str` or a `String`, or a `Locale`: the subject, the page, each
+/// number and each date are in it, whatever its sender reads. An `Option` holding none, and a
+/// tag the app does not speak, read the app's default.
 ///
-/// Each translation is a template beside the first, `welcome.fr.html`. Its layout and what it
-/// includes are read in its language where they are written in it, `layout.fr.html`.
+/// The mail has a page in each language its subject is said in and in no other,
+/// `welcome.en.html` and `welcome.fr.html`; a variant, `fr-CA`, reads its language's where it
+/// has none. A page's layout and what it includes are read in its language where they are
+/// written in it, `layout.fr.html`.
 ///
 /// # Its images
 ///

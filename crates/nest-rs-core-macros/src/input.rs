@@ -2,11 +2,11 @@
 //! and `JsonSchema` routed through `nest_rs_core`, plus
 //! `#[serde(deny_unknown_fields)]`.
 
-use nest_rs_codegen::__private::item_shape;
+use nest_rs_codegen::__private::{item_shape, worded_rules};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::Item;
+use syn::{Item, Meta};
 
 pub(crate) fn input(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(args.into(), input.into()).into()
@@ -46,7 +46,7 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
         Ok(item) => item,
         Err(err) => return err.to_compile_error(),
     };
-    let Item::Struct(item) = item else {
+    let Item::Struct(mut item) = item else {
         let shape = item_shape(&item).unwrap_or("not a struct");
         return refuse_shape(&item, shape).to_compile_error();
     };
@@ -58,6 +58,22 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
             _ => "a unit struct",
         };
         return refuse_shape(&item, shape).to_compile_error();
+    }
+
+    let mut messages = TokenStream2::new();
+    let attrs = item.fields.iter_mut().flat_map(|field| &mut field.attrs);
+    for attr in attrs.chain(&mut item.attrs) {
+        if let Meta::List(list) = &mut attr.meta
+            && list.path.is_ident("validate")
+        {
+            match worded_rules(list.tokens.clone()) {
+                Ok((rules, items)) => {
+                    list.tokens = rules;
+                    messages.extend(items);
+                }
+                Err(error) => return error.into_compile_error(),
+            }
+        }
     }
 
     // A derive expands against the call site's prelude: without each `crate = `
@@ -73,6 +89,8 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
         #[validate(crate = ::nest_rs_core::__private::validator)]
         #[schemars(crate = "::nest_rs_core::__private::schemars")]
         #item
+
+        #messages
     }
 }
 

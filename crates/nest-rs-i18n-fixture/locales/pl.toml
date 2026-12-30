@@ -1,0 +1,25 @@
+[orders]
+confirmed = "Zamówienie %{id} potwierdzone."
+greeting = "Cześć."
+closed = "Sklep jest zamknięty."
+note = "Notatka przekracza %{max} znaków."
+total = "%{total} € do zapłaty do %{day}."
+
+[orders.items]
+one = "%{count} przedmiot"
+few = "%{count} przedmioty"
+many = "%{count} przedmiotów"
+other = "%{count} przedmiotu"
+
+[mails]
+code = "Twój kod"
+typed = "Wpisz %{code}."
+
+[mails.welcome]
+one = "Witaj %{name}, %{count} zamówienie"
+few = "Witaj %{name}, %{count} zamówienia"
+many = "Witaj %{name}, %{count} zamówień"
+other = "Witaj %{name}, %{count} zamówienia"
+
+[nest_rs]
+"not found" = "nie znaleziono"

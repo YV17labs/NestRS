@@ -2461,6 +2461,23 @@ messages of your gateways alone says so:
 
 **What to search for:** `stage = unit`, over a `with_ability(`
 
+## 49. Take a refusal's fields as a value
+
+### Dropping the reference
+
+`Problem::errors` and `PipeError::details` answer the field map their client reads, each
+sentence in its language, so they build a value where they lent one:
+
+```diff lang="rust" title="crates/features/src/posts/http/exception_filter.rs"
+-let fields: Option<&serde_json::Value> = problem.errors();
++let fields: Option<serde_json::Value> = problem.errors();
+```
+
+No compile error: a guard's `4xx` files no `error` field holding its message, which is the
+client's sentence. Its `reason` says what it refused, and `error` the cause it was built with.
+
+**What to search for:** `.errors()`, `.details()`, an alert reading `error` on `guard denied`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2529,6 +2546,8 @@ messages of your gateways alone says so:
 | A route answers `403`, fewer rows or a `null` column where two policies meet | [Step 48](#48-open-a-controller-further-than-the-pool-at-the-root) |
 | `/graphql` answers `UNAUTHENTICATED` to a caller it served, two ability guards at its endpoint | [Step 48](#48-open-a-controller-further-than-the-pool-at-the-root) |
 | A handler under `#[force_guards(AuthzGuard)]` answers fewer rows | [Step 48](#48-open-a-controller-further-than-the-pool-at-the-root) |
+| The build says it expected `&Value` and found `Value` | [Step 49](#49-take-a-refusals-fields-as-a-value) |
+| A denial's line holds no `error` | [Step 49](#49-take-a-refusals-fields-as-a-value) |
 
 ## Going further
 

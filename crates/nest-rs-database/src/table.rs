@@ -126,8 +126,8 @@ impl Statement {
     }
 
     /// The one reading the rows that `related` reaches from each of `keys` and `filter` does, and
-    /// what it adds to each: last, which of the keys it is reached from, the first being 1.
-    pub(crate) fn rows_by_keys(related: Related, filter: &RowFilter, keys: Vec<Value>) -> Self {
+    /// what it adds to each: a row says which of the keys it is reached from by what it holds.
+    pub(crate) fn rows_by_keys(related: Related, filter: RowFilter, keys: Vec<Value>) -> Self {
         let Related {
             far,
             target,
@@ -135,35 +135,19 @@ impl Statement {
             ..
         } = related;
         let entity = target();
-        let texts = texts(entity);
-        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
-        let keys = Value::List(&entity.columns[entity.place(far)].sql, keys);
-        let from = |sql: &mut Sql| {
-            sql.push("nestrs_from.place FROM ");
-            unnested([keys], sql);
-            sql.push(" WITH ORDINALITY AS nestrs_from (key, place)");
-        };
-        // A bound is each key's own, so its rows are looked for key by key.
-        if asked.counts_off() {
-            sql.push("nestrs_rows.*, ");
-            from(&mut sql);
-            sql.push(" CROSS JOIN LATERAL (SELECT ");
-            let joins = selecting(entity, filter, &mut asked, &mut sql);
-            sql.push(&texts.from);
-            finding(entity, filter, (joins, Some(far)), asked, &mut sql);
-            sql.push(") AS nestrs_rows");
-        } else {
-            let joins = selecting(entity, filter, &mut asked, &mut sql);
-            sql.push(", ");
-            from(&mut sql);
-            sql.push(" JOIN ");
-            sql.called(&texts.table, Row::Of(1));
-            sql.push(" ON ");
-            sql.column(far);
-            sql.push(OF_KEY);
-            finding(entity, filter, (joins, None), asked, &mut sql);
+        let column = &entity.columns[entity.place(far)];
+        if !asked.counts_off() {
+            asked.one_of(column, keys);
+            return Self::rows(entity, filter, asked);
         }
-        sql.answers(SqlType::BigInt);
+        // A bound is each key's own, so its rows are looked for key by key.
+        let mut sql = Sql::starting(entity, entity.table.name, "SELECT nestrs_rows.* FROM ");
+        unnested([Value::List(&column.sql, keys)], &mut sql);
+        sql.push(" AS nestrs_from (key) CROSS JOIN LATERAL (SELECT ");
+        let joins = selecting(entity, &filter, &mut asked, &mut sql);
+        sql.push(&texts(entity).from);
+        finding(entity, &filter, (joins, Some(far)), asked, &mut sql);
+        sql.push(") AS nestrs_rows");
         sql.ended(Kind::Read, "SELECT")
     }
 

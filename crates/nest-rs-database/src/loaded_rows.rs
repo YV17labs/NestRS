@@ -1,9 +1,8 @@
 //! [`LoadedRows`] — the rows a statement answered, and what was read apart for them.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-
-use uuid::Uuid;
 
 use crate::engine_error::EngineError;
 use crate::entity::EntityInfo;
@@ -71,6 +70,8 @@ impl LoadedRows {
 /// What is asked for others: the keys they hold, and the statement reading the rows of each.
 pub(crate) struct Follow {
     entity: &'static EntityInfo,
+    /// Where each row it answers holds the key it is reached by.
+    far: usize,
     keys: Keys,
     statement: Arc<Statement>,
     sent: bool,
@@ -80,15 +81,16 @@ impl Follow {
     /// The rows that `related` reaches from the values `held` and `filter` does.
     pub(crate) fn new<'v>(
         related: Related,
-        filter: &RowFilter,
+        filter: RowFilter,
         held: impl Iterator<Item = &'v Value>,
     ) -> Self {
-        let (keys, each) = Keys::of(held);
+        let (keys, entity) = (Keys::of(held), (related.target)());
         Self {
-            entity: (related.target)(),
+            entity,
+            far: entity.place(related.far),
+            sent: !keys.each.is_empty() && !filter.is_never(),
+            statement: Arc::new(Statement::rows_by_keys(related, filter, keys.each.clone())),
             keys,
-            sent: !each.is_empty() && !filter.is_never(),
-            statement: Arc::new(Statement::rows_by_keys(related, filter, each)),
         }
     }
 
@@ -101,27 +103,33 @@ impl Follow {
         self.sent.then_some(&self.statement)
     }
 
-    /// The rows its statement answered, each saying last which of the keys it is for, and what was
-    /// read apart for them.
-    pub(crate) fn answered(self, values: Vec<Value>, apart: Vec<Following>) -> Following {
+    /// The rows its statement answered, and what was read apart for them.
+    pub(crate) fn answered(
+        self,
+        values: Vec<Value>,
+        apart: Vec<Following>,
+    ) -> Result<Following, EngineError> {
         let (keys, statement) = (self.keys, self.statement);
-        let mut groups = vec![Vec::new(); keys.shared.len()];
+        let places: HashMap<_, _> = keys.each.iter().map(Key).zip(0..).collect();
+        let mut groups = vec![Vec::new(); keys.each.len()];
         for (row, values) in values.chunks(statement.width().max(1)).enumerate() {
-            if let Some(Value::BigInt(place)) = values.last()
-                && let Ok(place) = usize::try_from(*place)
-                && let Some(group) = groups.get_mut(place.wrapping_sub(1))
-            {
-                group.push(row);
-            }
+            // The server found it equal to a key: one Rust does not is of no row rather than lost.
+            let place = places.get(&Key(&values[self.far]));
+            let place = place.ok_or_else(|| self.entity.unreadable(self.far, UNEQUAL))?;
+            groups[*place].push(row);
         }
-        Following {
+        drop(places);
+        Ok(Following {
             entity: self.entity,
             rows: LoadedRows::new(statement, values, apart),
             keys,
             groups,
-        }
+        })
     }
 }
+
+const UNEQUAL: &str = "one the database finds equal to a key looked for and Rust does not: give \
+                       it a deterministic collation";
 
 /// The rows read for others, those of one key a group.
 pub(crate) struct Following {
@@ -157,6 +165,8 @@ impl Following {
 /// The keys that rows hold.
 #[derive(Default)]
 struct Keys {
+    /// Each of them once.
+    each: Vec<Value>,
     /// Which of them each row holds, where it holds one.
     of: Vec<Option<usize>>,
     /// Whether several rows hold it, of each.
@@ -164,48 +174,67 @@ struct Keys {
 }
 
 impl Keys {
-    /// Those `held`, and each once.
-    fn of<'v>(held: impl Iterator<Item = &'v Value>) -> (Self, Vec<Value>) {
-        let (mut keys, mut each) = (Self::default(), Vec::new());
-        let mut places = HashMap::new();
+    fn of<'v>(held: impl Iterator<Item = &'v Value>) -> Self {
+        let (mut keys, mut places) = (Self::default(), HashMap::new());
         for value in held {
             if matches!(value, Value::Null(_)) {
                 keys.of.push(None);
                 continue;
             }
-            let next = each.len();
-            let hashed = Hashed::of(value);
-            let place = hashed.map_or(next, |hashed| *places.entry(hashed).or_insert(next));
+            let next = keys.each.len();
+            let place = *places.entry(Key(value)).or_insert(next);
             if place == next {
-                each.push(value.clone());
+                keys.each.push(value.clone());
                 keys.shared.push(false);
             } else {
                 keys.shared[place] = true;
             }
             keys.of.push(Some(place));
         }
-        (keys, each)
+        keys
     }
 }
 
-/// A key as two rows are told to hold one: any other than these is asked for once for each row
-/// holding it.
-#[derive(PartialEq, Eq, Hash)]
-enum Hashed<'v> {
-    Whole(i64),
-    Uuid(Uuid),
-    Text(&'v str),
+/// A key, equal to another where the database finds it so.
+struct Key<'v>(&'v Value);
+
+impl Key<'_> {
+    /// A label is read as a text.
+    fn text(&self) -> Option<&str> {
+        match self.0 {
+            Value::Text(held) => Some(held),
+            Value::Label(_, held) => Some(held),
+            _ => None,
+        }
+    }
 }
 
-impl<'v> Hashed<'v> {
-    fn of(value: &'v Value) -> Option<Self> {
-        Some(match value {
-            Value::SmallInt(whole) => Self::Whole(i64::from(*whole)),
-            Value::Int(whole) => Self::Whole(i64::from(*whole)),
-            Value::BigInt(whole) => Self::Whole(*whole),
-            Value::Uuid(id) => Self::Uuid(*id),
-            Value::Text(text) => Self::Text(text),
-            _ => return None,
-        })
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.text(), other.text()) {
+            (Some(held), Some(other)) => held == other,
+            _ => self.0 == other.0,
+        }
+    }
+}
+
+/// None is a NaN, which no column is given.
+impl Eq for Key<'_> {}
+
+impl Hash for Key<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self.0 {
+            Value::SmallInt(held) => held.hash(state),
+            Value::Int(held) => held.hash(state),
+            Value::BigInt(held) => held.hash(state),
+            Value::Uuid(held) => held.hash(state),
+            Value::Numeric(held) => held.hash(state),
+            Value::Date(held) => held.hash(state),
+            Value::Timestamp(held) => held.hash(state),
+            Value::Bytes(held) => held.hash(state),
+            Value::Inet(held) => held.hash(state),
+            // Any other is told by comparing alone.
+            _ => self.text().hash(state),
+        }
     }
 }

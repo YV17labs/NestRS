@@ -61,7 +61,7 @@ where
 
     fn loading(self) -> Result<Loading<L, K::Added<R>>, RepoError> {
         let filter = self.scope.filter(<K::To as Entity>::info())?;
-        Ok(Loading::new(self.rows, self.relation, &filter))
+        Ok(Loading::new(self.rows, self.relation, filter))
     }
 
     /// The statement it sends from the unit running here, for a test to read: none where no row

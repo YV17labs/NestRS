@@ -341,7 +341,7 @@ impl Lease {
                 let held = values.iter().skip(read.near).step_by(statement.width());
                 let target = (read.related.target)();
                 let filter = RowFilter::scoped((read.reaches)(target), read.reaches);
-                let follow = Follow::new(read.related.clone(), &filter, held);
+                let follow = Follow::new(read.related.clone(), filter, held);
                 apart.push(self.following(follow).await?);
             }
         }
@@ -355,11 +355,11 @@ impl Lease {
     ) -> Pin<Box<dyn Future<Output = Result<Following, EngineError>> + Send + '_>> {
         Box::pin(async move {
             let Some(statement) = follow.sent() else {
-                return Ok(follow.answered(Vec::new(), Vec::new()));
+                return follow.answered(Vec::new(), Vec::new());
             };
             let answer = self.answer(statement).await?;
             let apart = self.followed(statement, &answer).await?;
-            Ok(follow.answered(answer.values?, apart))
+            follow.answered(answer.values?, apart)
         })
     }
 

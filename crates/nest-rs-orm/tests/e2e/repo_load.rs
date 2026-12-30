@@ -2,10 +2,10 @@
 
 use nest_rs_authz::Read;
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{BelongsTo, Value};
+use nest_rs_database::__private::{BelongsTo, Decimal, HasMany, Timestamp, Value};
 use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Repo, RepoError};
-use nest_rs_orm_macros::{condition, entity};
+use nest_rs_orm_macros::{column_enum, condition, entity};
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
@@ -156,10 +156,11 @@ async fn parents_sharing_a_key_bind_it_once() {
         };
         let sent = Repo::<Post>::load(more().await?, Post::author).statement()?;
         let sent = sent.expect("a key");
-        let Value::List(_, keys) = &sent.values()[0] else {
-            panic!("a list of keys: {sent}");
-        };
-        assert_eq!(keys.len(), 1);
+        let lists = sent.values().iter().filter_map(|value| match value {
+            Value::List(_, keys) => Some(keys.len()),
+            _ => None,
+        });
+        assert_eq!(lists.collect::<Vec<_>>(), [1]);
         let read = Repo::<Post>::load(more().await?, Post::author).await?;
         assert_eq!(read.len(), 50);
         let ada = |(_, by): &(Post, Option<Author>)| by.as_ref().is_some_and(|by| by.name == "ada");
@@ -193,6 +194,8 @@ async fn a_hundred_thousand_parents_are_one_value() {
 struct Shop {
     id: i64,
     code: String,
+    #[relation(key = shop_code, to = code)]
+    tills: HasMany<Till>,
 }
 
 #[entity]
@@ -234,6 +237,127 @@ async fn a_key_that_finds_several_rows_is_refused_and_none_is_picked() {
         said.contains("several rows of `Shop` hold the key it is found by"),
         "{said}"
     );
+}
+
+/// The boot refuses the collation, and a field reads neither of the two types: what says so here is
+/// all an entity of a module the app does not import has.
+#[tokio::test]
+async fn a_text_the_database_alone_finds_equal_is_refused_and_never_lost() {
+    for (column, why) in [
+        ("text COLLATE folded", "Rust does not"),
+        ("citext", "holds citext"),
+        ("char(4)", "holds char"),
+    ] {
+        let mut lab = Lab::new().await;
+        lab.execute(&format!(
+            "CREATE EXTENSION citext;
+             CREATE COLLATION folded (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+             CREATE TABLE shop (id bigint PRIMARY KEY, code text NOT NULL);
+             INSERT INTO shop VALUES (1, 'Ann'), (2, 'bob');
+             CREATE TABLE till (id bigint PRIMARY KEY, shop_code {column} NOT NULL);
+             INSERT INTO till VALUES (10, 'Ann'), (11, 'ann'), (12, 'bob')",
+        ))
+        .await;
+        let read = unit(lab.pool(), For::Job, async {
+            Repo::<Shop>::unscoped().with(Shop::tills).all().await
+        });
+        let Err(Failed::Repo(met)) = read.await else {
+            panic!("a till of no shop in a {column}");
+        };
+        let said = nest_rs_core::error_message(&met);
+        assert!(
+            said.contains("`Till.shop_code`") && said.contains(why),
+            "{said}"
+        );
+    }
+}
+
+#[column_enum(type = "mood")]
+enum Mood {
+    Calm,
+    Wild,
+}
+
+#[entity]
+struct Crew {
+    id: i64,
+    #[column(unique)]
+    grade: Decimal,
+    #[column(unique)]
+    since: Timestamp,
+    #[column(unique)]
+    mood: Mood,
+    #[column(unique)]
+    pull: f64,
+    #[relation(key = grade, to = grade)]
+    graded: HasMany<Hand>,
+    #[relation(key = since, to = since)]
+    dated: HasMany<Hand>,
+    #[relation(key = mood, to = mood)]
+    alike: HasMany<Hand>,
+    #[relation(key = pull, to = pull)]
+    pulled: HasMany<Hand>,
+}
+
+#[expect(dead_code, reason = "what a hand holds is read by the database")]
+#[entity]
+struct Hand {
+    id: i64,
+    grade: Decimal,
+    #[relation(key = grade, to = grade)]
+    by_grade: BelongsTo<Crew>,
+    since: Timestamp,
+    #[relation(key = since, to = since)]
+    by_since: BelongsTo<Crew>,
+    mood: Mood,
+    #[relation(key = mood, to = mood)]
+    by_mood: BelongsTo<Crew>,
+    pull: f64,
+    #[relation(key = pull, to = pull)]
+    by_pull: BelongsTo<Crew>,
+}
+
+/// A `numeric` of another scale, an instant said in another zone, a label and a negative zero.
+#[tokio::test]
+async fn a_key_of_any_type_finds_the_rows_the_database_does() {
+    let mut lab = Lab::new().await;
+    lab.execute(
+        "CREATE TYPE mood AS ENUM ('calm', 'wild');
+         CREATE TABLE crew (id bigint PRIMARY KEY, grade numeric NOT NULL, since timestamptz NOT NULL,
+             mood mood NOT NULL, pull double precision NOT NULL);
+         CREATE TABLE hand (LIKE crew);
+         INSERT INTO crew VALUES (1, 1.50, '2026-01-01 00:00:00.123456Z', 'calm', 0),
+             (2, 2, '2026-01-02Z', 'wild', 1.5);
+         INSERT INTO hand VALUES (10, 1.5, '2026-01-01 02:00:00.123456+02', 'calm', '-0'),
+             (11, 1.500, '2026-01-01 00:00:00.123456Z', 'calm', 0), (12, 2.0, '2026-01-02Z', 'wild', 1.5)",
+    )
+    .await;
+    let kept = unit(lab.pool(), For::Job, async {
+        let crews = || Repo::<Crew>::unscoped().order_by(Crew::id.asc());
+        let of = |hands: &[Hand]| {
+            let mut ids: Vec<_> = hands.iter().map(|hand| hand.id).collect();
+            ids.sort_unstable();
+            ids
+        };
+        let read = crews().with(Crew::graded).with(Crew::dated);
+        for (crew, graded, dated, alike, pulled) in
+            read.with(Crew::alike).with(Crew::pulled).all().await?
+        {
+            let hands = if crew.id == 1 { vec![10, 11] } else { vec![12] };
+            for found in [&graded, &dated, &alike, &pulled] {
+                assert_eq!(of(found), hands, "{}", crew.id);
+            }
+        }
+        // And from the row in hand, whose label is its variant.
+        for (crew, alike) in Repo::<Crew>::unscoped()
+            .load(crews().all().await?, Crew::alike)
+            .await?
+        {
+            assert_eq!(alike.len(), if crew.id == 1 { 2 } else { 1 });
+        }
+        Ok(())
+    });
+    kept.await.expect("what stands");
 }
 
 /// What a condition's SQL calls may write, and is undone with what a statement after it is refused.

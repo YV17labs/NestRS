@@ -24,7 +24,7 @@ pub struct Loading<L, N> {
 
 impl<N, L: Loadable<N>> Loading<L, N> {
     /// What `relation` reaches from `rows` and `filter` does.
-    pub fn new<K, R>(rows: L, relation: Relation<L::Of, K, R>, filter: &RowFilter) -> Self
+    pub fn new<K, R>(rows: L, relation: Relation<L::Of, K, R>, filter: RowFilter) -> Self
     where
         K: RelationKind<Added<R> = N>,
         R: Send + 'static,
@@ -49,7 +49,7 @@ impl<N, L: Loadable<N>> Loading<L, N> {
     /// The rows, where no statement is sent.
     pub fn unsent(self) -> Result<L::Loaded, EngineError> {
         let (follow, loaded) = self.parted();
-        loaded(follow.answered(Vec::new(), Vec::new()))
+        loaded(follow.answered(Vec::new(), Vec::new())?)
     }
 
     /// What is asked for the rows, and what they are once it is answered.

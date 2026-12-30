@@ -3,7 +3,7 @@
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node, Op};
-use crate::entity::{Entity, EntityInfo, keyed};
+use crate::entity::{ColumnInfo, Entity, EntityInfo, keyed};
 use crate::expression::Expr;
 use crate::order::{NullsSaid, Order, OrderBy};
 use crate::relation::{Origin, Related, Relation};
@@ -57,7 +57,11 @@ impl Criteria {
         relation: &RelationInfo,
         keys: Vec<Value>,
     ) {
-        let column = &entity.columns[relation.key];
+        self.one_of(&entity.columns[relation.key], keys);
+    }
+
+    /// The rows holding one of `keys` in `column` too.
+    pub(crate) fn one_of(&mut self, column: &'static ColumnInfo, keys: Vec<Value>) {
         let keys = Expr::Value(Value::List(&column.sql, keys));
         let held = Node::compare(Expr::Column(column.name), Op::In, keys);
         self.conditions.push(held);

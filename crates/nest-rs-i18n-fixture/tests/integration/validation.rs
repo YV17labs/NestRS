@@ -1,6 +1,8 @@
 //! A validation rule says what it refuses in the reader's language, on every edge, and
 //! neither what was sent nor a bound read from it.
 
+use nest_rs::core::__private::in_locale;
+use nest_rs::core::ToProblem;
 use nest_rs::graphql::async_graphql::InputObject;
 use nest_rs::http::Json;
 use nest_rs::mcp::{McpAccess, McpError, McpModule, Parameters, mcp, tools};
@@ -9,7 +11,7 @@ use nest_rs::pipes::{PipeError, validation_details};
 use nest_rs::prelude::*;
 use nest_rs::seaorm::ServiceError;
 use nest_rs::testing::mcp::{open_session, post_message_with};
-use nest_rs::testing::{LogCapture, TestApp};
+use nest_rs::testing::{LogCapture, TestApp, locale};
 use serde_json::{Value, json};
 
 const LONGEST: u64 = 3;
@@ -210,6 +212,25 @@ async fn a_refusal_read_by_hand_says_its_sentence_too() {
     ] });
     resp.assert_json(json!([said, said, said, said, said]))
         .await;
+}
+
+/// One held past the unit it was raised in: a job's record, a layer's of the app.
+#[tokio::test]
+async fn a_refusal_is_said_where_it_is_read_and_not_where_it_was_raised() {
+    let _app = TestApp::for_module::<ParcelsModule>().await.expect("boots");
+    let note = NoteDto {
+        note: "sk_live_51".to_owned(),
+    };
+    let errors = note.validate().expect_err("too long");
+    let (refused, failed) = in_locale(locale("fr"), || {
+        let failed = ServiceError::Validation(errors.clone()).to_problem();
+        (PipeError::from(errors), failed.expect("a client's"))
+    });
+    let said = in_locale(locale("en"), || (refused.details(), failed.errors()));
+    let english = json!({ "note": [
+        { "code": "length", "message": "Your note is longer than 5 characters." },
+    ] });
+    assert_eq!(said, (Some(english.clone()), Some(english)));
 }
 
 const FRENCH: (&str, &str) = ("accept-language", "fr");

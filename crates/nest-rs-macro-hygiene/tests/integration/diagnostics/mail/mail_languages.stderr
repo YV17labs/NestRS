@@ -1,4 +1,4 @@
-error: #[mail] `subject` is said in each language of `locales/`, and no field says which its reader reads: `locale: Locale`, or `locale: Option<Locale>` where it may be the app's default
+error: #[mail] `subject` is said in each language of `locales/`, and no field says which its reader reads: `locale: Option<&'a str>`, the tag their account holds, or `locale: Locale`
  --> tests/integration/diagnostics/mail/mail_languages.rs:7:18
   |
 7 | #[mail(subject = t!("mails.hello"), text = t!("mails.hello"))]

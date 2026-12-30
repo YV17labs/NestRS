@@ -319,12 +319,12 @@ The subject is a [sentence of `locales/`](/i18n/), and the field `locale` says w
 the mail's reader reads:
 
 ```rust title="crates/features/src/users/mails/welcome.rs"
-use nest_rs::i18n::{Locale, t};
+use nest_rs::i18n::t;
 use nest_rs::mail::mail;
 
 #[mail(subject = t!("mails.welcome", name), html)]
 pub struct WelcomeMail {
-    pub locale: Option<Locale>,
+    pub locale: Option<String>,
     pub name: String,
 }
 ```
@@ -339,12 +339,12 @@ that sends it speaks, so it is stored on the account and read from there:
 
 ```rust title="crates/features/src/posts/service.rs (from the demo, abridged)"
                 let mail = PostPublishedMail {
-                    locale: author.locale.as_deref().and_then(Locale::matching),
+                    locale: author.locale.as_deref(),
                     // …
                 };
 ```
 
-A mail with no language of its own speaks the app's default. Where the client is the reader,
+A mail with no language of its own, or one the app does not speak, is written in the default. Where the client is the reader,
 at a sign-up, `current_locale()` is the language to store.
 
 ### Writing a page in each

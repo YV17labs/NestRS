@@ -91,8 +91,8 @@ pub fn validation_details(errors: &ValidationErrors) -> Value {
     said_errors(written_details(errors))
 }
 
-/// [`validation_details`] as each rule carries its message, which an edge says: what a
-/// refusal is built from, so its record reads in English.
+/// [`validation_details`] as each rule carries its message: what a refusal is built from,
+/// said where it is read.
 pub fn written_details(errors: &ValidationErrors) -> Value {
     object(errors)
 }

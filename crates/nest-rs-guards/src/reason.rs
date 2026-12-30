@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use nest_rs_core::__private::{answering_in, said};
+use nest_rs_core::__private::said;
 use nest_rs_core::{Code, code};
 
 use crate::Denial;
@@ -21,7 +21,7 @@ pub fn client_message(denial: &Denial) -> Cow<'_, str> {
         _ => denial.message(),
     };
     match denial.locale() {
-        Some(locale) => answering_in(locale, || said(sentence)),
+        Some(locale) => locale.answering(|| said(sentence)),
         None => said(sentence),
     }
 }

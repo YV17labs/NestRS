@@ -8,27 +8,39 @@ now says a sentence of `locales/<locale>.toml` in the language its reader reads,
 
 - **The call is the check.** `t!` reads every file of its crate's `locales/`: a language lacking
   the sentence, a value one of them forgets, in one plural form as in all, and a form a language
-  takes (Unicode CLDR) do not compile. The literal `0` and `1` alone leave a value out, being said
-  for one number. No policy for a missing sentence is left to choose at run time.
+  takes (Unicode CLDR) do not compile. A form one number takes may leave a value out, `0`, `1`,
+  English's `one`, Hebrew's `two`: refusing it refused correct grammar. A form several take
+  says it, or 21 read "a thing" in Russian. No policy for a missing sentence is left to choose at
+  run time.
 - **A language is only ever one of the app's own.** `Locale` has no constructor taking a text:
   a header, a claim and a job's baggage are matched against the files, and anything else is
   never held, echoed or logged. Security, and the reason `Locale` lives in core, hidden, beside
   `TenantId`.
-- **Which language**: the one a layer attached, else the principal's `#[principal(locale)]`, else
-  `Accept-Language` (RFC 9110 §12.5.4), else the default. A mail speaks the one its field
-  `locale` names, since its reader is rarely the client.
+- **Which language**: the one a layer attached, or the principal's `#[principal(locale)]`, else
+  the one the address names, else `Accept-Language` (RFC 9110 §12.5.4), else the default. A mail
+  speaks the one its field `locale` names, since its reader is rarely the client.
 - **An answer says it depends on the language only once a sentence was found in it**:
   `Content-Language` and `Vary` on every answer would split a cache for nothing, and an app of one
   language writes neither, nor pays for it: a binary linking sentences in one registers no
-  interceptor, which cost a plain route a tenth of its time. Where the account or a layer chose, no header of the request tells one
-  reader's answer from another's, so it says `Vary: *`, and no shared cache serves it again.
+  interceptor, which cost a plain route a tenth of its time.
+- **What decided the language decides `Vary`** (`LocaleSource`): the header, `accept-language`;
+  the account or a layer, `*`, since no header tells one reader's answer from another's. A guard
+  whose principals may name a language makes every answer behind it `*`, matched, anonymous or
+  refused, since a cache served the one it kept for a caller naming none to one naming French;
+  `PrincipalIdentity::LOCALE` says it by the type, an anonymous caller having no value to ask.
+  `UriLocale` alone, which a layer writes for a language read in the address, varies on nothing,
+  the address being a cache's own key. Its set is the parts of a request RFC 9110 names, and
+  holds that one: whatever else a layer reads is a `Locale`, and nothing is guessed.
+- **A language is found by its CLDR names**: an older code, a longer one, and one written as
+  another, `nb` as `no`. The macro works the few of the app's own out as it compiles, so a
+  request reads no table.
 - **A denial speaks the account's language**, on every edge, where a guard ahead of the refusing
   one attached it: that guard's value ends with the refused stage, so the denial keeps its
   language, and a later guard runs speaking it.
 - **What an app reads of a refusal is what its client reads**: `Problem::errors`,
   `PipeError::details` and `validation_details` answer the sentence said, since the text standing
-  for a `t!` reached a client through a handler rendering them by hand. A stored job's record
-  alone reads the English.
+  for a `t!` reached a client through a handler rendering them by hand. A stored job's record is
+  an operator's: in English where the app speaks it, else in its default language.
 - **A mail with no reader speaks the default**, its dates included: whoever sends it is no reader.
 - **The framework's own sentences stay English on the value carrying them**, and are said as
   the edge writes them. A log line, a dead letter and a client each get theirs. What a program

@@ -57,6 +57,7 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
+use crate::locale::{in_locale, record_locale};
 use crate::opaque::{OPAQUE_CLIENT_MESSAGE, UNAVAILABLE_CLIENT_MESSAGE};
 use crate::sentence::{Sentence, said, said_errors};
 use crate::uri::is_uri_text;
@@ -367,17 +368,17 @@ impl Problem {
     /// The field map [`with_errors`](Self::with_errors) set on a `4xx`, each rule's
     /// message in the reader's language, and `None` on a `5xx`, whatever was set.
     pub fn errors(&self) -> Option<serde_json::Value> {
-        self.__errors().cloned().map(said_errors)
-    }
-
-    /// The [`errors`](Self::errors) as an operator reads them, in English: a stored
-    /// record's.
-    #[doc(hidden)]
-    pub fn __errors(&self) -> Option<&serde_json::Value> {
         if self.is_server_error() {
             return None;
         }
-        self.errors.as_deref()
+        self.errors.as_deref().cloned().map(said_errors)
+    }
+
+    /// The [`errors`](Self::errors) as a stored record keeps them, in the language an
+    /// operator reads whoever they were said to.
+    #[doc(hidden)]
+    pub fn __recorded_errors(&self) -> Option<serde_json::Value> {
+        in_locale(record_locale(), || self.errors())
     }
 
     /// The sentence the client reads: what [`with_detail`](Self::with_detail)

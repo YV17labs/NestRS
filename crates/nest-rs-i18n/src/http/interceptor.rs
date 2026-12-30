@@ -1,7 +1,7 @@
 //! [`I18nHttpInterceptor`] — a request speaks its client's language, and the answer that
 //! read it says so.
 
-use nest_rs_core::__private::{AskedLocale, LocaleRead, speaks_several};
+use nest_rs_core::__private::{AskedLocale, LocaleRead, LocaleSource, speaks_several};
 use nest_rs_core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait};
 use nest_rs_http::__private::vary_on;
 use nest_rs_http::header::{ACCEPT_LANGUAGE, CONTENT_LANGUAGE, VARY};
@@ -33,12 +33,14 @@ impl Interceptor<HttpView> for I18nHttpInterceptor {
             && let Some(response) = cx.view_mut().response_mut()
         {
             let headers = response.headers_mut();
-            if read.is_chosen {
+            match read.source {
+                LocaleSource::Uri => {}
+                LocaleSource::Header => vary_on(headers, ACCEPT_LANGUAGE),
                 // RFC 9110 §12.5.5: what decided is no header, or one naming a person, so a
                 // shared cache keyed on the language asked would serve one reader another's.
-                headers.insert(VARY, HeaderValue::from_static("*"));
-            } else {
-                vary_on(headers, ACCEPT_LANGUAGE);
+                LocaleSource::Chosen => {
+                    headers.insert(VARY, HeaderValue::from_static("*"));
+                }
             }
             headers
                 .entry(CONTENT_LANGUAGE)

@@ -30,6 +30,10 @@ pub(crate) fn expand(input: TokenStream, root: &Path) -> TokenStream {
     }
     let languages = catalog.languages();
     let languages = languages.iter();
+    let other_names = catalog.other_names();
+    let other_names = other_names
+        .iter()
+        .map(|(name, read)| quote!((#name, #read)));
     let worded = worded(&catalog);
     let watched = watched(&catalog);
     let runtime = host_runtime_entry(
@@ -45,6 +49,7 @@ pub(crate) fn expand(input: TokenStream, root: &Path) -> TokenStream {
                 module: || ::core::any::TypeId::of::<#module>(),
                 krate: ::core::env!("CARGO_PKG_NAME"),
                 languages: &[#(#languages),*],
+                other_names: &[#(#other_names),*],
                 worded: #worded,
             }
         }
@@ -98,6 +103,27 @@ mod tests {
             said.contains("HostRuntime"),
             "it brings `I18nModule`: {said}"
         );
+    }
+
+    #[test]
+    fn a_module_says_what_its_languages_are_called_otherwise() {
+        for (language, names) in [
+            ("he", r#"("heb" , "he") , ("iw" , "he")"#),
+            ("id", r#"("in" , "id") , ("ind" , "id")"#),
+            ("fil-PH", r#"("tgl" , "fil") , ("tl" , "fil")"#),
+            // The CLDR writes Bokmål and Nynorsk as Norwegian's.
+            (
+                "no",
+                r#"("nb" , "no") , ("nn" , "no") , ("nno" , "no") , ("nob" , "no") , ("nor" , "no")"#,
+            ),
+            (
+                "sr-Latn",
+                r#"("hbs" , "sr-Latn") , ("scc" , "sr") , ("sh" , "sr-Latn")"#,
+            ),
+        ] {
+            let said = written_for(&[(&format!("{language}.toml"), "a = \"a\"")]);
+            assert!(said.contains(names), "{language}: {said}");
+        }
     }
 
     #[test]

@@ -397,8 +397,8 @@ impl MailArgs {
             refusals.push(syn::Error::new(
                 self.subject.span(),
                 "#[mail] `subject` is said in each language of `locales/`, and no field says which \
-                 its reader reads: `locale: Locale`, or `locale: Option<Locale>` where it may be \
-                 the app's default",
+                 its reader reads: `locale: Option<&'a str>`, the tag their account holds, or \
+                 `locale: Locale`",
             ));
         }
         let html = self.html.and_then(|key| {
@@ -481,7 +481,7 @@ impl MailArgs {
                 let at = Span::call_site().located_at(reader.span());
                 quote_spanned!(at=> &mail.#reader)
             }
-            None => quote!(&::core::option::Option::None),
+            None => quote!(&::nest_rs_mail::__private::default_locale()),
         };
         Ok(quote!(
             #pages

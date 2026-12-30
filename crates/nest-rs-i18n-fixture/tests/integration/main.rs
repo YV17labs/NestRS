@@ -11,6 +11,7 @@ mod edges;
 mod http;
 mod mail;
 mod principal;
+mod queue;
 mod refusal;
 mod sentence;
 mod validation;

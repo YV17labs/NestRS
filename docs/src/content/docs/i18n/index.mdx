@@ -132,9 +132,10 @@ other = "Czeka %{count} szkicu."
 t!("posts.drafts", count = drafts.len())
 ```
 
-`0` and `1` are said for that very number, and alone may leave a value out. The others are the
-forms the Unicode CLDR gives each language: Polish without its `few` does not compile, nor does
-a `few` that forgets what `many` says.
+`0` and `1` are said for that very number. The others are the forms the Unicode CLDR gives each
+language: Polish without its `few` does not compile. A form one number takes may leave a value
+out, as English's `one`, which is 1 alone. One that several take says every value: French's
+`one`, which is 0 too where no `0` is written, or Russian's, which is 21 too.
 
 ### Writing a regional variant
 
@@ -165,6 +166,9 @@ vary: accept-language
 content-language: fr
 ```
 
+A language is found by the CLDR's other names for it too: `iw` reads `he.toml`, and `nb-NO` reads
+`no.toml`.
+
 Both headers are written once an answer read the language. One that says no sentence
 carries neither, nor does any answer of an app speaking one language.
 
@@ -186,8 +190,10 @@ pub struct Claims {
 ```
 
 It wins over what the client asks for, in a refusal of a later guard too. One the app does not
-speak is left aside, and the client's is read. No shared cache may serve such an answer to
-somebody else, so it says `Vary: *`:
+speak is left aside, and the client's is read.
+
+Whoever asks, an answer behind that guard depends on an account no cache can see, so each one
+that says a sentence says `Vary: *`, an anonymous caller's included:
 
 ```http
 HTTP/1.1 200 OK
@@ -195,15 +201,15 @@ vary: *
 content-language: fr
 ```
 
-### Reading it elsewhere
+### Reading it in the address
 
-Anything else that knows the reader's language says so in an
-[interceptor](/fundamentals/interceptors/), here the address itself, `/fr/posts`:
+A site whose addresses name the language, `/fr/posts`, attaches it in an
+[interceptor](/fundamentals/interceptors/), as a `UriLocale`:
 
 ```rust title="crates/features/src/posts/http/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, interceptor};
 use nest_rs::http::HttpView;
-use nest_rs::i18n::Locale;
+use nest_rs::i18n::{Locale, UriLocale};
 
 #[interceptor(stage = unit, view = HttpView)]
 #[derive(Layer)]
@@ -214,7 +220,7 @@ impl Interceptor<HttpView> for PostLocaleHttpInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         let mut parts = cx.view().request().uri().path().split('/');
         if let Some(locale) = parts.nth(1).and_then(Locale::matching) {
-            cx.attach(locale);
+            cx.attach(UriLocale(locale));
         }
         next.run(cx).await
     }
@@ -222,8 +228,21 @@ impl Interceptor<HttpView> for PostLocaleHttpInterceptor {
 ```
 
 [`Locale::matching`](https://docs.rs/nest-rs-i18n/latest/nest_rs_i18n/struct.Locale.html)
-answers one of the app's languages or nothing, so no text a client wrote goes further.
-`current_locale()` answers the one being spoken.
+answers one of the app's languages or nothing, so no text a client wrote goes further. A cache
+keeps one answer an address, so this one carries no `Vary` for its language.
+
+### Reading it elsewhere
+
+A language read anywhere else, in a cookie or a header of your own, is attached as a `Locale`:
+
+```rust title="crates/features/src/posts/http/interceptor.rs"
+let saved = cx.view().request().header("x-language").and_then(Locale::matching);
+cx.attach(saved.unwrap_or_else(current_locale));
+```
+
+No cache can tell where it was read, so the answer says `Vary: *`. Attach one on every request,
+found or not: an answer to somebody who saved none is not for somebody who did.
+`current_locale()` is the language being spoken.
 
 ### Naming it in the call
 
@@ -424,7 +443,7 @@ error: `posts.already_published` is not said in `fr`: write it in `locales/fr.to
 | `"L’article est publié."`, and `id` in the call | `` `locales/fr.toml`: `posts.already_published` never says `%{id}`, which this call gives `` |
 | `"L’article {id}"` | `` holds `{id}`: a value is written `%{id}` `` |
 | `one` and `many` in `pl.toml` | `` lacks `few`, the form 2 takes in `pl` `` |
-| `few` in `pl.toml` forgetting `%{who}` | `` `posts.drafts.few` never says `%{who}`, which this call gives: `0` and `1` alone may leave it out `` |
+| `few` in `pl.toml` forgetting `%{who}` | `` `posts.drafts.few` never says `%{who}`, which this call gives: only a form one number takes may leave it out `` |
 | `t!(key)` | `t! takes the key of a sentence, written here`: choose with a `match`, one `t!` an arm |
 | `locales/fr_CA.toml` | `` `fr_CA` is no language tag: write `fr-CA` `` |
 | `locales/en-UK.toml` | `` `en-UK` is no language tag: write `en-GB` `` |

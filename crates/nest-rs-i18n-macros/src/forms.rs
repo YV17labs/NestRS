@@ -14,18 +14,28 @@ pub(crate) const FORMS: [&str; 8] = ["0", "1", "zero", "one", "two", "few", "man
 #[derive(Clone)]
 struct Taken {
     form: &'static str,
-    /// The first whole numbers under a million taking it: more than the explicit forms
-    /// could stand for. None where only a larger number, or a fraction, does.
+    /// The first whole numbers under a million taking it: past the explicit forms, enough to
+    /// tell one from several. None where only a larger number, or a fraction, does.
     numbers: Vec<u64>,
 }
 
-/// Whether `form` is said for one number alone, and may leave a value out.
-pub(crate) fn is_literal(form: &str) -> bool {
+fn is_literal(form: &str) -> bool {
     matches!(form, "0" | "1")
 }
 
-/// How many numbers of a form are kept, one past the two explicit ones.
-const KEPT: usize = 3;
+/// Whether `form`, one of `forms` in `language`, is said for one number alone, and may leave
+/// a value out: an explicit one, or one of the CLDR's no second number takes.
+pub(crate) fn is_said_once(language: &str, form: &str, forms: &[&str]) -> bool {
+    let explicit = |number: &&u64| forms.contains(&number.to_string().as_str());
+    is_literal(form)
+        || taken(language).iter().any(|taken| {
+            let left = taken.numbers.iter().filter(|number| !explicit(number));
+            taken.form == form && !taken.numbers.is_empty() && left.count() <= 1
+        })
+}
+
+/// How many numbers of a form are kept, two past the two explicit ones.
+const KEPT: usize = 4;
 
 /// What refuses `forms`, which `key` holds in `language`: a form a number takes and
 /// none says, or one that is never said.

@@ -26,6 +26,12 @@ impl Strategy for AccountStrategy {
     type Principal = Caller;
 
     async fn authenticate(&self, request: &mut Request) -> Result<Caller, AuthError> {
+        if request.header("x-forged").is_some() {
+            return Err(AuthError::InvalidToken);
+        }
+        if request.header("x-anonymous").is_some() {
+            return Err(AuthError::MissingCredentials);
+        }
         Ok(Caller {
             id: "ada",
             language: request.header("x-account-language").map(str::to_owned),
@@ -41,6 +47,13 @@ struct GreetingController;
 impl GreetingController {
     #[get("/")]
     async fn greeting(&self) -> &'static str {
+        t!("orders.greeting")
+    }
+
+    /// Served to anyone, and kept by any cache.
+    #[get("/public")]
+    #[public]
+    async fn public(&self) -> &'static str {
         t!("orders.greeting")
     }
 }
@@ -84,8 +97,8 @@ async fn a_saved_language_wins_over_the_clients_where_the_app_speaks_it() {
         (Some("fr"), "pl", "fr", "*", "Bonjour."),
         (Some("fr"), "fr", "fr", "*", "Bonjour."),
         (Some("fr_CA"), "pl", "fr-CA", "*", "Allô."),
-        (Some("de"), "pl", "pl", "accept-language", "Cześć."),
-        (None, "pl", "pl", "accept-language", "Cześć."),
+        (Some("de"), "pl", "pl", "*", "Cześć."),
+        (None, "pl", "pl", "*", "Cześć."),
     ] {
         let mut request = app.http().get("/greeting").header("accept-language", asked);
         if let Some(saved) = saved {
@@ -96,6 +109,33 @@ async fn a_saved_language_wins_over_the_clients_where_the_app_speaks_it() {
         resp.assert_header_all("vary", [varies]);
         resp.assert_text(greeting).await;
     }
+}
+
+/// The same header, sent by someone the guard knows, would have been answered otherwise.
+#[tokio::test]
+async fn an_answer_to_whom_the_guard_let_through_or_refused_is_kept_by_no_cache_either() {
+    let app = TestApp::for_module::<GreetingModule>()
+        .await
+        .expect("boots");
+    for (path, sent) in [
+        ("/greeting/public", "x-anonymous"),
+        ("/greeting/public", "x-forged"),
+        ("/greeting", "x-anonymous"),
+        ("/greeting", "x-forged"),
+    ] {
+        let asked = app.http().get(path).header("accept-language", "fr");
+        let resp = asked.header(sent, "1").send().await;
+        resp.assert_header("content-language", "fr");
+        resp.assert_header_all("vary", ["*"]);
+    }
+    let asked = app.http().post("/graphql").header("accept-language", "fr");
+    let query = json!({ "query": "{ greeting }" });
+    let resp = asked
+        .header("x-anonymous", "1")
+        .body_json(&query)
+        .send()
+        .await;
+    resp.assert_header_all("vary", ["*"]);
 }
 
 #[tokio::test]

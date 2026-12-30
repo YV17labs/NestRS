@@ -22,6 +22,7 @@ macro_rules! speaks {
                 module: || TypeId::of::<$module>(),
                 krate: $krate,
                 languages: &$languages,
+                other_names: &[],
                 worded: &$worded,
             }
         }

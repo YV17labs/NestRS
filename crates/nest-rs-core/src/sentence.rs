@@ -242,7 +242,7 @@ mod tests {
             (NOT_PARSED, "%{type} DILAV A"),
         ];
         let wordings = wordings.map(|(english, said)| (english, [("en", said)].into()));
-        speak(vec!["en"], "en", wordings.into());
+        speak(vec!["en"], vec![], "en", wordings.into());
     }
 
     #[test]
@@ -300,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn a_field_map_is_said_at_every_depth_and_kept_in_english() {
+    fn a_field_map_is_said_at_every_depth_and_where_it_is_read() {
         speak_upside_down();
         let errors = serde_json::json!({
             "message": [{ "code": "length", "message": "at most 10" }],
@@ -316,7 +316,6 @@ mod tests {
                 "slug": [{ "code": "taken", "message": "already taken" }, { "code": "length" }],
             }))
         );
-        assert_eq!(problem.__errors(), Some(&errors));
     }
 
     #[test]

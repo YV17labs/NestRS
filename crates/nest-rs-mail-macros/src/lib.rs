@@ -90,9 +90,10 @@ mod template;
 /// # In several languages
 ///
 /// `subject = t!("mails.welcome", name)` says a sentence of the crate's `locales/`, over the
-/// mail's fields, and so does `text`. The field `locale`, a `Locale` or an `Option` of one
-/// whose `None` is the app's default, says which language its reader reads: the subject,
-/// the page, each number and each date are in it, whatever its sender reads.
+/// mail's fields, and so does `text`. The field `locale` says which language its reader reads, the
+/// tag their account holds, a `&str` or a `String`, or a `Locale`: the subject, the page, each
+/// number and each date are in it, whatever its sender reads. An `Option` holding none, and a
+/// tag the app does not speak, read the app's default.
 ///
 /// The mail has a page in each language its subject is said in and in no other,
 /// `welcome.en.html` and `welcome.fr.html`; a variant, `fr-CA`, reads its language's where it

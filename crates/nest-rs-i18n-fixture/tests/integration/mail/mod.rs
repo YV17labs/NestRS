@@ -49,6 +49,37 @@ fn welcome(reader: Option<&str>) -> MailMessage {
     mail.to(TO).expect("a mail")
 }
 
+/// What an account's column holds, given as it is.
+#[mail(subject = t!("mails.code"), text = t!("mails.code"))]
+struct SavedMail<'a> {
+    locale: Option<&'a str>,
+}
+
+/// The same, owned and never missing.
+#[mail(subject = t!("mails.code"), text = t!("mails.code"))]
+struct OwnedMail {
+    locale: String,
+}
+
+#[tokio::test]
+async fn a_saved_tag_says_what_its_reader_reads_and_one_the_app_does_not_speak_its_default() {
+    let _app = TestApp::for_module::<MailsModule>().await.expect("boots");
+    for (saved, subject) in [
+        (Some("fr"), "Votre code"),
+        (Some("fr_BE"), "Votre code"),
+        (Some("de"), "Your code"),
+        (None, "Your code"),
+    ] {
+        let mail = SavedMail { locale: saved };
+        assert_eq!(mail.to(TO).expect("a mail").subject(), subject, "{saved:?}");
+        let Some(saved) = saved else { continue };
+        let mail = OwnedMail {
+            locale: saved.to_owned(),
+        };
+        assert_eq!(mail.to(TO).expect("a mail").subject(), subject, "{saved}");
+    }
+}
+
 #[tokio::test]
 async fn a_mail_naming_no_reader_is_written_in_the_apps_default_whatever_its_senders() {
     let _app = TestApp::for_module::<MailsModule>().await.expect("boots");

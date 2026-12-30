@@ -5,8 +5,9 @@ use nest_rs_core::__private::{Locale, current_locale, default_locale, in_locale,
 /// What the field `locale` of a mail says its reader reads.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` says no language of the app's",
-    note = "the field `locale` of a mail said in several languages is a `Locale`, or an `Option` of \
-            one whose `None` is the app's default"
+    note = "the field `locale` of a mail said in several languages is the tag an account holds, a \
+            `&str` or a `String`, or a `Locale`; or an `Option` of one, whose `None` is the app's \
+            default"
 )]
 pub trait MailLocale {
     /// The language.
@@ -19,9 +20,28 @@ impl MailLocale for Locale {
     }
 }
 
-impl MailLocale for Option<Locale> {
+/// A tag as an account holds it.
+impl MailLocale for str {
     fn locale(&self) -> Locale {
-        self.unwrap_or_else(default_locale)
+        Locale::matching(self).unwrap_or_else(default_locale)
+    }
+}
+
+impl MailLocale for String {
+    fn locale(&self) -> Locale {
+        self.as_str().locale()
+    }
+}
+
+impl<T: MailLocale + ?Sized> MailLocale for &T {
+    fn locale(&self) -> Locale {
+        (**self).locale()
+    }
+}
+
+impl<T: MailLocale> MailLocale for Option<T> {
+    fn locale(&self) -> Locale {
+        self.as_ref().map_or_else(default_locale, T::locale)
     }
 }
 

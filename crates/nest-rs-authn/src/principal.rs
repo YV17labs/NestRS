@@ -61,9 +61,10 @@ pub trait PrincipalIdentity {
     ///
     /// Where the app speaks it, it wins over the language its client asks for; a tag
     /// naming none of the app's leaves the client's.
-    fn locale(&self) -> Option<String> {
-        None
-    }
+    ///
+    /// Said by the type and not by a value: what the guard answers a caller it finds no
+    /// principal for depends on the account too, and says so to a cache.
+    const LOCALE: Option<fn(&Self) -> Option<String>> = None;
 }
 
 /// An `actor`, `tenant` or `locale` field the claims derive reads, for the role `R`,

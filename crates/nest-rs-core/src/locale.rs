@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::ambient::{AmbientValue, Continuation, Entries, Entry};
+use crate::ambient::{AmbientValue, Continuation, Entries, Entry, Pending};
 use crate::request_scope;
 
 /// What an app speaks before any boot said: the language the framework's own
@@ -102,8 +102,7 @@ impl AmbientValue for Locale {
     }
 }
 
-/// The language a request asks for, spoken where the unit was given no [`Locale`] by
-/// anything else: a header alone decides it, which an answer's `Vary` names.
+/// The language a request asks for, spoken where the unit was given none by anything else.
 #[derive(Clone, Copy)]
 pub struct AskedLocale(pub Locale);
 
@@ -114,32 +113,113 @@ impl AmbientValue for AskedLocale {
     }
 }
 
+/// The language the request's own address names, `/fr/posts`: a layer attaches it in place
+/// of a [`Locale`], and the answer says it varies on nothing for it, since a cache keeps one
+/// answer an address. An account's language wins over it, and it over the client's.
+///
+/// Never one read anywhere else, a cookie or a header: a cache would serve it to a reader of
+/// another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UriLocale(pub Locale);
+
+/// As a [`Locale`].
+impl AmbientValue for UriLocale {
+    fn carry(self: Arc<Self>, _into: Continuation) -> Option<Arc<Self>> {
+        Some(self)
+    }
+}
+
+/// What decided a language, from what a cache tells by itself to what it never does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the edge answering matches every source, so one added fails its build rather than saying nothing to a cache"
+)]
+pub enum LocaleSource {
+    /// The request's address, which a cache keys every answer by.
+    #[default]
+    Uri,
+    /// The request's `Accept-Language`, or its absence.
+    Header,
+    /// The account, or a layer: no header names it to a cache.
+    Chosen,
+}
+
+/// A language, and what decided it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourcedLocale {
+    /// The language.
+    pub locale: Locale,
+    /// What decided it.
+    pub source: LocaleSource,
+}
+
+impl SourcedLocale {
+    /// The one `held` answers, each kind asked for in the order it wins.
+    fn of(held: impl Fn(LocaleSource) -> Option<Locale>) -> Option<Self> {
+        use LocaleSource::{Chosen, Header, Uri};
+        [Chosen, Uri, Header].into_iter().find_map(|source| {
+            let locale = held(source)?;
+            Some(Self { locale, source })
+        })
+    }
+
+    /// The one a guard of the running stage attached to `pending`.
+    pub fn attached(pending: &Pending) -> Option<Self> {
+        Self::of(|source| match source {
+            LocaleSource::Chosen => pending.get::<Locale>().map(|locale| *locale),
+            LocaleSource::Uri => pending.get::<UriLocale>().map(|named| named.0),
+            LocaleSource::Header => None,
+        })
+    }
+
+    /// It as the value a unit carries it by.
+    fn carried(self) -> Entries {
+        let Self { locale, source } = self;
+        let mut entries = Entries::default();
+        entries.set(match source {
+            LocaleSource::Chosen => Entry::of(Arc::new(locale)),
+            LocaleSource::Uri => Entry::of(Arc::new(UriLocale(locale))),
+            LocaleSource::Header => Entry::of(Arc::new(AskedLocale(locale))),
+        });
+        entries
+    }
+
+    /// Run `f`, a part of the running unit's answer, speaking it.
+    pub fn answering<T>(self, f: impl FnOnce() -> T) -> T {
+        request_scope::enter(self.carried(), f)
+    }
+
+    /// The same, of a future.
+    pub fn speaking<F: Future>(self, fut: F) -> impl Future<Output = F::Output> {
+        request_scope::install(move || self.carried(), fut)
+    }
+}
+
 /// What the unit read of its reader's language, which its answer then depends on: held by
 /// the edge that says so on the answer.
 #[derive(Clone, Default)]
-pub struct LocaleRead(Arc<Mutex<Option<Read>>>);
+pub struct LocaleRead(Arc<Mutex<Marked>>);
 
-/// A language read, and who decided it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Read {
-    /// The last one read: the one the answer is written in, where a layer changed it on
-    /// the way.
-    pub locale: Locale,
-    /// Whether any was the account's or a layer's, which no header of the request tells a
-    /// cache.
-    pub is_chosen: bool,
+/// The last language read, the one the answer is written in where a layer changed it on
+/// the way, and the furthest from a cache of what decided any.
+#[derive(Clone, Copy, Default)]
+struct Marked {
+    locale: Option<Locale>,
+    source: LocaleSource,
 }
 
 impl LocaleRead {
     /// What was read under this mark.
-    pub fn read(&self) -> Option<Read> {
-        *self.0.lock()
+    pub fn read(&self) -> Option<SourcedLocale> {
+        let Marked { locale, source } = *self.0.lock();
+        locale.map(|locale| SourcedLocale { locale, source })
     }
 
-    fn mark(&self, read: Read) {
+    fn mark(&self, locale: Option<Locale>, source: LocaleSource) {
         let mut held = self.0.lock();
-        let is_chosen = read.is_chosen || held.is_some_and(|before| before.is_chosen);
-        *held = Some(Read { is_chosen, ..read });
+        held.locale = locale.or(held.locale);
+        held.source = held.source.max(source);
     }
 }
 
@@ -153,9 +233,14 @@ impl AmbientValue for LocaleRead {
 /// What each language says for a sentence of the framework's, by its English text.
 pub type Wordings = BTreeMap<&'static str, BTreeMap<&'static str, &'static str>>;
 
+/// What a language of the app's is called otherwise, beside the tag it reads as: `iw` and
+/// `he`, `nb` and `no`.
+pub type OtherNames = Vec<(&'static str, &'static str)>;
+
 /// What the running app speaks.
 struct Spoken {
     languages: Cow<'static, [&'static str]>,
+    other_names: OtherNames,
     default: Locale,
     wordings: Wordings,
 }
@@ -163,6 +248,7 @@ struct Spoken {
 /// One per process, as one app runs in it: the last boot's.
 static SPOKEN: RwLock<Spoken> = RwLock::new(Spoken {
     languages: Cow::Borrowed(&[ENGLISH.0]),
+    other_names: OtherNames::new(),
     default: ENGLISH,
     wordings: Wordings::new(),
 });
@@ -172,6 +258,16 @@ impl Spoken {
         if tag.is_empty() || tag.len() > LONGEST_TAG {
             return None;
         }
+        self.reading(tag).or_else(|| {
+            let end = tag.find(['-', '_']).unwrap_or(tag.len());
+            let (language, rest) = tag.split_at(end);
+            let mut names = self.other_names.iter();
+            let (_, read) = names.find(|(name, _)| name.eq_ignore_ascii_case(language))?;
+            self.reading(&format!("{read}{rest}"))
+        })
+    }
+
+    fn reading(&self, tag: &str) -> Option<Locale> {
         // OpenID Connect Core §5.1: some issuers write the separator `_`.
         let same = |written: &str, asked: &str| {
             written.len() == asked.len()
@@ -208,12 +304,18 @@ impl Spoken {
 /// to say of a language otherwise.
 static SPEAKS_SEVERAL: AtomicBool = AtomicBool::new(false);
 
-/// The app speaks `languages`, and `default`, one of them, to whom asks for none;
-/// `wordings` says the framework's own sentences in them.
-pub fn speak(languages: Vec<&'static str>, default: &'static str, wordings: Wordings) {
+/// The app speaks `languages`, each also asked for by its `other_names`, and `default`, one
+/// of them, to whom asks for none; `wordings` says the framework's own sentences in them.
+pub fn speak(
+    languages: Vec<&'static str>,
+    other_names: OtherNames,
+    default: &'static str,
+    wordings: Wordings,
+) {
     SPEAKS_SEVERAL.store(languages.len() > 1, Ordering::Relaxed);
     *SPOKEN.write() = Spoken {
         languages: languages.into(),
+        other_names,
         default: Locale(default),
         wordings,
     };
@@ -243,7 +345,7 @@ pub(crate) fn worded(english: &str) -> Option<&'static str> {
         Some(_) => reader.locale,
         None => marked().map_or(ENGLISH, |read| read.locale),
     };
-    mark(Read { locale, ..reader });
+    mark(SourcedLocale { locale, ..reader });
     said
 }
 
@@ -263,35 +365,61 @@ pub fn current_locale() -> Locale {
 }
 
 /// The language the running unit speaks, unmarked.
-fn reader() -> Read {
-    let given = request_scope::current_request_ctx(|ctx| {
-        let chosen = ctx.ambient.read(|locale: &Locale| (*locale, true));
-        chosen.or_else(|| ctx.ambient.read(|asked: &AskedLocale| (asked.0, false)))
-    });
-    let (locale, is_chosen) = given.flatten().unwrap_or_else(|| (default_locale(), false));
-    Read { locale, is_chosen }
+fn reader() -> SourcedLocale {
+    given().unwrap_or_else(|| SourcedLocale {
+        locale: default_locale(),
+        source: LocaleSource::Header,
+    })
 }
 
-fn marked() -> Option<Read> {
+/// The language the running unit was given.
+fn given() -> Option<SourcedLocale> {
+    request_scope::current_request_ctx(|ctx| {
+        SourcedLocale::of(|source| match source {
+            LocaleSource::Chosen => ctx.ambient.read(|locale: &Locale| *locale),
+            LocaleSource::Uri => ctx.ambient.read(|named: &UriLocale| named.0),
+            LocaleSource::Header => ctx.ambient.read(|asked: &AskedLocale| asked.0),
+        })
+    })
+    .flatten()
+}
+
+fn marked() -> Option<SourcedLocale> {
     request_scope::current_request_ctx(|ctx| ctx.ambient.read(LocaleRead::read))??
 }
 
-fn mark(read: Read) {
-    request_scope::current_request_ctx(|ctx| ctx.ambient.read(|held: &LocaleRead| held.mark(read)));
+fn mark(read: SourcedLocale) {
+    marking(Some(read.locale), read.source);
+}
+
+/// The running unit's answer depends on what no header names, whatever language it is then
+/// read to be in: a guard asked an account, which another caller's request would have found
+/// speaking its own.
+pub fn mark_chosen() {
+    marking(None, LocaleSource::Chosen);
+}
+
+fn marking(locale: Option<Locale>, source: LocaleSource) {
+    request_scope::current_request_ctx(|ctx| {
+        ctx.ambient
+            .read(|held: &LocaleRead| held.mark(locale, source))
+    });
 }
 
 /// The language the running unit was given, unread, or `None` where it was given none.
 pub fn spoken_locale() -> Option<Locale> {
-    request_scope::current_request_ctx(|ctx| {
-        let chosen = ctx.ambient.read(|locale: &Locale| *locale);
-        chosen.or_else(|| ctx.ambient.read(|asked: &AskedLocale| asked.0))
-    })
-    .flatten()
+    given().map(|given| given.locale)
 }
 
 /// The language the app speaks to whom asks for none.
 pub fn default_locale() -> Locale {
     SPOKEN.read().default
+}
+
+/// The language a stored record is kept in, whoever it was about: English where the app
+/// speaks it, else the app's default.
+pub fn record_locale() -> Locale {
+    Locale::matching(ENGLISH.0).unwrap_or_else(default_locale)
 }
 
 /// `tag`, then each wider one: `zh-Hant-TW`, `zh-Hant`, `zh`.
@@ -309,13 +437,6 @@ pub fn said_in<'a>(locale: Locale, languages: impl Iterator<Item = &'a str> + Cl
     find(locale)
         .or_else(|| find(default_locale()))
         .unwrap_or_default()
-}
-
-/// Run `f`, a part of the running unit's answer, speaking `locale`.
-pub fn answering_in<T>(locale: Locale, f: impl FnOnce() -> T) -> T {
-    let mut added = Entries::default();
-    added.set(Entry::of(Arc::new(locale)));
-    request_scope::enter(added, f)
 }
 
 /// Run `f` speaking `locale`: what reads the language there leaves no mark on the
@@ -336,6 +457,7 @@ mod tests {
     fn speaking(languages: &[&'static str]) -> Spoken {
         Spoken {
             languages: languages.to_vec().into(),
+            other_names: vec![("iw", "he"), ("nb", "no"), ("sh", "sr-Latn")],
             default: Locale(languages[0]),
             wordings: Wordings::new(),
         }
@@ -368,8 +490,32 @@ mod tests {
     }
 
     #[test]
+    fn a_language_is_asked_for_by_its_other_names_too() {
+        let app = speaking(&["en", "he", "no", "sr"]);
+        for (asked, spoken) in [
+            ("iw", "he"),
+            ("IW_il", "he"),
+            ("nb-NO", "no"),
+            ("sh-ME", "sr"),
+        ] {
+            assert_eq!(app.matching(asked), Some(Locale(spoken)), "{asked}");
+        }
+        let app = speaking(&["en", "nb"]);
+        assert_eq!(app.matching("nb-NO"), Some(Locale("nb")), "its own first");
+        assert_eq!(app.matching("iw"), None, "no language of the app's");
+    }
+
+    #[test]
+    fn a_record_is_kept_in_english_where_the_app_speaks_it_and_in_its_default_elsewhere() {
+        speak(vec!["en-GB", "fr"], vec![], "fr", Wordings::new());
+        assert_eq!(record_locale(), Locale("en-GB"));
+        speak(vec!["de", "fr"], vec![], "fr", Wordings::new());
+        assert_eq!(record_locale(), Locale("fr"));
+    }
+
+    #[test]
     fn a_payload_naming_no_language_of_the_app_is_told_which_it_speaks_and_never_what_it_wrote() {
-        speak(vec!["en", "fr"], "en", Wordings::new());
+        speak(vec!["en", "fr"], vec![], "en", Wordings::new());
         let read = serde_json::from_str::<Locale>("\"fr-BE\"").unwrap();
         assert_eq!(read, Locale("fr"));
         assert_eq!(serde_json::to_string(&read).unwrap(), "\"fr\"");
@@ -389,7 +535,7 @@ mod tests {
     #[test]
     fn a_unit_given_no_language_speaks_the_apps_default() {
         assert_eq!(current_locale().as_str(), "en", "before any boot");
-        speak(vec!["de", "fr"], "de", Wordings::new());
+        speak(vec!["de", "fr"], vec![], "de", Wordings::new());
         assert_eq!(current_locale().as_str(), "de");
         assert_eq!(spoken_locale(), None);
     }
@@ -419,20 +565,21 @@ mod tests {
 
     #[tokio::test]
     async fn reading_the_language_marks_the_unit_and_asking_which_was_given_does_not() {
+        use LocaleSource::{Chosen, Header};
         let mark = LocaleRead::default();
-        let last = || mark.read().map(|read| (read.locale.0, read.is_chosen));
+        let last = || mark.read().map(|read| (read.locale.0, read.source));
         with_ambient(Arc::new(mark.clone()), async {
             assert_eq!(spoken_locale(), None);
             assert_eq!(last(), None);
             current_locale();
-            assert_eq!(last(), Some(("en", false)), "the default answered");
+            assert_eq!(last(), Some(("en", Header)), "the default answered");
             with_ambient(Arc::new(AskedLocale(Locale("fr"))), async {
                 current_locale();
-                assert_eq!(last(), Some(("fr", false)), "its client's");
+                assert_eq!(last(), Some(("fr", Header)), "its client's");
                 with_ambient(Arc::new(Locale("fr")), async { current_locale() }).await;
                 assert_eq!(
                     last(),
-                    Some(("fr", true)),
+                    Some(("fr", Chosen)),
                     "an account's, the same one or not"
                 );
                 current_locale();
@@ -440,13 +587,13 @@ mod tests {
             .await;
         })
         .await;
-        assert_eq!(last(), Some(("fr", true)), "once chosen, always");
+        assert_eq!(last(), Some(("fr", Chosen)), "once chosen, always");
     }
 
     #[tokio::test]
     async fn a_sentence_marks_the_language_it_is_said_in() {
         let wordings = [("gone", [("fr", "parti")].into())].into();
-        speak(vec!["en", "fr", "pl"], "en", wordings);
+        speak(vec!["en", "fr", "pl"], vec![], "en", wordings);
         for (reader, english, said, marked) in [
             ("fr", "gone", Some("parti"), Some("fr")),
             ("pl", "gone", None, Some("en")),

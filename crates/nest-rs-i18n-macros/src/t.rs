@@ -74,7 +74,7 @@ impl Call {
                 let refused = forms::refusals(language, &key, &forms);
                 wrong.extend(refused.into_iter().map(|why| format!("`{file}`: {why}")));
             }
-            wrong.extend(self.mismatched(file, &sentence));
+            wrong.extend(self.mismatched(file, language, &sentence));
             said.push((*language, sentence));
         }
         if said.is_empty() {
@@ -94,7 +94,7 @@ impl Call {
     }
 
     /// Where `sentence` and the values given disagree.
-    fn mismatched(&self, file: &str, sentence: &Sentence<'_>) -> Vec<String> {
+    fn mismatched(&self, file: &str, language: &str, sentence: &Sentence<'_>) -> Vec<String> {
         let key = self.0.key.value();
         let texts = sentence.texts();
         let says = |text: &str, name: &str| names_in(text).any(|said| said == name);
@@ -130,15 +130,17 @@ impl Call {
                 Sentence::Text(_) => continue,
                 Sentence::Forms(forms) => forms,
             };
-            let mut taken = forms.iter().filter(|(form, _)| !forms::is_literal(form));
+            let held: Vec<&str> = forms.iter().map(|(form, _)| *form).collect();
+            let several = |form: &str| !forms::is_said_once(language, form, &held);
+            let mut taken = forms.iter().filter(|(form, _)| several(form));
             // A sentence may be said by a number it never writes.
             if given == COUNT && !taken.clone().any(|(_, text)| says(text, &given)) {
                 continue;
             }
             if let Some((form, _)) = taken.find(|(_, text)| !says(text, &given)) {
                 wrong.push(format!(
-                    "`{file}`: `{key}.{form}` never says `{marker}`, which this call gives: `0` \
-                     and `1` alone may leave it out"
+                    "`{file}`: `{key}.{form}` never says `{marker}`, which this call gives: only \
+                     a form one number takes may leave it out"
                 ));
             }
         }
@@ -432,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn each_plural_form_says_every_value_but_a_text_for_one_number_alone() {
+    fn a_plural_form_several_numbers_take_says_every_value() {
         let items = |forms: &str| format!("[orders.items]\n{forms}");
         let call = r#""orders.items", count, who"#;
         for (file, forms, left_out) in [
@@ -443,23 +445,50 @@ mod tests {
                 "`locales/pl.toml`: `orders.items.few` never says `%{who}`",
             ),
             (
-                "en.toml",
-                "one = \"an item, %{who}\"\nother = \"%{count} items, %{who}\"",
-                "`locales/en.toml`: `orders.items.one` never says `%{count}`",
+                "fr.toml",
+                "one = \"un article, %{who}\"\nother = \"%{count} articles, %{who}\"",
+                "`locales/fr.toml`: `orders.items.one` never says `%{count}`",
+            ),
+            (
+                "ru.toml",
+                "one = \"товар, %{who}\"\nfew = \"%{count} %{who}\"\n\
+                 many = \"%{count} %{who}\"\nother = \"%{count} %{who}\"",
+                "`locales/ru.toml`: `orders.items.one` never says `%{count}`",
+            ),
+            (
+                "fr.toml",
+                "one = \"%{count} %{who}\"\nmany = \"des millions, %{who}\"\n\
+                 other = \"%{count} %{who}\"",
+                "`locales/fr.toml`: `orders.items.many` never says `%{count}`",
             ),
         ] {
             assert_eq!(
                 refused(&[(file, &items(forms))], call),
-                format!("{left_out}, which this call gives: `0` and `1` alone may leave it out")
+                format!(
+                    "{left_out}, which this call gives: only a form one number takes may leave it \
+                     out"
+                )
             );
         }
-        for forms in [
-            "0 = \"none\"\n1 = \"an item, %{who}\"\nother = \"%{count} items, %{who}\"",
-            // Two forms, and no number said.
-            "one = \"your order, %{who}\"\nother = \"your orders, %{who}\"",
+        let counted = "other = \"%{count} %{who}\"";
+        for (file, forms) in [
+            ("en.toml", "0 = \"none\"\n1 = \"an item, %{who}\""),
+            ("en.toml", "one = \"an item, %{who}\""),
+            ("he.toml", "one = \"יום, %{who}\"\ntwo = \"יומיים, %{who}\""),
+            (
+                "ar.toml",
+                "zero = \"لا كتب\"\none = \"كتاب\"\ntwo = \"كتابان\"\nfew = \"%{count} %{who}\"\n\
+                 many = \"%{count} %{who}\"",
+            ),
+            // `0` takes one of the two French gives `one`.
+            ("fr.toml", "0 = \"rien\"\none = \"un article, %{who}\""),
         ] {
-            said_of(&[("en.toml", &items(forms))], call).unwrap_or_else(|why| panic!("{why}"));
+            said_of(&[(file, &items(&format!("{forms}\n{counted}")))], call)
+                .unwrap_or_else(|why| panic!("{file}: {why}"));
         }
+        // Two forms, and no number said.
+        let unsaid = "one = \"votre commande, %{who}\"\nother = \"vos commandes, %{who}\"";
+        said_of(&[("fr.toml", &items(unsaid))], call).unwrap_or_else(|why| panic!("{why}"));
     }
 
     #[test]

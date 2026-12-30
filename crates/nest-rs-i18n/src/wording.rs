@@ -113,7 +113,7 @@ mod tests {
         ];
         let languages = ["en", "fr", "fr-CA", "pl"];
         let wordings = wordings(&BTreeMap::from([("features", worded)]), &languages).unwrap();
-        speak(languages.to_vec(), "en", wordings);
+        speak(languages.to_vec(), vec![], "en", wordings);
         for (tag, english, expected) in [
             ("fr", "not found", "rien ici"),
             ("fr-CA", "not found", "rien ici"),

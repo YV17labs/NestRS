@@ -88,7 +88,7 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         let field = field?;
         let (method, read) = (
             Ident::new(method, Span::call_site()),
-            identifier(&field, role),
+            identifier(&field, role, &quote!(self)),
         );
         Some(quote! {
             fn #method(&self) -> ::std::option::Option<::std::string::String> {
@@ -109,7 +109,14 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     });
-    let locale = answers(roles.locale, "locale", Role::Locale);
+    let locale = roles.locale.map(|field| {
+        let read = identifier(&field, Role::Locale, &quote!(principal));
+        quote! {
+            const LOCALE: ::std::option::Option<
+                fn(&Self) -> ::std::option::Option<::std::string::String>,
+            > = ::std::option::Option::Some(|principal| #read);
+        }
+    });
     Ok(quote! {
         impl ::nest_rs_authn::PrincipalIdentity for #ident {
             #actor
@@ -215,7 +222,7 @@ enum Role {
 /// What an `actor`, `tenant` or `locale` field answers, read by its type: the text its
 /// value prints, `None` for an optional field holding none, and a type that
 /// prints nothing refused in its role's words at the field.
-fn identifier(field: &Marked, role: Role) -> TokenStream {
+fn identifier(field: &Marked, role: Role, principal: &TokenStream) -> TokenStream {
     let Marked { member, span } = field;
     let (marker, refusal) = match role {
         Role::Actor => (quote!(Actor), quote!(ActorRefusal)),
@@ -225,7 +232,7 @@ fn identifier(field: &Marked, role: Role) -> TokenStream {
     // Spanned at the field, so a refusal points at the type it refuses.
     let read = quote_spanned! {*span=>
         (&&::nest_rs_authn::__private::IdentifierProbe(
-            &self.#member,
+            &#principal.#member,
             ::std::marker::PhantomData::<::nest_rs_authn::__private::#marker>,
         ))
         .identifier()
@@ -292,8 +299,8 @@ mod tests {
             "{expanded}"
         );
         assert!(
-            expanded.contains("fn locale")
-                && expanded.contains("IdentifierProbe (& self . locale")
+            expanded.contains("const LOCALE")
+                && expanded.contains("IdentifierProbe (& principal . locale")
                 && expanded.contains("LocaleRefusal"),
             "{expanded}"
         );
@@ -311,7 +318,7 @@ mod tests {
         assert!(expanded.contains("fn actor_id"), "{expanded}");
         assert!(!expanded.contains("fn tenant_id"), "{expanded}");
         assert!(!expanded.contains("fn scopes"), "{expanded}");
-        assert!(!expanded.contains("fn locale"), "{expanded}");
+        assert!(!expanded.contains("const LOCALE"), "{expanded}");
     }
 
     #[test]

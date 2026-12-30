@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::future::Future;
 use std::sync::Arc;
 
-use nest_rs_core::__private::{Locale, Pending, TenantId, install_pending};
+use nest_rs_core::__private::{Pending, TenantId, install_pending, spoken_locale};
 use nest_rs_core::{AmbientValue, Continuation, Correlation, TraceParent, TraceState};
 use nest_rs_encryption::Encrypter;
 use serde_json::{Map, Value, json};
@@ -239,8 +239,8 @@ pub(crate) fn seal(payload: Value, id: JobId, unique_key: Option<&str>) -> Envel
         sealed[TENANT_ID] = Value::String(tenant.as_str().to_owned());
     }
     let baggage = crossing::<Baggage>();
-    let baggage = match crossing::<Locale>() {
-        Some(locale) => Baggage::speaking(baggage.as_deref(), *locale)
+    let baggage = match spoken_locale() {
+        Some(locale) => Baggage::speaking(baggage.as_deref(), locale)
             .map(Arc::new)
             .or(baggage),
         None => baggage,
@@ -788,7 +788,7 @@ pub(crate) mod __private {
 
 #[cfg(test)]
 mod tests {
-    use nest_rs_core::__private::{current_locale, speak};
+    use nest_rs_core::__private::{AskedLocale, Locale, UriLocale, current_locale, speak};
     use nest_rs_core::with_ambient;
 
     use super::*;
@@ -1330,7 +1330,7 @@ mod tests {
 
     /// What a job pushed under `fut`'s language, carrying `baggage`, is sealed with.
     async fn pushed_in(locale: Option<&str>, baggage: Option<&str>) -> Value {
-        speak(vec!["en", "fr", "fr-CA"], "en", <_>::default());
+        speak(vec!["en", "fr", "fr-CA"], vec![], "en", <_>::default());
         let push = async { seal(json!({}), JobId::mint(), None) };
         let sealed = under(Correlation::minted(None), async {
             match locale {
@@ -1363,6 +1363,22 @@ mod tests {
         assert_eq!(pushed_in(None, None).await, json!(null), "none was named");
     }
 
+    /// One its client asked for, or its address named, is spoken as an account's is.
+    #[tokio::test]
+    async fn a_job_speaks_the_language_its_request_was_answered_in_whatever_decided_it() {
+        speak(vec!["en", "fr"], vec![], "en", <_>::default());
+        let french = Locale::matching("fr").expect("the app speaks it");
+        let push = || async { seal(json!({}), JobId::mint(), None).into_json() };
+        let asked = with_ambient(Arc::new(AskedLocale(french)), push());
+        let named = with_ambient(Arc::new(UriLocale(french)), push());
+        for sealed in [
+            under(Correlation::minted(None), asked).await,
+            under(Correlation::minted(None), named).await,
+        ] {
+            assert_eq!(sealed[BAGGAGE], json!("locale=fr"));
+        }
+    }
+
     #[tokio::test]
     async fn the_push_writes_its_language_over_one_the_baggage_named() {
         for (carried, sealed) in [
@@ -1387,7 +1403,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_speaks_a_member_naming_one_of_its_languages_and_no_other() {
-        speak(vec!["en", "fr"], "en", <_>::default());
+        speak(vec!["en", "fr"], vec![], "en", <_>::default());
         for (baggage, spoken) in [
             ("region=eu, locale = fr-BE ;ttl=60", "fr"),
             ("locale=klingon", "en"),

@@ -4,7 +4,7 @@ use std::any::TypeId;
 use std::collections::BTreeMap;
 
 use nest_rs_config::ConfigModule;
-use nest_rs_core::__private::{speak, widening};
+use nest_rs_core::__private::{OtherNames, speak, widening};
 use nest_rs_core::{Composition, Container, anyhow};
 
 use crate::config::I18nConfig;
@@ -19,6 +19,8 @@ pub struct Locales {
     pub krate: &'static str,
     /// The languages of its files, sorted.
     pub languages: &'static [&'static str],
+    /// What a client may call each otherwise, beside the tag it reads as.
+    pub other_names: &'static [(&'static str, &'static str)],
     /// The framework's sentences its files word.
     pub worded: Worded,
 }
@@ -53,7 +55,13 @@ pub(crate) fn wire(container: &Container) -> anyhow::Result<()> {
     let languages = spoken(&speakers)?;
     let default = default_of(&languages, config.default_locale.as_deref())?;
     let wordings = wordings(&worded, &languages)?;
-    speak(languages, default, wordings);
+    let mut other_names: OtherNames = crates()
+        .flat_map(|entry| entry.other_names)
+        .copied()
+        .collect();
+    other_names.sort_unstable();
+    other_names.dedup();
+    speak(languages, other_names, default, wordings);
     Ok(())
 }
 

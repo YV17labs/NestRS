@@ -5,8 +5,10 @@ use std::io;
 
 use nest_rs::authn::{AuthError, AuthnGuard, Strategy};
 use nest_rs::core::{Ambient, Problem, UnitContext, UnitView, code};
+use nest_rs::graphql::async_graphql::SimpleObject;
 use nest_rs::guards::{Denial, Guard, GuardFor};
 use nest_rs::http::{FromRequest, Json, Path, Request, RequestBody};
+use nest_rs::i18n::UriLocale;
 use nest_rs::mcp::{McpAccess, McpError, McpModule, mcp, tools};
 use nest_rs::pipes::{ArgumentKind, GlobalPipe, GlobalPipes, ParseArray, PipeError, Piped};
 use nest_rs::prelude::*;
@@ -61,6 +63,21 @@ impl Guard for AccountGuard {
 }
 
 impl<V: UnitView> GuardFor<V> for AccountGuard {}
+
+/// Attaches the language of the address, as a guard reading it does.
+#[injectable]
+#[derive(nest_rs::core::Layer)]
+struct AddressGuard;
+
+#[async_trait]
+impl Guard for AddressGuard {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        cx.attach(UriLocale(locale("fr")));
+        Ok(())
+    }
+}
+
+impl<V: UnitView> GuardFor<V> for AddressGuard {}
 
 /// Reads any credential as one that does not verify.
 #[injectable]
@@ -120,6 +137,16 @@ impl RefusalController {
     #[use_guards(AccountGuard, ClosedGuard)]
     async fn account_closed(&self) {}
 
+    #[get("/fr/closed")]
+    #[public]
+    #[use_guards(AddressGuard, ClosedGuard)]
+    async fn address_closed(&self) {}
+
+    #[get("/fr/shut")]
+    #[public]
+    #[use_guards(AddressGuard, ShutGuard)]
+    async fn address_shut(&self) {}
+
     #[get("/forged")]
     #[use_guards(AuthnGuard<ForgedStrategy>)]
     async fn forged(&self) {}
@@ -150,6 +177,31 @@ impl RefusalController {
     #[public]
     async fn taken(&self) -> Result<Json<()>, Problem> {
         Err(Problem::new(409, code::CONFLICT).with_detail("already taken"))
+    }
+}
+
+/// An order whose note its reader is refused, once per order listed.
+#[derive(SimpleObject)]
+#[graphql(crate = "nest_rs::graphql::async_graphql", complex)]
+struct Order {
+    id: i32,
+}
+
+#[resolver]
+struct OrdersResolver;
+
+#[operations]
+impl OrdersResolver {
+    #[query]
+    #[public]
+    async fn orders(&self) -> Vec<Order> {
+        [1, 2].map(|id| Order { id }).into()
+    }
+
+    #[field_resolver]
+    #[use_guards(AccountGuard, ShutGuard)]
+    async fn note(&self, parent: &Order) -> i32 {
+        parent.id
     }
 }
 
@@ -279,8 +331,8 @@ impl GlobalPipe for VariablesPipe {
 }
 
 #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [
-    VariablesPipe, GlobalPipes<(VariablesPipe,)>, ShutGuard, ClosedGuard, AccountGuard, ForgedStrategy, AuthnGuard<ForgedStrategy>,
-    RefusalController, RefusalResolver, RefusalGateway, RefusalTool,
+    VariablesPipe, GlobalPipes<(VariablesPipe,)>, ShutGuard, ClosedGuard, AccountGuard, AddressGuard, ForgedStrategy, AuthnGuard<ForgedStrategy>,
+    RefusalController, OrdersResolver, RefusalResolver, RefusalGateway, RefusalTool,
 ])]
 struct RefusalModule;
 
@@ -298,6 +350,8 @@ async fn detail(app: &TestApp, path: &str) -> (String, String) {
     let asked = app.http().get(path).header(FRENCH.0, FRENCH.1);
     let mut resp = asked.send().await;
     resp.assert_header("content-language", "fr");
+    // No guard here reads an account's language.
+    resp.assert_header_all("vary", ["accept-language"]);
     let challenge = resp.0.headers_mut().remove("www-authenticate");
     let challenge = challenge.map(|value| value.to_str().unwrap().to_owned());
     let body = resp.0.into_body().into_string().await.expect("a body");
@@ -392,6 +446,20 @@ async fn an_operation_fails_in_its_readers_language() {
     }
 }
 
+/// Its line is filed at the first parent alone; its sentence is every one's.
+#[tokio::test]
+async fn a_field_refused_under_each_parent_speaks_the_accounts_language_under_each() {
+    let app = app().await;
+    let asked = app.http().post("/graphql").header(FRENCH.0, "pl");
+    let query = json!({ "query": "{ orders { note } }" });
+    let resp = asked.body_json(&query).send().await;
+    let body = resp.0.into_body().into_string().await.expect("a body");
+    let body: Value = serde_json::from_str(&body).expect("JSON");
+    let errors = body["errors"].as_array().expect("errors").iter();
+    let said: Vec<&Value> = errors.map(|error| &error["message"]).collect();
+    assert_eq!(said, ["accès refusé"; 2], "{body}");
+}
+
 #[tokio::test]
 async fn a_refused_variable_says_its_sentence_and_its_fields_in_its_readers_language() {
     let app = app().await;
@@ -480,6 +548,22 @@ async fn a_denial_speaks_the_accounts_language_on_every_edge() {
         assert_eq!(answered["data"]["error"], said, "a message");
     }
     app.close().await;
+}
+
+#[tokio::test]
+async fn a_denial_speaks_the_language_of_its_address_and_varies_on_nothing() {
+    let app = app().await;
+    for (path, said) in [
+        ("/fr/shut", "accès refusé"),
+        ("/fr/closed", "La boutique est fermée."),
+    ] {
+        let asked = app.http().get(path).header(POLISH.0, POLISH.1);
+        let resp = asked.send().await;
+        resp.assert_header("content-language", "fr");
+        resp.assert_header_is_not_exist("vary");
+        let body = resp.0.into_body().into_string().await.expect("a body");
+        assert_eq!(detail_of(&body), said, "{path}");
+    }
 }
 
 #[tokio::test]

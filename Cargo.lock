@@ -3477,6 +3477,7 @@ dependencies = [
 name = "nest-rs-i18n-fixture"
 version = "7.0.0"
 dependencies = [
+ "anyhow",
  "chrono",
  "futures-util",
  "nest-rs",

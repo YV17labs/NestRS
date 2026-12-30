@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nest_rs_core::__private::{
-    ClassGate, Locale, ResolvedLayer, carries, pending_of, speaks_several, withhold_from_reads,
+    ClassGate, ResolvedLayer, SourcedLocale, carries, pending_of, speaks_several,
+    withhold_from_reads,
 };
-use nest_rs_core::{AmbientValue, Continuation, UnitContext, with_ambient};
+use nest_rs_core::{AmbientValue, Continuation, UnitContext};
 
 use crate::denial::{anonymous_denial, by_cause, denial_of};
 use crate::line::file_denial;
@@ -183,17 +184,18 @@ impl AmbientValue for RefusalMark {
     }
 }
 
-/// The language a guard of the running stage attached, an account's.
-pub fn attached_locale(cx: &UnitContext<'_>) -> Option<Locale> {
-    let attached = speaks_several().then(|| pending_of(cx).get::<Locale>());
-    attached.flatten().map(|locale| *locale)
+/// The language a guard of the running stage attached.
+pub fn attached_locale(cx: &UnitContext<'_>) -> Option<SourcedLocale> {
+    speaks_several()
+        .then(|| SourcedLocale::attached(pending_of(cx)))
+        .flatten()
 }
 
 /// Run a guard's `check` speaking the language an earlier one attached: what a stage
 /// attaches is ambient once it passed, and a denial is said before.
-pub async fn speaking<F: Future>(attached: Option<Locale>, check: F) -> F::Output {
+pub async fn speaking<F: Future>(attached: Option<SourcedLocale>, check: F) -> F::Output {
     match attached {
-        Some(locale) => with_ambient(Arc::new(locale), check).await,
+        Some(locale) => locale.speaking(check).await,
         None => check.await,
     }
 }

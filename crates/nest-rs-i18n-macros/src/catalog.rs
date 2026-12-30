@@ -3,11 +3,15 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
 
-use icu_locale::{LanguageIdentifier, LocaleCanonicalizer, LocaleExpander, TransformResult};
+use icu_locale::fallback::LocaleFallbacker;
+use icu_locale::{
+    LanguageIdentifier, Locale, LocaleCanonicalizer, LocaleExpander, TransformResult,
+};
 
 use crate::forms::FORMS;
 
@@ -46,6 +50,7 @@ pub(crate) struct Catalog {
     files: Vec<File>,
     /// What refuses the folder itself, whichever sentence is called.
     wrong: Vec<String>,
+    other_names: OnceLock<Vec<(String, String)>>,
 }
 
 /// A file as it was when read: a macro server outlives the edit of one.
@@ -109,7 +114,11 @@ impl Catalog {
         wrong.extend(unclosed(&files));
         wrong.extend(said_twice(&files));
         wrong.extend(misworded(&files));
-        Self { files, wrong }
+        Self {
+            files,
+            wrong,
+            other_names: OnceLock::new(),
+        }
     }
 
     /// Whether a file of sentences is written; one of YAML alone is another library's.
@@ -137,6 +146,14 @@ impl Catalog {
             .iter()
             .map(|file| file.language.as_str())
             .collect()
+    }
+
+    /// What a client may call each language otherwise, as the CLDR has it, beside the tag it
+    /// reads as: an older code, `iw` of `he`; a longer one, `fra` of `fr`; and the one of a
+    /// language written as it, `nb` of `no`.
+    pub(crate) fn other_names(&self) -> &[(String, String)] {
+        self.other_names
+            .get_or_init(|| other_names(&self.languages()))
     }
 
     /// What `key` says in `language`, with the file saying it.
@@ -197,7 +214,7 @@ pub(crate) fn names_in(text: &str) -> impl Iterator<Item = &str> {
 
 /// `tag`, then each wider one: `zh-Hant-TW`, `zh-Hant`, `zh`.
 pub(crate) fn widening(tag: &str) -> impl Iterator<Item = &str> {
-    std::iter::successors(Some(tag), |tag| Some(tag.rsplit_once('-')?.0))
+    iter::successors(Some(tag), |tag| Some(tag.rsplit_once('-')?.0))
 }
 
 /// Every file `folder` holds that rust-i18n reads, sorted; `None` where it holds none.
@@ -258,6 +275,42 @@ fn spelled(tag: &str) -> Option<String> {
     let mut language = LanguageIdentifier::from(tag.id.language);
     let known = LocaleExpander::new_extended().maximize(&mut language);
     (known == TransformResult::Modified).then(|| tag.to_string())
+}
+
+/// Read off every code of two and three letters, since the CLDR maps a name to its language
+/// and not the other way.
+fn other_names(languages: &BTreeSet<&str>) -> Vec<(String, String)> {
+    let spoken: BTreeSet<&str> = languages
+        .iter()
+        .filter_map(|language| language.split('-').next())
+        .collect();
+    let canonicalizer = LocaleCanonicalizer::new_extended();
+    let parents = LocaleFallbacker::new();
+    let letters = || (b'a'..=b'z').map(char::from);
+    let ends = || iter::once(String::new()).chain(letters().map(String::from));
+    let codes = letters().flat_map(|first| {
+        letters().flat_map(move |second| ends().map(move |end| format!("{first}{second}{end}")))
+    });
+    let read = |code: &str| {
+        let mut tag = Locale::try_from_str(code)
+            .ok()
+            .filter(|tag| !tag.id.is_unknown())?;
+        canonicalizer.canonicalize(&mut tag);
+        if !spoken.contains(tag.id.language.as_str()) {
+            let config = parents.for_config(Default::default());
+            let mut wider = config.fallback_for((&tag).into());
+            wider.step();
+            tag = wider.get().into_locale();
+        }
+        spoken
+            .contains(tag.id.language.as_str())
+            .then(|| tag.to_string())
+    };
+    codes
+        .filter(|code| !spoken.contains(code.as_str()))
+        .filter_map(|code| Some((read(&code)?, code)))
+        .map(|(read, code)| (code, read))
+        .collect()
 }
 
 fn unclosed(files: &[File]) -> impl Iterator<Item = String> {

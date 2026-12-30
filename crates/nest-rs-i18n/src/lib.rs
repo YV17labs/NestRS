@@ -30,7 +30,7 @@ pub use formatted::{
     FormattedDate, FormattedNumber, ToDate, ToTime, date, date_time, number, time,
 };
 pub use module::{I18nModule, I18nSetup};
-pub use nest_rs_core::__private::{Locale, current_locale};
+pub use nest_rs_core::__private::{Locale, UriLocale, current_locale};
 /// Say a sentence of the crate's `locales/`, by its section and its key, in the language
 /// of its reader.
 ///
@@ -53,7 +53,8 @@ pub use nest_rs_core::__private::{Locale, current_locale};
 ///   `String`.
 /// - A sentence said by its number holds a text by plural form and takes `count`, a whole
 ///   number: `0` or `1` where written, then the form CLDR gives the number in the
-///   language, then `other`. Each form says every value, but `0` and `1`.
+///   language, then `other`. Each form several numbers take says every
+///   value; one a single number takes, `0`, `1` or English's `one`, may leave it out.
 /// - The number a sentence is said by is written in the language's digits. Any other prints
 ///   as it is, `count` in a sentence said one way included, unless given through
 ///   [`number`], a day or a time through [`date`], [`time`] and [`date_time`].

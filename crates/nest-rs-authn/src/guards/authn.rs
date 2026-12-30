@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use nest_rs_core::__private::{
-    Locale, MetaValue, TenantId, field, sentence, short_type_name, shorten,
+    Locale, MetaValue, TenantId, field, mark_chosen, sentence, short_type_name, shorten,
 };
 use nest_rs_core::{
     AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
@@ -272,6 +272,9 @@ pub async fn authenticate<S: Strategy>(
     cx: &mut UnitContext<'_>,
 ) -> Result<Verdict, Denial> {
     let name = std::any::type_name::<S>();
+    if S::Principal::LOCALE.is_some() {
+        mark_chosen();
+    }
     let request = HttpView::of(cx)?.request_mut();
     let outcome = match within(AUTHENTICATE_TIMEOUT, strategy.authenticate(request)).await {
         Ok(outcome) => outcome,
@@ -347,7 +350,8 @@ fn attach<P: PrincipalIdentity + AmbientValue>(
         cx.attach(tenant);
     }
     // One the app does not speak leaves the language the client asked for.
-    if let Some(locale) = principal.locale().as_deref().and_then(Locale::matching) {
+    let locale = P::LOCALE.and_then(|read| read(&principal));
+    if let Some(locale) = locale.as_deref().and_then(Locale::matching) {
         cx.attach(locale);
     }
     cx.attach(principal);

@@ -63,9 +63,12 @@ impl PrincipalIdentity for HandWritten {
         Some(&self.scopes)
     }
 
-    fn locale(&self) -> Option<String> {
-        self.locale.map(str::to_owned)
-    }
+    const LOCALE: Option<fn(&Self) -> Option<String>> =
+        Some(|principal| principal.locale.map(str::to_owned));
+}
+
+fn language<P: PrincipalIdentity>(principal: &P) -> Option<String> {
+    P::LOCALE.and_then(|read| read(principal))
 }
 
 fn both(sub: Subject, scopes: &[&str]) -> (Claims, HandWritten) {
@@ -101,7 +104,7 @@ fn a_derived_claims_type_answers_as_the_hand_written_impls_did() {
             assert_eq!(derived.actor_id(), by_hand.actor_id());
             assert_eq!(derived.tenant_id(), by_hand.tenant_id());
             assert_eq!(derived.scopes(), by_hand.scopes());
-            assert_eq!(derived.locale(), by_hand.locale());
+            assert_eq!(language(&derived), language(&by_hand));
         }
     }
     let (derived, _) = both(Subject::Client("ci".to_owned()), &[]);
@@ -129,7 +132,7 @@ fn a_role_left_unmarked_answers_the_traits_default() {
     assert_eq!(member.actor_id().as_deref(), Some("ada"));
     assert_eq!(member.tenant_id(), None, "bound to no tenant");
     assert_eq!(member.scopes(), None, "not scope-aware");
-    assert_eq!(member.locale(), None, "naming no language");
+    assert_eq!(language(&member), None, "naming no language");
 }
 
 /// A subject and a tenant a credential may leave out.

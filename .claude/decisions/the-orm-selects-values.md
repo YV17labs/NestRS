@@ -2,7 +2,8 @@
 
 2026-12-30. A select says how many rows it finds and whether there is one, answers chosen columns or
 computed values in place of its rows, adds them up, and answers them group by group:
-`.select((Post::id, Post::title))`, `.aggregate(Order::total.sum())`, `.group_by(Order::city)`.
+`.select((Post::id, Post::title))`, `.aggregate(Order::total.sum())`, `.group_by(Order::city)`. It
+stands in a condition of another one, as a value in it, and beside another one as a side of a union.
 Security decided what follows, then correctness. No app is handed any of it yet.
 
 It stands on `the-orm-loads-its-relations.md`, whose tuples it lengthens, and on
@@ -64,8 +65,6 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
 
 - A row answered whole holds the columns its caller's grants withhold: a service is handed them, and
   the edge masks them.
-- No select stands inside a condition. `has` says most of it. Closing it takes a condition over a
-  `Selectable`.
 - A relation answers rows and no value: neither the count of each row's own nor its parent's name
   alone, to choose or to order by. A group by the key, `with(Post::author)` or a view stands in.
 - The number of groups of several keys, and a total beside a page of groups, take a view.
@@ -104,7 +103,81 @@ asked for in 0.13 us more, and an update that filters its rows takes the `Read` 
 in 0.5 us. Fifty entities that each choose eight columns, add eight up or answer a group compile in the
 time of fifty that read their rows.
 
+## A select inside another statement
+
+`Comment::post_id.is_in(drafts.select(Post::id))` looks in what a select answers, and
+`Order::total.eq(orders.aggregate(Order::total.max()))` compares with the one value its rows add up to.
+
+**What it guarantees** (`nest-rs-database/src/`: `subquery.rs`, `comparison.rs`, `table.rs`):
+
+- `is_in` and `not_in` of a select answer of each row what they do of the list of values it answers, its
+  nulls left out, under any `!`, `&` and `|`, and in lower case where either side says `ignore_case()`.
+  SQL's own `NOT IN` keeps no row once one of the values is null, and says nothing of it.
+- A column alone is trusted never to be null, since the boot holds it to its table. An `expression!` is
+  not, whatever its `as` says: under a rule that opens, `not_in` would keep the row a list leaves out.
+- The select is asked with all it says, its order where a bound follows it alone.
+- `.aggregate(one)`, `.count()` and `.exists()` stand wherever a value does, in a comparison, a slot, a
+  `having` and a `.set`. Missing where awaiting one answers `None`, and computed once however many rows
+  the statement meets.
+- One written where the statement locks or writes is asked of the row as it stands once it was waited
+  for, as a relation is (`the-orm-walks-and-locks.md`).
+
+A column that is never null is looked for by `EXISTS`, and one that may be by `= ANY`, past the nulls:
+the server joins each. `not_in` of the second takes two `NOT EXISTS`, because PostgreSQL asks a
+`NOT (x = ANY (SELECT …))` row by row past what it hashes (`.claude/upstream/postgresql.md`).
+
+**Refused:**
+
+- **`.select(one)` where one value stands.** The server fails at the second row, once there is one.
+- **An inner select that takes the word of the one around.** An opening is one line, seen where it
+  stands.
+- **A select of several columns, or one that reads the row around it.** A relation says both.
+
+**Known limits, and what closes each:**
+
+- A union in a condition: `x.is_in(a) | x.is_in(b)`. A select in `overlaps` or `contains`, and one value
+  on the left of a comparison, go in a slot, `expression!("{largest}" as i64).gt(100)`.
+- `is_in` of a column that may be null, under a `|` or beside what can fail, reads every value a row
+  past what the server hashes. Closing it takes the form a lock is given.
+- A write asks of more values than the server hashes row by row, by the index of the column looked for:
+  index it, as a foreign key is.
+- An `insert_many` that sets a value of a select sends each row alone, as for any expression. Await the
+  value first.
+- A text that adds nothing up, given to `aggregate` as one value, fails at the second row where awaiting
+  it is refused in our words.
+
+## Two selects as one
+
+**What it guarantees** (`union_row.rs`, `table.rs`; `nest-rs-orm/src/repo_union.rs`):
+
+- `union_all` answers each row of both, `union` each once, two nulls being alike, and more are read
+  from left to right, as SQL reads them. A side is the rows of one entity, whole, or values, or groups.
+- Each side keeps its filters, its order, its bounds and its caller. `limit`, `offset` and `count()` are
+  of them all.
+- An order goes by a value the first side answers, or by what is computed of them. The key of a whole
+  row, or each other value, closes it, so that pages lose no row and repeat none.
+- A page of `union_all` asks each side for its first `limit + offset` rows alone, but for a side that is
+  bounded already or answers what can fail.
+
+**Refused:**
+
+- **A `filter` after a union.** It stands on a side, one place.
+- **A relation beside the rows of one.** `Repo::<Post>::load(rows, Post::author)` says it after.
+- **`INTERSECT` and `EXCEPT`.** `is_in` and `not_in` on a key say them.
+
+**Known limits, and what closes each:**
+
+- A side whose value may be null where the other's may not says so, `expression!("{Video::name}" as
+  Option<String>)`.
+- A page whose order is computed, or of a side that answers what can fail, reads each side whole. A bound
+  on each side closes it by hand.
+- Two texts of two collations are the server's refusal, in a union as compared.
+- A union is no side of another, and has no `first`, `exists` or `aggregate`: `.limit(1).all()` and
+  `.count()` say the first two.
+
 **What holds it.** `nest-rs-database/tests/integration/asked_columns.rs`, word by word;
 `nest-rs-orm/tests/e2e/`: `repo_scope.rs`, whose table of paths counts, adds up and groups,
-`repo_aggregate.rs` and `repo_group_by.rs`, which leave a row that fails out of reach. A random tester
+`repo_aggregate.rs` and `repo_group_by.rs`, which leave a row that fails out of reach, `repo_select.rs`,
+which holds a select in a condition to the list of its answers, and `repo_union.rs`, which holds a union
+to its sides done by hand. A random tester
 held a million calls to a model of them on schemas drawn at random, and found no difference left.

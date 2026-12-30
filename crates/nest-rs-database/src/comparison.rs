@@ -361,12 +361,15 @@ macro_rules! comparisons {
                 Condition::new(Node::Distinct(self.into(), value.compared()))
             }
 
-            /// It is one of `values`; an empty list matches nothing.
+            /// It is one of `values`: a list, or what a select of one value answers, whose nulls are
+            /// none of them, `Comment::post_id.is_in(drafts.select(Post::id))`. An empty one matches
+            /// nothing.
             pub fn is_in(self, values: impl Values<T::Scalar>) -> Condition<E> {
                 values.hold(self.into(), T::NULLABLE)
             }
 
-            /// It is none of `values`; an empty list matches everything.
+            /// It is none of `values`, as [`is_in`](Self::is_in) reads them; an empty list matches
+            /// everything.
             pub fn not_in(self, values: impl Values<T::Scalar>) -> Condition<E> {
                 !self.is_in(values)
             }

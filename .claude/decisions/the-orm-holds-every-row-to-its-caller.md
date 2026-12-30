@@ -36,6 +36,12 @@ of its builders and of `RowRules` says how each is written.
   finding one bars: in a `cannot`, or under a `!`, two of which undo each other, through every
   relation nested in it. Read alike in both, a denial was lifted by a soft delete of the row it
   names, which the one it bars may be allowed to do.
+- A select inside a statement reads the rows its own word says, `scoped`, `with_tombstones` or
+  `unscoped()`, in the unit of the statement around, whose word says nothing for it, nor its own for that
+  one. The same holds of each side of a union.
+- A rule asks a select of everyone's rows alone, for the reason a relation of its is of everyone's: one
+  of a caller's is refused, at any depth. Where it bars, it reads the deleted rows too, and one that has
+  a bound, groups or an aggregate is refused: deleting one row would lift the bar.
 - A row out of reach fails nothing its caller asks. The server asks the conditions of a `WHERE` in
   the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition
@@ -43,7 +49,7 @@ of its builders and of `RowRules` says how each is written.
   condition must enter. A virtual column can, since PostgreSQL 18 computes it as it reads it, and one
   its table stores cannot: the entity says which, `#[column(generated = virtual)]` or
   `#[column(generated)]`, and the boot holds it to the table. What a group computes is fenced in its
-  place (`the-orm-selects-values.md`).
+  place, and so is what a select inside a statement answers (`the-orm-selects-values.md`).
 - A deleted row fails nothing either, whoever asks, an unscoped statement as one whose grant asks
   nothing: a filter's `CASE` holds that the row is live. An index of the live rows on what the filter
   computes, read a page at a time, failed on a deleted one (`.claude/upstream/postgresql.md`). An
@@ -74,7 +80,10 @@ one reads.
 - A write that asks for a column of its row past the key reaches only the rows its caller may `Read`
   too, as PostgreSQL's own row security does: the number of rows it changed would tell of the others.
   Asking for none, it is sent as it was, and so it is where both actions are granted alike.
-- `unscoped()` asks nothing of anyone.
+- A select inside a statement asks what it asks alone, of its own caller: at every depth, in a value set,
+  in a relation and in a union, whose order is asked of each side that answers its rows whole. It is so
+  in a statement of `unscoped()`, since which of everyone's rows come back would tell the column. For the
+  rest `unscoped()` asks nothing of anyone.
 
 **Refused:**
 

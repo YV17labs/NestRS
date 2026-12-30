@@ -11,6 +11,27 @@ use crate::repo_rows::{RepoRows, Told};
 
 /// What the rows a select asks for add up to, once it is awaited: how many they are, whether there
 /// is one, or a value computed of them all.
+///
+/// It stands wherever a value does in another statement, which computes it once, of the rows of its
+/// own caller: null where awaiting it answers `None`.
+///
+/// ```
+/// use nest_rs_orm::__private::{Repo, RepoError};
+/// use nest_rs_orm_macros::entity;
+///
+/// #[entity]
+/// struct Post {
+///     id: i64,
+///     votes: i32,
+/// }
+///
+/// # async fn read() -> Result<(), RepoError> {
+/// let most = Repo::<Post>::unscoped().aggregate(Post::votes.max());
+/// let first = Repo::<Post>::unscoped().filter(Post::votes.eq(most));
+/// let first: Vec<Post> = first.all().await?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone)]
 #[must_use = "nothing is read until it is awaited"]
 pub struct RepoAggregate<V> {

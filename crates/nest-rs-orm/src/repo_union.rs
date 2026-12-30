@@ -11,7 +11,8 @@ use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
 
 /// The rows two selects or more answer, one after the other: each side reads its own rows, held to
-/// its own caller, within its own bounds, and what is said after them is of them all.
+/// its own caller, within its own bounds, and what is said after them is of them all. Three are read
+/// from left to right, and the key of a whole row, or each value left, closes an order.
 ///
 /// ```
 /// use nest_rs_orm::__private::{Repo, RepoError};

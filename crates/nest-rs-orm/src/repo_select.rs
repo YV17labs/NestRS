@@ -77,6 +77,9 @@ impl<E: Entity> RepoSelect<E> {
     /// `values` of each row, in the place of the row: a column, an `expression!`, or a tuple of two to
     /// eight of them. All else stands, the order, the bounds and what `with` adds, after the values.
     ///
+    /// One value of each is what a condition of another select looks in, by `is_in` and `not_in`: the
+    /// rows of this one's own caller, whoever asks the other.
+    ///
     /// ```
     /// use nest_rs_orm::__private::{Repo, RepoError};
     /// use nest_rs_orm_macros::entity;
@@ -88,9 +91,18 @@ impl<E: Entity> RepoSelect<E> {
     ///     body: String,
     /// }
     ///
+    /// #[entity]
+    /// struct Comment {
+    ///     id: i64,
+    ///     post_id: i64,
+    /// }
+    ///
     /// # async fn read() -> Result<(), RepoError> {
     /// let list = Repo::<Post>::unscoped().select((Post::id, Post::title));
     /// let list: Vec<(i64, String)> = list.order_by(Post::id.desc()).limit(20).all().await?;
+    ///
+    /// let untitled = Repo::<Post>::unscoped().filter(Post::title.eq("")).select(Post::id);
+    /// let of_them = Repo::<Comment>::unscoped().filter(Comment::post_id.is_in(untitled));
     /// # Ok(())
     /// # }
     /// ```

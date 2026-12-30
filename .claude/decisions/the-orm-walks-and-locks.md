@@ -76,7 +76,8 @@ of `RepoSelect::chunks`, `for_update` and `for_share`, of `advisory_lock` and of
 
 **What it guarantees** (`sql.rs`, `table.rs`; `nest-rs-orm/src/repo_deletion.rs`): a lock or a write
 that waited for a row asks its caller's rules, and their own condition, of the row as the other
-transaction left it. So does an insert of the row a key it gives points to, which it locks.
+transaction left it, what they ask by a relation or by a select included. So does an insert of the
+row a key it gives points to, which it locks.
 
 PostgreSQL asks a condition again of a row that changed while it was waited for, but beside the row it
 was *joined* to before, never beside the one it points to since. Run on PostgreSQL 18.7, a post of
@@ -123,8 +124,10 @@ began.
   for each row locked, on every such write: 144 milliseconds against 105 for 30,000 rows of 300,000.
   A count of the rows locked beside those written is cheaper, and lies where a trigger keeps a row.
 - The other table is read as it was when the statement began: an author banned while the write waits
-  does not hold it, and `Author::posts.has(…)` reads the posts there were. Lock the row that decides.
-- A subquery written by hand in a `condition!` may be joined as above: end it in `IS TRUE`.
+  does not hold it, and `Author::posts.has(…)` reads the posts there were. So does a select inside a
+  condition, even one of the table written. Lock the row that decides.
+- A subquery written by hand in a `condition!` may be joined as above, which a select inside a
+  condition is not (`the-orm-selects-values.md`): write that, or end it in `IS TRUE`.
 - A row that one statement of a write would have found before the change, and another only since, is
   missed by both: each looks as it begins. A deleted post moved from one author to the other, while a
   restore of both waits for it, stays deleted. A reply cut from a comment a `soft_delete_many` deletes,

@@ -52,6 +52,28 @@ fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (St
     (unqualified(past), statement.values().to_vec())
 }
 
+/// A filter that a request leaves out is no filter, and those beside it stand.
+#[test]
+fn a_filter_that_is_none_keeps_every_row() {
+    let sent = |select: RepoSelect<Post>| {
+        let statement = select.statement().unwrap();
+        (statement.text().to_owned(), statement.values().to_vec())
+    };
+    let titled = |title: Option<&'static str>| title.map(|title| Post::title.eq(title));
+    let posts = || Repo::<Post>::unscoped().limit(None);
+    assert_eq!(sent(posts().filter(titled(None))), sent(posts()));
+    assert_eq!(
+        sent(Repo::unscoped().filter(titled(None)).limit(None)),
+        sent(posts())
+    );
+    let of_rust = sent(posts().filter(Post::title.eq("rust")));
+    assert_eq!(sent(posts().filter(titled(Some("rust")))), of_rust);
+    assert_eq!(
+        sent(posts().filter(titled(None)).filter(titled(Some("rust")))),
+        of_rust
+    );
+}
+
 /// The server would fail on the texts it follows up to there, and on them alone.
 #[test]
 fn a_pattern_ending_with_an_escape_of_nothing_is_refused() {
@@ -277,16 +299,19 @@ fn an_array_is_asked_what_it_holds_and_every_item_is_bound() {
 #[test]
 fn an_instant_falls_on_a_day_of_a_zone() {
     let date: Date = "2026-12-24".parse().expect("a date");
+    // A row may fail it, so a deleted one is not asked.
+    let shielded =
+        |asks: &str| format!(r#" AND CASE WHEN t1."deleted_at" IS NULL THEN {asks} END"#);
     let (text, values) = written([Comment::written_at.date_in("Europe/Paris").eq(date)]);
     assert_eq!(
         text,
-        r#" AND ((t1."written_at" AT TIME ZONE ($1::text))::date) = $2::date"#
+        shielded(r#"((t1."written_at" AT TIME ZONE ($1::text))::date) = $2::date"#)
     );
     assert_eq!(values, [self::text("Europe/Paris"), Value::Date(date)]);
     let (text, _) = written([Comment::deleted_at.date_in("UTC").is_null()]);
     assert_eq!(
         text,
-        r#" AND ((t1."deleted_at" AT TIME ZONE ($1::text))::date) IS NULL"#
+        shielded(r#"((t1."deleted_at" AT TIME ZONE ($1::text))::date) IS NULL"#)
     );
 }
 

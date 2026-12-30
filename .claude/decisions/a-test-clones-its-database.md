@@ -8,21 +8,28 @@ test is a defect. `TestDatabase`'s rustdoc holds how a test asks.
 **What it guarantees** (`nest-rs-orm/src/testing.rs`,
 `nest-rs-testing::__private::on_database`):
 
-- A template bears its name only once it is whole. It is made under another, `…_making`, and
-  one transaction closes it to connections and renames it, last of all. So the name is the
-  proof: a test asks for the clone without looking, and "no such database" sends it to make
-  the template.
-- Tests asking at once, in any process, make it once. The making is behind an advisory lock
-  on the server's `postgres`, which ends with its holder: a killed maker blocks nobody, and
-  the next one drops what it left.
-- A template is named for all that makes it: the server's UTC day, its owner, the record's
-  own table, and the name, the `outside` flag and the way up of each migration. A corrected
-  way down keeps it. Two checkouts with one list share it.
+- A template bears its name only once it is whole. It is made under the name of its maker's
+  clone, and one transaction closes it to connections and renames it, last of all. So the name
+  is the proof: a test asks for the clone without looking, and "no such database" sends it to
+  make the template.
+- Tests asking at once from one URL, in any process, make it once. The making is behind an
+  advisory lock on the database that URL names, which ends with its holder: a killed maker blocks
+  nobody, and the next test to end drops what it left.
+- Two URLs naming two databases of one server wait for no lock of each other's, so each may make
+  it. They agree by its name, which the server gives once: the second rename is refused, and that
+  maker keeps the whole database it made as its own.
+- No other database is asked for. The role needs `CREATEDB` and what its URL already names: a
+  server may have no `postgres`, or refuse it. Where the database named is not made yet, the
+  session opens on `postgres`, as `migrate up` does to make it.
+- A template is named for all that makes it: its owner, the record's own table, and the name,
+  the `outside` flag and the way up of each migration, then the server's UTC day. A corrected
+  way down keeps it. Two checkouts with one list share it. The day came first until 2026-12-30:
+  a checkout older than that locks and sweeps on `postgres`, and knows no name of this shape.
 - A template of that name another role made is refused, and named: its triggers would run as the
   tests' role.
-- In use means that a living session holds the lock of that name. A test that ends drops
-  every clone, half-made template and other day's template that nobody holds, its own clone
-  first held then dropped like the rest, and no other name.
+- In use means that a living session holds the lock of that name, read from `pg_locks`, which
+  shows every database's to any role. A test that ends drops every clone and other day's
+  template that nobody else holds, its own clone among them, and no other name.
 - The database outlives the app, and goes with it, a boot refused past its build included.
   What is still connected to it is ended.
 - An app opens the clone whatever it pins or its test seeds. A builder given two databases
@@ -45,6 +52,8 @@ new. `.database(LIST)` comes from an extension trait until then; the call will n
   name, and the two could disagree.
 - **An age past which a database is abandoned, or a table of last uses.** A long test would
   lose its database, and every test would pay a write.
+- **The server's `postgres` as where locks meet.** Whatever its URL named, a role that may not
+  connect there had no database at all (2026-12-30).
 - **Sweeping when a test starts.** It slows what the developer waits for.
 - **The crate's version in the name.** It misses a contributor's change to the record.
 - **Keeping what the app's `for_root` pins beside the URL.** A test seeds a config whole
@@ -69,8 +78,8 @@ flushes new files.
 - The pool settings an app pins or a test seeds are not read, a size of the pool included.
   The environment's are.
 - An app that opens no database refuses `.database`, as it refuses any override nothing reads.
-- A test whose session is lost no longer holds its name: another test that ends may drop the
-  database under it, and its next statement fails.
+- A test whose session is lost, as when the database its URL names is dropped, no longer holds
+  its name: another test that ends may drop the database under it, and its next statement fails.
 - A list that fails is tried by one test at a time, since no template is left to say so: many
   tests on a slow one wait in turn.
 - No test of the suite reaches the two bounds. A waiter and a maker were held at one second by

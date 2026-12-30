@@ -73,3 +73,38 @@ The dev container's database server; not a dependency of any crate.
   > With `CHECK (s > 0)` in place of the index, the error is `cache lookup failed for constraint`.
   > Without either, the statement passes and computes the rows again. Both subcommands appear to
   > remember, then drop, the same dependent object.
+
+## A lossy page of a partial index asks its expression of the rows the index leaves out
+
+- **Seen** — 18.7 and 19.0: a bitmap that names a page and not its rows, every one of a BRIN index and
+  any past `work_mem`, has the condition of the index asked again of each row there. The condition on
+  its expression is asked before the one saying which rows the index is of. The statement of the ticket
+  fails on a row that `WHERE` leaves out.
+- **Effect** — none on a nestrs user. Written plainly, `Repo::<Post>::unscoped().filter(…)` over a
+  computation a deleted row fails would fail, with an index of the live rows on it, and tell of that row.
+- **Our side** — `shielded` in `crates/nest-rs-database/src/table.rs` asks what a row can fail behind a
+  `CASE` that says the row is live. No index on the computation then finds the rows.
+- **Canary** — none: the test holding our side, `a_deleted_row_fails_nothing_asked_of_the_live_ones`
+  (`crates/nest-rs-orm/tests/e2e/repo_scope.rs`), passes on a server without the fault.
+- **Upstream** — not filed.
+- **When fixed** — once the oldest server supported has it, the `CASE` leaves a statement no grant
+  narrows, which finds its rows by the index again. An hour.
+- **Ticket** —
+
+  > **Lossy bitmap recheck of a partial index evaluates the index expression before its predicate**
+  >
+  > On 18.7 and 19.0:
+  >
+  > ```sql
+  > CREATE TABLE t (id int, w int, gone timestamptz);
+  > INSERT INTO t VALUES (1, 5, NULL), (2, 0, now());
+  > CREATE INDEX ON t USING brin ((100 / w)) WHERE gone IS NULL;
+  > SET enable_seqscan = off;
+  > SELECT id FROM t WHERE gone IS NULL AND 100 / w > 3;
+  > -- ERROR:  division by zero
+  > ```
+  >
+  > The plan is a Bitmap Heap Scan with `Recheck Cond: (((100 / w) > 3) AND (gone IS NULL))`. The index
+  > never evaluated `100 / w` for row 2, which its predicate excludes, but the recheck does, as it does
+  > for a btree index once the bitmap is lossy. A sequential scan answers row 1. Rechecking the
+  > predicate first would avoid it.

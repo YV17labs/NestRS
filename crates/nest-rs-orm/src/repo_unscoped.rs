@@ -4,7 +4,8 @@ use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
     Condition, Entity, Groupable, Insertable, IntoNewRow, Lengthens, Loadable, NullsSaid, OfSelect,
-    OrderBy, Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable, Writable,
+    OrderBy, Relation, RelationKind, RowCondition, RowCount, Rows, Selectable, SoftDeletable,
+    Writable,
 };
 
 use crate::error::RepoError;
@@ -46,8 +47,8 @@ impl<E: Entity> RepoUnscoped<E> {
         self.live().with_deleted()
     }
 
-    /// The live rows meeting `condition`.
-    pub fn filter(self, condition: Condition<E>) -> RepoSelect<E> {
+    /// The live rows meeting `condition`; `None` for all of them.
+    pub fn filter(self, condition: impl RowCondition<E>) -> RepoSelect<E> {
         self.live().filter(condition)
     }
 

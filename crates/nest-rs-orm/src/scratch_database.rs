@@ -8,7 +8,7 @@ use std::time::Duration;
 use aws_lc_rs::digest::{SHA256, digest};
 use nest_rs_core::__private::hex;
 use nest_rs_core::error_message;
-use nest_rs_database::__private::{DatabaseConfig, DirectDialer};
+use nest_rs_database::__private::{DatabaseConfig, DirectDialer, EngineError, ErrorClass};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _};
 use tokio::{sync::oneshot, time::timeout};
@@ -26,13 +26,15 @@ SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD'),
        left(replace(gen_random_uuid()::text, '-', ''), 16), rolcreatedb OR rolsuper
 FROM pg_roles WHERE rolname = current_user";
 
-/// The clones, the half-made templates and another day's that no other session holds, held from
-/// here on. The server may lock today's before it reads the day: no one waits for that name.
+/// The clones and another day's templates that no other session holds, whichever database of the
+/// server it took its lock on. A name let go of is never taken again, so none is locked here.
 const LEFT: &str = "\
 SELECT datname::text FROM pg_database
-WHERE datname ~ '^nestrs_scratch_[0-9]{8}_[0-9a-f]{16}(_making|_[0-9a-f]{16})?$'
-  AND datname !~ ('^nestrs_scratch_' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD') || '_[0-9a-f]{16}$')
-  AND pg_try_advisory_lock(hashtextextended(datname::text, 0))";
+WHERE datname ~ '^nestrs_scratch_[0-9a-f]{16}_[0-9]{8}(_[0-9a-f]{16})?$'
+  AND datname !~ ('_[0-9a-f]{16}_' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD') || '$')
+  AND NOT EXISTS (
+      SELECT FROM pg_locks WHERE locktype = 'advisory' AND pid <> pg_backend_pid()
+         AND (classid::bigint << 32 | objid::bigint) = hashtextextended(datname::text, 0))";
 
 /// The message of what ends with none.
 const NONE: &str = "no scratch database";
@@ -67,7 +69,7 @@ enum Made {
 }
 
 impl ScratchDatabase {
-    /// One holding what `list` makes, on the server `server` names, whatever database it says.
+    /// One holding what `list` makes, on the server `server` names.
     pub async fn create(server: DatabaseConfig, list: &'static [Migration]) -> Result<Self, Ended> {
         Self::open(server, list, Made::ByATemplate).await
     }
@@ -157,15 +159,21 @@ async fn keep(
 
 /// A database holding what `list` makes, and the session that holds its name.
 ///
-/// A template bears its name once it is whole, so a clone is asked for without looking. Every
-/// keeper's session is on the server's `postgres`, where locks meet, and end with their holder.
+/// A template bears its name once it is whole, so a clone is asked for without looking. The
+/// session is on the database `server` names, or on `postgres` where there is none of that name.
 async fn clone_template(
     server: &DatabaseConfig,
     list: &'static [Migration],
     made: Made,
 ) -> Result<(PgConnection, DatabaseConfig), Ended> {
-    let postgres = dialer(on(server, "postgres"))?;
-    let opened = postgres.open().await;
+    let named = dialer(server.clone())?;
+    let mut opened = named.open().await;
+    if opened.as_ref().is_err_and(|met| {
+        met.downcast_ref::<EngineError>()
+            .is_some_and(|met| met.class() == ErrorClass::UnknownDatabase)
+    }) {
+        opened = dialer(on(server, "postgres"))?.open().await;
+    }
     let (mut session, _) = opened.map_err(|met| none(error_message(met.as_ref())))?;
     // Another role may have left there what a text of ours would call (CVE-2018-1058).
     run(&mut session, "SET search_path = pg_catalog".to_owned()).await?;
@@ -175,7 +183,7 @@ async fn clone_template(
         let url = server.url.variable();
         return Err(none(format!("the role {url} signs in as needs `CREATEDB`")));
     }
-    let template = template_name(&day, &postgres.user(), list);
+    let template = template_name(&day, &named.user(), list);
     let clone = format!("{template}_{number}");
     lock(&mut session, &clone).await?;
     if copy(&mut session, &template, &clone).await? {
@@ -184,34 +192,36 @@ async fn clone_template(
     if made == Made::Alone {
         build(&mut session, server, list, &clone).await?;
     } else {
-        let making = format!("{template}_making");
-        lock(&mut session, &making).await?;
+        lock(&mut session, &template).await?;
         // Another process may have made it meanwhile.
         while !copy(&mut session, &template, &clone).await? {
-            make(&mut session, server, list, &making, &template).await?;
+            build(&mut session, server, list, &clone).await?;
+            if !name_template(&mut session, &clone, &template).await? {
+                break;
+            }
         }
-        let unlock = format!("SELECT pg_advisory_unlock(hashtextextended('{making}', 0))");
+        let unlock = format!("SELECT pg_advisory_unlock(hashtextextended('{template}', 0))");
         run(&mut session, unlock).await?;
     }
     Ok((session, on(server, &clone)))
 }
 
-/// Make `template`, under the name `making` until it is whole.
-async fn make(
+/// Make the whole `clone` the `template`, and say whether it is. One made meanwhile keeps the
+/// name, which is the server's own: a maker on another database waits for no lock of this one.
+async fn name_template(
     session: &mut PgConnection,
-    server: &DatabaseConfig,
-    list: &'static [Migration],
-    making: &str,
+    clone: &str,
     template: &str,
-) -> Result<(), Ended> {
-    // One whose maker was killed.
-    drop_database(session, making).await?;
-    build(session, server, list, making).await?;
-    let whole = format!(
-        "ALTER DATABASE {making} ALLOW_CONNECTIONS false; \
-         ALTER DATABASE {making} RENAME TO {template}"
+) -> Result<bool, Ended> {
+    let named = format!(
+        "ALTER DATABASE {clone} ALLOW_CONNECTIONS false; \
+         ALTER DATABASE {clone} RENAME TO {template}"
     );
-    run(session, whole).await
+    // One transaction, so a clone that takes no name still takes connections.
+    match run(session, named).await {
+        Err(met) if has_code(&met, &["42P04", "23505"]) => Ok(false),
+        ran => ran.map(|()| true),
+    }
 }
 
 /// Make the database `name` of what `list` makes, or none.
@@ -242,7 +252,7 @@ fn template_name(day: &str, owner: &str, list: &[Migration]) -> String {
     }
     let of = digest(&SHA256, made_of.join("\0").as_bytes());
     format!(
-        "nestrs_scratch_{day}_{}",
+        "nestrs_scratch_{}_{day}",
         hex(&of.as_ref()[..8], &mut [0; 16])
     )
 }
@@ -252,13 +262,7 @@ fn template_name(day: &str, owner: &str, list: &[Migration]) -> String {
 async fn copy(session: &mut PgConnection, template: &str, clone: &str) -> Result<bool, Ended> {
     let copy = format!("CREATE DATABASE {clone} TEMPLATE {template}");
     match run(session, copy).await {
-        Err(met)
-            if met
-                .field("code")
-                .is_some_and(|code| code.starts_with("3D000")) =>
-        {
-            return Ok(false);
-        }
+        Err(met) if has_code(&met, &["3D000"]) => return Ok(false),
         ran => ran?,
     }
     let owner = format!(
@@ -274,6 +278,12 @@ async fn copy(session: &mut PgConnection, template: &str, clone: &str) -> Result
         )));
     }
     Ok(true)
+}
+
+/// Whether the server refused with one of `codes`.
+fn has_code(met: &Ended, codes: &[&str]) -> bool {
+    let code = met.field("code").unwrap_or_default();
+    codes.iter().any(|one| code.starts_with(one))
 }
 
 /// Drop each of ours that no other session holds, this asker's among them, whatever one answers.

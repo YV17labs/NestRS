@@ -120,6 +120,15 @@ impl UnitTurn {
         }
     }
 
+    /// How many rows its transaction inserted, changed or erased, and keeps where it commits: none
+    /// where nothing was sent, or on a pool.
+    pub fn written(&mut self) -> u64 {
+        match &mut self.on {
+            On::Transaction { stands, .. } => stands.written(),
+            On::Pool { .. } => 0,
+        }
+    }
+
     /// Vouch for what the write did, or for its having done nothing.
     pub fn keep(mut self) {
         self.writing = false;

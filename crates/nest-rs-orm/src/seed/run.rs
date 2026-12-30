@@ -1,0 +1,268 @@
+//! [`seed`] — the one command an app's `seed` binary runs over the seeders its module lists.
+
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Instant;
+
+use nest_rs_config::{Config as _, Environment};
+use nest_rs_core::__private::{Received, StopSignal, find_in_chain, short_type_name, stop_signal};
+use nest_rs_core::operation_log::{Unit, duration_ms};
+use nest_rs_core::{App, Container, Module, contained_panic, error_message, panic};
+use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{
+    DatabaseConfig, DatabaseModule, DatabasePool, DatabaseUnitOfWork, DirectDialer, UnitTurn,
+};
+use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, run_unit};
+use sqlx::Connection as _;
+use tokio::time::timeout;
+
+use super::command::Command;
+use super::seeder::{LinkedSeeder, asked, reached};
+use crate::ended::Ended;
+use crate::error::RepoError;
+use crate::migrations::FoundEnvironment;
+use crate::process;
+
+/// What a signal ends, as a run's last line says it.
+const STOPPED: &str = "seed stopped";
+
+/// What each seeder runs in.
+const SEEDER: Unit = nest_rs_core::unit!("orm.seeder", target: ORM, kind: Internal);
+
+/// Run the seeders `M` lists, on the database `<PREFIX>_DATABASE__*` names: the whole of an app's
+/// `seed` binary.
+///
+/// ```no_run
+/// use nest_rs_core::module;
+/// use nest_rs_orm::__private::{Repo, Seeder, seed, seeder};
+/// use nest_rs_orm_macros::entity;
+///
+/// #[entity]
+/// struct Country {
+///     id: i64,
+///     #[column(unique)]
+///     code: String,
+/// }
+///
+/// #[seeder]
+/// struct CountriesSeeder;
+///
+/// impl Seeder for CountriesSeeder {
+///     async fn seed(&self) -> anyhow::Result<()> {
+///         let france = NewCountry { code: "fr".into() };
+///         Repo::<Country>::unscoped().insert(france).or_existing(Country::code).await?;
+///         Ok(())
+///     }
+/// }
+///
+/// #[module(providers = [CountriesSeeder])]
+/// struct SeedModule;
+///
+/// #[nest_rs_core::main]
+/// async fn main() -> std::process::ExitCode {
+///     seed::<SeedModule>().await
+/// }
+/// ```
+///
+/// | Command | What it does |
+/// |---|---|
+/// | (none) | Runs every seeder. |
+/// | `<seeder>` | Runs them as far as this one, `posts` being `PostsSeeder`. |
+///
+/// They run one after the other: a module's own in the order of its `providers`, then those of each
+/// module it imports. One linked and listed by no module the app reaches does not run, and a line says
+/// so. Each is one transaction, kept before the next one starts: a failure undoes its own rows, keeps
+/// those before it, and the ones after it do not run.
+///
+/// The app it boots is the database and `M`, whose hooks run and whose resources close whatever the
+/// seeders answered. `M` imports what they inject, and never the database.
+///
+/// `--in <environment>` names what there is to lose: the highest environment, staging or production,
+/// that the process runs in or the database holds migrations of. Rows no migration made are
+/// production's, and so are those beside a record another role made. Development and test ask nothing.
+/// It is asked before anything boots.
+///
+/// Each seeder says `seeded` and the rows it `wrote`: those it inserted, changed or erased, and keeps.
+/// One an `.or_existing` met is none, so a second run that writes nothing says 0.
+///
+/// | Code | When |
+/// |---|---|
+/// | 0 | Every seeder asked for ran. |
+/// | 1 | It was refused, or a seeder failed. |
+/// | 130, 143 | `SIGINT` or `SIGTERM` stopped it. The seeder that ran is undone, unless its commit was already sent. |
+///
+/// A second signal exits at once.
+pub async fn seed<M: Module + 'static>() -> ExitCode {
+    ExitCode::from(run_seed::<M>(&process::words()).await)
+}
+
+/// [`seed`] on these `words`.
+pub async fn run_seed<M: Module + 'static>(words: &[String]) -> u8 {
+    let work = |signal| ran::<M>(words, signal);
+    process::run("seed", Ended::refused, work).await
+}
+
+/// What `words` ask, on the database the environment names.
+async fn ran<M: Module + 'static>(words: &[String], signal: StopSignal) -> Result<u8, Ended> {
+    let command = Command::read(words).map_err(Ended::refused)?;
+    let config = DatabaseConfig::load().map_err(|met| Ended::refused(error_message(&met)))?;
+    tokio::select! {
+        biased;
+        signal = signal.wait() => return Err(unbegun(signal)),
+        allowed = allowed(&config, &command) => allowed?,
+    }
+    seeded::<M>(config, command.until.as_deref()).await?;
+    Ok(0)
+}
+
+/// Whether the database of `config` may be written by `command`, from the environment this process
+/// is in.
+async fn allowed(config: &DatabaseConfig, command: &Command) -> Result<(), Ended> {
+    let dialer = DirectDialer::new(config, "nestrs seed");
+    let dialer = dialer.map_err(|met| Ended::refused(error_message(&met)))?;
+    let opened = dialer.open().await;
+    let (mut connection, _) = opened.map_err(|met| Ended::refused(error_message(met.as_ref())))?;
+    let wait = config.statement_timeout;
+    let found = timeout(wait, async {
+        let found = FoundEnvironment::read(&mut connection).await?;
+        connection.close().await?;
+        Ok::<_, sqlx::Error>(found)
+    });
+    let found = found.await.map_err(|_elapsed| {
+        Ended::refused(format!(
+            "the server did not say within {wait:?} which environment its database is of"
+        ))
+    })?;
+    let found = found.map_err(|met| Ended::refused(error_message(&met)))?;
+    found.allows(
+        Environment::from_env(),
+        dialer.database(),
+        (&command.typed(), "seed writes demonstration rows"),
+        command.named.as_deref(),
+    )
+}
+
+/// Run the seeders `M` lists on the database of `config`, `until` the one named, and answer how many
+/// rows they wrote.
+pub(crate) async fn seeded<M: Module + 'static>(
+    config: DatabaseConfig,
+    until: Option<&str>,
+) -> Result<u64, Ended> {
+    let began = Instant::now();
+    let app = App::builder()
+        .override_value(config)
+        .module::<DatabaseModule>()
+        .module::<M>();
+    // The app hears a signal while it boots, and closes what it opened.
+    let app = app.build().await.map_err(unbooted)?;
+    let seeders = reached(app.container())
+        .map_err(unbooted)
+        .and_then(|seeders| asked(seeders, until, &short_type_name::<M>()).map_err(Ended::refused));
+    let ran = match seeders {
+        Ok(seeders) => match app.init().await {
+            Ok(()) => each(&seeders, app.container()).await,
+            Err(met) => Err(unbooted(met)),
+        },
+        Err(refused) => Err(refused),
+    };
+    app.close().await;
+    let (seeders, wrote) = ran?;
+    tracing::info!(
+        target: ORM,
+        seeders,
+        wrote,
+        duration_ms = duration_ms(began),
+        "seed run done",
+    );
+    Ok(wrote)
+}
+
+/// Run `seeders` one after the other, and answer how many there were and the rows they wrote.
+async fn each(
+    seeders: &[&'static LinkedSeeder],
+    container: &Container,
+) -> Result<(usize, u64), Ended> {
+    let signal = stop_signal("seed");
+    let pool = container.get::<DatabasePool>();
+    let pool = pool.ok_or_else(|| Ended::refused("no pool was opened to run seeders on"))?;
+    let units: Arc<dyn UnitOfWork> = Arc::new(DatabaseUnitOfWork::new((*pool).clone()));
+    let mut wrote = 0;
+    for (done, seeder) in seeders.iter().enumerate() {
+        let counted = |ended: Ended| ended.with("done", done).with("left", seeders.len() - done);
+        if let Some(signal) = signal.received() {
+            return Err(counted(Ended::stopped(STOPPED, signal)));
+        }
+        let began = Instant::now();
+        let ran = tokio::select! {
+            biased;
+            ran = one(seeder, container, &units) => ran,
+            signal = signal.wait() => {
+                let stopped = Ended::stopped(STOPPED, signal).with("seeder", seeder.name());
+                return Err(counted(stopped));
+            }
+        };
+        let rows = ran.map_err(|met| counted(failed(seeder, &met)))?;
+        tracing::info!(
+            target: ORM,
+            seeder = seeder.name(),
+            wrote = rows,
+            duration_ms = duration_ms(began),
+            "seeded",
+        );
+        wrote += rows;
+    }
+    Ok((seeders.len(), wrote))
+}
+
+/// Run `seeder` in one unit of system work, and answer how many rows it wrote and keeps.
+async fn one(
+    seeder: &'static LinkedSeeder,
+    container: &Container,
+    units: &Arc<dyn UnitOfWork>,
+) -> anyhow::Result<u64> {
+    let body = async {
+        seeder.run(container).await?;
+        Ok(UnitTurn::to_read().await?.written())
+    };
+    let spec = UnitSpec::new(SEEDER, ExecutorScope::Job, TransactionPolicy::PerUnit);
+    let unkept = |why| Err(anyhow::Error::new(why));
+    let ran = run_unit(Some(units), spec, body, Result::is_ok, unkept);
+    panic::contain(ran).await.unwrap_or_else(|payload| {
+        contained_panic!(
+            target: ORM,
+            payload.as_ref(),
+            "a seeder panicked; nothing it wrote is kept",
+            seeder = seeder.name(),
+        );
+        Err(anyhow::Error::msg("it panicked"))
+    })
+}
+
+/// That `seeder` failed with `met`.
+fn failed(seeder: &LinkedSeeder, met: &anyhow::Error) -> Ended {
+    let taken = matches!(
+        find_in_chain::<RepoError>(met.as_ref()),
+        Some(RepoError::UniqueViolation(_))
+    );
+    let remedy = taken.then_some(
+        "a run before wrote it, or it is there, deleted: insert it with `.or_existing(…)`; \
+         `migrate fresh` starts again from an empty database",
+    );
+    Ended::failed("seeder failed")
+        .with("seeder", seeder.name())
+        .with("error", error_message(met.as_ref()))
+        .with_some("remedy", remedy)
+}
+
+/// That the app did not boot, or that a signal stopped it there.
+fn unbooted(met: anyhow::Error) -> Ended {
+    match stop_signal("seed").received() {
+        Some(signal) => unbegun(signal),
+        None => Ended::refused(error_message(met.as_ref())),
+    }
+}
+
+/// That a signal came before any seeder ran.
+fn unbegun(signal: Received) -> Ended {
+    Ended::stopped(STOPPED, signal).with("outcome", "nothing was run")
+}

@@ -15,6 +15,8 @@ mod sqlstate;
 mod status;
 mod wipe;
 
+#[cfg(feature = "seed")]
+pub(crate) use environment::FoundEnvironment;
 pub(crate) use failure::lost;
 pub use migration::{Down, Migration, Part};
 pub(crate) use record::{CREATE, SEAORM_OWNER, SEAORM_READ, another_role, seaorm_names};

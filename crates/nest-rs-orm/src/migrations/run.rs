@@ -13,7 +13,7 @@ use sqlx::postgres::{PgRow, Postgres};
 use sqlx::{Execute, FromRow};
 
 use super::command::{Change, Command};
-use super::environment::{FoundEnvironment, higher, highest};
+use super::environment::{FoundEnvironment, higher};
 use super::migration::Migration;
 use super::plan::{self, Held, Step, Up};
 use super::record::{
@@ -249,11 +249,8 @@ impl Run {
     async fn change(&mut self, change: Change) -> Result<(), Ended> {
         self.lock().await?;
         let records = self.records().await?;
-        let found = match highest(records.iter()) {
-            Some(record) => FoundEnvironment::Applied(record.environment()),
-            None if self.holds(HELD).await? => FoundEnvironment::Undeclared,
-            None => FoundEnvironment::Nothing,
-        };
+        let holds = async || self.holds(HELD).await;
+        let found = FoundEnvironment::of(&records, holds).await?;
         self.recorded = found.recorded_as(self.process);
         let records = plan::undoable(records);
         match change {

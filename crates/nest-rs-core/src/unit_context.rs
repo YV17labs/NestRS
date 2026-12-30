@@ -310,8 +310,13 @@ pub trait EdgeView: UnitView {
 #[non_exhaustive]
 pub struct Peer {
     /// The client's address, as the edge resolved it through its trusted
-    /// proxies; personal data, so no line or span carries it.
+    /// proxies, never a proxy's own; personal data, which a guard's denial says
+    /// as `client_ip`.
     pub address: Option<IpAddr>,
+    /// The trusted proxy the unit came through, where it named no client:
+    /// `address` is then `None`, so a guard admitting an address never admits a
+    /// caller for its proxy's.
+    pub proxy: Option<IpAddr>,
     /// The connection the unit arrived on, on an edge that holds one (a
     /// socket's id): the number its registry gives this connection and no other,
     /// never handed out again once the connection closed, so a key that leaves
@@ -324,7 +329,17 @@ impl Peer {
     pub const fn new(address: Option<IpAddr>, connection: Option<u64>) -> Self {
         Self {
             address,
+            proxy: None,
             connection,
+        }
+    }
+
+    /// The client a trusted `proxy` forwarded for and named no address of.
+    pub const fn behind(proxy: IpAddr) -> Self {
+        Self {
+            address: None,
+            proxy: Some(proxy),
+            connection: None,
         }
     }
 }

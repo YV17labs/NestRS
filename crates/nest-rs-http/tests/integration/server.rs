@@ -539,6 +539,7 @@ async fn an_idle_keep_alive_connection_lives_until_the_idle_deadline_not_the_hea
 /// head deadline, far inside the idle one.
 #[tokio::test]
 async fn a_slow_head_after_an_idle_period_is_cut_at_the_head_deadline() {
+    let logs = LogCapture::install();
     let (port, cancel) = serve(deadlines(2, 60, 60)).await;
     let mut client = request(port, "/server/ping").await;
     assert_eq!(answer(&mut client).await, "pong");
@@ -556,6 +557,11 @@ async fn a_slow_head_after_an_idle_period_is_cut_at_the_head_deadline() {
         "",
         "cut before the head ended"
     );
+    let cut = logs.expect_one(
+        nest_rs_http::target::HTTP,
+        "a connection outlived its phase deadline; it is closed",
+    );
+    assert_eq!(cut.field("client_ip").as_deref(), Some("127.0.0.1"));
     cancel.cancel();
 }
 
@@ -691,6 +697,7 @@ async fn a_peer_that_stops_reading_is_disconnected_at_the_send_deadline() {
     let cut = logs.expect_one(nest_rs_http::target::HTTP, SEND_CUT);
     assert_eq!(cut.level, "warn");
     assert_eq!(cut.field("send_timeout_ms").as_deref(), Some("2000"));
+    assert_eq!(cut.field("client_ip").as_deref(), Some("127.0.0.1"));
     cancel.cancel();
 }
 
@@ -850,6 +857,7 @@ async fn an_h2_stream_whose_window_is_withheld_is_reset_at_the_send_deadline() {
     let error = reset(&mut parked).await;
     assert_eq!(error.reason(), Some(h2::Reason::CANCEL), "{error}");
     let cut = logs.expect_one(nest_rs_http::target::HTTP, SEND_CUT);
+    assert_eq!(cut.field("client_ip").as_deref(), Some("127.0.0.1"));
     assert_eq!(cut.level, "warn");
     assert_eq!(cut.field("send_timeout_ms").as_deref(), Some("2000"));
 

@@ -155,7 +155,7 @@ on the shared target `nest_rs::operation` that every edge and the kernel's
 lifecycle hooks write to. Two of the `api`'s:
 
 ```text frame="terminal"
-INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=127 duration_ms=0.103 trace_id=01a015a9433c7c2393647b0a40e5b658 span_id=6c6f2ed837da7b3b
+INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=127 client_ip=127.0.0.1 user_agent="curl/8.14.1" duration_ms=0.103 trace_id=01a015a9433c7c2393647b0a40e5b658 span_id=6c6f2ed837da7b3b
 INFO nest_rs::operation: schedule.tick host="AudioTasks" method="warmup_on_boot" replicas="each" outcome="ok" duration_ms=0.302 trace_id=01a015a91d527cb1b9d15a8ba7fe8846 span_id=bd824ae7eb1f9e7a
 ```
 
@@ -232,21 +232,52 @@ The HTTP edge's line is the access log, filed at end of body with
 byte-accurate `bytes`:
 
 ```text frame="terminal"
-INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=127 duration_ms=0.09 trace_id=01a0112ce24e75509be691162cbbab1f span_id=3f2b91c40a7e5d16
+INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=127 client_ip=127.0.0.1 user_agent="curl/8.14.1" duration_ms=0.09 trace_id=01a0112ce24e75509be691162cbbab1f span_id=3f2b91c40a7e5d16
 ```
 
 It is the transport's, so it needs no collector. `path` is the matched template,
 `/posts/{id}` and never `/posts/42`; a request the fallback answers, the
 [static files](/static-files/), carries its mount's catch-all, and one nothing
 claims carries no `path`. `verb` is a method the HTTP conventions know or a
-route registers, else `_OTHER`, and no `user_agent` is written, since the client
-writes it; the span alone keeps it ([the request span](/opentelemetry/#the-request-span)).
+route registers, else `_OTHER`. Nothing else a client chose reaches the line, but for
+its user agent: no query string, no `Referer`, no other header.
 
 `actor_id` joins once a guard resolved a principal, which is why this `401`
 carries none. The line is at `info`, but at `debug` for a
 [health probe](/health/#what-a-probe-leaves-in-your-telemetry) answered `2xx`.
 `<PREFIX>_HTTP__ACCESS_LOG=false` silences this line alone: the trace is still
-started, reported as `traceresponse`, and carried into the response body.
+started, reported as `traceresponse`, and carried into the response body, but no
+line except a refusal then says who sent a request.
+
+### Tracing a request to its source
+
+`client_ip` and `user_agent` are on every access line, whatever became of the request:
+answered, denied, panicked or cancelled. They are how you trace an attack, or a run of
+failed sign-ins, back to where it came from.
+
+- **`client_ip` is the client [`ClientIp`](/http/#reading-the-client-address)
+  answers.** Behind a proxy, list it in `<PREFIX>_HTTP__TRUSTED_PROXIES`, or every line
+  names the proxy, as it does where a listed proxy forwards no address. A forwarding
+  header is read from a listed proxy alone, so a client forges none.
+- **`user_agent` is the client's own text**, so read it as a claim. It is cut at
+  512 bytes, and each control character is written as an escape, so it forges no line
+  and no field.
+
+A request with no peer address (over a unix socket) or no `User-Agent` leaves the field
+out. A [guard's](/fundamentals/guards/) denial of a request says `client_ip` too. Every
+other line filed inside the request, a GraphQL field's, an MCP operation's or a WebSocket
+message's hours after its upgrade, holds the access line's `trace_id`: search for it to
+read the address.
+
+Two refusals come before the access line, and name their client themselves. A request the
+[CORS policy](/http/#allowing-a-browser-origin) refuses says both fields on the refusal's
+own line, and a connection dropped before its request was read says `client_ip`, at `debug`.
+A preflight the policy admits files nothing.
+
+**An IP address is personal data**, and bounding how long you keep it is your
+deployment's to do. GDPR counts the security of a network and its data as a legitimate
+interest for processing it (recital 49), within what that needs. For access logs, France's
+regulator, the CNIL, recommends six months to one year in general.
 
 ### Silencing the family
 

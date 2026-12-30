@@ -67,6 +67,6 @@ pub mod __private {
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
-    pub use nest_rs_database::__private::RowCount;
+    pub use nest_rs_database::__private::{RowCondition, RowCount};
     pub use nest_rs_orm_macros::migrations;
 }

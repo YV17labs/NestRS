@@ -91,42 +91,22 @@ help: consider removing this method call, as the receiver has type `nest_rs::dat
 44 +     orders().select(Order::total);
    |
 
-error[E0308]: mismatched types
+error[E0277]: a filter of `Order` is a condition on it or an `Option` of one, and this is a `nest_rs::database::__private::Condition<nest_rs::database::__private::Rows<Order>>`
   --> tests/integration/diagnostics/database/aggregate_refused.rs:45:21
    |
 45 |     orders().filter(Order::total.sum().gt(1));
-   |              ------ ^^^^^^^^^^^^^^^^^^^^^^^^ expected `Condition<Order>`, found `Condition<Rows<Order>>`
+   |              ------ ^^^^^^^^^^^^^^^^^^^^^^^^ no condition on a `Order`
    |              |
-   |              arguments to this method are incorrect
+   |              required by a bound introduced by this call
    |
-   = note: expected struct `Condition<Order>`
-              found struct `Condition<nest_rs::database::__private::Rows<Order>>`
-note: method defined here
+   = help: the trait `nest_rs_orm::__private::RowCondition<Order>` is not implemented for `nest_rs::database::__private::Condition<nest_rs::database::__private::Rows<Order>>`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::filter`
   --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
    |
-   |     pub fn filter(mut self, condition: Condition<E>) -> Self {
-   |            ^^^^^^
-note: the `filter` call is resolved to the method in `nest_rs_orm::__private::RepoSelect<E, R>`, shadowing the method of the same name on trait `std::iter::Iterator`
-  --> tests/integration/diagnostics/database/aggregate_refused.rs:45:14
-   |
-45 |     orders().filter(Order::total.sum().gt(1));
-   |              ^^^^^^ refers to `nest_rs_orm::__private::RepoSelect::<E, R>::filter`
-   = note: additionally, there are 4 other available methods that aren't in scope
-help: you might have meant to call one of the other methods; you can use the fully-qualified path to call one of them explicitly
-   |
-45 -     orders().filter(Order::total.sum().gt(1));
-45 +     <_ as std::iter::Iterator>::filter::<_>(orders(), Order::total.sum().gt(1));
-   |
-45 -     orders().filter(Order::total.sum().gt(1));
-45 +     <_ as nest_rs::http::futures_util::StreamExt>::filter::<_, _>(orders(), Order::total.sum().gt(1));
-   |
-45 -     orders().filter(Order::total.sum().gt(1));
-45 +     <_ as sea_orm::QueryFilter>::filter::<_>(orders(), Order::total.sum().gt(1));
-   |
-45 -     orders().filter(Order::total.sum().gt(1));
-45 +     <_ as futures_lite::stream::StreamExt>::filter::<_>(orders(), Order::total.sum().gt(1));
-   |
-   = and 1 other candidate
+   | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
+...
+   |     pub fn filter(mut self, condition: impl RowCondition<E>) -> Self {
+   |                                             ^^^^^^^^^^^^^^^ required by this bound in `RepoSelect::<E, R>::filter`
 
 error[E0277]: a `std::string::String` is not added up
   --> tests/integration/diagnostics/database/aggregate_refused.rs:46:26

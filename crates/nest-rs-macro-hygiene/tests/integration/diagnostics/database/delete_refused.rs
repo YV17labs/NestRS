@@ -26,4 +26,5 @@ fn main() {
     let _ = Repo::<Tag>::with_tombstones(Read);
     let _ = Repo::<Post>::delete_many();
     let _ = Repo::<Post>::soft_delete_many(Tag::id.eq(1));
+    let _ = Repo::<Post>::delete_many(Some(7).map(|id| Post::id.eq(id)));
 }

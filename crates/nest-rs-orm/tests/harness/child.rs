@@ -1,6 +1,7 @@
 //! `migrate` as a deployment runs it: a process of its own, over a folder of `.sql`
 //! files, with its output, its signals and its exit code.
 
+use std::ffi::OsStr;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -76,14 +77,19 @@ impl Migrate {
 
     /// `test`, of this binary, in a process of its own.
     pub(crate) fn start_test(&self, test: &str) -> Running {
-        let child = Command::new(std::env::current_exe().expect("the test binary"))
-            .args(["--exact", test, "--nocapture"])
+        let mut command = self.command(std::env::current_exe().expect("the test binary"));
+        command.args(["--exact", test, "--nocapture"]);
+        Running(command.spawn().expect("the child starts"))
+    }
+
+    /// `program`, given these variables, and its input and its output held by the test.
+    pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command
             .envs(self.0.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the child starts");
-        Running(child)
+            .stdout(Stdio::piped());
+        command
     }
 
     /// What it printed, once it exited with `code`.

@@ -5,14 +5,17 @@ use std::io;
 use std::process::ExitCode;
 
 use nest_rs_config::{Config as _, Environment};
-use nest_rs_core::__private::StopSignal;
+use nest_rs_core::__private::{StopSignal, stop_signal};
 use nest_rs_core::error_message;
 use nest_rs_database::__private::{DatabaseConfig, EntityInfo, linked_entities};
 
+use super::answer::Answer;
+use super::ask;
 use super::command::{Asks, Command};
 use super::drafting::drafted;
 use super::file::DraftFile;
 use super::outcome::Outcome;
+use super::question::typed;
 use super::squash::squashed;
 use crate::ended::Ended;
 use crate::migrations::Migration;
@@ -39,6 +42,10 @@ use crate::scratch_database::ScratchDatabase;
 /// The folder takes a file for each migration, `000000_add_slug.sql` first, not dated yet, and
 /// stdout what each settles. A line says how far it is every two seconds.
 ///
+/// Where its stdin and its stdout are both a terminal, it asks each question there, one after the
+/// other, and a number answers it; anywhere else it prints them all, each with its answers. Both
+/// write the same files.
+///
 /// `--squash` writes in the folder what one migration in place of the list is made of: `dump.sql`,
 /// the schema and the rows it makes as `pg_dump` says them, passwords included, `role.txt`, who dumped
 /// them, and `replaces.txt`, its names. A list of none stands for what SeaORM applied on the database
@@ -52,7 +59,7 @@ use crate::scratch_database::ScratchDatabase;
 /// | Code | When |
 /// |---|---|
 /// | 0 | Each file is written, none where nothing differs. |
-/// | 1 | It was refused or failed, or asks a question: no file is written. |
+/// | 1 | It was refused or failed, or a question has no answer: no file is written. |
 /// | 130, 143 | `SIGINT` or `SIGTERM` stopped it: no file is written. |
 pub async fn draft(list: &'static [Migration]) -> ExitCode {
     ExitCode::from(run_draft(list, &process::words()).await)
@@ -61,9 +68,21 @@ pub async fn draft(list: &'static [Migration]) -> ExitCode {
 /// [`draft`] on these `words`.
 pub async fn run_draft(list: &'static [Migration], words: &[String]) -> u8 {
     let process = Environment::from_env();
-    let work = |signal| asked(list, words, process, linked_entities(), signal);
-    process::run("draft", Ended::unwritten, work).await
+    // A signal that comes while they are dropped has nothing left to stop, but a second one.
+    let signal = stop_signal("draft");
+    let mut rounds = Vec::new();
+    let code = process::run("draft", Ended::unwritten, |signal| {
+        asked(list, words, process, linked_entities(), &mut rounds, signal)
+    })
+    .await;
+    drop(rounds);
+    drop(signal);
+    code
 }
+
+/// The database of each round of a draft, dropped once its last line is said: dropping one waits for
+/// a checkpoint of the server.
+type Rounds = Vec<ScratchDatabase>;
 
 /// What `words` ask of `entities`, unless a signal comes before.
 async fn asked(
@@ -71,12 +90,13 @@ async fn asked(
     words: &[String],
     process: Environment,
     entities: Vec<&'static EntityInfo>,
+    rounds: &mut Rounds,
     signal: StopSignal,
 ) -> Result<u8, Ended> {
     tokio::select! {
         biased;
         signal = signal.wait() => Err(nothing(Ended::stopped("draft stopped", signal))),
-        done = whole(list, words, process, entities) => done,
+        done = whole(list, words, process, entities, rounds) => done,
     }
 }
 
@@ -85,6 +105,7 @@ async fn whole(
     words: &[String],
     process: Environment,
     entities: Vec<&'static EntityInfo>,
+    rounds: &mut Rounds,
 ) -> Result<u8, Ended> {
     let command = Command::read(words).map_err(Ended::unwritten)?;
     if process.is_deployed() {
@@ -106,21 +127,59 @@ async fn whole(
     let (said, code) = match &command.asks {
         Asks::Squash => (squashed(config, list, &command.into).await?, 0),
         Asks::Draft(answers) => {
-            let database = ScratchDatabase::alone(config, list).await;
-            let database = database.map_err(nothing)?;
-            let outcome = drafted(&database, &entities, &command.name, answers).await?;
+            let mut whole = answers.clone();
+            let name = &command.name;
+            let outcome = settled(&config, list, &entities, name, &mut whole, rounds).await?;
             let mut code = 1;
             if let Outcome::Drafted { files, .. } = &outcome {
-                let written = write(files, &command);
-                written.map_err(|met| Ended::unwritten(error_message(&met)))?;
+                write(files, &command).map_err(unwritten)?;
                 code = 0;
             }
-            (format!("{outcome}\n"), code)
+            let mut said = format!("{outcome}\n");
+            if whole.len() > answers.len() {
+                said += "The same with no question: ";
+                said += &format!("nestrs g migration {name} {}\n", typed(&whole));
+            }
+            (said, code)
         }
     };
-    let printed = process::print(&said);
-    printed.map_err(|met| Ended::unwritten(error_message(&met)))?;
+    process::print(&said).map_err(unwritten)?;
     Ok(code)
+}
+
+/// What a draft of `entities` comes to once the developer answered each question on their terminal,
+/// what they typed added to `answers`; elsewhere, with its questions.
+///
+/// One is asked a round, on a new database: an answer may take the next away, or change its ways.
+async fn settled(
+    config: &DatabaseConfig,
+    list: &'static [Migration],
+    entities: &[&'static EntityInfo],
+    name: &str,
+    answers: &mut Vec<Answer>,
+    rounds: &mut Rounds,
+) -> Result<Outcome, Ended> {
+    let is_asked = ask::one_is_there();
+    loop {
+        let database = ScratchDatabase::alone(config.clone(), list).await;
+        let database = rounds.push_mut(database.map_err(nothing)?);
+        let outcome = drafted(database, entities, name, answers).await?;
+        let first = match &outcome {
+            Outcome::Asked { questions, .. } if is_asked => questions.first(),
+            _ => None,
+        };
+        let Some(first) = first else {
+            return Ok(outcome);
+        };
+        let typed = ask::answered(first).await.map_err(unwritten)?;
+        let typed =
+            typed.ok_or_else(|| Ended::unwritten("the question was left with no answer"))?;
+        answers.extend(typed);
+    }
+}
+
+fn unwritten(met: io::Error) -> Ended {
+    Ended::unwritten(error_message(&met))
 }
 
 /// `ended`, which wrote nothing, whatever it says.
@@ -139,8 +198,6 @@ fn write(files: &[DraftFile], command: &Command) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use nest_rs_core::__private::stop_signal;
-
     use super::*;
 
     #[tokio::test]
@@ -151,6 +208,7 @@ mod tests {
             &words,
             Environment::Test,
             Vec::new(),
+            &mut Vec::new(),
             stop_signal("draft"),
         )
         .await;

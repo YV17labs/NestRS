@@ -1,7 +1,7 @@
 use std::any::TypeId;
 use std::marker::PhantomData;
 
-use nest_rs_authz::__private::{WrittenRow, visitors_read_unnamed, written_row};
+use nest_rs_authz::__private::{WrittenRow, is_outside, visitors_read_unnamed, written_row};
 use nest_rs_authz::{Action, Predicate, current_ability};
 use nest_rs_database::{ExecutorScope, atomic, current_executor_scope};
 use sea_orm::sea_query::{
@@ -104,7 +104,7 @@ where
 /// The columns a write chooses. Never the key, which addresses the row on an update
 /// and which a `Uuid` input seeds on a create: a grant's `when` holds it. A null on a
 /// create is no choice either, an input lowering a member it did not carry to one.
-fn chosen_columns<A: ActiveModelTrait>(
+pub(crate) fn chosen_columns<A: ActiveModelTrait>(
     action: Action,
     active: &A,
 ) -> Vec<<A::Entity as EntityTrait>::Column> {
@@ -117,6 +117,33 @@ fn chosen_columns<A: ActiveModelTrait>(
                 }
         })
         .collect()
+}
+
+/// Whether what `active` writes puts its row out of its caller's grants on its own, `chosen` being
+/// the columns its caller set. Sent, it would meet the table's unique keys before its scope, and
+/// tell of a key held out of its caller's reach. A null on a create is no value of its caller's,
+/// as [`chosen_columns`] says, and a primary key is one on a create alone: any other write
+/// addresses its row by it.
+pub(crate) fn sends_out_of_scope<A: ActiveModelTrait>(
+    action: Action,
+    chosen: &[<A::Entity as EntityTrait>::Column],
+    active: &A,
+) -> bool {
+    let creates = action == Action::Create;
+    let is_key = |column| <A::Entity as EntityTrait>::PrimaryKey::from_column(column).is_some();
+    current_ability().is_some_and(|ability| {
+        is_outside::<A::Entity>(&ability, action, chosen, &|column| {
+            if !creates && is_key(column) {
+                return None;
+            }
+            let sent = match active.get(column) {
+                ActiveValue::Set(value) => value,
+                ActiveValue::Unchanged(value) if creates => value,
+                ActiveValue::Unchanged(_) | ActiveValue::NotSet => return None,
+            };
+            (!creates || sent.is_some()).then_some(sent)
+        })
+    })
 }
 
 /// Whether no row of `E` can pass `action`'s scope, known without a statement:
@@ -338,7 +365,7 @@ impl<E: EntityTrait> Repo<E> {
             entity = E::default().table_name(),
             "insert unscoped",
         );
-        Ok(insert_contained::<E>(active, &conn).await?)
+        insert_contained::<E>(active, &conn, |_| Ok(())).await
     }
 
     /// [`insert_unscoped`](Self::insert_unscoped), unless a live row already
@@ -512,7 +539,8 @@ impl<E: EntityTrait> Repo<E> {
     /// it, and `condition` is held to [`RepoSelect::filter`]'s containment.
     ///
     /// Every row it writes is held as [`update`](Self::update) holds its one: a single row
-    /// outside the caller's grants refuses the whole call.
+    /// outside the caller's grants refuses the whole call, and a patch that leaves them on its
+    /// own is refused whether or not a row matches.
     ///
     /// No row is loaded, so no [`ActiveModelBehavior`] hook runs, and a
     /// `timestamps` entity's `updated_at` is stamped in the statement.
@@ -528,10 +556,12 @@ impl<E: EntityTrait> Repo<E> {
     {
         let conn = Self::conn()?;
         let chosen = chosen_columns(Action::Update, &patch);
+        let outside = sends_out_of_scope(Action::Update, &chosen, &patch);
         let Some(update) = Self::patching(patch, condition.into_condition())? else {
             return Ok(0);
         };
         let touched = match held_as_written::<E>(&chosen) {
+            Some(written) if outside => return Err(refused_unsent::<E>(&conn, &written)),
             Some(written) => patch_within::<E>(&conn, update.into_query(), written).await?,
             None => update.exec(&conn).await?.rows_affected,
         };
@@ -611,7 +641,10 @@ impl<E: EntityTrait> Repo<E> {
     /// The caller's `Update` grants hold the row as the statement stored it too, its hook's,
     /// its triggers' and its generated columns included: one they do not admit answers
     /// [`RepoError::Forbidden`]. A state it may leave is said in a rule's
-    /// [`from`](nest_rs_authz::RuleSpec::from).
+    /// [`from`](nest_rs_authz::RuleSpec::from). One whose values alone leave an equality or a
+    /// list those grants ask is refused before it is sent, or a unique key would tell of a row
+    /// held there: an absent row, or another's, answers that `Forbidden` too, in place of
+    /// `NotFound`.
     ///
     /// That refusal leaves the transaction it ran in unable to commit, and so does an update
     /// dropped before it answers. Its unit goes on past an [`atomic`] block that answers for it,
@@ -639,6 +672,7 @@ impl<E: EntityTrait> Repo<E> {
         // The scope filter forces sea-orm's `Update::one`, which runs no hook of its own.
         let active = A::before_save(active, &conn, false).await?;
         contained_values(&active)?;
+        let outside = sends_out_of_scope(Action::Update, &chosen, &active);
         let key = active.get_primary_key_value();
         let update = Update::one(active).validate()?;
         // Setting nothing, sea-orm sends no `UPDATE` and reads the row back by its key
@@ -651,6 +685,9 @@ impl<E: EntityTrait> Repo<E> {
                 .await?
                 .ok_or(DbErr::RecordNotUpdated)?
         } else if let Some(written) = held_as_written::<E>(&chosen) {
+            if outside {
+                return Err(refused_unsent::<E>(&conn, &written));
+            }
             update_within::<E>(&conn, update.filter(scope).into_query(), written).await?
         } else {
             update.filter(scope).exec(&conn).await?
@@ -1136,12 +1173,21 @@ fn outside_as_written<E: EntityTrait>(
     }
 }
 
+/// The refusal of an update whose values alone leave its caller's grants, its transaction left as
+/// the refusal of a row it stored leaves it.
+fn refused_unsent<E: EntityTrait>(conn: &SeaOrmExecutor, written: &WrittenRow) -> RepoError {
+    conn.poison();
+    outside_as_written::<E>(&written.read, &written.refused)
+}
+
 /// `active`'s insert, its hooks run around it as sea-orm's `insert` runs them, refused
-/// before any statement when a value its hook leaves would not stay bound.
+/// before any statement when a value its hook leaves would not stay bound, or when `judged`
+/// refuses the row about to be sent.
 pub(crate) async fn insert_contained<E>(
     active: E::ActiveModel,
     conn: &SeaOrmExecutor,
-) -> Result<E::Model, DbErr>
+    judged: impl FnOnce(&E::ActiveModel) -> Result<(), RepoError> + Send,
+) -> Result<E::Model, RepoError>
 where
     E: EntityTrait,
     E::ActiveModel: ActiveModelBehavior + Send,
@@ -1149,8 +1195,9 @@ where
 {
     let active = E::ActiveModel::before_save(active, conn, true).await?;
     contained_values(&active)?;
+    judged(&active)?;
     let model = E::insert(active).exec_with_returning(conn).await?;
-    E::ActiveModel::after_save(model, conn, true).await
+    Ok(E::ActiveModel::after_save(model, conn, true).await?)
 }
 
 /// `select`, without the tombstones of a soft-deletable `E`.
@@ -1207,6 +1254,50 @@ mod tests {
         pub(super) enum Relation {}
 
         impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    mod seat {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "seats")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key, auto_increment = false)]
+            pub org_id: i32,
+            #[sea_orm(primary_key, auto_increment = false)]
+            pub number: i32,
+            pub label: String,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    /// An update's key says which row, in its `WHERE`; a create's is written.
+    #[tokio::test]
+    async fn a_key_is_a_value_sent_by_a_create_alone() {
+        let mut held = AbilityBuilder::new();
+        held.can(Action::Manage, seat::Entity)
+            .when(|p| p.eq(seat::Column::OrgId, 1));
+        let held = Arc::new(held.build().expect("valid rules"));
+        let theirs = seat::ActiveModel {
+            org_id: Set(2),
+            number: Set(1),
+            label: Set("window".to_owned()),
+        };
+        install_ability(held, async {
+            for (action, sent) in [
+                (Action::Create, true),
+                (Action::Update, false),
+                (Action::Delete, false),
+            ] {
+                let outside = sends_out_of_scope(action, &[], &theirs);
+                assert_eq!(outside, sent, "{action:?}");
+            }
+        })
+        .await;
     }
 
     mod tombstone {

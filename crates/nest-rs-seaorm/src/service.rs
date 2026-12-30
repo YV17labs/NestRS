@@ -16,7 +16,8 @@ use crate::column_default::fill_column_defaults;
 use crate::error::RepoError;
 use crate::page::{Page, PageCursor};
 use crate::repo::{
-    Repo, ability_scope, barred_from_class, insert_contained, pk_condition, write_scope,
+    Repo, ability_scope, barred_from_class, chosen_columns, insert_contained, pk_condition,
+    sends_out_of_scope, write_scope,
 };
 use crate::select::RepoSelect;
 
@@ -458,7 +459,9 @@ pub trait Creatable: CrudService {
     /// fresh row is then re-checked in SQL against `condition_for(Create)`, and
     /// one outside the caller's scope is [`RepoError::Forbidden`], naming no
     /// column, and never persists — so a value the grants leave undecided is
-    /// refused, never guessed. A caller no row could pass for — no `Create` grant, a denial no
+    /// refused, never guessed. One whose values alone leave an equality or a list
+    /// those grants ask is refused before the insert is sent, or a unique key would
+    /// tell of a row held there. A caller no row could pass for — no `Create` grant, a denial no
     /// `when` narrows ([`Ability::can_class`]), or a request holding no ability,
     /// as on a route whose posture names nothing — is refused the same way
     /// before the hook runs or the insert is sent.
@@ -495,12 +498,16 @@ pub trait Creatable: CrudService {
             return Err(RepoError::outside_create_scope());
         }
         let scope = write_scope(Action::Create, &active)?;
+        let chosen = chosen_columns(Action::Create, &active);
         let active = match current_ability() {
             Some(ability) => fill_pinned::<Self::Entity>(active, &ability, entity),
             None => active,
         };
         // A swallowed refusal must not leave the row to commit with the request.
-        atomic(insert_in_scope::<Self::Entity>(active, scope, entity)).await
+        atomic(insert_in_scope::<Self::Entity>(
+            active, scope, chosen, entity,
+        ))
+        .await
     }
 }
 
@@ -534,10 +541,12 @@ fn fill_pinned<E: EntityTrait>(
 
 /// Fill the entity's column defaults the row leaves unset, after the grants'
 /// pins so a pin wins over a default, then insert and re-check the fresh row
-/// against `scope` in SQL on the same executor.
+/// against `scope` in SQL on the same executor. Where its values alone put it out
+/// of the caller's grants, it is refused unsent ([`sends_out_of_scope`]).
 async fn insert_in_scope<E>(
     mut active: E::ActiveModel,
     scope: Condition,
+    chosen: Vec<E::Column>,
     entity: &'static str,
 ) -> Result<E::Model, RepoError>
 where
@@ -546,23 +555,35 @@ where
     E::Model: IntoActiveModel<E::ActiveModel>,
 {
     fill_column_defaults::<E>(&mut active);
-    let model = insert_contained::<E>(active, &Repo::<E>::conn()?).await?;
+    let model = insert_contained::<E>(active, &Repo::<E>::conn()?, |active| {
+        if sends_out_of_scope(Action::Create, &chosen, active) {
+            let id = first_key::<E>().and_then(|key| active.get(key).into_value());
+            return Err(outside_create_scope(entity, id));
+        }
+        Ok(())
+    })
+    .await?;
     let in_scope = RepoSelect::new(E::find().filter(scope))
         .within(pk_condition::<E>(&model))
         .exists()
         .await?;
     if !in_scope {
-        tracing::warn!(
-            target: crate::target::ORM,
-            entity,
-            id = line_id::<E>(&model),
-            action = Action::Create.as_str(),
-            "access denied — row outside the caller's scope",
-        );
-        return Err(RepoError::outside_create_scope());
+        return Err(outside_create_scope(entity, model_pk::<E>(&model)));
     }
     tracing::debug!(target: crate::target::ORM, entity, id = line_id::<E>(&model), "row created");
     Ok(model)
+}
+
+/// The refusal of a fresh row of key `id` its caller's `Create` scope does not cover.
+fn outside_create_scope(entity: &'static str, id: Option<sea_orm::Value>) -> RepoError {
+    tracing::warn!(
+        target: crate::target::ORM,
+        entity,
+        id = id.map(LineKey).map(tracing::field::display),
+        action = Action::Create.as_str(),
+        "access denied — row outside the caller's scope",
+    );
+    RepoError::outside_create_scope()
 }
 
 /// Opt-in write capability: the resource accepts **updates**.
@@ -709,9 +730,13 @@ pub trait Deletable: CrudService {
 /// First primary-key column value of a model, for logs; `None` for a
 /// primary-key-less entity (views, raw tables).
 fn model_pk<E: EntityTrait>(model: &E::Model) -> Option<sea_orm::Value> {
-    use sea_orm::{Iterable, ModelTrait, PrimaryKeyToColumn};
-    let pk_col = E::PrimaryKey::iter().next()?.into_column();
-    Some(model.get(pk_col))
+    use sea_orm::ModelTrait;
+    Some(model.get(first_key::<E>()?))
+}
+
+fn first_key<E: EntityTrait>() -> Option<E::Column> {
+    use sea_orm::PrimaryKeyToColumn;
+    Some(E::PrimaryKey::iter().next()?.into_column())
 }
 
 /// The model's first primary key as a line says it, written only if a line is

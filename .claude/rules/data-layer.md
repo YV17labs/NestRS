@@ -320,7 +320,9 @@ row holds. An update is held to its rules' `.when` on the row as stored too, by 
 own answer: a refusal, or a drop before it, leaves its transaction unable to commit, and a
 caller goes on past an `atomic` that answered `Err`, never one dropped (`atomic(timeout(d, update))`,
 not `timeout(d, atomic(update))`). What an update may leave is said in `.from`, asked of `old` in
-that same answer (`.claude/decisions/field-grant-limits-a-write.md`). Held by `nest-rs-authz`'s
+that same answer. A create or an update whose values alone leave an equality or a list its
+grants ask is refused unsent, or a unique key would tell of a row held there
+(`.claude/decisions/field-grant-limits-a-write.md`). Held by `nest-rs-authz`'s
 and `nest-rs-seaorm`'s tests.
 
 ## Write capability is segregated, never a placeholder

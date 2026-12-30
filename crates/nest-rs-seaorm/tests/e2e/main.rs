@@ -30,6 +30,8 @@ mod lifecycle_hooks;
 mod mcp;
 mod module;
 mod mutual_tls;
+#[cfg(feature = "graphql")]
+mod out_of_scope_write;
 mod public_visitor;
 mod queue;
 mod relational_authz;

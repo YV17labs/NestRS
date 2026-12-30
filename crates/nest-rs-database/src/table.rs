@@ -660,7 +660,9 @@ fn asking_each(references: Vec<(Reference, Vec<Value>)>, mut joint: &'static str
         let keys = Value::List(&reference.entity.columns[reference.place].sql, keys);
         sql.push(joint);
         sql.push("NOT EXISTS (SELECT 1 FROM ");
+        sql.writes(Some(reference.place));
         unnested([keys], sql);
+        sql.writes(None);
         sql.push(" AS nestrs_from (key) WHERE NOT ");
         let key = (reference.by.1.found_by().name, |sql: &mut Sql| {
             sql.push("nestrs_from.key");

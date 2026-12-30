@@ -134,15 +134,21 @@ impl<E: Entity, W> RepoInsert<E, W> {
         if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
             return self.kept(new);
         }
-        if !asked.is_empty() {
-            unwritten(lease, self.scope, entity, asked, None).await?;
-            return Err(lease.lost(LOST).into());
+        let keyed = !asked.is_empty();
+        unwritten(lease, self.scope, entity, asked, None).await?;
+        Err(Self::kept_out(lease, keyed))
+    }
+
+    /// Why no row was written though each key it gives, where it is `keyed`, is one it may.
+    pub(crate) fn kept_out(lease: &mut Lease, keyed: bool) -> RepoError {
+        if keyed {
+            return lease.lost(LOST).into();
         }
-        let name = entity.name;
-        Err(RepoError::other(format!(
+        let name = E::info().name;
+        RepoError::other(format!(
             "a trigger of its table kept the row of `{name}` out, or an expression it gives answers \
              none: nothing it wrote is kept"
-        )))
+        ))
     }
 
     /// Whether rows hold what it gives `key`, live or deleted, and `reached` reaches none of them.

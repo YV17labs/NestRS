@@ -97,7 +97,8 @@ impl<E: Entity> Repo<E> {
     /// as the database keeps it, at the place it was given.
     ///
     /// What one row alone says goes on its `New…`, and a column it leaves out takes the default its
-    /// entity or its table says; what every row says goes on the call.
+    /// entity or its table says; what every row says goes on the call. In a list where some say more,
+    /// each other is one by `.into()`.
     ///
     /// ```
     /// use nest_rs_orm::__private::{Repo, RepoError};
@@ -125,6 +126,10 @@ impl<E: Entity> Repo<E> {
     ///
     /// A refusal names the row it is of, `rows[17]`, counted from 0, where it can: what the server
     /// refuses of several rows at once, a unique key or a check, names none.
+    ///
+    /// A statement holds rows that say the same columns, so the keys the database gives need not
+    /// follow the order the rows were given in. A row holding an `expression!` goes in a statement of
+    /// its own: said on the call, it costs one a row.
     pub fn insert_many<N: IntoNewRow<E, Granted>>(
         rows: impl IntoIterator<Item = N>,
     ) -> RepoInsertMany<E, Granted> {

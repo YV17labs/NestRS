@@ -390,7 +390,7 @@ impl App {
     /// # async fn main() -> anyhow::Result<()> {
     /// let app = App::builder().module::<ReportModule>().build().await?;
     /// app.init().await?;
-    /// // … the work, with what `app.container()` provides …
+    /// // … the work, in `app.system_unit(…)` where it reaches the database …
     /// app.close().await;
     /// # Ok(())
     /// # }

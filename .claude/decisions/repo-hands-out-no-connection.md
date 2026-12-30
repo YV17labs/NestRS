@@ -476,3 +476,22 @@ and a second guard narrowed nothing there.
 rule set a hop, so it spawns it outside. The abilities a narrowing keeps for its neighbours
 hold one another, and still drop one inside the other: thousands of hops of such a task, no
 query, reach that.
+
+## 2026-12-30 — a binary runs its services in `App::system_unit`
+
+A one-shot command ran outside every unit: `Repo` refused it, so it injected the raw connection and
+undid nothing of a run that failed. `app.system_unit(|| index.rebuild()).await` is one unit of system
+work, in one transaction unless `.transactional(false)` says otherwise, through the unit of work the
+kernel runs its hooks in. Its rustdoc says the rest.
+
+Security decided where it stands. It is a method of `App`, which no provider injects, so a service
+never leaves its caller's scope by it, and the escape above keeps its one name in feature code,
+`ExecutorScope::Job`.
+
+**Refused:**
+
+- **`nest_rs::database::system_unit(app.container(), …)`**, tried first: a service holding a container
+  could call it.
+- **Running bare with no unit of work bound**, as a hook does. It promises that a failure undoes, and
+  nothing would.
+- **`App::command`**: a queue's payload is a command already.

@@ -298,9 +298,9 @@ impl Module for SeaOrmDatabaseModule {
 }
 ```
 
-The same call binds the unit every lifecycle hook runs in: an
-`Arc<dyn UnitOfWork>` declared by hand leaves the hooks bare. `UnitInputs` names
-the pool and its config, so the boot builds the unit of work once both exist.
+The same call binds the unit every lifecycle hook and every `App::system_unit`
+runs in: an `Arc<dyn UnitOfWork>` declared by hand leaves the hooks bare and
+refuses a `system_unit`. `UnitInputs` names the pool and its config, so the boot builds the unit of work once both exist.
 `SeaOrmModule`, which opens the pool, is imported bare from both phases, and an
 app names it only to pin its config.
 
@@ -450,18 +450,15 @@ port, never by a URL carrying a password.
 
 ## Health
 
-The module that opens the connection attaches its readiness check, behind your
-crate's `health` feature, from the `register` of the module its `for_root`
-imports by type:
+The module that opens the connection attaches its readiness check from its
+`register`:
 
-```rust title="from nest-rs-seaorm's module.rs and health/indicator.rs"
+```rust title="from nest-rs-seaorm's module.rs and indicator.rs"
 impl Module for SeaOrmModule {
     // …
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        #[cfg(feature = "health")]
-        let builder = crate::health::register::<Self>(builder);
-        builder
+        crate::indicator::register::<Self>(builder)
     }
 }
 

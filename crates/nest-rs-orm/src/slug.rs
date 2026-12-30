@@ -18,7 +18,8 @@ const CANDIDATES: u32 = 100;
 /// `base` is `source` in lower-case ASCII letters and digits joined by dashes, its accents dropped,
 /// or `fallback` where nothing is left of it. Rows its caller may not read hold theirs too, and a
 /// deleted one frees its own. Two calls at once may answer one slug: the unique index refuses the
-/// second insert.
+/// second insert. One past the length its column says is answered all the same: the insert refuses it,
+/// by its field and its size.
 ///
 /// ```
 /// use nest_rs_orm::__private::{RepoError, resolve_unique_slug};

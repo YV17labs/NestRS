@@ -346,6 +346,7 @@ Each span exports the names in its row, and
 | `schedule.tick` | `host`, `method`, `occurrence` | — |
 | `events.dispatch` | `event`, `host`, `method` | — |
 | `lifecycle.hook` | `phase`, `host`, `method`, `origin` | — |
+| `lifecycle.system_unit` | — | — |
 | a statement, a command, an outbound request, a mail | every name [Statements and commands](#statements-and-commands), [Outbound HTTP requests](#outbound-http-requests) and [Mails sent](#mails-sent) list | `redis` as a value of `db.system.name`, and `QUERY` as a value of `http.request.method` |
 
 A span's name is stable for `{method} {route}`, a statement's summary and an

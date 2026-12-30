@@ -292,12 +292,22 @@ async fn main() -> anyhow::Result<()> {
     let app = App::builder().module::<BlogModule>().build().await?;
     app.init().await?;
     let reindexed = match app.container().get::<SearchIndex>() {
-        Some(index) => index.rebuild().await,
+        Some(index) => app.system_unit(|| index.rebuild()).await,
         None => Err(anyhow::anyhow!("BlogModule provides no SearchIndex")),
     };
     app.close().await;
     reindexed
 }
+```
+
+[`system_unit`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.App.html#method.system_unit)
+runs the rebuild as one [unit of work](/database/#units-of-work): system work in one
+transaction, kept on its `Ok` and undone on its `Err`. An app binding no database is
+answered an error. Work that lasts keeps each statement, and each `atomic` block, as it
+is written:
+
+```rust title="apps/blog/src/bin/reindex.rs"
+app.system_unit(|| index.rebuild()).transactional(false).await
 ```
 
 [`init()`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.App.html#method.init)

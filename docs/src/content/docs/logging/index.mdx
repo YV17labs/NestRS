@@ -151,8 +151,8 @@ it, and the variable still overrides the pin.
 ## The operation line
 
 Beside the lines your code writes, each unit of work files one line of its own,
-on the shared target `nest_rs::operation` that every edge and the kernel's
-lifecycle hooks write to. Two of the `api`'s:
+on the shared target `nest_rs::operation` that every edge and the kernel
+write to. Two of the `api`'s:
 
 ```text frame="terminal"
 INFO nest_rs::operation: http.request verb=GET path="/users" status=401 bytes=127 duration_ms=0.103 trace_id=01a015a9433c7c2393647b0a40e5b658 span_id=6c6f2ed837da7b3b
@@ -175,6 +175,7 @@ Its name is the unit's, and its fields name the unit:
 | GraphQL subscription | `graphql.subscription` | `path`, the one its upgrade matched: the connection is the unit |
 | Event dispatch | `events.dispatch` | `event`, `host`, `method` |
 | Lifecycle hook | `lifecycle.hook` | `phase`, `host`, `method`, `origin` |
+| [A binary's work](/fundamentals/lifecycle/#running-without-serving) | `lifecycle.system_unit` | none: nothing mounts it |
 
 These are the words the unit's [`mounted` line](/http/#run-it) and a guard's
 denial say, so one filter reads them all, and `method` is the Rust method
@@ -223,6 +224,7 @@ window, and `panic` one that unwound; each edge files both:
 | Events | a listener dropped with its emitter | a listener, contained; the next one runs |
 | Schedule | a tick still running at the scheduler's shutdown bound | a tick whose job unwound |
 | Kernel (lifecycle hooks) | a shutdown hook abandoned at the hooks' budget, an init hook a signal stopped | a hook that unwound — at init it aborts the boot, at shutdown the next hook runs |
+| Kernel (a binary's `system_unit`) | a unit its binary dropped | work that unwound — the panic goes on to the binary |
 
 So "what failed" is one query, `outcome != ok` or `status >= 400`.
 

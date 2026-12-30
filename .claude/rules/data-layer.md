@@ -62,10 +62,11 @@ callers must clear; the method's doc is the authority, not this list.
   soft-deleted rows: an administrator's view of deleted records, a retention
   job. Every other read hides them, but one scoped to `Delete` or `Create`. It
   reads only: no `Repo` write un-deletes a row (`Repo::restore` is planned).
-- **A truly contextless path** — a one-shot command bootstrapped outside
-  every unit of work — keeps an injected `Arc<DatabaseConnection>`, because no
-  executor exists there. A lifecycle hook is a unit, and reaches `Repo` like
-  any handler.
+- **A truly contextless path** — a factory as the app boots, where no executor
+  exists, or an indicator's check, whose probe has no caller to read for — keeps
+  an injected `Arc<DatabaseConnection>`. A lifecycle hook is a unit, and so is
+  what a binary runs through `App::system_unit`: each reaches `Repo` like any
+  handler.
 - **The transactional outbox** (`SeaOrmOutbox`) — the framework's statements
   on its own table, `nestrs_outbox`: a push's record and a cancel's removal
   join the transaction the caller's unit already holds, and the relay claims
@@ -80,8 +81,8 @@ callers must clear; the method's doc is the authority, not this list.
   row; a file's may.
 - **A job unit opened outside every unit** — `nest_rs::database::run_unit` is
   the edge port, so a unit opened on a task of its own takes the scope its
-  spec declares: a job unit is an edge's (a queue attempt, a tick, a
-  lifecycle hook, a third-party consumer). Feature code naming
+  spec declares: a job unit is an edge's or the kernel's (a queue attempt, a
+  tick, a lifecycle hook, a third-party consumer). Feature code naming
   `ExecutorScope::Job` — a job unit opened on a task spawned off a request —
   is read as an escape.
 
@@ -189,7 +190,7 @@ with none bound a unit runs bare, a host whose generated code runs `Repo`
 any other `Repo` call fails closed
 (`.claude/decisions/declared-need-refused-at-boot.md`). A driver implements
 that one trait and binds it through `nest_rs_database::provide_unit_of_work`,
-which serves every edge and the kernel's lifecycle hooks; an app lists no data
+which serves every edge and the kernel's own units; an app lists no data
 context. Each edge commits on its own unit's outcome: an HTTP request on
 its success — a handler `Err` or a `4xx`/`5xx` it answered rolls back,
 whatever a filter or an interceptor then answered (a safe method runs on the
@@ -203,9 +204,9 @@ a WS message on its success — an error frame fails it, whatever a filter or an
 interceptor then answered, and a frame no handler reads opens none — a connection
 hook unless it unwound or was cut at
 its deadline; an MCP operation on `Ok` with no tool error in band (`isError`); a
-queue attempt, a tick, a listener call and a lifecycle hook (system work,
-under the Job scope) on `Ok`. A unit of its own gets a **lazy** transaction —
-`BEGIN` deferred to the first data-layer touch, **a read included**. Guards
+queue attempt, a tick, a listener call, a lifecycle hook and a binary's
+`App::system_unit` (system work, under the Job scope) on `Ok`. A unit of its
+own gets a **lazy** transaction — `BEGIN` deferred to the first data-layer touch, **a read included**. Guards
 run inside the unit, so a denied unit never touches the data layer and opens
 no transaction at all.
 
@@ -250,7 +251,7 @@ carries — while the chain goes on — so an event a listener emits waits for t
 - **Waits:** every unit of its own — a mutating HTTP request, a GraphQL
   operation (a savepoint per mutation root field), a WS message or connection
   hook, an MCP operation, a queue attempt, a scheduled tick, a listener call, a
-  lifecycle hook.
+  lifecycle hook, a binary's `App::system_unit`.
 - **Runs at once:** a pool — a safe request, a GraphQL query, a subscription,
   `transactional = false`.
 - **Not waited for:** a transaction the caller opened itself (a `db.begin()`,

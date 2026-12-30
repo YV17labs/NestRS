@@ -1794,6 +1794,8 @@ A developer runs it on their own machine, like every other provider
   **After the update your app writes its clients' addresses, which are personal data**: bound
   how long you keep those lines and spans, and behind a proxy list it in
   `<PREFIX>_HTTP__TRUSTED_PROXIES`, or every line names the proxy.
+  Also fixed in 7.2.0, but for `cx.peer()`'s `proxy` and an HTTP/2 stream cut at the send
+  deadline, which 7.x has not.
   ([Tracing a request to its source](https://nestrs.dev/main/logging/#tracing-a-request-to-its-source))
 
 ### Fixed

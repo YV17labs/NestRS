@@ -1288,9 +1288,10 @@ method: that line is the opening. In `headers` it admits every header, as an
 empty list already does.
 
 A request the policy refuses answers `403` and files one `warn` on `nest_rs::http`,
-`cross-origin request refused by the CORS policy`, whose `reason` names the failed
-check, `origin_not_allowed`, `method_not_allowed` or `headers_not_allowed`, and
-nothing the request sent.
+`cross-origin request refused by the CORS policy`. Its `reason` names the failed
+check, `origin_not_allowed`, `method_not_allowed` or `headers_not_allowed`, and it says
+[who sent the request](/logging/#tracing-a-request-to-its-source), since no access line
+follows it.
 
 Once the origins are set, only those listed pass, on every route, the server's own
 included only when listed, which keeps a DNS-rebinding page from passing for it.
@@ -1430,10 +1431,11 @@ forwarding rule off answers its address for every caller, and behind HAProxy's
 
 <Aside type="caution">
 Treat the result as **observational** (geolocation hints, sampling keys),
-never as an authn or authz input — and as personal data: the framework writes it
-on no line and no span, and a line of yours holding it holds personal data. The peer is trustworthy; the hop behind
-it is only as trustworthy as the proxy that wrote it — list an ingress here only
-if it strips and rewrites the client's own forwarding headers.
+never as an authn or authz input — and as personal data, which the
+[access line](/logging/#tracing-a-request-to-its-source) keeps to trace an
+attack. The peer is trustworthy; the hop behind it is only as trustworthy as the
+proxy that wrote it — list an ingress here only if it strips and rewrites the
+client's own forwarding headers.
 
 The [throttler](/throttler/) resolves the client through this same
 mechanism, from this same list, so a request is never rate-limited as one

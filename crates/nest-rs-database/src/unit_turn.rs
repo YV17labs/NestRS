@@ -14,7 +14,8 @@ use crate::unit_transaction::{Installed, Stands, UnitTransaction};
 
 const NO_UNIT: &str = "a statement runs on the executor of the unit of work its edge runs it in \
                        (a request, a message, an operation, an attempt, a tick, a listener's \
-                       call, a hook), and none runs here: a task spawned off a unit opens its own";
+                       call, a hook), and none runs here: a task spawned off a unit opens its own, \
+                       and a binary of the app runs its services in App::system_unit";
 const NO_TRANSACTION: &str = "a lock needs a transaction, and this unit runs without one: put the \
                               read and its write in `atomic`";
 const FOREIGN: &str = "the unit of work running here is another driver's, whose own API alone runs \

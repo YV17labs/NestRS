@@ -11,7 +11,7 @@ use nest_rs_database::__private::{
 };
 use nest_rs_orm::__private::{
     Answer, Insertion, Outcome, Repo, RepoError, Upsertion, advisory_lock, drafted,
-    try_advisory_lock,
+    resolve_unique_slug, try_advisory_lock,
 };
 use nest_rs_orm_macros::{column_enum, condition, entity, expression};
 use uuid::Uuid;
@@ -342,6 +342,8 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         );
         let parcels = || Repo::<Parcel>::scoped(Read);
         assert_eq!(parcels().count().await?, 2);
+        let free = resolve_unique_slug(Parcel::label, "Box", "parcel", None).await?;
+        assert_eq!(free, "box");
         parcels().aggregate(of_all).await
     });
     let two = Decimal::from(2);

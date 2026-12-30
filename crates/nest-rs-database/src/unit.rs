@@ -138,8 +138,8 @@ nest_rs_core::inventory::submit! {
 
 /// Bind the unit of work `factory` builds once `I` is provided, from a driver's
 /// `Module::collect`: as the app's one `Arc<dyn UnitOfWork>`, which every edge
-/// opens its units through, and as the unit of work every lifecycle hook runs
-/// in — so a driver implements one trait and serves the kernel too.
+/// opens its units through, and as the unit of work every lifecycle hook and
+/// every `App::system_unit` runs in — so a driver implements one trait and serves the kernel too.
 ///
 /// A second binding imported beside it fails the boot with
 /// [`BACKEND_REMEDY`].
@@ -154,29 +154,36 @@ where
         .provide_factory_after::<Arc<dyn LifecycleUnitOfWork>, (Arc<dyn UnitOfWork>,), _, _>(
             |container| async move {
                 let unit_of_work = container.get_dyn::<dyn UnitOfWork>().ok_or_else(|| {
-                    anyhow::anyhow!("no unit of work was bound for the lifecycle hooks to run in")
+                    anyhow::anyhow!("no unit of work was bound for the kernel's units to run in")
                 })?;
-                Ok(Arc::new(HookUnits(unit_of_work)) as Arc<dyn LifecycleUnitOfWork>)
+                Ok(Arc::new(KernelUnits(unit_of_work)) as Arc<dyn LifecycleUnitOfWork>)
             },
         )
 }
 
-/// The kernel's lifecycle hooks, each run as one `lifecycle.hook` unit of the
-/// bound unit of work: system work in one transaction, its deadline the
-/// runner's.
-struct HookUnits(Arc<dyn UnitOfWork>);
+/// The units the kernel opens — a lifecycle hook, a binary's system unit — each
+/// run as one of the bound unit of work's: system work, on the policy and to the
+/// deadline its runner says.
+struct KernelUnits(Arc<dyn UnitOfWork>);
 
-impl LifecycleUnitOfWork for HookUnits {
-    fn run<'a>(&'a self, deadline: Option<Instant>, hook: HookFuture<'a>) -> HookFuture<'a> {
+impl LifecycleUnitOfWork for KernelUnits {
+    fn run<'a>(
+        &'a self,
+        unit: Unit,
+        transactional: bool,
+        deadline: Option<Instant>,
+        work: HookFuture<'a>,
+    ) -> HookFuture<'a> {
+        let policy = if transactional {
+            TransactionPolicy::PerUnit
+        } else {
+            TransactionPolicy::Pool
+        };
         let spec = UnitSpec {
             deadline,
-            ..UnitSpec::new(
-                nest_rs_core::unit::HOOK,
-                ExecutorScope::Job,
-                TransactionPolicy::PerUnit,
-            )
+            ..UnitSpec::new(unit, ExecutorScope::Job, policy)
         };
-        run_unit(Some(&self.0), spec, hook, Result::is_ok, |why| {
+        run_unit(Some(&self.0), spec, work, Result::is_ok, |why| {
             Err(anyhow::Error::new(why))
         })
         .boxed()

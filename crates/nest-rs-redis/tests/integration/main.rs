@@ -3,7 +3,7 @@
 //! [`module`] for a named instance opened beside the default one,
 //! [`tls`] for a certificate refused at the handshake, [`queue`], [`schedule`]
 //! and [`throttler`] for what their bindings' composition refuses before Redis
-//! is dialled, and [`health`] for each instance's indicator answering the
+//! is dialled, and [`indicator`] for each instance's indicator answering the
 //! probes under its own name. What only a live Redis shows is in `e2e`.
 #![allow(
     clippy::unwrap_used,
@@ -16,7 +16,7 @@
 mod connection;
 #[path = "../harness/mod.rs"]
 mod harness;
-mod health;
+mod indicator;
 mod module;
 mod queue;
 mod schedule;

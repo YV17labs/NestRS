@@ -245,8 +245,9 @@ impl<E: EntityTrait> Repo<E> {
                  queue attempt, a scheduled tick, a listener call, a lifecycle hook — which each \
                  opens through the bound `dyn UnitOfWork`, SeaOrmDatabaseModule's; a dataloader \
                  batch, a streaming body and after-commit work run on the pool of the unit they \
-                 continue, and a task spawned off a unit carries none, so it opens its own — no \
-                 unit of work runs on this path";
+                 continue, a task spawned off a unit carries none, so it opens its own, and a \
+                 binary of the app runs its services in `App::system_unit` — no unit of work runs \
+                 on this path";
             tracing::error!(
                 target: crate::target::ORM,
                 entity = E::default().table_name(),
@@ -1441,12 +1442,13 @@ mod tests {
             Some("widgets"),
             "…against the entity that could not be read: {event:#?}",
         );
-        assert!(
-            event
-                .field("hint")
-                .is_some_and(|h| h.contains("a task spawned off a unit carries none")),
-            "…and the bindings that would supply one: {event:#?}",
-        );
+        let hint = event.field("hint").expect("…and what would supply one");
+        for remedy in [
+            "a task spawned off a unit carries none",
+            "a binary of the app runs its services in `App::system_unit`",
+        ] {
+            assert!(hint.contains(remedy), "{remedy}: {hint}");
+        }
     }
 
     #[tokio::test]

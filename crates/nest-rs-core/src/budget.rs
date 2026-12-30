@@ -47,7 +47,7 @@ impl Budget {
     }
 
     /// [`of`](Self::of) for a resource every unit of work reaches through the
-    /// context it runs in rather than by injection — the SeaORM pool behind
+    /// context it runs in rather than by injection — the database's pool, behind
     /// `Repo` — so every net around developer code reaches it.
     pub fn ambient<R: Any + Send + Sync>(
         resource: &'static str,

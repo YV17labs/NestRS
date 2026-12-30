@@ -3,7 +3,8 @@
 //! bytes a thread holds on the heap; a handler whose future weighs what a test
 //! asks; the in-process call this crate's units drive an endpoint with, since
 //! `nest_rs_testing::TestClient` names the crate's other copy; the `detail` an
-//! extractor's `400` says; and the document every opaque `500` answers.
+//! extractor's `400` says; the document every opaque `500` answers; and what the
+//! console prints.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -275,4 +276,44 @@ impl<const N: usize> crate::route_site::RouteWrapper for Holding<N> {
     ) -> impl Future<Output = crate::Result<crate::Response>> + Send {
         self.answer()
     }
+}
+
+/// What the console's text format is written to.
+#[derive(Clone, Default)]
+struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Written {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Written {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// What `run` files, as the console's text format prints it.
+pub(crate) fn console(run: impl FnOnce()) -> String {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    let written = Written::default();
+    let layer = tracing_subscriber::fmt::layer()
+        .event_format(nest_rs_core::__private::TextFormat::new(false))
+        .with_ansi(false)
+        .with_writer(written.clone());
+    tracing::subscriber::with_default(tracing_subscriber::Registry::default().with(layer), run);
+    String::from_utf8(written.0.lock().expect("unpoisoned").clone())
+        .expect("the console writes UTF-8")
 }

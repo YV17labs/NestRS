@@ -107,8 +107,9 @@ ERROR nest_rs::app: shutdown signal received on the way down: exiting at once, a
 ```
 
 `step` is `boot`, `transports`, `shutdown hooks`, `resource closes` or `exit`, beside
-what it waited on. Nothing runs after that line but the console writing what it
-queues: no later hook, no telemetry flush.
+what it waited on, or `lifecycle.system_unit` for a
+[command's work](/fundamentals/lifecycle/#running-without-serving). Nothing runs after
+that line but the console writing what it queues: no later hook, no telemetry flush.
 
 A boot step that blocks its thread cannot be dropped, so a second signal is the way
 out. Once a failing transport began the way down, one signal exits.

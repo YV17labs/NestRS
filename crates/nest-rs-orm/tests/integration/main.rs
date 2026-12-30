@@ -22,6 +22,7 @@ mod repo_insert_many;
 mod repo_lock;
 mod repo_scope;
 mod repo_update;
+mod slug;
 mod testing;
 
 /// A database's URL where no server listens: never the port of a dropped listener,

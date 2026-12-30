@@ -46,9 +46,9 @@ fixed reason, never the error.
 cargo add nest-rs --features health
 ```
 
-The feature turns on the check of each resource feature beside it, so the
-manifest names the umbrella alone. An indicator returns `anyhow::Result<()>`,
-which `nest_rs::core::anyhow` reaches with no line of its own.
+Each resource feature carries its own check, so the manifest names nothing
+more. An indicator returns `anyhow::Result<()>`, which `nest_rs::core::anyhow`
+reaches with no line of its own.
 
 ## Wire it in
 
@@ -416,15 +416,15 @@ sampler's decision for that trace, as any request does.
 `#[indicators]` names a check after its method, and a link-time registry holds
 no generic type, so a resource opened once per instance is checked as the
 framework checks its own: the module opening it attaches an
-[`IndicatorEntry`](https://docs.rs/nest-rs-health/latest/nest_rs_health/struct.IndicatorEntry.html)
+[`IndicatorEntry`](https://docs.rs/nest-rs-core/latest/nest_rs_core/struct.IndicatorEntry.html)
 from its `register`:
 
 ```rust title="crates/nestrs-acme/src/module.rs"
 use nest_rs::config::{ConfigModule, ConfigSetup};
 use nest_rs::core::{
-    Collecting, Container, ContainerBuilder, Module, Registering, Unnamed, anyhow,
+    Collecting, Container, ContainerBuilder, IndicatorEntry, IndicatorFuture, Module, ProbeKind,
+    Registering, Unnamed, anyhow,
 };
-use nest_rs::health::{IndicatorEntry, IndicatorFuture, ProbeKind};
 
 use crate::{AcmeClient, AcmeConfig};
 
@@ -461,7 +461,8 @@ impl Module for AcmeModule {
 ```
 
 `register` runs only when an app imports the module, so the check is gated like
-every discovered item, and the app imports nothing more. Its key is rooted at the
+every discovered item, and the app imports nothing more. Your package needs no
+`health` feature: the entry is the kernel's. Its key is rooted at the
 package's crate ([naming a package](/semver/#naming-a-package)): `nestrs_acme`,
 and `nestrs_acme:<instance>` for a named one. Both registries pass one name check
 at boot, which refuses two indicators claiming a key on one probe, naming the

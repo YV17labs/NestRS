@@ -58,10 +58,12 @@ is in every build, under `nest_rs::core`. Each edge's view comes with its featur
 | `cx.switch_to::<V>()` | the edge's view of the unit, when the unit is that edge's |
 | `cx.attach(value)` | makes `value` ambient for the rest of the unit |
 | `cx.ambient::<T>()` | the `T` the unit carries |
-| `cx.peer()` | the client's address and the connection, where the edge knows them |
+| `cx.peer()` | the client's `address`, else the trusted `proxy` that named none, and the `connection`, where the edge knows them |
 | `cx.deadline()` | when the unit must end by, on an edge that bounds it |
 
-A client's address is personal data: no line the framework writes holds it.
+A client's address is personal data. The
+[access line](/logging/#tracing-a-request-to-its-source) already says it, and a line of
+yours joins it by `trace_id`: don't repeat the address there.
 
 ### Switching to the edge's view
 

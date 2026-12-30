@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use nest_rs_core::__private::{HookFuture, LifecycleUnitOfWork};
+use nest_rs_core::operation_log::Unit;
 use nest_rs_core::{
     App, Container, ContainerBuilder, LifecyclePhase, Module, Registering, SHUTDOWN_HOOKS_TIMEOUT,
     Transport, hooks, injectable, module,
@@ -1244,38 +1245,55 @@ async fn each_hook_files_one_unit_line_naming_it_and_how_it_ended() {
     );
 }
 
-tokio::task_local! {
-    /// What the hook running now was handed by the bound unit of work: the
-    /// deadline it opened its unit with.
-    static IN_UNIT: Option<tokio::time::Instant>;
+/// What the bound unit of work was asked to open for the work running in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Opened {
+    pub(crate) unit: &'static str,
+    pub(crate) transactional: bool,
+    pub(crate) deadline: Option<tokio::time::Instant>,
 }
 
-/// A unit of work that runs each hook with the deadline it was given ambient.
-struct UnitsOnRecord;
+tokio::task_local! {
+    static IN_UNIT: Opened;
+}
+
+/// The unit running here; `None` outside any.
+pub(crate) fn opened() -> Option<Opened> {
+    IN_UNIT.try_with(|opened| *opened).ok()
+}
+
+/// A unit of work that runs each with what it was asked to open ambient.
+pub(crate) struct UnitsOnRecord;
 
 impl LifecycleUnitOfWork for UnitsOnRecord {
     fn run<'a>(
         &'a self,
+        unit: Unit,
+        transactional: bool,
         deadline: Option<tokio::time::Instant>,
-        hook: HookFuture<'a>,
+        work: HookFuture<'a>,
     ) -> HookFuture<'a> {
-        Box::pin(IN_UNIT.scope(deadline, hook))
+        let opened = Opened {
+            unit: unit.name(),
+            transactional,
+            deadline,
+        };
+        Box::pin(IN_UNIT.scope(opened, work))
     }
 }
 
-/// The deadline each hook saw its unit opened with, by phase; `None` for a
-/// hook run outside any unit.
-static SEEN_IN_UNIT: std::sync::Mutex<Vec<(LifecyclePhase, Option<Option<tokio::time::Instant>>)>> =
+/// The unit each hook ran in, by phase; `None` for a hook run outside any.
+static SEEN_IN_UNIT: std::sync::Mutex<Vec<(LifecyclePhase, Option<Opened>)>> =
     std::sync::Mutex::new(Vec::new());
 
 fn record_unit(phase: LifecyclePhase) {
     SEEN_IN_UNIT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push((phase, IN_UNIT.try_with(|deadline| *deadline).ok()));
+        .push((phase, opened()));
 }
 
-fn seen_in_unit() -> Vec<(LifecyclePhase, Option<Option<tokio::time::Instant>>)> {
+fn seen_in_unit() -> Vec<(LifecyclePhase, Option<Opened>)> {
     SEEN_IN_UNIT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1335,23 +1353,21 @@ async fn every_hook_runs_inside_the_bound_unit_of_work_the_shutdown_ones_to_the_
             LifecyclePhase::OnApplicationShutdown,
         ],
     );
-    for (phase, deadline) in &seen[..2] {
-        assert_eq!(
-            *deadline,
-            Some(None),
-            "{phase:?}: in a unit, cut by nothing"
-        );
-    }
-    for (phase, deadline) in &seen[2..] {
-        let deadline = deadline
-            .unwrap_or_else(|| panic!("{phase:?} ran outside the unit of work"))
-            .unwrap_or_else(|| panic!("{phase:?}'s unit carries no deadline"));
-        assert_eq!(
-            deadline,
-            closing + SHUTDOWN_HOOKS_TIMEOUT,
-            "{phase:?}: the shutdown hooks' one budget"
-        );
-    }
+    let uncut = Opened {
+        unit: nest_rs_core::unit::HOOK.name(),
+        transactional: true,
+        deadline: None,
+    };
+    let to_the_budget = Opened {
+        deadline: Some(closing + SHUTDOWN_HOOKS_TIMEOUT),
+        ..uncut
+    };
+    let units: Vec<_> = seen.iter().map(|(_, unit)| *unit).collect();
+    assert_eq!(
+        units,
+        [uncut, uncut, to_the_budget, to_the_budget].map(Some),
+        "an init hook is cut by nothing, a shutdown one by the hooks' one budget",
+    );
 }
 
 #[injectable]
@@ -1363,7 +1379,7 @@ impl BareWitness {
     #[on_module_init]
     async fn init(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            IN_UNIT.try_with(|_| ()).is_err(),
+            opened().is_none(),
             "the hook ran inside a unit of work no app bound",
         );
         Ok(())

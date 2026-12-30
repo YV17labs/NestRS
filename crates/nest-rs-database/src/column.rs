@@ -4,6 +4,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use crate::column_name::ColumnName;
+use crate::entity::Entity;
 
 /// The column of `E` its field of type `T` is read from.
 pub struct Column<E, T> {
@@ -23,6 +24,13 @@ impl<E, T> Column<E, T> {
     #[doc(hidden)]
     pub const fn __nestrs_named(name: &'static str) -> Self {
         Self::of(ColumnName::new(name))
+    }
+}
+
+impl<E: Entity, T> Column<E, T> {
+    /// Its place among the columns of its entity.
+    pub fn place(self) -> usize {
+        E::info().place(self.name)
     }
 }
 

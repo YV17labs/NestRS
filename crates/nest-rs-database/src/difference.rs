@@ -4,6 +4,7 @@ use std::fmt;
 
 use nest_rs_core::__private::LineSafe;
 
+use crate::column_size::ColumnSize;
 use crate::declared::Declared;
 use crate::entity::EntityInfo;
 use crate::on_delete::OnDelete;
@@ -42,6 +43,10 @@ pub enum Differing {
     NoColumn,
     /// The column is of this type.
     Type(String),
+    /// The column is of this size, and rounds in silence some number its field takes.
+    Rounds(ColumnSize),
+    /// The column is of this size, or of none, and its field says otherwise.
+    Size(Option<ColumnSize>),
     /// The column may be null and its field is no `Option`, or takes no null and its field is one.
     Nullable(bool),
     /// The database computes the column, and the app gives it a value.
@@ -299,6 +304,12 @@ fn compared(
             differs(Differing::Type(held.sql[0].clone()));
             continue;
         }
+        if held.size != said.size {
+            differs(match held.size {
+                Some(size) if size.rounds(said.size) && !said.generated => Differing::Rounds(size),
+                size => Differing::Size(size),
+            });
+        }
         let lacking = |label: &&String| !held.labels.contains(label);
         for label in said.labels.iter().filter(lacking) {
             differs(Differing::NoLabel(label.clone()));
@@ -374,6 +385,29 @@ pub(crate) fn looked_in(schemas: &str) -> String {
     }
 }
 
+/// That a column is of the size `held` and its field says `said`, and what to write where it says none.
+fn sizes(held: Option<ColumnSize>, said: Option<ColumnSize>, rounds: bool) -> String {
+    let is = held.map_or("has no bound".to_owned(), |held| format!("is {held}"));
+    let silent = if rounds {
+        ": what it is given past that would be rounded in silence"
+    } else {
+        ""
+    };
+    if let Some(said) = said {
+        return format!("the column {is}, and the field says {said}{silent}");
+    }
+    let (write, widen) = if rounds {
+        (". Write", ". Widen")
+    } else {
+        (": write", ": widen")
+    };
+    let remedy = match held.and_then(ColumnSize::word) {
+        Some(word) => format!("{write} `#[column({word})]`, or widen the column"),
+        None => format!("{widen} the column"),
+    };
+    format!("the column {is}, and the field does not say so{silent}{remedy}")
+}
+
 impl IndexShape {
     /// Whether it does what `said` says for the rows it holds: unique by the same columns, or
     /// its columns found first.
@@ -405,6 +439,7 @@ impl Difference {
         !matches!(
             self.what,
             Differing::Unwritable(_)
+                | Differing::Size(_)
                 | Differing::Nullable(false)
                 | Differing::Defaulted
                 | Differing::UnknownLabel(_)
@@ -432,6 +467,7 @@ impl fmt::Display for Difference {
         });
         let held = column.map(|column| column.name.to_string());
         let held = quoted(&held.unwrap_or_else(|| entity.table.to_string()));
+        let said = column.and_then(|column| column.size);
         let sql = column.map(|column| column.sql.to_string());
         let sql = sql.unwrap_or_default();
         write!(f, "{at}: ")?;
@@ -459,6 +495,8 @@ impl fmt::Display for Difference {
                 let held = LineSafe(held);
                 write!(f, "the column is {held}, and the field reads {sql}")
             }
+            Differing::Rounds(held) => f.write_str(&sizes(Some(*held), said, true)),
+            Differing::Size(held) => f.write_str(&sizes(*held, said, false)),
             Differing::Nullable(true) => {
                 f.write_str("the column may be null, and the field is no Option")
             }

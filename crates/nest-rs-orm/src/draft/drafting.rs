@@ -475,6 +475,8 @@ impl Drafting {
             | Differing::Unwritable(_)
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
+            | Differing::Rounds(_)
+            | Differing::Size(_)
             | Differing::UnknownDeletedAt(..)
             | Differing::UnknownForeignKey(_)
             | Differing::UnknownTenant(_)
@@ -580,6 +582,8 @@ impl Drafting {
             | Differing::Unwritable(_)
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
+            | Differing::Rounds(_)
+            | Differing::Size(_)
             | Differing::UnknownForeignKey(_)
             | Differing::UnknownDeletedAt(_, false) => Stage::Kept,
             _ if self.is_read(met) => Stage::Kept,

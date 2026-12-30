@@ -2,11 +2,14 @@
 
 use std::fmt;
 
+use serde::Deserialize;
+
 use crate::value::{ColumnType, Scalar, SqlType, Value};
 
 /// How much a column holds at most: `varchar(200)`, `numeric(10,2)`.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "(u32, Option<i32>)")]
 pub enum ColumnSize {
     /// So many characters.
     Length(u32),
@@ -68,6 +71,42 @@ impl ColumnSize {
                 past <= scale && count - past <= precision - scale
             }
             _ => true,
+        }
+    }
+
+    /// Whether a column of it rounds some number that `said` holds, which is none where a field says
+    /// no size.
+    pub fn rounds(self, said: Option<Self>) -> bool {
+        match (self, said) {
+            (Self::Digits { .. }, None) => true,
+            (Self::Digits { scale, .. }, Some(Self::Digits { scale: said, .. })) => said > scale,
+            _ => false,
+        }
+    }
+
+    /// It as `#[column]` says it, `length = 200`: none of a scale under zero, or past its precision.
+    pub fn word(self) -> Option<String> {
+        match self {
+            Self::Length(most) => Some(format!("length = {most}")),
+            Self::Digits { precision, scale } => {
+                let scale = u32::try_from(scale)
+                    .ok()
+                    .filter(|scale| *scale <= precision)?;
+                Some(format!("precision = {precision}, scale = {scale}"))
+            }
+        }
+    }
+}
+
+/// As the catalog writes one: a length, or a precision and its scale.
+impl From<(u32, Option<i32>)> for ColumnSize {
+    fn from((most, scale): (u32, Option<i32>)) -> Self {
+        match scale {
+            None => Self::Length(most),
+            Some(scale) => Self::Digits {
+                precision: most,
+                scale,
+            },
         }
     }
 }

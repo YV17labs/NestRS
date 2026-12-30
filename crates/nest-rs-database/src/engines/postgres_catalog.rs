@@ -69,6 +69,9 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
                     THEN ARRAY[word || ' under the nondeterministic collation ' || l.collname]
                 WHEN word = 'varchar' THEN ARRAY[word, 'text']
                 ELSE ARRAY[word] END,
+            'size', CASE WHEN word IN ('varchar', 'numeric') THEN regexp_match(
+                format_type(t.oid, coalesce(nullif(a.atttypmod, -1), d.typtypmod)),
+                '\((\d+)(?:,(-?\d+))?\)')::integer[] END,
             'labels', ARRAY(
                 SELECT enumlabel FROM pg_enum WHERE enumtypid = e.oid ORDER BY enumsortorder),
             'nullable', NOT required OR EXISTS (

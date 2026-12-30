@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
+use crate::column_size::ColumnSize;
 use crate::entity::EntityInfo;
 use crate::sql::quoted;
 
@@ -33,6 +34,8 @@ pub struct ColumnShape {
     pub name: String,
     /// The word for its type, then each other a field may read it by.
     pub sql: Vec<String>,
+    /// How much it holds at most, of a text or a number that is bounded.
+    pub size: Option<ColumnSize>,
     /// The labels of its type, where it is one of labels.
     pub labels: Vec<String>,
     /// Whether one of its rows may hold a null.
@@ -97,6 +100,7 @@ impl From<&EntityInfo> for TableShape {
         let columns = entity.columns.iter().map(|column| ColumnShape {
             name: column.name.to_string(),
             sql: vec![column.sql.to_string()],
+            size: column.size,
             labels: column.sql.labels(),
             nullable: column.nullable,
             required: !column.nullable,

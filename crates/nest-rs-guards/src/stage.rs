@@ -6,7 +6,10 @@ use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nest_rs_core::__private::{ClassGate, ResolvedLayer, carries, withhold_from_reads};
+use nest_rs_core::__private::{
+    AttachedLocale, ClassGate, ResolvedLayer, carries, pending_of, speaks_several,
+    withhold_from_reads,
+};
 use nest_rs_core::{AmbientValue, Continuation, UnitContext};
 
 use crate::denial::{anonymous_denial, by_cause, denial_of};
@@ -47,7 +50,7 @@ impl Refused {
     /// The denial to render, a guard's filed first as `message` on the unit
     /// `cx`: the one line its denial files, on the target the guard declares.
     pub fn into_denial(self, message: &'static str, cx: &UnitContext<'_>) -> Denial {
-        match self {
+        let denial = match self {
             Self::Guard {
                 guard,
                 target,
@@ -57,7 +60,8 @@ impl Refused {
                 denial
             }
             Self::Filed(denial) => denial,
-        }
+        };
+        denial.spoken_by(cx)
     }
 
     /// [`into_denial`](Self::into_denial) for a unit run once per parent, a
@@ -74,7 +78,7 @@ impl Refused {
             Self::Guard { guard, denial, .. }
                 if !first(format!("{guard} {}", denial.http_status())) =>
             {
-                denial
+                denial.spoken_by(cx)
             }
             refused => refused.into_denial(message, cx),
         }
@@ -180,6 +184,22 @@ impl AmbientValue for RefusalMark {
     }
 }
 
+/// The language the guards of the running stage attached.
+pub fn attached_locale(cx: &UnitContext<'_>) -> Option<AttachedLocale> {
+    speaks_several()
+        .then(|| AttachedLocale::of(pending_of(cx)))
+        .flatten()
+}
+
+/// Run a guard's `check` speaking the language an earlier one attached: what a stage
+/// attaches is ambient once it passed, and a denial is said before.
+pub async fn speaking<F: Future>(attached: Option<AttachedLocale>, check: F) -> F::Output {
+    match attached {
+        Some(locale) => locale.speaking(check).await,
+        None => check.await,
+    }
+}
+
 /// Run every guard of `chain` on the unit `cx` describes through
 /// [`Guard::check`], in order, then refuse a caller they admitted without the
 /// `needed` principal, then the posture's class `gate`, leaving what they
@@ -197,8 +217,7 @@ pub async fn check_guards(
         // `as_ref()`: dispatch on the erased guard — the `Guard for Arc<T>`
         // blanket would nest a second boxed future per check.
         let guard = entry.layer.as_ref();
-        guard
-            .check(cx)
+        speaking(attached_locale(cx), guard.check(cx))
             .await
             .map_err(|denial| Refused::by(entry.name, guard, denial))?;
     }

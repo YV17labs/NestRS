@@ -6,7 +6,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
 
-use nest_rs_core::__private::{MetaValue, TenantId, field, short_type_name, shorten};
+use nest_rs_core::__private::{
+    Locale, MetaValue, SavedLocale, TenantId, field, saved_locale, sentence, short_type_name,
+    shorten,
+};
 use nest_rs_core::{
     AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
     ProviderResidency, Unanswered, UnitContext, async_trait, within,
@@ -17,7 +20,7 @@ use nest_rs_http::__private::RejectedCredential;
 use nest_rs_http::HttpView;
 
 use crate::PrincipalIdentity;
-use crate::error::{AuthError, UNAVAILABLE, UnansweredError};
+use crate::error::{AuthError, UnansweredError};
 use crate::strategy::{AUTHENTICATE_TIMEOUT, Strategy};
 
 /// The edge this guard authenticates on: `http` whichever edge the request is
@@ -32,14 +35,13 @@ mod reason {
 }
 
 /// The authentication guard: runs a [`Strategy`] on the request, attaches the
-/// resulting principal — its granted scopes and the tenant it acts within
-/// beside it — for the rest of the request, and records `actor_id` on the
-/// span. Generic over the
-/// strategy `S`. Bind it via `#[use_guards]` / `GlobalGuards`; on a
-/// `#[public]` route it authenticates opportunistically but never rejects, and
-/// on an in-band endpoint (`/graphql`) it admits an anonymous request while
-/// still refusing a credential that does not verify, and refuses that caller on
-/// each gated unit the request carries.
+/// resulting principal — its granted scopes, the tenant it acts within and the
+/// language it is spoken to in beside it — for the rest of the request, and
+/// records `actor_id` on the span. Generic over the strategy `S`. Bind it via
+/// `#[use_guards]` / `GlobalGuards`; on a `#[public]` route it authenticates
+/// opportunistically but never rejects, and on an in-band endpoint (`/graphql`)
+/// it admits an anonymous request while still refusing a credential that does
+/// not verify, and refuses that caller on each gated unit the request carries.
 ///
 /// It waits for the strategy no longer than [`AUTHENTICATE_TIMEOUT`]: a
 /// strategy silent past it, or one that panics, is denied on every route,
@@ -226,8 +228,8 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
 )]
 pub enum Verdict {
     /// The strategy authenticated the caller: its principal is attached, with
-    /// the scopes it was granted and the tenant it acts within, and its
-    /// `actor_id` recorded.
+    /// the scopes it was granted, the tenant it acts within and the language it
+    /// is spoken to in, and its `actor_id` recorded.
     Admitted,
     /// The strategy refused the credential, or found none; nothing is filed.
     Refused(AuthError),
@@ -259,8 +261,8 @@ pub fn check_unit<P: AmbientValue>(
 /// Run `strategy` on the request `cx` dispatches, as every guard over a
 /// [`Strategy`] runs it: within [`AUTHENTICATE_TIMEOUT`], a panic contained,
 /// and on success the principal attached for the rest of the request — its
-/// granted scopes and its tenant beside it — and its `actor_id` recorded on
-/// the span and in the ambient context.
+/// granted scopes, its tenant and its language beside it — and its `actor_id`
+/// recorded on the span and in the ambient context.
 ///
 /// The JWT strategy answers at the first poll — against a static key, or a
 /// JWK Set already held — so the common path pays no timer. `Err` is a unit
@@ -271,6 +273,11 @@ pub async fn authenticate<S: Strategy>(
     cx: &mut UnitContext<'_>,
 ) -> Result<Verdict, Denial> {
     let name = std::any::type_name::<S>();
+    // Ahead of the outcome: whoever is refused or let through is answered in a language an
+    // account would have changed.
+    if S::Principal::LOCALE.is_some() {
+        cx.attach(saved_locale());
+    }
     let request = HttpView::of(cx)?.request_mut();
     let outcome = match within(AUTHENTICATE_TIMEOUT, strategy.authenticate(request)).await {
         Ok(outcome) => outcome,
@@ -298,7 +305,7 @@ pub async fn authenticate<S: Strategy>(
                     },
                 ),
             };
-            let denial = Denial::unavailable(None, UNAVAILABLE)
+            let denial = Denial::unavailable(None, sentence::AUTHENTICATION_UNAVAILABLE)
                 .with_reason(reason)
                 .with_source(cause);
             return Ok(Verdict::Unavailable(denial));
@@ -320,7 +327,8 @@ pub async fn authenticate<S: Strategy>(
 }
 
 /// Make `principal` the request's: its actor on the span (`enduser.id`) and in
-/// the ambient context (`actor_id`), its granted scopes and its tenant beside it.
+/// the ambient context (`actor_id`), its granted scopes, its tenant and its language
+/// beside it.
 fn attach<P: PrincipalIdentity + AmbientValue>(
     cx: &mut UnitContext<'_>,
     principal: P,
@@ -343,6 +351,11 @@ fn attach<P: PrincipalIdentity + AmbientValue>(
     // The tenant comes off the verified principal and nothing else.
     if let Some(tenant) = principal.tenant_id().and_then(TenantId::new) {
         cx.attach(tenant);
+    }
+    // One the app does not speak leaves what the request was answered in without it.
+    let locale = P::LOCALE.and_then(|read| read(&principal));
+    if let Some(locale) = locale.as_deref().and_then(Locale::matching) {
+        cx.attach(SavedLocale(Some(locale)));
     }
     cx.attach(principal);
 }

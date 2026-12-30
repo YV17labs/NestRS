@@ -1,9 +1,10 @@
 //! [`Put`], what an upload stores beside its bytes, and the headers S3 carries
-//! it in: `Content-Type`, and one `x-amz-meta-<name>` per user metadata entry.
+//! it in: `Content-Type`, `Cache-Control`, and one `x-amz-meta-<name>` per user
+//! metadata entry.
 
 use std::collections::HashSet;
 
-use http::header::{CONTENT_TYPE, HeaderName, HeaderValue};
+use http::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue};
 use object_store::{Attribute, Attributes};
 
 use crate::error::{Result, StorageError};
@@ -11,8 +12,8 @@ use crate::error::{Result, StorageError};
 /// The prefix S3 stores a user metadata entry's name under.
 pub(crate) const USER_METADATA_PREFIX: &str = "x-amz-meta-";
 
-/// Why a content type or a user metadata value the store would not hold as
-/// written is refused.
+/// Why a content type, a cache policy or a user metadata value the store would
+/// not hold as written is refused.
 const NOT_A_HEADER_VALUE: &str = "holds a value the store does not hold as written: printable \
                                   ASCII, neither blank nor padded, no two spaces in a row";
 
@@ -36,6 +37,11 @@ const NOT_A_SIGNED_VALUE: &str = "holds a space or a comma, which a presigned `P
                                   SigV4 signs a run of spaces as one, and a header's lines as \
                                   one value joined by commas";
 
+/// Why a cache policy a presigned `PUT` cannot bind is refused.
+const NOT_A_SIGNED_POLICY: &str = "holds a comma no space follows, which a presigned `PUT` cannot \
+                                   bind: SigV4 signs a header's lines as one value joined by \
+                                   commas; write one space after each, as in `private, no-cache`";
+
 /// What an upload stores beside its bytes, the one value
 /// [`put_bytes`](crate::Storage::put_bytes),
 /// [`put_stream`](crate::Storage::put_stream) and
@@ -44,18 +50,21 @@ const NOT_A_SIGNED_VALUE: &str = "holds a space or a comma, which a presigned `P
 /// Each call refuses a `Put` with [`StorageError::InvalidArgument`] before
 /// anything reaches a backend, naming the field and never its value, unless:
 ///
-/// - the content type and every user metadata value is printable ASCII, not
-///   blank, not padded with spaces, and holds no two spaces in a row: a value
-///   the store holds as written;
+/// - the content type, the cache policy and every user metadata value is
+///   printable ASCII, not blank, not padded with spaces, and holds no two spaces
+///   in a row: a value the store holds as written;
 /// - every user metadata name is an HTTP token — one or more ASCII letters,
 ///   digits or any of ``!#$%&'*+-.^_`|~`` — stored lowercased;
 /// - no two names differ only by letter case;
 /// - the user metadata stays within 2 KB, each entry counted as its header's
 ///   name, `x-amz-meta-` included, plus its value;
-/// - for `presign_put`, no value holds a space or a comma, the content type
-///   included: SigV4's canonical form signs a run of spaces as one and a
-///   header's lines joined by commas, so a URL would not bind such a value as
-///   written. Write `text/plain;charset=utf-8`, not `text/plain; charset=utf-8`.
+/// - for `presign_put`, neither the content type nor a user metadata value
+///   holds a space or a comma: SigV4's canonical form signs a run of spaces as
+///   one and a header's lines joined by commas, so a URL would not bind such a
+///   value as written. Write `text/plain;charset=utf-8`, not `text/plain; charset=utf-8`.
+///   A cache policy holds spaces, and commas each followed by one: write
+///   `private, no-store`, not `private,no-store`, which its uploader could split
+///   over two lines. `head` returns it as the uploader spaced it.
 ///
 /// A presigned `PUT` binds each value it signs, up to Unicode whitespace
 /// padding a store's verifier may fold: RustFS 1.0.5 then keeps the value as an
@@ -68,18 +77,30 @@ pub struct Put {
     /// The `Content-Type` the object is stored with — `application/octet-stream`
     /// for any.
     pub content_type: String,
+    /// The `Cache-Control` the object is stored with and served under, such as
+    /// `public, max-age=31536000, immutable`; `None` stores it without one.
+    pub cache_control: Option<String>,
     /// The name/value pairs stored beside the object as its user metadata
     /// (S3's `x-amz-meta-<name>`), under each name lowercased.
     pub user_metadata: Vec<(String, String)>,
 }
 
 impl Put {
-    /// An upload storing its object as `content_type`, with no user metadata.
+    /// An upload storing its object as `content_type`, with no cache policy
+    /// and no user metadata.
     pub fn new(content_type: impl Into<String>) -> Self {
         Self {
             content_type: content_type.into(),
+            cache_control: None,
             user_metadata: Vec::new(),
         }
+    }
+
+    /// The same upload, its object served under the `cache_control` policy.
+    #[must_use]
+    pub fn with_cache_control(mut self, cache_control: impl Into<String>) -> Self {
+        self.cache_control = Some(cache_control.into());
+        self
     }
 
     /// The same upload, its user metadata replaced by `user_metadata`.
@@ -96,14 +117,24 @@ impl Put {
     }
 
     /// Each header the upload is sent with — its name, its value on the wire
-    /// and the value as written — `Content-Type` first, then the user metadata
-    /// in order; refused, naming the field and never its value, by the first
-    /// rule broken, each checked over every entry before the next: a header
-    /// carries the content type, every name, every value; no two names differ
-    /// by letter case alone; the whole stays within [`USER_METADATA_LIMIT`].
+    /// and the value as written — `Content-Type` first, then `Cache-Control`,
+    /// then the user metadata in order; refused, naming the field and never its
+    /// value, by the first rule broken, each checked over every entry before the
+    /// next: a header carries the content type, the cache policy, every name,
+    /// every value; no two names differ by letter case alone; the whole stays
+    /// within [`USER_METADATA_LIMIT`].
     pub(crate) fn headers(&self) -> Result<Vec<(HeaderName, HeaderValue, &str)>> {
         let content_type = header_value(&self.content_type)
             .ok_or(refused("Put::content_type", NOT_A_HEADER_VALUE))?;
+        let cache_control = self
+            .cache_control
+            .as_deref()
+            .map(|said| {
+                header_value(said)
+                    .map(|wire| (CACHE_CONTROL, wire, said))
+                    .ok_or(refused("Put::cache_control", NOT_A_HEADER_VALUE))
+            })
+            .transpose()?;
         let names = self
             .user_metadata
             .iter()
@@ -136,6 +167,7 @@ impl Put {
             return Err(refused("Put::user_metadata", PAST_LIMIT));
         }
         let mut headers = vec![(CONTENT_TYPE, content_type, self.content_type.as_str())];
+        headers.extend(cache_control);
         headers.extend(
             names
                 .into_iter()
@@ -146,18 +178,33 @@ impl Put {
         Ok(headers)
     }
 
-    /// [`headers`](Self::headers) as a presigned `PUT` signs them: refused,
-    /// the content type first, when a value holds a space or a comma, which
-    /// SigV4 signs as other sendings too.
+    /// [`headers`](Self::headers) as a presigned `PUT` signs them: refused, in
+    /// their order, by the first whose value SigV4 signs as another's too.
     pub(crate) fn signed_headers(&self) -> Result<Vec<(HeaderName, HeaderValue, &str)>> {
         let headers = self.headers()?;
-        if let Some((name, _, _)) = headers.iter().find(|(_, _, said)| !signed_as_itself(said)) {
-            let argument = if *name == CONTENT_TYPE {
-                "Put::content_type"
+        for (name, _, said) in &headers {
+            let (argument, reason, bound) = if *name == CACHE_CONTROL {
+                (
+                    "Put::cache_control",
+                    NOT_A_SIGNED_POLICY,
+                    signed_on_one_line(said),
+                )
+            } else if *name == CONTENT_TYPE {
+                (
+                    "Put::content_type",
+                    NOT_A_SIGNED_VALUE,
+                    signed_as_itself(said),
+                )
             } else {
-                "Put::user_metadata"
+                (
+                    "Put::user_metadata",
+                    NOT_A_SIGNED_VALUE,
+                    signed_as_itself(said),
+                )
             };
-            return Err(refused(argument, NOT_A_SIGNED_VALUE));
+            if !bound {
+                return Err(refused(argument, reason));
+            }
         }
         Ok(headers)
     }
@@ -170,7 +217,8 @@ impl Put {
             .into_iter()
             .map(|(name, _, said)| {
                 let attribute = match name.as_str().strip_prefix(USER_METADATA_PREFIX) {
-                    Some(name) => Attribute::Metadata(name.to_owned().into()),
+                    Some(entry) => Attribute::Metadata(entry.to_owned().into()),
+                    None if name == CACHE_CONTROL => Attribute::CacheControl,
                     None => Attribute::ContentType,
                 };
                 (attribute, said.to_owned())
@@ -205,6 +253,15 @@ fn signed_as_itself(value: &str) -> bool {
     !value.contains([' ', ','])
 }
 
+/// Whether no sending of `policy` over several lines is signed as it is: SigV4
+/// joins a header's lines with bare commas, each line trimmed, so a comma a
+/// space follows joins none. A run of spaces is still signed as one, and says
+/// the same list of directives (RFC 9110 §5.6.1). Split, a server keeping the
+/// first line alone would serve `private,no-store` without its `no-store`.
+fn signed_on_one_line(policy: &str) -> bool {
+    policy.split(',').skip(1).all(|rest| rest.starts_with(' '))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -213,8 +270,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_put_says_its_type_then_each_name_lowercased_under_s3s_prefix() {
+    fn a_put_says_its_type_its_cache_policy_then_each_name_lowercased_under_s3s_prefix() {
         let put = Put::new("text/csv")
+            .with_cache_control("private, no-cache")
             .with_user_metadata([("Environment", "staging"), ("workspace-id", "ws 1")]);
         let headers = put.headers().expect("every header carries it");
         assert_eq!(
@@ -224,6 +282,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 ("content-type", "text/csv"),
+                ("cache-control", "private, no-cache"),
                 ("x-amz-meta-environment", "staging"),
                 ("x-amz-meta-workspace-id", "ws 1"),
             ]
@@ -232,6 +291,7 @@ mod tests {
         let attributes = put.attributes().expect("every header carries it");
         for (attribute, value) in [
             (Attribute::ContentType, "text/csv"),
+            (Attribute::CacheControl, "private, no-cache"),
             (Attribute::Metadata("environment".into()), "staging"),
             (Attribute::Metadata("workspace-id".into()), "ws 1"),
         ] {
@@ -241,7 +301,7 @@ mod tests {
                 "{attribute:?}"
             );
         }
-        assert_eq!(attributes.len(), 3);
+        assert_eq!(attributes.len(), 4);
     }
 
     #[test]
@@ -273,6 +333,13 @@ mod tests {
             )
         })
         .collect();
+        for policy in ["", " no-store", "public,  zzqx", "zzqx\r\nx-injected: yes"] {
+            cases.push((
+                Put::new("text/csv").with_cache_control(policy),
+                "Put::cache_control",
+                NOT_A_HEADER_VALUE,
+            ));
+        }
         for name in ["", "work space", "zzqx:b", "zzqxé", "zzqx\n"] {
             cases.push((
                 Put::new("text/csv").with_user_metadata([(name, "v")]),
@@ -329,6 +396,18 @@ mod tests {
             (
                 Put::new("").with_user_metadata([("a b", "v")]),
                 "Put::content_type",
+                NOT_A_HEADER_VALUE,
+            ),
+            (
+                Put::new("").with_cache_control(""),
+                "Put::content_type",
+                NOT_A_HEADER_VALUE,
+            ),
+            (
+                Put::new("text/csv")
+                    .with_cache_control("")
+                    .with_user_metadata([("a b", "v")]),
+                "Put::cache_control",
                 NOT_A_HEADER_VALUE,
             ),
             (
@@ -412,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn a_presigned_put_signs_no_value_holding_a_space_or_a_comma_and_an_upload_still_carries_it() {
+    fn a_presigned_put_signs_no_value_it_cannot_bind_and_an_upload_still_carries_it() {
         let cases = [
             (
                 Put::new("text/plain; charset=utf-8"),
@@ -459,6 +538,13 @@ mod tests {
                 "Put::user_metadata",
                 DUPLICATE_NAME,
             ),
+            (
+                Put::new("text/csv")
+                    .with_cache_control("zzqx,no-store")
+                    .with_user_metadata([("k", "zzqx 1")]),
+                "Put::cache_control",
+                NOT_A_SIGNED_POLICY,
+            ),
         ];
         for (put, argument, reason) in cases {
             let refused = put
@@ -476,7 +562,7 @@ mod tests {
             for part in ["zzqx", "charset", "boundary"] {
                 assert!(!printed.contains(part), "{put:?}: {printed}");
             }
-            if reason == NOT_A_SIGNED_VALUE {
+            if [NOT_A_SIGNED_VALUE, NOT_A_SIGNED_POLICY].contains(&reason) {
                 put.headers().expect("an upload carries it");
             }
         }
@@ -583,6 +669,23 @@ mod tests {
                 assert_eq!(put.signed_headers().is_ok(), only, "{value:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_presigned_put_signs_no_cache_policy_a_split_over_lines_is_signed_as() {
+        let lines: Vec<String> = (0..=4)
+            .flat_map(|length| spelled(&['a', ' ', ','], length))
+            .collect();
+        let sendings = sendings(&lines, is_field_space);
+        let signed = |policy: &str| {
+            let put = Put::new("text/csv").with_cache_control(policy);
+            put.signed_headers().is_ok()
+        };
+        for policy in lines.iter().filter(|line| signed(line)) {
+            let alike = &sendings[&signed_for(&[policy], is_field_space)];
+            assert!(alike.iter().all(|sent| sent.len() == 1), "{policy:?}");
+        }
+        assert!(signed("a, a"));
     }
 
     #[test]

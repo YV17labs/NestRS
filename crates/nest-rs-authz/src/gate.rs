@@ -5,21 +5,13 @@
 
 use std::any::TypeId;
 
+use nest_rs_core::__private::sentence;
 use nest_rs_core::{Edge, Failure, Posture, ServedAddress, UnitContext};
 use nest_rs_guards::__private::{NoCredential, UNAUTHENTICATED};
 use nest_rs_guards::Denial;
 
 use crate::grantable::Named;
 use crate::{Ability, Action, ActionMarker, Grantable};
-
-/// What a refused caller is told when its principal holds no grant on the
-/// class, or a denial nothing narrows bars it.
-const FORBIDDEN: &str = "forbidden";
-
-/// What a refused caller is told when its token is too narrow: RFC 6750 §3.1's
-/// description of `insufficient_scope`, one sentence on every edge.
-pub(crate) const INSUFFICIENT_SCOPE: &str =
-    "the request requires higher privileges than provided by the access token";
 
 /// What a unit no ability reached is refused with, opaquely: a wiring defect,
 /// one sentence wherever the gate runs.
@@ -280,15 +272,18 @@ pub(crate) fn decide(
         return Ok(());
     }
     if ability.denied_outright(action, class) {
-        return Err((reason::CLASS_DENIED, Denial::forbidden(FORBIDDEN)));
+        return Err((reason::CLASS_DENIED, Denial::forbidden(sentence::FORBIDDEN)));
     }
     let missing = ability.missing_scopes(action, class);
     if missing.is_empty() {
-        return Err((reason::NO_CLASS_GRANT, Denial::forbidden(FORBIDDEN)));
+        return Err((
+            reason::NO_CLASS_GRANT,
+            Denial::forbidden(sentence::FORBIDDEN),
+        ));
     }
     Err((
         reason::INSUFFICIENT_SCOPE,
-        Denial::insufficient_scope(missing, INSUFFICIENT_SCOPE),
+        Denial::insufficient_scope(missing, sentence::INSUFFICIENT_SCOPE),
     ))
 }
 
@@ -438,7 +433,7 @@ mod tests {
         let empty = AbilityBuilder::new().build().expect("no rule builds");
         let refused = gated(&GATED, Some(empty)).expect_err("no grant");
         assert_eq!(denial(&refused).http_status(), 403);
-        assert_eq!(denial(&refused).message(), FORBIDDEN);
+        assert_eq!(denial(&refused).message(), sentence::FORBIDDEN);
         let line = logs.expect_one(crate::TARGET, "authorization denied");
         assert_eq!(
             line.field("reason").as_deref(),
@@ -465,7 +460,7 @@ mod tests {
             .expect_err("the denial holds for every row");
 
         assert_eq!(denial(&refused).http_status(), 403);
-        assert_eq!(denial(&refused).message(), FORBIDDEN);
+        assert_eq!(denial(&refused).message(), sentence::FORBIDDEN);
         assert_eq!(denial(&refused).bearer_error(), None);
         assert!(
             denial(&refused).required_scopes().is_empty(),

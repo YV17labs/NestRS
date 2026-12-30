@@ -257,3 +257,13 @@ Two answers named a class that did not hold. Changed under the directive of
   `invalid_params`, JSON-RPC's own code for an argument refused, whoever refused
   it; any other `4xx` is `invalid_request`, a `5xx` `internal_error`.
 
+## 2026-12-29 — the detail is said in the reader's language, the class never is
+
+- **Decided**: `detail` and a field map's `message` are sentences for a person, said in the
+  language of the unit answered; `code`, `title`, `reason`, a `WWW-Authenticate` challenge and a
+  protocol's own error stay in English, since a program reads them. RFC 9457 §3.1 lets `title`
+  be localized: it stays, because clients match it all the same.
+- **Said where it is written.** The value carries its English sentence to the edge, so the line
+  and the dead letter hold that one whatever the reader's language.
+- **Each rule of a field map carries a `message` beside its `code`**, which only a rule writing
+  its own did.

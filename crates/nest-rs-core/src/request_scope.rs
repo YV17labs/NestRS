@@ -112,6 +112,15 @@ pub(crate) fn install<F: Future>(
     Install::new(move || extended(added()), fut)
 }
 
+/// Run `f` with `added` merged into what the running unit carries: [`install`] for
+/// what is no future.
+pub(crate) fn enter<T>(added: Entries, f: impl FnOnce() -> T) -> T {
+    match extended(added) {
+        Some(ctx) => REQUEST_CTX.sync_scope(ctx, f),
+        None => f(),
+    }
+}
+
 pin_project_lite::pin_project! {
     /// `fut` under the context `derive` returns at its first poll, so an install
     /// built as another's argument merges into what the outer one installed.
@@ -429,10 +438,7 @@ impl AnswerContext {
     /// Run `f` with what was captured merged over the running unit's values:
     /// synchronous, for a stream's poll.
     pub fn enter<T>(&self, f: impl FnOnce() -> T) -> T {
-        match self.0.as_deref().cloned().and_then(extended) {
-            Some(ctx) => REQUEST_CTX.sync_scope(ctx, f),
-            None => f(),
-        }
+        enter(self.0.as_deref().cloned().unwrap_or_default(), f)
     }
 }
 

@@ -307,6 +307,8 @@ a factory, client or enum.
   dispatch to (a guard declaring `GuardFor<HttpView>` and `GuardFor<WsView>`)
   sits at the crate or module root, or the other edges need that edge's feature
   to reach it.
+- **A crate's sentences are in `locales/`**, beside its `Cargo.toml`: one file
+  per language, one section per module, by the module's name.
 - `mod.rs` and `lib.rs` carry `mod`, `pub use` and, where the crate writes doc
   comments, a `//!` — no logic.
 - An injected service field is `svc`, or `<name>_svc` beside others; other

@@ -22,6 +22,11 @@ struct Charge {
     amount: u64,
 }
 
+/// What `amount` is refused for.
+fn too_low() -> serde_json::Value {
+    serde_json::json!({ "code": "range", "message": "must be at least 1" })
+}
+
 /// Counts the bodies a handler reached, so a refusal is seen to run before it.
 static CHARGED: AtomicU32 = AtomicU32::new(0);
 
@@ -260,7 +265,7 @@ async fn a_map_body_whose_values_declare_rules_is_refused_before_the_handler() {
     assert_eq!(problem["detail"], "validation failed", "{problem}");
     assert_eq!(
         problem["errors"],
-        serde_json::json!({ "0": { "amount": [{ "code": "range" }] } }),
+        serde_json::json!({ "0": { "amount": [too_low()] } }),
     );
     assert!(
         !body.contains("draft"),
@@ -321,7 +326,7 @@ async fn a_body_of_grouped_maps_is_refused_by_position_before_the_handler() {
     assert_eq!(problem["detail"], "validation failed", "{problem}");
     assert_eq!(
         problem["errors"],
-        serde_json::json!({ "1": { "0": { "amount": [{ "code": "range" }] } } }),
+        serde_json::json!({ "1": { "0": { "amount": [too_low()] } } }),
     );
     assert!(
         !body.contains("draft"),
@@ -355,8 +360,8 @@ async fn a_list_body_is_refused_by_the_position_of_each_failing_item() {
     assert_eq!(
         problem["errors"],
         serde_json::json!({
-            "1": { "amount": [{ "code": "range" }] },
-            "2": { "amount": [{ "code": "range" }] },
+            "1": { "amount": [too_low()] },
+            "2": { "amount": [too_low()] },
         }),
     );
     assert_eq!(CHARGED.load(Ordering::SeqCst), before, "the handler ran");
@@ -386,7 +391,7 @@ async fn a_body_of_pairs_is_refused_by_the_position_of_the_failing_element() {
     assert_eq!(problem["detail"], "validation failed", "{problem}");
     assert_eq!(
         problem["errors"],
-        serde_json::json!({ "1": { "1": { "amount": [{ "code": "range" }] } } }),
+        serde_json::json!({ "1": { "1": { "amount": [too_low()] } } }),
     );
     assert!(
         !body.contains("draft"),
@@ -417,7 +422,7 @@ async fn posted(client: &crate::Client, path: &str, body: &[u8]) -> nest_rs_test
 async fn a_boxed_list_or_a_pair_bare_or_piped_is_refused_by_position_before_the_pipe_and_the_handler()
  {
     let client = crate::boot::<PipeModule>().await;
-    let second_out_of_range = serde_json::json!({ "1": { "amount": [{ "code": "range" }] } });
+    let second_out_of_range = serde_json::json!({ "1": { "amount": [too_low()] } });
 
     for (path, refused, kept, answer) in [
         (

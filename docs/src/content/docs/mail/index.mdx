@@ -10,7 +10,7 @@ import { Aside } from '@astrojs/starlight/components';
 A mail is a struct under [`#[mail]`](/decorators/#mail), and an HTML file beside it that
 writes its fields:
 
-```rust title="crates/features/src/posts/mail.rs (from the demo)"
+```rust title="crates/features/src/posts/mail.rs"
 use nest_rs::mail::{MailAttachment, mail};
 
 #[mail(subject = "Your post is published", html)]
@@ -21,7 +21,7 @@ pub struct PostPublishedMail<'a> {
 }
 ```
 
-```html title="crates/features/src/posts/post_published.html (from the demo)"
+```html title="crates/features/src/posts/post_published.html"
 <h1>Your post is published</h1>
 <p>Hello {{ author }},</p>
 <p><strong>{{ title }}</strong> is now online. A copy of it comes with this mail.</p>
@@ -734,7 +734,7 @@ holds that there is none.
 The app that pushes is captured the same way, and the test reads the words and the files
 its reader would get. `text()` is read off the HTML:
 
-```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
+```rust title="apps/api/tests/e2e/posts.rs"
 let app = boot_with(
     TestApp::builder()
         .provide(RedisDatabase::PostsNotify.config())

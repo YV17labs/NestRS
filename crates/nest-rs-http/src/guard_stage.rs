@@ -19,8 +19,8 @@ use nest_rs_core::__private::{
 };
 use nest_rs_core::{AmbientValue, DenialDocument, Failure, Handler, UnitContext};
 use nest_rs_guards::__private::{
-    NeededPrincipal, RefusalMark, Refused, denial_code, denial_of, identifying_guard, produces,
-    required_principal_absent,
+    NeededPrincipal, RefusalMark, Refused, attached_locale, client_message, denial_code, denial_of,
+    identifying_guard, produces, required_principal_absent, speaking,
 };
 use nest_rs_guards::{BearerErrorCode, Denial, Guard, RequiredScopes};
 
@@ -77,7 +77,7 @@ async fn run_guards(
         // `as_ref()`: dispatch on the erased guard — the `Guard for Arc<T>`
         // blanket would nest a second boxed future per check.
         let guard = entry.layer.as_ref();
-        if let Err(denial) = guard.check_http(cx).await {
+        if let Err(denial) = speaking(attached_locale(cx), guard.check_http(cx)).await {
             return Err(refused_by(entry.name, guard, denial, cx));
         }
         // An answer is a refusal's own: one a guard that admitted left is never
@@ -433,7 +433,7 @@ pub(crate) fn denial_response(denial: &Denial) -> Response {
         StatusCode::from_u16(denial.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut problem = ProblemDetails::about_blank(status).with_code(denial_code(denial));
     if status.is_client_error() {
-        problem = problem.with_detail(denial.message().to_owned());
+        problem = problem.with_detail(client_message(denial));
     }
     let mut response = problem.into_response();
     // RFC 6750 §3/§3.1: a rejected credential names its code. Not gated on the

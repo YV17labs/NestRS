@@ -1,0 +1,5 @@
+error: no sentence is written yet: a file of `locales/`, beside this crate's `Cargo.toml`, holds one language, `locales/en.toml`
+ --> tests/integration/diagnostics/i18n/t_in_a_crate_with_no_locales.rs:6:23
+  |
+6 |     println!("{}", t!("orders.greeting"));
+  |                       ^^^^^^^^^^^^^^^^^

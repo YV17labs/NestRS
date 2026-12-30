@@ -817,8 +817,8 @@ one way, its fields over `OpenTelemetryConfig::default()` or `from_env()`, and
 - **HTTP/protobuf alone.** An `OTEL_EXPORTER_OTLP_PROTOCOL` naming gRPC is
   refused rather than protobuf sent to a port expecting gRPC.
 - **W3C Baggage reaches the queue alone**: a job carries its `baggage` onto
-  every push it makes, and no HTTP, WebSocket, GraphQL or MCP request reads or
-  answers one.
+  every push it makes, its [reader's language](/i18n/#following-the-reader) in it, and no
+  HTTP, WebSocket, GraphQL or MCP request reads or answers one.
 - **No dashboard is built.** Operating the backend is its own tooling's.
 
 ## What fails if you get it wrong

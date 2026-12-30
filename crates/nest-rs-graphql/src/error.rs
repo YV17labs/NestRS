@@ -201,8 +201,8 @@ pub fn problem_error<E: ToProblem>(error: &E) -> Error {
 
 /// A field map as an extension's value. Plain JSON always converts; a failure
 /// would drop the field map, not the error.
-fn field_map(errors: &serde_json::Value) -> Option<async_graphql::Value> {
-    async_graphql::Value::from_json(errors.clone()).ok()
+fn field_map(errors: serde_json::Value) -> Option<async_graphql::Value> {
+    async_graphql::Value::from_json(errors).ok()
 }
 
 /// A problem in GraphQL's form: its code, its RFC 9457 `type` and `title`

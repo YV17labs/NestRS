@@ -86,12 +86,18 @@ outside the caller's org answers `403`, an absent one `404`.
 | `@nestjs/resilience` | `#[resilient(...)]` ([carrying it over](#carrying-resilience-over)) |
 | `@nestjs/mail`: `mailer.send(WelcomeMail, { to, data })` | `#[mail]`, its struct pushed on `MailQueue` or sent by `Mailer` ([Mail](/mail/)) |
 | a mail's template, its layout, its derived text | [an HTML file named after the struct](/mail/templates/), compiled with the app |
-| a mail's locale variants | [`subject("en" = "…", "fr" = "…")`](/mail/templates/#writing-in-several-languages), one HTML file per language |
+| a mail's locale variants | [`subject = t!("…")`](/mail/templates/#writing-in-several-languages), one HTML file per language |
 | an image attached with a `cid` | [`<img src="logo.png">`](/mail/templates/#showing-an-image), a file beside the template or a field |
 | the file transport | [`<PREFIX>_MAIL__URL=file:///`](/mail/#reading-mails-in-development), each mail a page to open |
 | a mail's attachments, its headers | [a field holding a `MailAttachment`](/mail/#carrying-files), [`headers(…)`](/mail/#writing-headers) |
 | `InMemoryMailTransport` | [`mail_capture()`](/mail/#testing), and `link()` to follow a mail's link |
 | `SmtpTransport`'s `dkim` | [`<PREFIX>_MAIL__DKIM_*`](/mail/deliverability/) |
+| `@nestjs/i18n`: `I18nModule.forRoot()`, its resolvers | [`Accept-Language`](/i18n/#answering-in-the-clients) with nothing to import, and [an interceptor](/i18n/#reading-it-elsewhere) for another source |
+| `src/i18n/en/orders.json` | [`locales/en.toml`](/i18n/#naming-a-sentence), one section per module |
+| `i18nService.t('orders.confirmed', { args })`, `t()` | [`t!("orders.confirmed", id)`](/i18n/#filling-a-value-in), its arguments checked too |
+| `I18nValidationPipe`, `i18nValidationMessage()` | [each rule of an `#[input]`](/i18n/#wording-a-validation-rule), said already |
+| `formatNumber()`, `formatDate()` | [`number(…)`, `date(…)`](/i18n/#writing-numbers-and-dates) |
+| `missingKey: 'throw'` | a sentence one language lacks does not compile |
 | `createCipheriv` from `node:crypto` | [`Encrypter`](/encryption/), and `encrypted` on a queue |
 | `Test.createTestingModule()` | `TestApp` booting the real `ApiModule` |
 | `createApplicationContext()` | `build()`, `init()`, `close()` ([no server](/fundamentals/lifecycle/#running-without-serving)) |
@@ -102,7 +108,9 @@ outside the caller's org answers `403`, an absent one `404`.
 The mail rows were read in `@nestjs/mail` 1.0.1 on 2026-12-23. Two reflexes change with
 them: a mail pushed in the transaction that decided it is sent with no outbox handler to
 write, and a server refusing the sign-in (`535`) is tried again, since an operator mends a
-credential.
+credential. The translation rows were read in `@nestjs/i18n` 1.0.1 on 2026-12-29: its
+currency and percent styles, and its catalogs reloaded while the app runs, have no
+counterpart here.
 
 ## Composing modules
 

@@ -44,10 +44,10 @@ pub enum HostMount {
 }
 
 /// What one host runs on, submitted by the decorator that makes a provider an
-/// edge's host, so what is linked and listed by no module the app reaches
-/// brings nothing.
+/// edge's host, or by a module for itself, so what is linked and listed by no module the
+/// app reaches brings nothing.
 pub struct HostRuntime {
-    /// The host provider's type.
+    /// The host's type, a provider or a module.
     pub host: fn() -> TypeId,
     /// That type's name, shortened where a line gives it.
     pub name: fn() -> &'static str,

@@ -54,3 +54,9 @@ given a partial impl.
   for a hypothetical user. One that must, writes both impls.
 - **A struct-level attribute naming the fields** (`#[principal(actor = sub)]`):
   the role sits on the field it reads, where a rename carries it.
+
+## 2026-12-29 — a fourth role, `locale`
+
+`#[principal(locale)]` marks the claim OpenID Connect Core §5.1 calls `locale`. It is read as
+text and matched against the app's languages, ahead of what the client asks for. One the app
+does not speak is left aside: a claim typed `Locale` would refuse the whole credential for it.

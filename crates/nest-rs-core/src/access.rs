@@ -176,13 +176,13 @@ inventory::collect!(HostLayers);
 inventory::collect!(HostRequires);
 
 /// Every module `module` imports: those its `imports = [...]` names, in order,
-/// then what each of its providers' decorators brings.
+/// then what its own decorator brings, then what each of its providers' does.
 fn imported_by(module: &ModuleDescriptor) -> impl DoubleEndedIterator<Item = TypeId> {
+    let listed = module.providers.iter().map(|provider| provider.provider);
     module.imports.iter().map(|import| import()).chain(
-        module
-            .providers
-            .iter()
-            .flat_map(|provider| runtime_modules((provider.provider)())),
+        std::iter::once(module.module)
+            .chain(listed)
+            .flat_map(|host| runtime_modules(host())),
     )
 }
 

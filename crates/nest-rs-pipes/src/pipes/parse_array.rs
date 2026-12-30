@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 use std::str::FromStr;
 
-use nest_rs_core::__private::short_type_name;
+use nest_rs_core::__private::{Sentence, sentence, short_type_name};
 
 use crate::{PipeError, pipe::Pipe};
 
@@ -27,10 +27,12 @@ impl<T: FromStr> Pipe for ParseArray<T> {
             .enumerate()
             .map(|(index, item)| {
                 item.trim().parse::<T>().map_err(|_| {
-                    PipeError::new(format!(
-                        "item {} must be a valid {}",
-                        index + 1,
-                        short_type_name::<T>()
+                    PipeError::__saying(Sentence::new(
+                        sentence::ITEM_NOT_PARSED,
+                        [
+                            ("position", (index + 1).to_string().into()),
+                            ("type", short_type_name::<T>().into()),
+                        ],
                     ))
                 })
             })

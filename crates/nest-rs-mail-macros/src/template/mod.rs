@@ -23,10 +23,13 @@ use html::Reader;
 pub(crate) use write::Known;
 use write::Writer;
 
-/// The code of a mail's HTML, an expression a language, and the names of the fields it
-/// reads.
+/// A mail's HTML, and the names of the fields it reads.
 pub(crate) struct Html {
-    pub(crate) code: Vec<TokenStream>,
+    /// The name of its page, before the language's.
+    pub(crate) stem: String,
+    /// The code of each page, an expression, under the language it is written in; one
+    /// under none where the mail is in one language.
+    pub(crate) pages: Vec<(String, TokenStream)>,
     pub(crate) read: Vec<String>,
     /// Those an `<img>` shows, which are none of the mail's files.
     pub(crate) images: Vec<String>,
@@ -39,11 +42,12 @@ const DOCTYPE: &str = "<!doctype";
 const HEAD: &str = include_str!("head.html");
 
 /// The HTML of `mail`, whose `html` stands at `key`, over the fields it has, `known` and
-/// listed in `fields`: a page in each of `languages`, the first in the file naming none.
+/// listed in `fields`: `welcome.html`, or a page in each language it `is_translated` to,
+/// `welcome.fr.html`.
 pub(crate) fn html(
     mail: &Ident,
     key: Span,
-    languages: &[&str],
+    is_translated: bool,
     known: &[Known],
     fields: &str,
 ) -> syn::Result<Html> {
@@ -51,27 +55,46 @@ pub(crate) fn html(
     let stem = snake_case(named.strip_suffix("Mail").unwrap_or(&named));
     let span = Span::call_site().located_at(key);
     let refusals = Refusals::default();
+    let one = format!("{stem}.html");
+    let beside = beside(&root(), key, |name| match is_translated {
+        true => language_of(name, &stem).is_some(),
+        false => name == one,
+    });
+    let beside = beside.with_file_name(&one);
+    let translated = translations(&beside, &stem);
+    if !is_translated && !translated.is_empty() {
+        refusals.say(format!(
+            "#[mail] `html`: `{mail}` is written in `{}` beside it, and its subject in one \
+             language: `subject = t!(…)` says it in each",
+            translated.join("`, `")
+        ));
+    }
+    if is_translated && beside.exists() {
+        refusals.say(format!(
+            "#[mail] `html`: `{one}` names no language, and `{mail}` is written in several: name \
+             it by its own, `{stem}.en.html`"
+        ));
+    }
+    let languages = match is_translated {
+        true => translated,
+        false => vec![String::new()],
+    };
     let mut html = Html {
-        code: Vec::new(),
+        stem,
+        pages: Vec::new(),
         read: Vec::new(),
         images: Vec::new(),
     };
-    let mut unread = Vec::new();
-    for (at, language) in languages.iter().enumerate() {
+    for language in languages {
         let templates = Templates {
             root: root(),
-            language,
+            language: &language,
             read: RefCell::default(),
         };
-        let name = match at {
-            0 => format!("{stem}.html"),
-            _ => format!("{stem}.{language}.html"),
+        let beside = match language.as_str() {
+            "" => beside.clone(),
+            language => beside.with_file_name(format!("{}.{language}.html", html.stem)),
         };
-        let beside = templates.beside(key, &name);
-        if at == 0 {
-            unread = translations(&beside, &stem);
-            unread.retain(|tag| !languages[1..].iter().any(|it| it.eq_ignore_ascii_case(tag)));
-        }
         let file = match templates.open(&beside) {
             Ok(file) => file,
             Err(error) => {
@@ -100,35 +123,17 @@ pub(crate) fn html(
         // Read by rustc too, so that a change to one builds the mail again.
         let files = templates.read.take();
         let files = files.iter().map(|path| path.display().to_string());
-        html.code.push(quote_spanned!(span=> {
-            #(const _: &[u8] = ::core::include_bytes!(#files);)*
+        let code = quote_spanned!(span=> {
+            // A unit constant: one holding the bytes would keep a copy in the library.
+            #(const _: () = { let _ = ::core::include_bytes!(#files); };)*
             #places
             let mut page = ::nest_rs_mail::__private::MailPage::default();
             #page
             page
-        }));
+        });
         html.read.append(&mut writer.read);
         html.images.append(&mut writer.images);
-    }
-    if unread
-        .iter()
-        .any(|tag| tag.eq_ignore_ascii_case(languages[0]))
-    {
-        refusals.say(format!(
-            "#[mail] `html`: the mail's own language, `{}`, is written in `{stem}.html`; the \
-             others say theirs, `{stem}.fr.html`",
-            languages[0]
-        ));
-    } else if !unread.is_empty() {
-        let own = Some(languages[0]).filter(|tag| !tag.is_empty());
-        let named = [own.unwrap_or("en")].into_iter();
-        let named = named.chain(languages[1..].iter().copied());
-        let named: Vec<&str> = named.chain(unread.iter().map(String::as_str)).collect();
-        refusals.say(format!(
-            "#[mail] `html`: `subject` names no `{}`, which `{mail}` is written in beside it: {}",
-            unread.join("`, no `"),
-            crate::mail::named(&named)
-        ));
+        html.pages.push((language, code));
     }
     let mut refused = nest_rs_codegen::Refusals::default();
     for said in refusals.take() {
@@ -138,21 +143,29 @@ pub(crate) fn html(
     Ok(html)
 }
 
-/// The languages the mail `stem`, written in `beside`, is written in there: `fr` for
+/// The languages the mail `stem` is written in beside `page`, sorted: `fr` for
 /// `welcome.fr.html`.
-fn translations(beside: &Path, stem: &str) -> Vec<String> {
-    let held = beside.parent().map(std::fs::read_dir);
+fn translations(page: &Path, stem: &str) -> Vec<String> {
+    let held = page.parent().map(std::fs::read_dir);
     let names = held.into_iter().flatten().flatten().flatten();
     let names = names.filter_map(|held| held.file_name().into_string().ok());
-    let mut tags: Vec<String> = names
-        .filter_map(|name| {
-            let tag = name.strip_prefix(stem)?.strip_prefix('.')?;
-            tag.strip_suffix(".html").map(str::to_owned)
-        })
-        .filter(|tag| crate::mail::is_language(tag))
-        .collect();
-    tags.sort_unstable();
-    tags
+    let languages = names.filter_map(|name| language_of(&name, stem).map(str::to_owned));
+    let mut languages: Vec<String> = languages.collect();
+    languages.sort_unstable();
+    languages
+}
+
+/// The language the file `name` holds the page `stem` in, written as a tag is (RFC 5646,
+/// 2.1), whatever language it names.
+fn language_of<'a>(name: &'a str, stem: &str) -> Option<&'a str> {
+    let name = name.strip_prefix(stem)?.strip_prefix('.')?;
+    let tag = name.strip_suffix(".html")?;
+    let is_subtag = |it: &str| {
+        (1..=8).contains(&it.len()) && it.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    };
+    let first = tag.split('-').next().unwrap_or_default();
+    let is_named = first.len() > 1 && first.bytes().all(|byte| byte.is_ascii_alphabetic());
+    (is_named && tag.split('-').all(is_subtag)).then_some(tag)
 }
 
 /// The templates on the disk.
@@ -210,28 +223,31 @@ impl Templates<'_> {
             language = language.rsplit_once('-').map_or("", |(wider, _)| wider);
         }
     }
-
-    /// `name` in the folder of the file `key` stands in. An editor names no file: there it
-    /// is the first one so named in the crate.
-    fn beside(&self, key: Span, name: &str) -> PathBuf {
-        if let Some(file) = key.unwrap().local_file() {
-            return file.with_file_name(name);
-        }
-        let folders = [self.root.join("src"), self.root.join("tests")];
-        let sought = folders.iter().find_map(|folder| sought(folder, name));
-        sought.unwrap_or_else(|| name.into())
-    }
 }
 
-fn sought(folder: &Path, name: &str) -> Option<PathBuf> {
+/// A path in the folder of the file `key` stands in. An editor names no file: there it is
+/// the first file of the crate at `root` a mail's page `is_named` as.
+fn beside(root: &Path, key: Span, is_named: impl Fn(&str) -> bool) -> PathBuf {
+    if let Some(file) = key.unwrap().local_file() {
+        return file;
+    }
+    let folders = [root.join("src"), root.join("tests")];
+    let sought = folders.iter().find_map(|folder| sought(folder, &is_named));
+    sought.unwrap_or_default()
+}
+
+fn sought(folder: &Path, is_named: &impl Fn(&str) -> bool) -> Option<PathBuf> {
     let held = std::fs::read_dir(folder)
         .ok()?
         .flatten()
         .map(|held| held.path());
     let (folders, files): (Vec<_>, Vec<_>) = held.partition(|path| path.is_dir());
-    let is_named = |path: &PathBuf| path.file_name().is_some_and(|known| known == name);
-    let file = files.into_iter().find(is_named);
-    file.or_else(|| folders.iter().find_map(|folder| sought(folder, name)))
+    let is_sought = |path: &PathBuf| {
+        let name = path.file_name().and_then(|name| name.to_str());
+        name.is_some_and(is_named)
+    };
+    let file = files.into_iter().find(is_sought);
+    file.or_else(|| folders.iter().find_map(|folder| sought(folder, is_named)))
 }
 
 /// The crate compiled, from the folder rustc runs in, as it prints a path.

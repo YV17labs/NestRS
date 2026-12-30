@@ -90,6 +90,7 @@ mod resilient;
 mod root;
 mod route_path;
 mod row_probe;
+mod sentence_call;
 mod site;
 mod specs;
 mod sql;
@@ -100,6 +101,7 @@ mod ungrouped;
 mod unit_of_work;
 mod validate;
 mod versioning;
+mod worded_rules;
 
 pub use attrs::{repeated_attribute, take_flag_attr, take_path_list, take_single_attr};
 pub use casing::{pascal_case, snake_case};
@@ -178,9 +180,12 @@ pub mod __private {
     pub use crate::resilient::{
         RESILIENT, is_resilient, resilient_policy_setting, resilient_retries, resilient_timeout,
     };
-    pub use crate::root::{CHECKED_BY_CRUD, refused_without, reroot_as, reroot_impl_half};
+    pub use crate::root::{
+        CHECKED_BY_CRUD, refused_without, reroot_as, reroot_impl_half, with_i18n,
+    };
     pub use crate::route_path::RoutePath;
     pub use crate::row_probe::no_row_answered;
+    pub use crate::sentence_call::SentenceCall;
     pub use crate::site::{SiteGuards, SiteItems, site_items, site_ref};
     pub use crate::specs::{
         exception_filter_specs, force_guard_typeids, interceptor_specs, scoped_specs,
@@ -198,6 +203,7 @@ pub mod __private {
     pub use crate::unit_of_work::unit_of_work_required;
     pub use crate::validate::validate_argument;
     pub use crate::versioning::{VersionAnswer, VersionedEdge};
+    pub use crate::worded_rules::{RULE_SENTENCES, worded_rules};
 
     /// Every decorator pair: the closed table both halves parse through.
     pub mod pair {

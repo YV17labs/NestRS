@@ -17,6 +17,7 @@
     feature = "graphql",
     feature = "health",
     feature = "http",
+    feature = "i18n",
     feature = "mail",
     feature = "mcp",
     feature = "oauth-resource",
@@ -44,6 +45,7 @@ fn every_decorator_refuses_in_the_words_pinned() {
     t.compile_fail("tests/integration/diagnostics/graphql/*.rs");
     t.compile_fail("tests/integration/diagnostics/health/*.rs");
     t.compile_fail("tests/integration/diagnostics/http/*.rs");
+    t.compile_fail("tests/integration/diagnostics/i18n/*.rs");
     t.compile_fail("tests/integration/diagnostics/mail/*.rs");
     t.compile_fail("tests/integration/diagnostics/mcp/*.rs");
     t.compile_fail("tests/integration/diagnostics/oauth/resource/*.rs");

@@ -1,0 +1,3 @@
+# What `nestrs run dev` watches beside each crate's sources: an edited sentence
+# rebuilds its crate and restarts the app.
+watch = ["locales"]

@@ -1722,8 +1722,9 @@ fn written(bench: &mut Bench, files: &[DraftFile]) -> bool {
         let line = line
             .replace("-- UPDATE", "UPDATE")
             .replace("= … ", "= NULL ");
-        // Another key, where nothing points at the one that stands.
-        let line = match line.contains(", ADD PRIMARY KEY (") {
+        // Another key, where nothing points at the one that stands, or a type not every value fits.
+        let written = [", ADD PRIMARY KEY (", " TYPE "];
+        let line = match written.iter().any(|written| line.contains(written)) {
             true => line.replace("-- ALTER", "ALTER"),
             false => line,
         };

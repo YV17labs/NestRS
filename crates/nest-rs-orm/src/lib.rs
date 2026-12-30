@@ -5,6 +5,7 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+mod advisory_lock;
 mod draft;
 mod embedded_probe;
 mod ended;
@@ -16,6 +17,7 @@ mod migrations;
 mod process;
 mod repo;
 mod repo_aggregate;
+mod repo_chunks;
 mod repo_delete_many;
 mod repo_deletion;
 mod repo_group_by;
@@ -26,6 +28,7 @@ mod repo_insert_many_or_update;
 mod repo_insert_or_existing;
 mod repo_insert_or_update;
 mod repo_load;
+mod repo_lock;
 mod repo_rows;
 mod repo_scope;
 mod repo_select;
@@ -33,6 +36,7 @@ mod repo_unscoped;
 mod repo_update;
 mod repo_update_many;
 mod repo_write;
+mod retry;
 mod scratch_database;
 mod slug;
 mod stored_row;
@@ -45,6 +49,7 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::advisory_lock::{advisory_lock, try_advisory_lock};
     pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft};
     pub use crate::embedded_probe::{EmbeddedProbe, EmbeddedProbeFallback};
     pub use crate::ended::Ended;
@@ -54,6 +59,7 @@ pub mod __private {
     pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run_migrate};
     pub use crate::repo::Repo;
     pub use crate::repo_aggregate::RepoAggregate;
+    pub use crate::repo_chunks::RepoChunks;
     pub use crate::repo_delete_many::RepoDeleteMany;
     pub use crate::repo_group_by::RepoGroupBy;
     pub use crate::repo_insert::RepoInsert;
@@ -63,10 +69,12 @@ pub mod __private {
     pub use crate::repo_insert_or_existing::RepoInsertOrExisting;
     pub use crate::repo_insert_or_update::RepoInsertOrUpdate;
     pub use crate::repo_load::RepoLoad;
+    pub use crate::repo_lock::{RepoLock, Unwaiting, Waiting};
     pub use crate::repo_select::RepoSelect;
     pub use crate::repo_unscoped::RepoUnscoped;
     pub use crate::repo_update::{RepoUpdate, Set, Unset};
     pub use crate::repo_update_many::RepoUpdateMany;
+    pub use crate::retry::retry_on_conflict;
     pub use crate::scratch_database::ScratchDatabase;
     pub use crate::slug::resolve_unique_slug;
     #[cfg(feature = "graphql")]

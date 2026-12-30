@@ -10,7 +10,8 @@ use nest_rs_database::__private::{
     BelongsTo, Condition, Date, Decimal, Entity as _, HasMany, Json, LocalDateTime, Time, Timestamp,
 };
 use nest_rs_orm::__private::{
-    Answer, Insertion, Outcome, Repo, RepoError, Upsertion, drafted, resolve_unique_slug,
+    Answer, Insertion, Outcome, Repo, RepoError, Upsertion, advisory_lock, drafted,
+    resolve_unique_slug, try_advisory_lock,
 };
 use nest_rs_orm_macros::{column_enum, condition, entity, expression};
 use uuid::Uuid;
@@ -141,6 +142,8 @@ const TRAPS: &str = "
             ('jsonb_typeof(details)', 'text'), ('count(grams)', 'bigint'),
             ('sum(grams)', 'numeric'), ('avg(grams)', 'numeric'), ('min(grams)', 'bigint'),
             ('max(grams)', 'bigint'), ('counted(bigint)', 'bigint'),
+            ('pg_advisory_xact_lock(bigint)', 'void'),
+            ('pg_try_advisory_xact_lock(bigint)', 'boolean'),
             ('jsonb_path_exists(details, jsonpath, jsonb)', 'boolean'),
             ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb')
         LOOP
@@ -303,6 +306,26 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         let read = read.expect("its rows");
         assert!(matches!(&read[..], [first, _] if first.code == "crate"));
     }
+    let walked = unit(pool.clone(), seven(), async {
+        let mut walk = Repo::<Parcel>::scoped(Read).chunks(1);
+        let mut codes = Vec::new();
+        while let Some(read) = walk.next().await? {
+            codes.extend(read.into_iter().map(|parcel| parcel.code));
+        }
+        Ok(codes)
+    });
+    assert_eq!(walked.await.expect("one by one"), ["box", "crate"]);
+    let locked = unit(pool.clone(), seven(), async {
+        let theirs = Parcel::holder.has(Parcel::code.eq("crate"));
+        let held = Repo::<Parcel>::scoped(Read).filter(theirs).for_update();
+        held.skip_locked().all().await
+    });
+    assert_eq!(locked.await.expect("the box").len(), 1);
+    let named = unit(pool.clone(), seven(), async {
+        advisory_lock("parcels").await?;
+        try_advisory_lock("parcels").await
+    });
+    assert!(named.await.expect("a name of theirs"));
     let added = unit(pool.clone(), seven(), async {
         let weight = Parcel::weight;
         let of_all = (

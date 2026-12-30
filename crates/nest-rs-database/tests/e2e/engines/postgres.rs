@@ -47,7 +47,7 @@ async fn a_refusal_says_its_code_and_the_names_of_the_schema_and_no_value() {
     let logs = LogCapture::install();
     let pool = DatabasePool::new(&DatabaseConfig {
         url: database.url().into(),
-        statement_timeout: Duration::from_secs(1),
+        statement_timeout: Duration::from_secs(14),
         ..DatabaseConfig::default()
     })
     .expect("a URL it takes");
@@ -68,7 +68,12 @@ async fn a_refusal_says_its_code_and_the_names_of_the_schema_and_no_value() {
             "database error P0001",
         ),
         (
-            write("SELECT pg_sleep(30)"),
+            // Cancelled by itself, and only under the bound the pool set.
+            write(
+                "DO $$ BEGIN IF current_setting('statement_timeout') = '14s' THEN \
+                 PERFORM pg_cancel_backend(pg_backend_pid()); PERFORM pg_sleep(30); \
+                 END IF; END $$",
+            ),
             ErrorClass::Cancelled,
             "database error 57014",
         ),

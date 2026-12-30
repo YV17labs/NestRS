@@ -5,9 +5,8 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Instant;
 
-use nest_rs_opentelemetry::{FLUSH_TIMEOUT, OpenTelemetry, OpenTelemetryConfig, TARGET};
+use nest_rs_opentelemetry::{OpenTelemetry, OpenTelemetryConfig, TARGET};
 use nest_rs_testing::{LogCapture, TestAuthority, TestCertificate};
 use opentelemetry_otlp::{OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_TIMEOUT};
 use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
@@ -401,15 +400,25 @@ fn a_redirect_from_the_collector_is_never_followed() {
     assert_eq!(elsewhere.exports(), 0, "the redirect was not followed");
 }
 
-/// That a flush of `took` had its exports cut by their own 200 ms timeout. A
-/// flush holding one the SDK did not cut waits out its whole bound, so only a
-/// time under the bound tells them apart: the SDK cuts an export on its own
-/// threads' clock, which no test can pause.
-fn cut_before_the_flush_bound(took: std::time::Duration, what: &str) {
-    assert!(
-        took < FLUSH_TIMEOUT,
-        "{what} cut at 200 ms, not held to the flush's {FLUSH_TIMEOUT:?}: {took:?}"
-    );
+/// The role whose child ships to a collector that never answers.
+const EXPORTS_NOBODY_ANSWERS: &str = "exports-nobody-answers";
+
+/// That a child under `vars`, which set 200 ms, has each of `cut`'s exports cut there, as
+/// the exporter says of each on a line of its own: one it does not cut says nothing, the
+/// flush ending first.
+fn cut_at_200_ms(vars: &[(&str, &str)], cut: &[&str]) {
+    let lines = lines_of(EXPORTS_NOBODY_ANSWERS, vars, "opentelemetry-otlp");
+    for client in cut {
+        let said = lines.iter().map(|line| &line["fields"]).find(|said| {
+            said["name"] == "Export.Failed.DeadlineExceeded"
+                && said["operation"] == format!("{client}.Export")
+        });
+        let after = said.and_then(|said| said["elapsed_ms"].as_u64());
+        assert!(
+            after.is_some_and(|after| after >= 200),
+            "{client}: {lines:#?}"
+        );
+    }
 }
 
 /// An export is cut at the SDK's export timeout, which the deployment sets
@@ -417,15 +426,10 @@ fn cut_before_the_flush_bound(took: std::time::Duration, what: &str) {
 /// final flush that long, never the flush's own bound.
 #[test]
 fn an_export_is_cut_at_the_timeout_the_sdk_reads() {
-    let collector = Collector::serving_to(Behaviour::Silent, None);
-    let otel = trusting(&collector, &[(OTEL_EXPORTER_OTLP_TIMEOUT, "200")]);
-
-    let started = Instant::now();
-    export_through(otel);
-    let took = started.elapsed();
-
-    assert!(collector.exports() > 0, "an export was in flight");
-    cut_before_the_flush_bound(took, "the exports were");
+    cut_at_200_ms(
+        &[(OTEL_EXPORTER_OTLP_TIMEOUT, "200")],
+        &["HttpTracesClient", "HttpMetricsClient", "HttpLogsClient"],
+    );
 }
 
 /// A signal its selector switches off ships nothing to the endpoint every
@@ -656,30 +660,10 @@ fn an_export_to_a_collector_on_loopback_never_goes_through_a_proxy() {
 /// answers holds the final flush that long, never the flush's own bound.
 #[test]
 fn otel_metric_export_timeout_cuts_a_metric_export() {
-    let collector = Collector::serving_to(Behaviour::Silent, None);
-    let otel = trusting(
-        &collector,
-        &[
-            ("OTEL_TRACES_EXPORTER", "none"),
-            ("OTEL_LOGS_EXPORTER", "none"),
-            ("OTEL_METRIC_EXPORT_TIMEOUT", "200"),
-        ],
+    cut_at_200_ms(
+        &[("OTEL_METRIC_EXPORT_TIMEOUT", "200")],
+        &["HttpMetricsClient"],
     );
-    opentelemetry::global::meter_provider()
-        .meter("probe")
-        .u64_counter("probe")
-        .build()
-        .add(1, &[]);
-
-    let started = Instant::now();
-    drop(otel);
-    let took = started.elapsed();
-
-    assert!(
-        collector.exports_to("/v1/metrics") > 0,
-        "a metric export was in flight"
-    );
-    cut_before_the_flush_bound(took, "the metric export was");
 }
 
 /// A sampler the SDK does not build, or a ratio that does not read as one, is
@@ -1004,26 +988,13 @@ fn a_blank_service_name_refuses_the_boot_naming_its_variable() {
 /// flush's own bound.
 #[test]
 fn the_batch_processors_export_timeouts_cut_a_trace_and_a_log_export() {
-    let collector = Collector::serving_to(Behaviour::Silent, None);
-    let otel = trusting(
-        &collector,
+    cut_at_200_ms(
         &[
-            ("OTEL_METRICS_EXPORTER", "none"),
             ("OTEL_BSP_EXPORT_TIMEOUT", "200"),
             ("OTEL_BLRP_EXPORT_TIMEOUT", "200"),
         ],
+        &["HttpTracesClient", "HttpLogsClient"],
     );
-
-    let started = Instant::now();
-    export_through(otel);
-    let took = started.elapsed();
-
-    assert!(
-        collector.exports_to("/v1/traces") > 0 && collector.exports_to("/v1/logs") > 0,
-        "a trace and a log export were in flight: {:?}",
-        collector.received()
-    );
-    cut_before_the_flush_bound(took, "both exports were");
 }
 
 /// A specification variable this build serves nowhere is said once at `warn`,
@@ -1083,6 +1054,20 @@ const LOG_DROPPING_STARTED: &str = "BatchLogProcessor.LogDroppingStarted";
 const LOGS_DROPPED: &str = "BatchLogProcessor.LogsDropped";
 
 #[nest_rs_core::main]
+async fn exports_nobody_answers() -> nest_rs_core::anyhow::Result<()> {
+    let collector = Collector::serving_to(Behaviour::Silent, None);
+    let format = nest_rs_core::EnvPrefix::var(nest_rs_core::logging::var::FORMAT);
+    let otel = trusting(&collector, &[(format.as_str(), "json")]);
+    opentelemetry::global::meter_provider()
+        .meter("probe")
+        .u64_counter("probe")
+        .build()
+        .add(1, &[]);
+    export_through(otel);
+    Ok(())
+}
+
+#[nest_rs_core::main]
 async fn records_on_a_full_queue() -> nest_rs_core::anyhow::Result<()> {
     let collector = Collector::serving_to(Behaviour::Silent, None);
     let format = nest_rs_core::EnvPrefix::var(nest_rs_core::logging::var::FORMAT);
@@ -1125,16 +1110,17 @@ async fn spans_on_a_full_queue() -> nest_rs_core::anyhow::Result<()> {
 #[test]
 fn otlp_child_process() {
     match crate::child_role().as_deref() {
+        Some(EXPORTS_NOBODY_ANSWERS) => exports_nobody_answers().expect("the child's main"),
         Some(SPANS_ON_A_FULL_QUEUE) => spans_on_a_full_queue().expect("the child's main"),
         Some(RECORDS_ON_A_FULL_QUEUE) => records_on_a_full_queue().expect("the child's main"),
         _ => {}
     }
 }
 
-/// Every line the console of a child in `role` wrote on `opentelemetry_sdk`,
-/// in order, once it exited.
-fn sdk_lines_of(role: &str) -> Vec<serde_json::Value> {
-    let output = crate::child_running(CHILD_TEST, role, &[]);
+/// Every line the console of a child in `role`, under `vars`, wrote on `target`, in order,
+/// once it exited.
+fn lines_of(role: &str, vars: &[(&str, &str)], target: &str) -> Vec<serde_json::Value> {
+    let output = crate::child_running(CHILD_TEST, role, vars);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success(),
@@ -1144,7 +1130,7 @@ fn sdk_lines_of(role: &str) -> Vec<serde_json::Value> {
     stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|line| line["target"] == "opentelemetry_sdk")
+        .filter(|line| line["target"] == target)
         .collect()
 }
 
@@ -1180,7 +1166,7 @@ fn said_then_counted(lines: &[serde_json::Value], started: &str, counted: &str, 
 /// the console says it at `warn`, then how many at shutdown.
 #[test]
 fn a_span_the_full_export_queue_refuses_is_said_and_counted_on_the_console() {
-    let lines = sdk_lines_of(SPANS_ON_A_FULL_QUEUE);
+    let lines = lines_of(SPANS_ON_A_FULL_QUEUE, &[], "opentelemetry_sdk");
     said_then_counted(
         &lines,
         SPAN_DROPPING_STARTED,
@@ -1193,7 +1179,7 @@ fn a_span_the_full_export_queue_refuses_is_said_and_counted_on_the_console() {
 /// never waits, and the console says it at `warn`, then how many at shutdown.
 #[test]
 fn a_record_the_full_export_queue_refuses_is_said_and_counted_on_the_console() {
-    let lines = sdk_lines_of(RECORDS_ON_A_FULL_QUEUE);
+    let lines = lines_of(RECORDS_ON_A_FULL_QUEUE, &[], "opentelemetry_sdk");
     said_then_counted(
         &lines,
         LOG_DROPPING_STARTED,

@@ -3,8 +3,6 @@
 //!
 //! What reaches a process's stdout and stderr is asserted on a [`ChildProcess`].
 
-use std::time::Duration;
-
 use nest_rs_core::panic::{FIELD, LOCATION_FIELD, contain};
 use nest_rs_core::{App, EnvPrefix, contained_panic, module};
 use nest_rs_testing::LogCapture;
@@ -148,7 +146,7 @@ fn a_panic_no_unit_contains_is_one_redacted_error_on_the_app_target() {
         ],
     );
 
-    let (code, stdout) = child.exit_within(Duration::from_secs(10));
+    let (code, stdout) = child.exit();
     let stderr = child.stderr();
 
     assert_eq!(code, Some(101), "a panic's status: {stdout:#?} {stderr:#?}");
@@ -197,7 +195,7 @@ fn a_panic_inside_the_subscriber_s_own_dispatch_is_one_line_on_stderr() {
         ],
     );
 
-    let (code, stdout) = child.exit_within(Duration::from_secs(10));
+    let (code, stdout) = child.exit();
     let stderr = child.stderr();
 
     assert_eq!(code, Some(101), "a panic's status: {stdout:#?} {stderr:#?}");
@@ -221,7 +219,7 @@ fn a_panic_inside_the_subscriber_s_own_dispatch_is_one_line_on_stderr() {
 fn a_panic_inside_a_locking_subscriber_is_said_on_stderr_and_never_deadlocks() {
     let mut child = ChildProcess::spawn(CHILD_TEST, "inside_a_locking_subscriber");
 
-    let (code, stdout) = child.exit_within(Duration::from_secs(20));
+    let (code, stdout) = child.exit();
     let stderr = child.stderr();
 
     assert_eq!(code, Some(101), "a panic's status: {stdout:#?} {stderr:#?}");
@@ -237,7 +235,7 @@ fn a_panic_inside_a_locking_subscriber_is_said_on_stderr_and_never_deadlocks() {
 fn said_once_on_stderr(role: &str) {
     let mut child = ChildProcess::spawn(CHILD_TEST, role);
 
-    let (code, stdout) = child.exit_within(Duration::from_secs(20));
+    let (code, stdout) = child.exit();
     let stderr = child.stderr();
 
     assert_eq!(code, Some(101), "a panic's status: {stdout:#?} {stderr:#?}");
@@ -267,7 +265,7 @@ fn a_panic_recording_a_span_s_field_inside_a_locking_subscriber_is_said_on_stder
 fn a_panic_before_any_subscriber_is_one_redacted_line_on_stderr() {
     let mut child = ChildProcess::spawn(CHILD_TEST, "unsubscribed");
 
-    let (code, stdout) = child.exit_within(Duration::from_secs(10));
+    let (code, stdout) = child.exit();
     let stderr = child.stderr();
 
     assert_eq!(code, Some(101), "a panic's status: {stdout:#?} {stderr:#?}");

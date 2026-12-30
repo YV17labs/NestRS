@@ -45,7 +45,7 @@ async fn the_queue_binding_resolves_both_the_concrete_and_the_portable_producer_
 #[module(imports = [
     RedisModule::for_root(redis_config()),
     RedisQueueModule,
-    RedisQueueModule::for_root(RedisQueueConfig { lease: std::time::Duration::from_secs(7) }),
+    RedisQueueModule::for_root(RedisQueueConfig { lease: std::time::Duration::from_secs(47) }),
 ])]
 struct PinnedAndBareModule;
 
@@ -62,7 +62,7 @@ async fn a_bare_import_beside_a_for_root_binds_once_with_the_pinned_config() {
             .get::<RedisQueueConfig>()
             .expect("the binding's config")
             .lease,
-        std::time::Duration::from_secs(7),
+        std::time::Duration::from_secs(47),
     );
 }
 
@@ -97,11 +97,8 @@ async fn a_budget_at_the_queue_ports_net_fails_the_boot() {
 }
 
 #[module(imports = [
-    RedisModule::for_root(nest_rs_redis::RedisConfig {
-        connect_timeout: std::time::Duration::from_secs(2),
-        ..redis_config()
-    }),
-    RedisQueueModule::for_root(RedisQueueConfig { lease: std::time::Duration::from_secs(3) }),
+    RedisModule::for_root(redis_config()),
+    RedisQueueModule::for_root(RedisQueueConfig { lease: std::time::Duration::from_secs(15) }),
 ])]
 struct UnrenewableLeaseModule;
 

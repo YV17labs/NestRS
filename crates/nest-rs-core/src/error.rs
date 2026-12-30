@@ -1503,6 +1503,7 @@ fn kind(rest: &str) -> &'static str {
 
 #[cfg(test)]
 mod decode_error_tests {
+    use nest_rs_testing::__private::thread_cpu_time;
     use serde::Deserialize;
     use serde_json::json;
 
@@ -1551,23 +1552,6 @@ mod decode_error_tests {
     fn from_str(text: &str) -> String {
         let error = serde_json::from_str::<Charge>(text).expect_err("does not decode");
         DecodeError::new(&error).to_string()
-    }
-
-    /// The CPU time this thread has run. A thread waiting for a core accrues
-    /// none, so a cost read on it holds however loaded the machine is.
-    #[expect(unsafe_code, reason = "std has no thread CPU clock")]
-    fn thread_cpu_time() -> std::time::Duration {
-        let mut now = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        // SAFETY: `now` is a valid `timespec` the call only writes.
-        let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
-        assert_eq!(read, 0, "the thread's CPU clock reads");
-        std::time::Duration::new(
-            u64::try_from(now.tv_sec).expect("a CPU time is not negative"),
-            u32::try_from(now.tv_nsec).expect("nanoseconds below a second"),
-        )
     }
 
     #[test]

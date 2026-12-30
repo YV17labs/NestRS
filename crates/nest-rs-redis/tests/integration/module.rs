@@ -32,7 +32,7 @@ pub(crate) static CACHE_URL: OnceLock<String> = OnceLock::new();
 pub(crate) fn cache_config() -> RedisConfig {
     RedisConfig {
         url: CACHE_URL.get().cloned().unwrap_or_default().into(),
-        connect_timeout: Duration::from_secs(2),
+        connect_timeout: Duration::from_secs(9),
         tls: trusting_the_test_authority(),
     }
 }

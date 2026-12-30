@@ -127,11 +127,12 @@ impl Statement {
     /// The one reading the rows of `entity` that `filter` reaches and `asked` asks for, and what it
     /// adds to each.
     pub fn rows(entity: &'static EntityInfo, filter: RowFilter, mut asked: Criteria) -> Self {
-        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, "SELECT ");
+        sql.locking(asked.locks());
         let joins = selecting(entity, &filter, &mut asked, &mut sql);
         sql.push(&texts(entity).from);
         finding(entity, &filter, (joins, None), asked, &mut sql);
-        sql.ended(Kind::Read, "SELECT")
+        sql.ended("SELECT")
     }
 
     /// The one reading the rows that `related` reaches from each of `keys` and `filter` does, and
@@ -157,6 +158,7 @@ impl Statement {
         }
         // A bound is each key's own, and so is a window: their rows are looked for key by key.
         let mut sql = Sql::starting(
+            Kind::Read,
             entity,
             entity.table.name,
             "SELECT nestrs_rows.*, nestrs_from.key FROM ",
@@ -169,18 +171,23 @@ impl Statement {
         sql.push(") AS nestrs_rows");
         let from = sql.width();
         sql.answers(column.sql);
-        (sql.ended(Kind::Read, "SELECT"), from)
+        (sql.ended("SELECT"), from)
     }
 
     /// The one answering whether `filter` reaches a row of `entity` that `asked` asks for.
     pub fn exists(entity: &'static EntityInfo, filter: RowFilter, mut asked: Criteria) -> Self {
-        let mut sql = Sql::starting(entity, entity.table.name, "SELECT EXISTS (SELECT 1");
+        let mut sql = Sql::starting(
+            Kind::Read,
+            entity,
+            entity.table.name,
+            "SELECT EXISTS (SELECT 1",
+        );
         sql.answers(SqlType::Bool);
         sql.push(&texts(entity).from);
         asked.any();
         finding(entity, &filter, (Vec::new(), None), asked, &mut sql);
         sql.push(")");
-        sql.ended(Kind::Read, "SELECT")
+        sql.ended("SELECT")
     }
 
     /// The one answering what `groups` asks of the rows of `entity` that `filter` reaches and `asked`
@@ -191,7 +198,7 @@ impl Statement {
         mut asked: Criteria,
         mut groups: Criteria,
     ) -> Self {
-        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, "SELECT ");
         let keys: Vec<_> = groups.keys().cloned().collect();
         // A server asks a `HAVING` of no aggregate among the conditions, and may add up below a join:
         // of a row they leave out too.
@@ -218,13 +225,18 @@ impl Statement {
             meeting(&mut sql);
         }
         grouped(&keys, groups, &mut sql);
-        sql.ended(Kind::Read, "SELECT")
+        sql.ended("SELECT")
     }
 
     /// The one answering whether there are rows of `entity` that `asked` asks for and `filter`
     /// reaches none of them. Deleted ones count, which the index of a key may hold too.
     pub fn hidden(entity: &'static EntityInfo, filter: RowFilter, asked: Criteria) -> Self {
-        let mut sql = Sql::starting(entity, entity.table.name, "SELECT EXISTS (SELECT 1");
+        let mut sql = Sql::starting(
+            Kind::Read,
+            entity,
+            entity.table.name,
+            "SELECT EXISTS (SELECT 1",
+        );
         sql.answers(SqlType::Bool);
         sql.push(&texts(entity).from);
         let every = RowFilter::unscoped().with_deleted();
@@ -239,7 +251,7 @@ impl Statement {
         sql.push(&texts(entity).from);
         held(entity, &filter, asked.conditions, " WHERE ", &mut sql);
         sql.push(")");
-        sql.ended(Kind::Read, "SELECT")
+        sql.ended("SELECT")
     }
 
     /// The one answering whether a live row of `entity`, its key one of `keys`, points by the
@@ -251,7 +263,7 @@ impl Statement {
             (relation.target)(),
             "WITH nestrs_over AS MATERIALIZED (SELECT ",
         );
-        let mut sql = Sql::starting(entity, entity.table.name, head);
+        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, head);
         sql.name(deleted);
         sql.push(" FROM ");
         let row = sql.table(&texts(target).table);
@@ -266,7 +278,7 @@ impl Statement {
         sql.name(deleted);
         sql.push(" IS NOT NULL)");
         sql.answers(SqlType::Bool);
-        sql.ended(Kind::Read, "SELECT")
+        sql.ended("SELECT")
     }
 }
 
@@ -291,6 +303,19 @@ fn selecting(
     sql.reaching(filter.reaches, |sql| {
         beside((entity, from), members, &mut joins, sql);
     });
+    if asked.walks {
+        let key = entity.key.iter().map(|place| match from {
+            Some(from) => from + place,
+            // It may not be one of the values chosen, which are read before it.
+            None => {
+                let last = sql.width();
+                sql.reads_column(entity, *place);
+                last
+            }
+        });
+        let key = key.collect();
+        sql.keyed_at(key);
+    }
     joins
 }
 
@@ -312,7 +337,7 @@ fn beside(
             Member::Related(related) => *related,
         };
         let asked = &mut related.asked;
-        if related.many || asked.is_ordered() || asked.is_of_each_key() {
+        if related.many || asked.is_ordered() || asked.is_of_each_key() || sql.locks() {
             let near = entity.place(related.near);
             match from {
                 Some(from) => sql.reads_apart(from + near, false, related),
@@ -615,7 +640,7 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         sql.push(" WHERE ");
         sql.off(chosen, |sql| test.write(sql));
     }
-    sql.push(")");
+    closed(sql);
 }
 
 /// Whether the row read here is one of those `origin` reaches: from one row alone, live and one
@@ -644,6 +669,7 @@ pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
     let from = sql.table(&texts(entity).table);
     sql.push(" CROSS JOIN LATERAL ");
     let conditions = mem::take(&mut asked.conditions);
+    let again = sql.locks().then(|| conditions.clone());
     let holds = |sql: &mut Sql| sql.off(from, |sql| sql.column(near));
     let filtered = reachable(target, sql);
     let chosen = chosen(target, &filtered, (far, holds), conditions, asked, sql);
@@ -657,7 +683,18 @@ pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
         joint = " AND ";
     }
     sql.off(from, |sql| held(entity, &filter, keyed, joint, sql));
-    sql.push(")");
+    // The key says it was chosen, and a row that changed while it was waited for keeps its key.
+    if let Some(again) = again {
+        sql.push(joint);
+        sql.column(far);
+        sql.push(operator!("="));
+        sql.off(from, |sql| sql.column(near));
+        for condition in again {
+            sql.push(joint);
+            condition.write(sql);
+        }
+    }
+    closed(sql);
 }
 
 /// Write the rows of `entity` that `filter` reaches, that hold in a column what is written beside
@@ -717,7 +754,12 @@ fn stands(
     sql.push(" WHERE ");
     sql.off(row, |sql| holding(entity, filter, by, conditions, sql));
     sql.push(lock);
-    sql.push(")");
+    closed(sql);
+}
+
+/// Close an `EXISTS` asked of a row found, which the server does not join to one it locks.
+fn closed(sql: &mut Sql) {
+    sql.push(if sql.locks() { ") IS TRUE" } else { ")" });
 }
 
 /// Keep to the rows `filter` reaches that hold in a column what is written beside it, and that meet
@@ -808,7 +850,7 @@ impl Statement {
         sought: Option<(RowFilter, Criteria)>,
         references: &[Reference],
     ) -> Self {
-        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, "SELECT ");
         sql.answers(SqlType::Bool);
         if let Some((filter, asked)) = &sought {
             sql.push("EXISTS (SELECT 1");
@@ -836,7 +878,7 @@ impl Statement {
             sql.answers(SqlType::Bool);
             found_by(reference, &RowFilter::unscoped(), "", &mut sql);
         }
-        sql.ended(Kind::Read, "SELECT")
+        sql.ended("SELECT")
     }
 }
 
@@ -858,7 +900,7 @@ impl Statement {
         rows: &[&Changeset],
     ) -> Self {
         let references = Reference::alike(references(entity, &filter, rows));
-        let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).merge);
+        let mut sql = Sql::starting(Kind::Write, entity, entity.table.name, &texts(entity).merge);
         let alone = references.is_empty();
         if !alone {
             sql.push("(SELECT * FROM ");
@@ -962,7 +1004,7 @@ impl Statement {
         rows: &[&[Value]],
     ) -> Self {
         let texts = texts(entity);
-        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, "SELECT ");
         sql.reads(entity);
         sql.push(&texts.columns);
         sql.answers(SqlType::BigInt);
@@ -988,7 +1030,7 @@ impl Statement {
             joint = " AND ";
         }
         held(entity, filter, Vec::new(), " WHERE ", &mut sql);
-        sql.ended(Kind::Read, "SELECT")
+        sql.ended("SELECT")
     }
 
     /// The one setting `changes` on the rows of `entity` that `filter` reaches and `asked` asks
@@ -1003,7 +1045,12 @@ impl Statement {
         for reference in &mut references {
             reference.unchanged = true;
         }
-        let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
+        let mut sql = Sql::starting(
+            Kind::Write,
+            entity,
+            entity.table.name,
+            &texts(entity).update,
+        );
         sets(entity, changes, &mut sql);
         let (filter, left) = filter.split();
         let joint = asking(&references, " WHERE ", &mut sql);
@@ -1024,7 +1071,7 @@ impl Statement {
         let texts = texts(entity);
         let references = Reference::all(entity, &filter, &changes, None);
         let (filter, left) = filter.split();
-        let mut sql = Sql::starting(entity, entity.table.name, "");
+        let mut sql = Sql::starting(Kind::Write, entity, entity.table.name, "");
         let tallied = !left.is_always();
         // The lock an update of its own takes: a row pointing to one of them is not kept waiting.
         let lock = asked.is_ordered().then_some(" FOR NO KEY UPDATE");
@@ -1038,18 +1085,18 @@ impl Statement {
             judged(left, &mut sql);
             tally(&mut sql);
         }
-        sql.ended(Kind::Write, "UPDATE")
+        sql.ended("UPDATE")
     }
 
     /// The one erasing the rows of `entity` that `filter` reaches and `asked` asks for: the foreign
     /// keys of the tables pointing to it say what becomes of theirs.
     pub fn delete(entity: &'static EntityInfo, filter: RowFilter, asked: Criteria) -> Self {
-        let mut sql = Sql::starting(entity, entity.table.name, "");
+        let mut sql = Sql::starting(Kind::Write, entity, entity.table.name, "");
         let lock = asked.is_ordered().then_some(LOCKED);
         let apart = found(entity, filter, asked, &[], lock, false, &mut sql);
         sql.push(&texts(entity).delete);
         kept_to(entity, apart, &[], " USING", &mut sql);
-        sql.ended(Kind::Write, "DELETE")
+        sql.ended("DELETE")
     }
 
     /// The one saying that the live rows of `entity` that `filter` reaches and `asked` asks for are
@@ -1062,7 +1109,7 @@ impl Statement {
         at: Timestamp,
         pointed: &[Pointed],
     ) -> Self {
-        let mut sql = Sql::starting(entity, entity.table.name, "");
+        let mut sql = Sql::starting(Kind::Write, entity, entity.table.name, "");
         // An update's own lock lets a row pointing to them in, by an entity of another binary too.
         let apart = found(entity, filter, asked, &[], Some(LOCKED), false, &mut sql);
         sql.push(&texts(entity).update);
@@ -1074,7 +1121,7 @@ impl Statement {
             answer(column, &mut sql);
             joint = ", ";
         }
-        sql.ended(Kind::Write, "UPDATE")
+        sql.ended("UPDATE")
     }
 
     /// The one giving back, at `at`, the deleted rows of `entity` that `filter` reaches and `asked`
@@ -1086,7 +1133,7 @@ impl Statement {
         at: Timestamp,
         pointed: &[Pointed],
     ) -> Self {
-        let mut sql = Sql::starting(entity, entity.table.name, "");
+        let mut sql = Sql::starting(Kind::Write, entity, entity.table.name, "");
         let lock = asked.is_ordered().then_some(LOCKED);
         let apart = found(entity, filter, asked, &[], lock, false, &mut sql);
         given_back(entity, at, &mut sql);
@@ -1108,7 +1155,7 @@ impl Statement {
         let (keys, since) = rows
             .map(|(key, since)| (key, Value::Timestamp(since)))
             .unzip();
-        let mut sql = Sql::starting(entity, entity.table.name, "");
+        let mut sql = Sql::starting(Kind::Write, entity, entity.table.name, "");
         given_back(entity, at, &mut sql);
         let key = &entity.columns[relation.key];
         sql.push(" FROM ");
@@ -1133,7 +1180,12 @@ impl Statement {
     pub fn held_back(entity: &'static EntityInfo, keys: &[Vec<Value>], over: Over) -> Self {
         let ((from, relation), deleted) = over;
         let target = (relation.target)();
-        let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
+        let mut sql = Sql::starting(
+            Kind::Write,
+            entity,
+            entity.table.name,
+            &texts(entity).update,
+        );
         if let Some(deleted) = entity.deleted_at {
             sql.name(entity.columns[deleted].name);
         }
@@ -1147,7 +1199,7 @@ impl Statement {
         sql.column(from.columns[relation.key].name);
         sql.push(concat!(operator!("="), "nestrs_over.key"));
         live_among(entity, keys, " AND ", &mut sql);
-        sql.ended(Kind::Write, "UPDATE")
+        sql.ended("UPDATE")
     }
 }
 
@@ -1175,7 +1227,7 @@ fn restored(entity: &'static EntityInfo, pointed: &[Pointed], mut sql: Sql) -> S
         sql.push(", ");
         answer(column, &mut sql);
     }
-    sql.ended(Kind::Write, "UPDATE")
+    sql.ended("UPDATE")
 }
 
 /// Write `column`, which each row it answers then holds.
@@ -1297,7 +1349,7 @@ fn answering(
         sql.push(", ");
         judged(left, &mut sql);
     }
-    sql.ended(Kind::Write, operation)
+    sql.ended(operation)
 }
 
 const NO_KEY: &str = "a row is met by the entity's key, a `unique` column or the columns of a \
@@ -1337,7 +1389,7 @@ fn inserting(
         Some((place, given))
     });
     let given: Vec<(usize, Expr)> = given.collect();
-    let mut sql = Sql::starting(entity, entity.table.name, &texts.insert);
+    let mut sql = Sql::starting(Kind::Write, entity, entity.table.name, &texts.insert);
     into(entity, &given, &mut sql);
     // A row of `VALUES` takes no condition.
     let mut joint = match references.is_empty() {
@@ -1403,7 +1455,12 @@ fn inserting_many(
     key: &[ColumnName],
     references: Vec<(Reference, Vec<Value>)>,
 ) -> Sql {
-    let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).insert);
+    let mut sql = Sql::starting(
+        Kind::Write,
+        entity,
+        entity.table.name,
+        &texts(entity).insert,
+    );
     let Lists {
         held,
         names,
@@ -1456,7 +1513,7 @@ fn updating(
         judged(updated, &mut sql);
         sql.push(" END");
     }
-    sql.ended(Kind::Write, "INSERT")
+    sql.ended("INSERT")
 }
 
 /// Write the names of the columns `given` stands beside, by their places.

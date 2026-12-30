@@ -793,6 +793,7 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use nest_rs_config::Material;
+    use nest_rs_testing::__private::StillClock;
 
     use super::*;
     use crate::testing::{
@@ -1057,10 +1058,7 @@ mod tests {
             );
         }
         serving.abort();
-        logs.expect_none(
-            crate::TARGET,
-            "redis unreachable — retrying within the connect budget",
-        );
+        logs.expect_none(crate::TARGET, RETRYING);
     }
 
     /// TLS 1.3 settles a client certificate after the client's side of the
@@ -1103,10 +1101,7 @@ mod tests {
         }
         serving.abort();
         naming.abort();
-        logs.expect_none(
-            crate::TARGET,
-            "redis unreachable — retrying within the connect budget",
-        );
+        logs.expect_none(crate::TARGET, RETRYING);
     }
 
     /// The boot of the link `url` names — from the refusing server's address
@@ -1135,10 +1130,7 @@ mod tests {
                 && rendered.contains(&nest_rs_config::var_name("redis", "TLS_CERT")),
             "the refusal sends the operator to the certificate: {rendered}",
         );
-        logs.expect_none(
-            crate::TARGET,
-            "redis unreachable — retrying within the connect budget",
-        );
+        logs.expect_none(crate::TARGET, RETRYING);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1260,23 +1252,30 @@ mod tests {
         );
     }
 
+    /// How many times `endpoint` was said unreachable and tried again.
+    fn retried(logs: &nest_rs_testing::LogCapture, endpoint: &str) -> usize {
+        logs.find(crate::TARGET, RETRYING)
+            .into_iter()
+            .filter(|line| line.field("endpoint").as_deref() == Some(endpoint))
+            .count()
+    }
+
+    const RETRYING: &str = "redis unreachable — retrying within the connect budget";
+
     #[tokio::test]
     async fn a_refused_endpoint_announces_every_attempt_and_fails_naming_it() {
         let logs = nest_rs_testing::LogCapture::install();
         // Port 9 is `discard` — reserved and never listening, so every attempt
         // is refused at once. The budget sits above `Backoff::RECONNECT`'s first wait (250ms)
-        // so the loop retries at least once before it expires. The guard only
-        // turns a loop the budget did not end into a failure rather than a hang.
-        let Ok(Err(err)) = tokio::time::timeout(
-            Duration::from_secs(60),
-            RedisConnection::connect(&config(
-                "redis://alice:s3cr3t@127.0.0.1:9/0",
-                Duration::from_millis(700),
-            )),
-        )
-        .await
-        else {
-            panic!("an unreachable endpoint must not connect, and must not hang")
+        // so the loop retries at least once before it expires.
+        let config = config(
+            "redis://alice:s3cr3t@127.0.0.1:9/0",
+            Duration::from_millis(700),
+        );
+        let connecting = RedisConnection::connect(&config);
+        let attempts = || retried(&logs, "127.0.0.1:9");
+        let Err(err) = StillClock::hold().retried(attempts, connecting).await else {
+            panic!("an unreachable endpoint must not connect")
         };
 
         assert!(matches!(err, RedisError::Unreachable { .. }), "{err}");
@@ -1298,10 +1297,7 @@ mod tests {
             "the error names the knob that widens the budget: {rendered}",
         );
 
-        let retries = logs.find(
-            crate::TARGET,
-            "redis unreachable — retrying within the connect budget",
-        );
+        let retries = logs.find(crate::TARGET, RETRYING);
         assert!(
             retries.len() > 1,
             "every attempt is announced: {:#?}",
@@ -1510,16 +1506,15 @@ mod tests {
 
     /// What repeats inside a budget, each attempt's proof, leaves the line alone:
     /// each topology, refused at once, retries past its first attempt and says it
-    /// once. `::ffff:127.0.0.1` dials this machine, and reads as off it. The clock
-    /// runs: paused, it jumps a real socket's wait and spends the budget unevenly.
+    /// once. `::ffff:127.0.0.1` dials this machine, and reads as off it.
     #[test]
     #[expect(
         clippy::result_large_err,
         reason = "figment::Jail fixes the closure's error type"
     )]
     fn an_instance_retrying_within_its_budget_says_its_plaintext_url_once() {
-        // Twice the first wait at its longest, so a loaded host still retries.
         const ONE_RETRY: Duration = Duration::from_millis(600);
+        const ENDPOINTS: [&str; 3] = ["[::ffff:127.0.0.1]:1", "127.0.0.1:1", "127.0.0.1:2"];
         figment::Jail::expect_with(|jail| {
             jail.set_env(nest_rs_config::Environment::var_name(), "production");
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1532,24 +1527,27 @@ mod tests {
                     .is_err()
             };
             let logs = nest_rs_testing::LogCapture::install();
-            let opened = runtime.block_on(async {
+            let refused = async {
                 tokio::join!(
                     refused("redis://[::ffff:127.0.0.1]:1/"),
                     refused("redis-sentinel://127.0.0.1:1/?sentinelServiceName=main"),
                     refused("redis-cluster://127.0.0.1:2/"),
                 )
-            });
+            };
+            let attempts = || {
+                let each = ENDPOINTS.iter().map(|endpoint| retried(&logs, endpoint));
+                each.min().unwrap_or_default()
+            };
+            let opened =
+                runtime.block_on(async { StillClock::hold().retried(attempts, refused).await });
             assert_eq!(opened, (true, true, true));
-            for endpoint in ["[::ffff:127.0.0.1]:1", "127.0.0.1:1", "127.0.0.1:2"] {
-                let of_it = |message| {
-                    logs.find(crate::TARGET, message)
-                        .into_iter()
-                        .filter(|line| line.field("endpoint").as_deref() == Some(endpoint))
-                        .count()
+            for endpoint in ENDPOINTS {
+                assert!(retried(&logs, endpoint) > 1, "{endpoint}");
+                let opened = logs.find(crate::TARGET, tls::PLAINTEXT_OPEN);
+                let of_it = |line: &nest_rs_testing::CapturedEvent| {
+                    line.field("endpoint").as_deref() == Some(endpoint)
                 };
-                let retried = of_it("redis unreachable — retrying within the connect budget");
-                assert!(retried > 1, "{endpoint}: {:#?}", logs.events());
-                assert_eq!(of_it(tls::PLAINTEXT_OPEN), 1, "{endpoint}");
+                assert_eq!(opened.into_iter().filter(of_it).count(), 1, "{endpoint}");
             }
             Ok(())
         });
@@ -1606,8 +1604,13 @@ mod tests {
     #[tokio::test]
     async fn a_named_instance_s_unreachable_server_is_said_and_refused_as_that_instance() {
         let logs = nest_rs_testing::LogCapture::install();
-        let refused =
-            refused_for_the_cache(config("redis://127.0.0.1:9/", Duration::from_millis(700))).await;
+        let config = config("redis://127.0.0.1:9/", Duration::from_millis(700));
+        let refused = StillClock::hold()
+            .retried(
+                || retried(&logs, "127.0.0.1:9"),
+                refused_for_the_cache(config),
+            )
+            .await;
         assert!(
             matches!(refused, RedisError::Unreachable { .. }),
             "{refused}"
@@ -1621,10 +1624,7 @@ mod tests {
                 )),
             "{rendered}"
         );
-        let retries = logs.find(
-            crate::TARGET,
-            "redis unreachable — retrying within the connect budget",
-        );
+        let retries = logs.find(crate::TARGET, RETRYING);
         assert!(!retries.is_empty(), "{:#?}", logs.events());
         for event in retries {
             assert_eq!(event.field("instance").as_deref(), Some("cache"));

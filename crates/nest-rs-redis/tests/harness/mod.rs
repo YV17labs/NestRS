@@ -19,7 +19,7 @@ pub(crate) fn ring() -> EncryptionConfig {
 }
 
 /// What the boot says before each retry of an attempt that may clear.
-const RETRYING: &str = "redis unreachable — retrying within the connect budget";
+pub(crate) const RETRYING: &str = "redis unreachable — retrying within the connect budget";
 
 /// A refusal is one connection attempt, never a budget spent retrying one: the
 /// boot `logs` heard announced no retry, however long its attempt took.

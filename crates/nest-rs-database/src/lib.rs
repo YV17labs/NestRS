@@ -183,6 +183,8 @@ mod row_count;
 #[cfg(feature = "postgres")]
 mod row_filter;
 #[cfg(feature = "postgres")]
+mod row_lock;
+#[cfg(feature = "postgres")]
 mod row_reader;
 #[cfg(feature = "postgres")]
 mod row_with;
@@ -239,6 +241,8 @@ mod wire_id;
 mod wire_scalar;
 #[cfg(feature = "postgres")]
 mod wire_type;
+#[cfg(feature = "postgres")]
+mod writable;
 
 pub use atomic::{AtomicBlock, atomic};
 pub use error::{AtomicError, OutboxError, UnhonouredError};
@@ -327,6 +331,7 @@ pub mod __private {
         relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
+        row_lock::{IfHeld, RowLock},
         row_reader::RowReader,
         row_with::{Adds, Lengthens, RowWith},
         rows::{Extreme, Rows, Summed},
@@ -352,6 +357,7 @@ pub mod __private {
         },
         wire_id::{WireId, WireIp},
         wire_type::WireType,
+        writable::Writable,
     };
 
     /// The span targets this crate owns.

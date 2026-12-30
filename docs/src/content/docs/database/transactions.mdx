@@ -276,10 +276,11 @@ let provisioned: Result<entity::Model, ServiceError> = atomic(async {
   is a savepoint of its own and rolls back alone. Its `COMMIT` runs on the
   driver's task too, then the work it held: a deadline that cuts the body while
   it commits leaves both to finish, and the unit fails *in doubt*, its writes
-  possibly landed. Once the commit is answered, a cut while the held work runs
-  leaves nothing in doubt. So does a unit that fails over a block's `COMMIT` nothing
-  confirmed, which the block answers as `AtomicError::Database` with
-  `Unhonoured::IN_DOUBT` in its chain.
+  possibly landed. Once the commit is answered, the block answers it by that
+  deadline, and the held work runs on past it. A unit is in doubt too when it
+  fails over a block's `COMMIT` nothing confirmed, which the block answers as
+  `AtomicError::Database` with `Unhonoured::IN_DOUBT` in its chain, and when its
+  body gave up on the block before the block answered.
 - **Nothing is sent until the block's first statement**: a block that never
   queries costs no round trip.
 

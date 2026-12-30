@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use nest_rs_database::{AtomicBlock, AtomicError, Deferred};
+use tokio::time::Instant;
 
 use crate::executor::{FinalizeOutcome, Installed, LazyTransaction, SeaOrmExecutor};
 use crate::savepoint::Savepoint;
@@ -121,16 +122,25 @@ impl AtomicBlock for AtomicExecutor {
 pub(crate) struct PoolCommit {
     settles: Settles,
     unseen: Arc<UnseenCommits>,
+    deadline: Option<Instant>,
 }
 
 impl PoolCommit {
-    pub(crate) fn new(settles: Settles, unseen: Arc<UnseenCommits>) -> Self {
-        Self { settles, unseen }
+    pub(crate) fn new(
+        settles: Settles,
+        unseen: Arc<UnseenCommits>,
+        deadline: Option<Instant>,
+    ) -> Self {
+        Self {
+            settles,
+            unseen,
+            deadline,
+        }
     }
 
     /// Commit `own` on the settle task, which runs the work it held.
     async fn commit(self, own: Arc<LazyTransaction>) -> Result<(), AtomicError> {
-        settled(self.settles.commit(own, self.unseen).await)
+        settled(self.settles.commit(own, self.unseen, self.deadline).await)
     }
 }
 

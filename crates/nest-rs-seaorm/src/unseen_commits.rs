@@ -1,4 +1,4 @@
-//! [`UnseenCommits`] — the commits of a unit on the pool that nothing answered yet.
+//! [`UnseenCommits`] — the commits of a unit on the pool its body was not told of yet.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -6,8 +6,8 @@ use nest_rs_database::Unhonoured;
 
 use crate::target::ORM;
 
-/// The commits made in a unit on the pool, a block's or a write's, which nothing
-/// answered: should its body fail before one is, what it wrote may have landed.
+/// The commits blocks make in a unit on the pool, each counted until its block
+/// answers: should the body fail before one does, what it wrote may have landed.
 #[derive(Debug, Default)]
 pub(crate) struct UnseenCommits {
     awaited: AtomicUsize,
@@ -21,7 +21,7 @@ impl UnseenCommits {
         self.awaited.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// One sent was answered, made or refused.
+    /// The block of one sent answers it, made or refused.
     pub(crate) fn answered(&self) {
         self.awaited.fetch_sub(1, Ordering::Relaxed);
     }

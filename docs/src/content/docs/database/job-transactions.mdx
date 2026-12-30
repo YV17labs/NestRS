@@ -41,8 +41,10 @@ handed out a connection, or on one the server closed (`08…`, `57P0…`) is
 retryable: nothing is durable before `COMMIT`, so the framework knows the
 attempt wrote nothing. At the **commit** the reading flips: a constraint checked
 at `COMMIT` fails identically every time, and a commit whose outcome is
-**unknown** — the connection lost mid-`COMMIT` — may have
-landed. Neither of the last two is replayed: a retry re-runs the whole body,
+**unknown** — the connection lost mid-`COMMIT`, the server stopped as it
+answered — may have landed, the attempt's or an
+[atomic block](/database/transactions/#a-deadline-cuts-the-body-never-the-commit)'s
+own. Neither of the last two is replayed: a retry re-runs the whole body,
 including every side effect that is not the database's, and the framework only
 promises "nothing left to repeat" for a transaction it knows rolled back. Both
 abort straight to the dead-letter queue, where the failure is visible, instead
@@ -77,7 +79,10 @@ Reach for it when the job **brackets long work that is not the
 database's**: read a row, spend minutes transcoding, write the result. The
 default would hold a pooled connection across the middle. Such a job owns
 its own consistency, and an **idempotency key** is what makes its retry
-safe — the transaction never was.
+safe — the transaction never was: a statement whose answer was lost may stand,
+and the attempt is run again all the same. Written in an
+[atomic block](/database/transactions/#atomic-blocks), it is not: a block's
+commit nothing confirmed dead-letters the job.
 
 A job that wants a *narrower* unit than the attempt has two answers: an
 [atomic block](/database/transactions/#atomic-blocks), a savepoint of the attempt's

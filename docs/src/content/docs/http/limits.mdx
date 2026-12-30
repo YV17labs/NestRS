@@ -68,7 +68,7 @@ paired with `Retry-After`.
 Under a unit of work (`SeaOrmDatabaseModule`) the timeout cuts the handler
 alone: its writes roll back, so the `503` is honest. A handler that answered in
 time answers its own status however long its commit takes, and `500` without
-`Retry-After` when the commit never answered, since its writes may have landed
+`Retry-After` when nothing confirmed the commit, since its writes may have landed
 ([Transactions](/database/transactions/#a-deadline-cuts-the-body-never-the-commit)).
 
 A budget longer than the window, or none at all, files one `warn` on

@@ -241,8 +241,8 @@ transaction unless `transactional = false`, its `Err` rolled back and filed at `
   (`.claude/decisions/listener-transaction-of-its-own.md`).
 - **Handed on:** an atomic block (`nest_rs_database::atomic`) hands its
   after-commit work to the enclosing unit on release and drops it on
-  rollback; on the pool it is a transaction of its own and settles its work
-  like any boundary.
+  rollback; on the pool it is a transaction of its own, and the driver's task
+  that commits it runs its work, its caller gone or not.
 - **Written into it:** a job pushed inside a transaction the binding opened
   (`push`, `push_many`) is a record of that transaction, filed by the queue
   port's relay once it committed and never on its rollback, so its receipt is
@@ -486,8 +486,10 @@ retryable; *at* `COMMIT` only a serialization conflict or deadlock is, and an
 in-doubt commit aborts, because replaying what may have landed writes twice.
 The framework replays only what it knows rolled back (`retry.rs` holds the
 two predicates), so **a timeout is retryable only when it cut the body**: a
-commit that did not answer within the driver's settle net is in doubt
-(`Unhonoured::IN_DOUBT`), dead-lettered and reported `retryable=false`. **The promise is the transaction's, not the attempt's**:
+commit that did not answer within the driver's settle net, or met anything but
+an `ERROR` that undid it, is in doubt
+(`Unhonoured::IN_DOUBT`; `is_refused_commit`), an atomic block's own on the pool
+as a unit's, dead-lettered and reported `retryable=false`. **The promise is the transaction's, not the attempt's**:
 work stepped outside it — an HTTP call, `non_transactional` — is replayed with
 the body.
 

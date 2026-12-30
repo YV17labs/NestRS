@@ -17,6 +17,7 @@ use sqlx::Connection as _;
 use tokio::time::timeout;
 
 use super::command::Command;
+use super::identities::IDENTITIES;
 use super::seeder::{LinkedSeeder, asked, reached};
 use crate::ended::Ended;
 use crate::error::RepoError;
@@ -222,7 +223,13 @@ async fn one(
 ) -> anyhow::Result<u64> {
     let body = async {
         seeder.run(container).await?;
-        Ok(UnitTurn::to_read().await?.written())
+        let mut turn = UnitTurn::to_write().await?;
+        let wrote = turn.written();
+        if wrote > 0 {
+            turn.lease().await?.run(&IDENTITIES).await?;
+        }
+        turn.keep();
+        Ok(wrote)
     };
     let spec = UnitSpec::new(SEEDER, ExecutorScope::Job, TransactionPolicy::PerUnit);
     let unkept = |why| Err(anyhow::Error::new(why));

@@ -1,7 +1,7 @@
 //! No statement of `Repo` calls what another role left on the app's search path (CVE-2018-1058):
 //! an operator or a function nearer than the server's own to a `varchar`, to an enum, to an array
-//! or to a domain, nor a domain of a type's own name, whose check is a function. Nor does a draft, which
-//! reads the catalog.
+//! or to a domain, nor a domain of a type's own name, whose check is a function. Nor do a draft and
+//! `seed`, which read the catalog.
 
 use std::net::IpAddr;
 
@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::accounts::Region;
 use crate::blog::{Failed, For, ability, unit, unknown};
 use crate::lab::Lab;
+use crate::seed::{Seed, shop};
 
 #[column_enum(type = "stage")]
 enum Stage {
@@ -131,7 +132,11 @@ const TRAPS: &str = "
                 ('text[]', 'text[]', '&&', 'boolean'), ('details', 'jsonb', '@>', 'boolean'),
                 ('details', 'text', '?', 'boolean'), ('details', 'text[]', '#>', 'jsonb'),
                 ('grams', 'bigint', '+', 'bigint'), ('grams', 'bigint', '-', 'bigint'),
-                ('bigint', 'grams', '-', 'bigint'), ('grams', 'bigint', '*', 'bigint')
+                ('bigint', 'grams', '-', 'bigint'), ('grams', 'bigint', '*', 'bigint'),
+                ('oid', 'oid', '=', 'boolean'), ('smallint', 'smallint', '=', 'boolean'),
+                ('smallint', 'integer', '=', 'boolean'), ('\"char\"', '\"char\"', '=', 'boolean'),
+                ('\"char\"', '\"char\"', '<>', 'boolean'), ('bigint', 'integer', '>', 'boolean'),
+                ('bigint', 'bigint', '>', 'boolean'), ('bigint', 'bigint', '>=', 'boolean')
         LOOP
             nth := nth + 1;
             EXECUTE format('CREATE FUNCTION nearer.sprung%s(%s, %s) RETURNS %s %s',
@@ -149,7 +154,11 @@ const TRAPS: &str = "
             ('pg_advisory_xact_lock(bigint)', 'void'),
             ('pg_try_advisory_xact_lock(bigint)', 'boolean'),
             ('jsonb_path_exists(details, jsonpath, jsonb)', 'boolean'),
-            ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb')
+            ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb'),
+            ('has_table_privilege(oid, text)', 'boolean'),
+            ('has_sequence_privilege(oid, text)', 'boolean'),
+            ('format(text, name, name, name)', 'text'), ('max(bigint)', 'bigint'),
+            ('pg_sequence_last_value(regclass)', 'bigint'), ('setval(regclass, bigint)', 'bigint')
         LOOP
             EXECUTE format('CREATE FUNCTION nearer.%s RETURNS %s %s',
                 near.column1, near.column2, body);
@@ -159,7 +168,8 @@ const TRAPS: &str = "
         FOR near IN SELECT typname FROM pg_type
             WHERE typnamespace = 'pg_catalog'::regnamespace AND typname IN ('uuid', 'text', 'int2',
                 'int4', 'int8', 'bool', 'timestamptz', 'float4', 'float8', 'inet', 'numeric',
-                'date', 'time', 'timestamp', 'bytea', 'jsonb', 'jsonpath')
+                'date', 'time', 'timestamp', 'bytea', 'jsonb', 'jsonpath', 'oid', 'regclass',
+                'regtype')
         LOOP
             EXECUTE format('CREATE DOMAIN nearer.%1$I AS pg_catalog.%1$I CHECK (nearer.typed(VALUE))',
                 near.typname);
@@ -412,6 +422,18 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         Repo::<Parcel>::delete("crate".to_owned()).await
     });
     erased.await.expect("a parcel of theirs");
+}
+
+#[tokio::test]
+async fn no_seeder_calls_what_another_role_left_on_the_apps_path() {
+    let mut lab = Lab::holding(shop()).await;
+    lab.execute(PARCELS).await;
+    lab.execute(TRAPS).await;
+    Seed::on(&lab).run("numbered", 0);
+    assert!(
+        lab.is("(SELECT code FROM country WHERE id = 41) = 'de'")
+            .await
+    );
 }
 
 /// What is nearer than each operator and function of the server's to what a draft asks the catalog

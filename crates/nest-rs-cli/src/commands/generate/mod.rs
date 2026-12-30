@@ -13,6 +13,7 @@ mod migration;
 mod port;
 mod promotion;
 mod resource;
+mod squash;
 mod support;
 
 /// `nestrs new` writes the same `migrations`/`seed` crates `g migration`

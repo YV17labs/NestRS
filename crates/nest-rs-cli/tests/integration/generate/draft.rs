@@ -99,9 +99,13 @@ impl Workspace {
         fs::read_to_string(self.root().join(LIB)).unwrap()
     }
 
-    fn sql(&self, name: &str) -> String {
+    fn file(&self, name: &str) -> PathBuf {
         let path = format!("crates/migrations/sql/{name}.sql");
-        fs::read_to_string(self.root().join(path)).unwrap()
+        self.root().join(path)
+    }
+
+    fn sql(&self, name: &str) -> String {
+        fs::read_to_string(self.file(name)).unwrap()
     }
 }
 
@@ -278,6 +282,91 @@ fn an_empty_migration_is_written_without_the_app() {
 }
 
 #[test]
+fn a_squash_takes_the_place_of_the_list_and_of_its_files() {
+    let dump = "\\restrict nestrs\n\nSET lock_timeout = 0;\nCREATE TABLE public.post (n integer);\n\
+         ALTER TABLE public.post OWNER TO me;\nCREATE USER MAPPING FOR me SERVER s OPTIONS (\n    \
+         password 'hunter2'\n);\n";
+    let squash = [
+        ("dump.sql", dump),
+        ("replaces.txt", "20260101_000000_a\n20260102_000000_b"),
+        ("role.txt", "me"),
+    ];
+    let sql = "-- replaces 20260101_000000_a\n-- replaces 20260102_000000_b\n\n\
+               CREATE TABLE public.post (n integer);\n\n\
+               RESET search_path;\n\n\
+               -- cannot be undone: it stands for 2 migrations\n";
+    let old = ["20260101_000000_a", "20260102_000000_b"];
+    let names = "\n    \"20260101_000000_a\", // first\n    \"20260102_000000_b\",\n";
+    let listing = |names, drafts: &[(&str, &str)]| {
+        let workspace = Workspace::new(names, drafts, 0);
+        for name in old {
+            let file = format!("crates/migrations/sql/{name}.sql");
+            fs::write(workspace.root().join(file), "SELECT 1;\n").unwrap();
+        }
+        workspace
+    };
+    // The name of one listed: it leaves with the list.
+    let (workspace, name) = (listing(names, &squash), format!("{}_000000_a", day(0)));
+    let before = files_under(&workspace.root());
+    let said = workspace.ok(&["a", "--squash", "--dry-run"]);
+    assert!(said.contains(&format!("-- {name}.sql\n{sql}")), "{said}");
+    let left_out = "\nLeft out, since each may hold a secret; give them to each database by hand:\n  \
+                    CREATE USER MAPPING FOR me SERVER s OPTIONS (…)\n";
+    assert!(said.contains(left_out), "{said}");
+    assert!(!said.contains("hunter2"), "{said}");
+    assert_eq!(files_under(&workspace.root()), before);
+
+    // What the list was read from is what it replaces.
+    let lib = workspace.root().join(LIB);
+    for edited in [&lib, &workspace.file(old[1])] {
+        let was = fs::read_to_string(edited).unwrap();
+        let cargo = workspace.dir.path().join("bin/cargo");
+        let stub = fs::read_to_string(&cargo).unwrap();
+        let writes = format!("printf '\\n' >> '{}'\nexit 0\n", edited.display());
+        fs::write(&cargo, stub.replace("exit 0\n", &writes)).unwrap();
+        let output = workspace.run(&["a", "--squash"], &[]);
+        let said = String::from_utf8_lossy(&output.stderr);
+        let why = "nothing was written: the migrations were edited while they were dumped: run it \
+                   again";
+        assert!(!output.status.success() && said.contains(why), "{said}");
+        assert_eq!(fs::read_to_string(edited).unwrap(), was.clone() + "\n");
+        fs::write(edited, was).unwrap();
+        fs::write(&cargo, stub).unwrap();
+    }
+    assert_eq!(files_under(&workspace.root()), before);
+
+    workspace.ok(&["a", "--squash"]);
+    let given = workspace.given();
+    assert_eq!(given[8..10], ["a", "--into"]);
+    assert_eq!(given[11..], ["--squash"]);
+    assert_eq!(workspace.sql(&name), sql);
+    assert_eq!(workspace.lib(), list(&format!("\"{name}\"")));
+    for name in old {
+        let file = format!("crates/migrations/sql/{name}.sql");
+        assert!(!workspace.root().join(&file).exists(), "{file} is left");
+    }
+
+    // None listed: what stands beside the list is no one's, and stays.
+    let arriving = listing("", &squash);
+    arriving.ok(&["schema", "--squash"]);
+    assert_eq!(arriving.sql(&format!("{}_000000_schema", day(0))), sql);
+    assert_eq!(arriving.sql(old[0]), "SELECT 1;\n");
+
+    let broken = listing(names, &[("dump.sql", "COMMIT;\n"), squash[1], squash[2]]);
+    let refused = broken.refused(&["schema", "--squash"]);
+    let why = "nothing was written: what `pg_dump` says is no migration, which ";
+    assert!(refused.contains(why), "{refused}");
+    for flag in [
+        &["--empty"][..],
+        &["--drop", "post.title"],
+        &["--new", "post"],
+    ] {
+        let refused = broken.refused(&[&["schema", "--squash"], flag].concat());
+        assert!(refused.contains("cannot be used with"), "{refused}");
+    }
+}
+
+#[test]
 fn a_name_or_a_workspace_no_draft_is_of_is_refused_before_the_app_runs() {
     let listed = Workspace::new("\"20260101_000000_add_slug\"", &DRAFTS, 0);
     let refused = listed.refused(&["add_slug"]);
@@ -309,7 +398,7 @@ fn a_seaorm_list_takes_none_of_what_a_draft_is_answered_with() {
     write_fake_workspace(dir.path());
     write_fake_migrations_crate(dir.path());
     let before = files_under(dir.path());
-    for flag in [&["--empty"][..], &["--drop", "post.title"]] {
+    for flag in [&["--empty"][..], &["--squash"], &["--drop", "post.title"]] {
         let refused = run_err(dir.path(), &[&["g", "migration", "add_x"], flag].concat());
         let why = "belong to a list of SQL files, `migrations![…]`, and \
                    `crates/migrations/src/lib.rs` holds none";

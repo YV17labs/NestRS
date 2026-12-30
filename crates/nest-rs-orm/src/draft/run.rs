@@ -9,10 +9,11 @@ use nest_rs_core::__private::StopSignal;
 use nest_rs_core::error_message;
 use nest_rs_database::__private::{DatabaseConfig, EntityInfo, linked_entities};
 
-use super::command::Command;
+use super::command::{Asks, Command};
 use super::drafting::drafted;
 use super::file::DraftFile;
 use super::outcome::Outcome;
+use super::squash::squashed;
 use crate::ended::Ended;
 use crate::migrations::Migration;
 use crate::process;
@@ -33,14 +34,20 @@ use crate::scratch_database::ScratchDatabase;
 /// }
 /// ```
 ///
-/// It takes a name, `--into <folder>`, and an answer to each question of a former run:
+/// It takes a name, `--into <folder>`, and `--squash` or an answer to each question of a former run:
 /// `--rename <old>=<new>`, `--new <table>`, `--keep <what>`, `--drop <what>` or `--reorder <what>`.
 /// The folder takes a file for each migration, `000000_add_slug.sql` first, not dated yet, and
 /// stdout what each settles. A line says how far it is every two seconds.
 ///
+/// `--squash` writes in the folder what one migration in place of the list is made of: `dump.sql`,
+/// the schema and the rows it makes as `pg_dump` says them, passwords included, `role.txt`, who dumped
+/// them, and `replaces.txt`, its names. A list of none stands for what SeaORM applied on the database
+/// `<PREFIX>_DATABASE__URL` names: that one is read then, its schema alone, and stdout takes what
+/// stays on it. The `pg_dump` of the `PATH` is as recent as the server.
+///
 /// The list is applied on a scratch database of the server `<PREFIX>_DATABASE__URL` names, made for
-/// it and dropped after it: nothing of it stays there. The database that URL names is neither read
-/// nor changed. In staging and in production it refuses before it dials.
+/// it and dropped after it: nothing of it stays there. The database that URL names is not changed,
+/// nor read but for that squash. In staging and in production it refuses before it dials.
 ///
 /// | Code | When |
 /// |---|---|
@@ -87,7 +94,8 @@ async fn whole(
         );
         return Err(Ended::unwritten(why));
     }
-    if entities.is_empty() {
+    let drafts = matches!(command.asks, Asks::Draft(_));
+    if drafts && entities.is_empty() {
         return Err(Ended::unwritten(
             "this binary holds no entity: write `use features as _;` in it, for each crate that \
              declares some",
@@ -95,24 +103,28 @@ async fn whole(
     }
     let config = DatabaseConfig::load();
     let config = config.map_err(|met| Ended::unwritten(error_message(&met)))?;
-    let database = ScratchDatabase::alone(config, list).await;
-    let database = database.map_err(nothing)?;
-    let outcome = drafted(&database, &entities, &command.name, &command.answers).await?;
-    let code = match &outcome {
-        Outcome::Asked { .. } => 1,
-        Outcome::Drafted { files, .. } => {
-            let written = write(files, &command);
-            written.map_err(|met| Ended::unwritten(error_message(&met)))?;
-            0
+    let (said, code) = match &command.asks {
+        Asks::Squash => (squashed(config, list, &command.into).await?, 0),
+        Asks::Draft(answers) => {
+            let database = ScratchDatabase::alone(config, list).await;
+            let database = database.map_err(nothing)?;
+            let outcome = drafted(&database, &entities, &command.name, answers).await?;
+            let mut code = 1;
+            if let Outcome::Drafted { files, .. } = &outcome {
+                let written = write(files, &command);
+                written.map_err(|met| Ended::unwritten(error_message(&met)))?;
+                code = 0;
+            }
+            (format!("{outcome}\n"), code)
         }
     };
-    let printed = process::print(&format!("{outcome}\n"));
+    let printed = process::print(&said);
     printed.map_err(|met| Ended::unwritten(error_message(&met)))?;
     Ok(code)
 }
 
 /// `ended`, which wrote nothing, whatever it says.
-fn nothing(ended: Ended) -> Ended {
+pub(super) fn nothing(ended: Ended) -> Ended {
     ended.with("outcome", "nothing was written")
 }
 

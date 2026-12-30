@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use nest_rs_codegen::__private::singular;
 use syn::ext::IdentExt;
 
 /// The transports a feature can expose. Drives adapter folder names,
@@ -296,7 +297,7 @@ impl Names {
         let kebab = to_kebab(raw);
         let snake = kebab.replace('-', "_");
         let pascal = to_pascal(&kebab);
-        let singular = singularize(&pascal);
+        let singular = singular(&pascal);
         Self {
             kebab,
             snake,
@@ -514,36 +515,6 @@ fn to_pascal(kebab: &str) -> String {
             }
         })
         .collect()
-}
-
-/// Naive English singularization over the last word of a PascalCase name.
-/// Good enough for identifiers: `Users`→`User`, `Categories`→`Category`,
-/// `Statuses`→`Status`. Already-singular words pass through unchanged.
-fn singularize(pascal: &str) -> String {
-    if pascal.is_empty() {
-        return pascal.to_string();
-    }
-
-    let lower = pascal.to_lowercase();
-    if lower.ends_with("ies") {
-        // `Categories` → `Category` (keep original casing of the stem).
-        return format!("{}y", &pascal[..pascal.len() - 3]);
-    }
-    for suffix in ["ses", "xes", "zes", "ches", "shes"] {
-        if lower.ends_with(suffix) {
-            // `statuses` → `status`, `boxes` → `box`
-            let keep = pascal.len() - 2;
-            return pascal[..keep].to_string();
-        }
-    }
-    if lower.ends_with("ss") {
-        // `address` is singular already.
-        return pascal.to_string();
-    }
-    if let Some(stripped) = pascal.strip_suffix('s') {
-        return stripped.to_string();
-    }
-    pascal.to_string()
 }
 
 #[cfg(test)]
@@ -794,31 +765,6 @@ mod tests {
         assert_eq!(names.snake, "blog_posts");
         assert_eq!(names.pascal, "BlogPosts");
         assert_eq!(names.singular, "BlogPost");
-    }
-
-    /// `#[crud]` reads a host's resource off its name with its own copy of
-    /// the rule: the CLI links no framework crate, so the two are held here.
-    #[test]
-    fn the_generator_and_crud_singularize_alike() {
-        for word in [
-            "Users",
-            "Categories",
-            "Statuses",
-            "Boxes",
-            "Matches",
-            "Wishes",
-            "Quizzes",
-            "Address",
-            "Post",
-            "BlogPosts",
-            "ArtistExhibitions",
-        ] {
-            assert_eq!(
-                singularize(word),
-                nest_rs_codegen::__private::singular(word),
-                "{word}"
-            );
-        }
     }
 
     #[test]

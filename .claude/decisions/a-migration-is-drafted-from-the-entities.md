@@ -179,8 +179,14 @@ code, `keeping` says in the `draft` binary what stays for good, and `--remove` t
 | An index an answer keeps is not dropped for the one that does its work: an app leaves SeaORM's own by two releases | correctness |
 | `--remove` stands after the name, as `--squash` does, and takes those listed after it: they were written over it | elegance; correctness |
 | It undoes nothing in the database: a generator that drops a column's values would be the surprise of EF Core's `--force` | security |
-| It asks the app's `migrate` what the database of development holds, the one `db.just` applies them to whatever the shell says, though no draft reads it, and one not said to be pending counts as held: a file taken back after it was applied leaves a column no migration knows | correctness |
-| Ctrl-C is heard by `nestrs`, never ignored, while a command it runs has the terminal: an ignored signal stays so in the child. `ctrlc` is what the market takes for it, on Unix and Windows | correctness |
+| It asks the app's `migrate` what the database of development holds, the one `db.just` applies them to whatever the shell says, though no draft reads it: a file taken back after it was applied leaves a column no migration knows | correctness |
+| It asks with the list as it would stand, and a name taken out that the status still says is held: the list goes back byte for byte. A draft with a line left to write does not compile, so the list that names it answers nothing. The files go after the list, which never names one that is gone | correctness |
+| A file that stands for others is never taken back: the history would go with it, and the names it replaced are what the database holds. Git gives them back | security |
+| It prints the SQL of each file it removes: what a hand wrote there is in no other place | correctness |
+| A signal ends a draft, a squash or a taking back with 130 or 143, and nothing written, until the write begins; from then on the write is done whole, then the same code said | correctness |
+| Where nothing follows the command, `nestrs run` and `--check`, it takes the place of `nestrs`: no process stands between it and its signals. Where something does, `nestrs` hears them, never ignoring one, for a child inherits that, and passes on a `SIGTERM` or a second Ctrl-C. `signal-hook` tells the two apart, which `ctrlc` does not, with no handler of ours; `rustix` sends the signal | correctness; elegance |
+| What is typed before a question is shown answers none: the terminal drops it, for a second `5` would drop a column unseen | security |
+| A draft writes nothing where the list moved while its question stood, as a squash does: its files would follow a list that is no more | correctness |
 
 A change of type says three things more, measured on Postgres 18.7:
 
@@ -195,7 +201,13 @@ A change of type says three things more, measured on Postgres 18.7:
 
 - A pseudo-terminal in CI is a terminal: a job that has one is asked. `< /dev/null` is not.
 - `--remove` needs the database of development to answer, one never created included.
-- A migration that stands for others is taken back like any other: the files it replaced are git's.
 - `down N` counts in the order of what was applied: where one listed before was applied after, it takes
   two turns, and `--remove` says how many are left at each.
-- Not run: Windows.
+- Ctrl-C is the terminal's, which gives it to the command too. A `SIGINT` sent to `nestrs` alone waits
+  for the command to end, and a second ends it.
+- A `SIGINT` whoever started `nestrs` had it ignore, as a shell does for a job in the background, is
+  heard.
+- `--remove` shortens the list while it asks, `--dry-run` included, so an editor may show it changed. A
+  `kill -9` then leaves it so, with every file in place.
+- Not run: Windows, where a command never takes the place of `nestrs`, a second Ctrl-C kills it, and
+  what is typed ahead of a question is kept.

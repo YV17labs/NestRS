@@ -153,12 +153,14 @@ command to a `cargo` of its own, the e2e suite to a workspace drafted, migrated 
 again. `--squash` asks the same binary for a dump, cuts it with the reader `migrations!` has, and
 writes one file in place of the list
 (`decisions/migrations-go-up-and-down.md`, 2026-12-30). `--check` ends with that binary's code and
-writes nothing; `--remove` asks the app's `migrate` first, and takes files back where none is held.
+writes nothing; `--remove` asks the app's `migrate` with the list as it would stand, puts it back where
+one is held, and never takes back a file that stands for others.
 A list of SeaORM's takes the templates' path, unchanged.
 
-**A command the developer waits for runs through `process::run`**, never `Command::status`: Ctrl-C is
-then the command's, and `nestrs` ends after it, with its code. A probe that prints nothing (`doctor`'s,
-rustfmt) needs none.
+**A command the developer waits for runs through `process`**, never `Command::status`: `replaced_by`
+where nothing follows it, `run` or `read` where something does, which end with 130 or 143 once a signal
+came. What writes calls `process::hold` first, as each `Scaffold` does, and is then done whole. A probe
+that prints nothing (`doctor`'s, rustfmt) needs none.
 
 **Scaffolded span targets are app-style** (`features::<snake>`), never
 `nest_rs::*`: generated code is the developer's, not the framework's.

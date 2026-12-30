@@ -142,3 +142,12 @@ microsecond a row keeps, so a row read equals the one written, it has one spelli
 edge, and it names no library in a signature (`the-orm-types-its-entities.md`). Its
 `Date`, `Time` and `LocalDateTime` are written as RFC 3339 writes them and say the formats a
 SeaORM column says; its `Decimal` is a JSON string, which says a pattern.
+
+## 2026-12-30 — a list of ids, and an address, on the framework's own ORM
+
+What stood *Not covered* is covered there: a column's wire type is read off its Rust type and never
+off the word it is written with (`nest-rs-database`'s `WireType`), so a `Vec<Uuid>` is a list of
+`ID`, and so is an id under an alias. An `IpAddr` is `IP` on GraphQL, the name and the description
+the GraphQL scalars of The Guild give an address of either version, and async-graphql has none. A
+`#[column_type]` reads as what it is stored as. The scalars keep async-graphql's names and words, held
+by `wire_scalar.rs`'s tests (`the-orm-exposes-its-rows.md`).

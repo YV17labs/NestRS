@@ -6,7 +6,8 @@ use nest_rs_authz::__private::{JudgedRow, RowJudge};
 use nest_rs_database::__private::Entity;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 
-/// An entity whose rows go out, which `#[expose]` on a field of an `#[entity]` says.
+/// An entity whose rows go out, which `#[expose]` on a field of an `#[entity]` says: its rustdoc,
+/// *What goes out*, has the whole of it.
 #[diagnostic::on_unimplemented(
     message = "no `{Self}` goes out",
     label = "it exposes nothing",
@@ -97,8 +98,9 @@ impl<T: Exposes> Exposes for Option<T> {
 
 /// `.expose()`, of whatever is a row.
 ///
-/// The row is judged here, for whoever the unit of work answers: a field their grants withhold
-/// is `null`, and a row they may not read answers no one. It asks nothing of the database.
+/// The row is judged here, for whoever the unit of work answers, by their grants for `Read`
+/// whatever found it: a field those withhold is `null`, and a row they may not read answers no one.
+/// A job holding no ability answers every field exposed. It asks nothing of the database.
 ///
 /// ```
 /// use nest_rs_orm::__private::Expose;
@@ -119,6 +121,39 @@ impl<T: Exposes> Exposes for Option<T> {
 /// let feed = |posts: Vec<Post>| -> Vec<ExposedPost> { posts.expose() };
 /// assert!(feed(Vec::new()).is_empty());
 /// ```
+///
+/// What an entity embeds is read with it, and goes out inside, each row of it judged by the rules of
+/// its own entity: one its reader may not read is not there.
+///
+/// ```
+/// use nest_rs_database::__private::BelongsTo;
+/// use nest_rs_orm::__private::Expose;
+/// use nest_rs_orm_macros::entity;
+///
+/// /// An author.
+/// #[entity]
+/// struct Author {
+///     #[expose]
+///     id: i64,
+/// }
+///
+/// /// A post.
+/// #[entity]
+/// struct Post {
+///     #[expose]
+///     id: i64,
+///     author_id: i64,
+///     #[expose(embed)]
+///     author: BelongsTo<Author>,
+/// }
+///
+/// // As `.with(Post::author)` answers it.
+/// let found = |post: Option<(Post, Option<Author>)>| -> Option<ExposedPost> { post.expose() };
+/// assert!(found(None).is_none());
+/// ```
+///
+/// What an app keeps past its unit, or pushes to another caller, is the row and not what it exposes,
+/// which answers the one it was judged for and is refused to any other.
 pub trait Expose: Sized {
     /// It, as its reader may see it.
     fn expose(self) -> <Self as Exposes>::Exposed

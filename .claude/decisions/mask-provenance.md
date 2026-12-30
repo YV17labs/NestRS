@@ -1,5 +1,8 @@
 # The mask decides only what the rebuilt row shows, and its provenance decides the rest
 
+The proof below is shared: a row of the framework's own ORM carries the same one, which names its
+entity by its table and no longer by a type of SeaORM (`the-orm-exposes-its-rows.md`).
+
 The response mask rebuilds a `Model` from the wire value: an unexposed column
 takes a placeholder the derive invents, and a relation is not there at all. Each
 rule then ran in memory as if the row were whole. A relation answered `true`, a

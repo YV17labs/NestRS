@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use aws_lc_rs::digest::{SHA256, digest};
 use nest_rs_config::Config as _;
 use nest_rs_core::__private::hex;
@@ -124,7 +124,8 @@ impl Drop for TestDatabase {
     }
 }
 
-/// `text`, a statement's, without the schema each operator and function of the server's is called by.
+/// `text`, a statement's, without the schema each operator, function and type of the server's is
+/// named by.
 pub fn unqualified(text: &str) -> String {
     let mut pieces = text.split("OPERATOR(pg_catalog.");
     let mut bare = pieces.next().unwrap_or_default().to_owned();
@@ -230,13 +231,27 @@ fn template_name(day: &str, owner: &str, list: &[Migration]) -> String {
     format!("nestrs_test_{day}_{}", hex(&of.as_ref()[..8], &mut [0; 16]))
 }
 
-/// Copy `template` to `clone`, and say whether there is such a template.
-async fn copy(session: &mut PgConnection, template: &str, clone: &str) -> sqlx::Result<bool> {
+/// Copy `template` to `clone`, and say whether there is such a template. One another role made is
+/// refused: a trigger of theirs would run as this one.
+async fn copy(session: &mut PgConnection, template: &str, clone: &str) -> Result<bool> {
     let copy = format!("CREATE DATABASE {clone} TEMPLATE {template}");
     match run(session, copy).await {
-        Err(sqlx::Error::Database(met)) if met.code().as_deref() == Some("3D000") => Ok(false),
-        ran => ran.map(|()| true),
+        Err(sqlx::Error::Database(met)) if met.code().as_deref() == Some("3D000") => {
+            return Ok(false);
+        }
+        ran => ran?,
     }
+    let owner = format!(
+        "SELECT pg_get_userbyid(datdba)::text FROM pg_database \
+         WHERE datname = '{template}' AND pg_get_userbyid(datdba) <> current_user"
+    );
+    let owner = sqlx::query_scalar(AssertSqlSafe(owner));
+    let owner: Option<String> = owner.fetch_optional(&mut *session).await?;
+    if let Some(owner) = owner {
+        drop(drop_database(session, clone).await);
+        bail!("the database `{template}` belongs to the role `{owner}`, not to this one: drop it");
+    }
+    Ok(true)
 }
 
 /// Drop each of ours that no other session holds, this test's among them, whatever one answers.

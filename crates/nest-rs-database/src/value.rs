@@ -64,8 +64,8 @@ impl SqlType {
     /// catalog for a type that has no OID of its own.
     pub(crate) const fn cast(self) -> &'static str {
         match self {
-            Self::Enum(..) => "::text",
-            Self::Array(Self::Enum(..)) => "::text[]",
+            Self::Enum(..) => "::pg_catalog.text",
+            Self::Array(Self::Enum(..)) => "::pg_catalog.text[]",
             _ => "",
         }
     }
@@ -102,6 +102,35 @@ impl fmt::Display for SqlType {
             Self::Json => "jsonb",
             Self::Enum(name, _) => return f.write_str(&quoted(name)),
             Self::Array(item) => return write!(f, "{item}[]"),
+        })
+    }
+}
+
+/// A type as a statement names it, the server's own by its schema: another role may have left on
+/// the app's search path a domain named `text`, whose check is a function (CVE-2018-1058).
+pub(crate) struct Named(pub(crate) SqlType);
+
+impl fmt::Display for Named {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            SqlType::Uuid => "pg_catalog.uuid",
+            SqlType::Text => "pg_catalog.text",
+            SqlType::SmallInt => "pg_catalog.int2",
+            SqlType::Int => "pg_catalog.int4",
+            SqlType::BigInt => "pg_catalog.int8",
+            SqlType::Bool => "pg_catalog.bool",
+            SqlType::Timestamp => "pg_catalog.timestamptz",
+            SqlType::Real => "pg_catalog.float4",
+            SqlType::Double => "pg_catalog.float8",
+            SqlType::Inet => "pg_catalog.inet",
+            SqlType::Numeric => "pg_catalog.numeric",
+            SqlType::Date => "pg_catalog.date",
+            SqlType::Time => "pg_catalog.time",
+            SqlType::LocalDateTime => "pg_catalog.timestamp",
+            SqlType::Bytes => "pg_catalog.bytea",
+            SqlType::Json => "pg_catalog.jsonb",
+            SqlType::Enum(name, _) => return f.write_str(&quoted(name)),
+            SqlType::Array(item) => return write!(f, "{}[]", Self(*item)),
         })
     }
 }

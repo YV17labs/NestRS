@@ -251,7 +251,7 @@ impl Statement {
     }
 
     /// Its text, `$1` and on standing where a value is bound, each with its type:
-    /// `$1::bigint`.
+    /// `$1::pg_catalog.int8`.
     pub fn text(&self) -> &str {
         &self.text
     }

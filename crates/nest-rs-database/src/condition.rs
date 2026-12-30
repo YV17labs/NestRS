@@ -27,7 +27,7 @@ use crate::table;
 ///
 /// let read = Post::title.starts_with("Rust") | Post::votes.gte(10);
 /// let posts = Repo::<Post>::unscoped().filter(read).statement().unwrap();
-/// let (title, votes) = (r#"t1."title" OPERATOR(pg_catalog.~~) $1::text"#, r#"t1."votes" OPERATOR(pg_catalog.>=) $2::bigint"#);
+/// let (title, votes) = (r#"t1."title" OPERATOR(pg_catalog.~~) $1::pg_catalog.text"#, r#"t1."votes" OPERATOR(pg_catalog.>=) $2::pg_catalog.int8"#);
 /// assert!(posts.text().ends_with(&format!(" WHERE ({title} OR {votes})")));
 /// ```
 ///
@@ -49,7 +49,7 @@ use crate::table;
 ///     "to_tsvector('simple', {Post::body}) @@ plainto_tsquery('simple', {words})"
 /// );
 /// let posts = Repo::<Post>::unscoped().filter(found).statement().unwrap();
-/// assert!(posts.text().ends_with("@@ plainto_tsquery('simple', ($1::text)))"));
+/// assert!(posts.text().ends_with("@@ plainto_tsquery('simple', ($1::pg_catalog.text)))"));
 /// ```
 pub struct Condition<E> {
     pub(crate) node: Node,

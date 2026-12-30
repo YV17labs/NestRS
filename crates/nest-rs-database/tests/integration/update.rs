@@ -93,7 +93,7 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
         ),
         (
             post().set(Post::views, Post::views * 2 + 1),
-            r#""views" = ((t1."views" * ($1::bigint)) + ($2::bigint))"#,
+            r#""views" = ((t1."views" * ($1::int8)) + ($2::int8))"#,
             vec![Value::BigInt(2), Value::BigInt(1)],
         ),
         (
@@ -101,7 +101,7 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
                 Post::views,
                 expression!("greatest({Post::views}, {7_i64})" as i64),
             ),
-            r#""views" = (greatest(t1."views", ($1::bigint)))"#,
+            r#""views" = (greatest(t1."views", ($1::int8)))"#,
             vec![Value::BigInt(7)],
         ),
         (
@@ -132,12 +132,12 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
         ),
         (
             post().set(Post::views, 10 - Post::views * 2),
-            r#""views" = (($1::bigint) - (t1."views" * ($2::bigint)))"#,
+            r#""views" = (($1::int8) - (t1."views" * ($2::int8)))"#,
             vec![Value::BigInt(10), Value::BigInt(2)],
         ),
         (
             post().set(Post::quota.used, (Post::quota.used + 1) * Post::views),
-            r#""quota_used" = ((t1."quota_used" + ($1::bigint)) * t1."views")"#,
+            r#""quota_used" = ((t1."quota_used" + ($1::int8)) * t1."views")"#,
             vec![Value::BigInt(1)],
         ),
     ] {
@@ -153,7 +153,7 @@ fn an_update_nothing_is_set_on_reads_the_row_and_stamps_nothing() {
         .set_if_some(Post::title, None::<String>);
     let read = absent.sent();
     assert!(read.text().starts_with("SELECT "), "{}", read.text());
-    assert!(unqualified(read.text()).ends_with(&format!("{LIVE}1::bigint")));
+    assert!(unqualified(read.text()).ends_with(&format!("{LIVE}1::int8")));
     assert_eq!(read.values(), [Value::BigInt(7)]);
 }
 
@@ -182,7 +182,7 @@ fn a_member_of_an_optional_group_is_computed_from_its_own_group_and_no_other() {
         .update(7)
         .set(Post::quota.used, Post::quota.limit - 1);
     let sibling = sibling.sent();
-    let computed = r#""quota_used" = (t1."quota_limit" - ($1::bigint))"#;
+    let computed = r#""quota_used" = (t1."quota_limit" - ($1::int8))"#;
     let set_to = [Value::BigInt(1)];
     assert_eq!(set(&sibling), (computed.to_owned(), &set_to[..]));
     let elsewhere = Repo::<Post>::unscoped()

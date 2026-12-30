@@ -435,7 +435,7 @@ macro_rules! comparisons {
                     Err(TextError(why)) => Value::Refused(SqlType::Text, why),
                 };
                 Expression::new(Expr::Written(
-                    &["(", " AT TIME ZONE ", ")::date"],
+                    &["(", " AT TIME ZONE ", ")::pg_catalog.date"],
                     vec![self.into(), Expr::Value(zone)],
                 ))
             }

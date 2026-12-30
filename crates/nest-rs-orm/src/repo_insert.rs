@@ -42,7 +42,7 @@ use crate::repo_write::{RepoWrite, judged};
 ///     post.statement().unwrap().text(),
 ///     concat!(
 ///         r#"INSERT INTO "post" AS t1 ("id", "title", "version", "created_at") "#,
-///         "VALUES (DEFAULT, $1::text, $2::integer, $3::timestamptz) ",
+///         "VALUES (DEFAULT, $1::pg_catalog.text, $2::pg_catalog.int4, $3::pg_catalog.timestamptz) ",
 ///         r#"RETURNING t1."id", t1."title", t1."version", t1."created_at""#,
 ///     )
 /// );

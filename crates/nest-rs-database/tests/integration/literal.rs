@@ -53,17 +53,17 @@ fn a_literal_stands_between_its_parentheses_and_binds_every_value() {
         ),
         (
             posts().filter(condition!("{Post::id} = ANY({ids})")),
-            r#" WHERE (t1."id" = ANY(($1::bigint[])))"#,
+            r#" WHERE (t1."id" = ANY(($1::int8[])))"#,
             vec![bound.clone()],
         ),
         (
             posts().filter(condition!("{Post::id} = ANY({all})")),
-            r#" WHERE (t1."id" = ANY(($1::bigint[])))"#,
+            r#" WHERE (t1."id" = ANY(($1::int8[])))"#,
             vec![bound.clone()],
         ),
         (
             posts().filter(condition!("{Post::id} = ANY({few})")),
-            r#" WHERE (t1."id" = ANY(($1::bigint[])))"#,
+            r#" WHERE (t1."id" = ANY(($1::int8[])))"#,
             vec![bound],
         ),
         (
@@ -93,17 +93,17 @@ fn a_literal_stands_between_its_parentheses_and_binds_every_value() {
         ),
         (
             posts().filter(condition!("{Post::votes} IS NOT DISTINCT FROM {none}")),
-            r#" WHERE (t1."votes" IS NOT DISTINCT FROM ($1::bigint))"#,
+            r#" WHERE (t1."votes" IS NOT DISTINCT FROM ($1::int8))"#,
             vec![Value::Null(SqlType::BigInt)],
         ),
         (
             posts().filter(condition!("{Post::votes} IS NOT DISTINCT FROM {&none}")),
-            r#" WHERE (t1."votes" IS NOT DISTINCT FROM ($1::bigint))"#,
+            r#" WHERE (t1."votes" IS NOT DISTINCT FROM ($1::int8))"#,
             vec![Value::Null(SqlType::BigInt)],
         ),
         (
             posts().filter(Post::id.eq(3) | !condition!("{Post::title} ~ {typed.title.as_str()}")),
-            r#" WHERE (t1."id" = $1::bigint OR NOT ((t1."title" ~ ($2::text))))"#,
+            r#" WHERE (t1."id" = $1::int8 OR NOT ((t1."title" ~ ($2::text))))"#,
             vec![Value::BigInt(3), title],
         ),
         (
@@ -120,7 +120,7 @@ fn a_literal_stands_between_its_parentheses_and_binds_every_value() {
             posts()
                 .filter(doubled().gt(Post::id))
                 .order_by(doubled().desc()),
-            r#" WHERE (t1."votes" * ($1::bigint)) > t1."id" ORDER BY (t1."votes" * ($2::bigint)) DESC, t1."id" DESC"#,
+            r#" WHERE (t1."votes" * ($1::int8)) > t1."id" ORDER BY (t1."votes" * ($2::int8)) DESC, t1."id" DESC"#,
             vec![Value::BigInt(2), Value::BigInt(2)],
         ),
         (

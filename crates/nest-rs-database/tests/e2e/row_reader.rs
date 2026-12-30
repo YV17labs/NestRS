@@ -603,7 +603,7 @@ async fn a_row_is_found_by_every_column_of_its_key() {
     let text = unqualified(&line.field("text").expect("its text"));
     assert!(
         text.ends_with(
-            r#" WHERE (t1."post_id" = $1::bigint AND t1."tag" = $2::text) LIMIT $3::bigint"#
+            r#" WHERE (t1."post_id" = $1::int8 AND t1."tag" = $2::text) LIMIT $3::int8"#
         ),
         "{text}"
     );

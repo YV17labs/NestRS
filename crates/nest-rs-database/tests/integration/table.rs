@@ -48,7 +48,7 @@ fn a_select_writes_its_columns_its_table_and_its_live_rows_and_binds_every_value
         ),
         (
             posts().offset(40).limit(20).statement().unwrap(),
-            format!("{POSTS} LIMIT $1::bigint OFFSET $2::bigint"),
+            format!("{POSTS} LIMIT $1::pg_catalog.int8 OFFSET $2::pg_catalog.int8"),
             vec![Value::BigInt(20), Value::BigInt(40)],
         ),
         (
@@ -58,7 +58,7 @@ fn a_select_writes_its_columns_its_table_and_its_live_rows_and_binds_every_value
                 .offset(u64::MAX)
                 .statement()
                 .unwrap(),
-            format!("{INVOICES} OFFSET $1::bigint"),
+            format!("{INVOICES} OFFSET $1::pg_catalog.int8"),
             vec![Value::BigInt(i64::MAX)],
         ),
     ] {

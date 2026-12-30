@@ -45,6 +45,7 @@ nest-rs-codegen = { path = "../nest-rs-codegen" }
 nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
 serde_json.workspace = true
 tempfile.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

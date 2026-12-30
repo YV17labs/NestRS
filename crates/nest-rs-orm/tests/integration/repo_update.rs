@@ -48,7 +48,7 @@ async fn an_update_reaches_its_callers_rows_and_asks_the_same_of_those_it_leaves
     });
     let related = |row: &str, at: u8| {
         format!(
-            r#"(t1."org_id" = ${at}::bigint AND EXISTS (SELECT 1 FROM "author" AS {row} WHERE {row}."id" = t1."author_id" AND {row}."deleted_at" IS NULL AND {row}."banned" = ${}::boolean))"#,
+            r#"(t1."org_id" = ${at}::int8 AND EXISTS (SELECT 1 FROM "author" AS {row} WHERE {row}."id" = t1."author_id" AND {row}."deleted_at" IS NULL AND {row}."banned" = ${}::bool))"#,
             at + 1
         )
     };
@@ -57,7 +57,7 @@ async fn an_update_reaches_its_callers_rows_and_asks_the_same_of_those_it_leaves
     assert_eq!(
         asked(sent),
         (
-            format!(r#"{LIVE} AND {found} AND t1."id" = $5::bigint"#),
+            format!(r#"{LIVE} AND {found} AND t1."id" = $5::int8"#),
             format!(", ({left}) IS TRUE"),
         )
     );
@@ -70,7 +70,7 @@ async fn an_update_reaches_its_callers_rows_and_asks_the_same_of_those_it_leaves
         ),
     ] {
         let sent = one(of, update).await.expect("a statement");
-        let found = format!(r#"{LIVE} AND t1."id" = $3::bigint"#);
+        let found = format!(r#"{LIVE} AND t1."id" = $3::int8"#);
         assert_eq!(asked(sent), (found, String::new()));
     }
 }
@@ -93,12 +93,12 @@ async fn what_a_rule_says_from_is_asked_of_the_row_before_alone() {
     assert_eq!(
         found,
         format!(
-            r#"{LIVE} AND (t1."status" = $3::text AND NOT (((t1."author_id" = $4::bigint AND t1."status" = $5::text) OR t1."id" = $6::bigint))) AND t1."id" = $7::bigint"#
+            r#"{LIVE} AND (t1."status" = $3::text AND NOT (((t1."author_id" = $4::int8 AND t1."status" = $5::text) OR t1."id" = $6::int8))) AND t1."id" = $7::int8"#
         )
     );
     assert_eq!(
         left,
-        r#", ((old."status" = $8::text AND NOT (((t1."author_id" = $9::bigint AND old."status" = $10::text) OR t1."id" = $11::bigint)))) IS TRUE"#
+        r#", ((old."status" = $8::text AND NOT (((t1."author_id" = $9::int8 AND old."status" = $10::text) OR t1."id" = $11::int8)))) IS TRUE"#
     );
 }
 
@@ -147,7 +147,7 @@ async fn a_row_meets_for_each_column_set_a_grant_that_permits_it() {
         let (found, _) = past.split_once(r#" AND t1."id" ="#).expect("the key");
         let told: Vec<String> = met.iter().map(|any| any.join("|")).collect();
         let mut asked = found.replace(" OR ", "|");
-        for said in ["::bigint", "::text", "(", ")"] {
+        for said in ["::int8", "::text", "(", ")"] {
             asked = asked.replace(said, "");
         }
         let asked = asked.split(" AND ").skip(1).map(|any| {
@@ -224,14 +224,14 @@ async fn many_rows_are_changed_by_one_statement_that_counts_those_it_may_not_lea
     assert_eq!(
         sent,
         format!(
-            r#"WITH nestrs_left (kept) AS ({set}1::text, "updated_at" = $2::timestamptz WHERE {LIVE} AND t1."org_id" = $3::bigint AND t1."id" > $4::bigint RETURNING (t1."org_id" = $5::bigint) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT kept) FROM nestrs_left"#
+            r#"WITH nestrs_left (kept) AS ({set}1::text, "updated_at" = $2::timestamptz WHERE {LIVE} AND t1."org_id" = $3::int8 AND t1."id" > $4::int8 RETURNING (t1."org_id" = $5::int8) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT kept) FROM nestrs_left"#
         )
     );
     let sent = many(own(), first).await;
     assert_eq!(
         sent,
         format!(
-            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."org_id" = $1::bigint AND t1."id" > $2::bigint ORDER BY t1."id" DESC LIMIT $3::bigint FOR NO KEY UPDATE), nestrs_left (kept) AS ({set}4::text, "updated_at" = $5::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met."id" RETURNING (t1."org_id" = $6::bigint) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT kept) FROM nestrs_left"#
+            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."org_id" = $1::int8 AND t1."id" > $2::int8 ORDER BY t1."id" DESC LIMIT $3::int8 FOR NO KEY UPDATE), nestrs_left (kept) AS ({set}4::text, "updated_at" = $5::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met."id" RETURNING (t1."org_id" = $6::int8) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT kept) FROM nestrs_left"#
         )
     );
     let every = || {
@@ -240,14 +240,13 @@ async fn many_rows_are_changed_by_one_statement_that_counts_those_it_may_not_lea
             .set(Post::title, "B")
     };
     let sent = many(For::Job, every()).await;
-    let plain =
-        format!(r#", "updated_at" = $2::timestamptz WHERE {LIVE} AND t1."id" > $3::bigint"#);
+    let plain = format!(r#", "updated_at" = $2::timestamptz WHERE {LIVE} AND t1."id" > $3::int8"#);
     assert_eq!(sent, format!("{set}1::text{plain}"));
     let sent = many(For::Job, every().limit(3)).await;
     assert_eq!(
         sent,
         format!(
-            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."id" > $1::bigint LIMIT $2::bigint FOR NO KEY UPDATE) {set}3::text, "updated_at" = $4::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met."id""#
+            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."id" > $1::int8 LIMIT $2::int8 FOR NO KEY UPDATE) {set}3::text, "updated_at" = $4::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met."id""#
         )
     );
 }

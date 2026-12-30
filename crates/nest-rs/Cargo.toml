@@ -56,7 +56,8 @@ full = [
     "schedule", "events", "authn", "authz",
     "oauth-client", "oauth-server", "oauth-resource", "social", "opentelemetry",
     "openapi", "health", "throttler", "server-timing", "guards", "pipes",
-    "storage", "mail", "encryption", "i18n", "static-files", "reqwest", "resilience",
+    "storage", "mail", "encryption", "i18n", "geoip", "static-files", "reqwest",
+    "resilience",
 ]
 
 # `#[controller]` / `#[routes]` expand to the per-route layer chain — guard
@@ -276,6 +277,8 @@ encryption = ["dep:nest-rs-encryption"]
 # A crate's `locales/` is read only here: without the feature, a folder of that
 # name is another library's.
 i18n = ["dep:nest-rs-i18n"]
+# Beside `testing`, the harness names the country each address of a test is in.
+geoip = ["dep:nest-rs-geoip", "nest-rs-testing?/geoip"]
 
 [dependencies]
 nest-rs-core.workspace = true
@@ -312,6 +315,7 @@ nest-rs-storage = { workspace = true, optional = true }
 nest-rs-mail = { workspace = true, optional = true }
 nest-rs-encryption = { workspace = true, optional = true }
 nest-rs-i18n = { workspace = true, optional = true }
+nest-rs-geoip = { workspace = true, optional = true }
 
 [lints]
 workspace = true

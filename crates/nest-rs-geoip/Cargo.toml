@@ -1,0 +1,37 @@
+[package]
+name = "nest-rs-geoip"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "IP geolocation for NestRS: the country an address is in, read from an MMDB file of the deployment's own, with no call to anyone."
+keywords = ["framework", "nestrs", "geoip", "geolocation", "country"]
+categories = ["network-programming"]
+
+[dependencies]
+nest-rs-core.workspace = true
+# `GeoIpModule` owns its `#[config]` `GeoIpConfig` (namespace `geoip`).
+nest-rs-config.workspace = true
+# The day a country file was built, as its line says it.
+chrono.workspace = true
+maxminddb.workspace = true
+schemars.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Reached by path from what `#[controller]` expands to.
+nest-rs-guards = { path = "../nest-rs-guards" }
+nest-rs-http = { path = "../nest-rs-http" }
+nest-rs-testing = { path = "../nest-rs-testing", features = ["geoip", "http"] }
+figment = { workspace = true, features = ["test"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

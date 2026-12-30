@@ -4,7 +4,7 @@
 
 use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{BelongsTo, Condition, Entity as _, Json, Timestamp};
-use nest_rs_orm::__private::{Outcome, Repo, RepoError, drafted};
+use nest_rs_orm::__private::{Answer, Outcome, Repo, RepoError, drafted};
 use nest_rs_orm_macros::{column_enum, entity};
 
 use crate::accounts::Region;
@@ -288,7 +288,8 @@ async fn no_draft_reads_the_catalog_by_what_another_role_left_on_the_apps_path()
     let mut lab = Lab::new().await;
     lab.execute(PARCELS).await;
     lab.execute(CATALOG_TRAPS).await;
-    let outcome = drafted(lab.scratch(), &[Region::info()], "nothing", &[]).await;
+    let kept = [Answer::Keep("parcel".into())];
+    let outcome = drafted(lab.scratch(), &[Region::info()], "nothing", &kept).await;
     let Ok(Outcome::Drafted { .. }) = outcome else {
         panic!("a draft: {outcome:?}");
     };

@@ -168,8 +168,5 @@ async fn a_schema_is_drafted_applied_and_drafted_again_as_its_entities_change() 
     assert_eq!(columns().await.as_deref(), Some("id, title, slug"));
 
     let said = draft("nothing");
-    assert!(
-        said.starts_with("The entities and the migrations agree"),
-        "{said}"
-    );
+    assert!(said.starts_with("Nothing to draft."), "{said}");
 }

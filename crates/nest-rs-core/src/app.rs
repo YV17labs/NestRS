@@ -32,6 +32,7 @@ use crate::lifecycle::{HookFailure, HookOrder, LifecyclePhase, run_phase, run_ph
 use crate::millis::millis;
 use crate::module::Module;
 use crate::net::check_budgets;
+use crate::system_unit::SystemUnit;
 use crate::transport::{Transport, TransportContribution};
 use crate::type_name::shorten;
 
@@ -243,6 +244,49 @@ impl App {
     /// The app's [`AppLifecycle`], the one its providers inject.
     pub fn lifecycle(&self) -> &Arc<AppLifecycle> {
         &self.lifecycle
+    }
+
+    /// Run `body` in one unit of the app's bound unit of work, as system work, which no ability
+    /// scopes: what a binary of the app does with its services, where no edge runs it.
+    ///
+    /// Once awaited it is one transaction, kept where `body` answers `Ok` and undone where it
+    /// answers `Err`, panics or is dropped, unless
+    /// [`transactional(false)`](SystemUnit::transactional) says otherwise. It answers what `body`
+    /// does; a commit that fails is its `Err`, as is an app that binds no unit of work. It files
+    /// one `lifecycle.system_unit` line, in a trace of its own.
+    ///
+    /// ```no_run
+    /// # use nest_rs_core::{App, injectable, module};
+    /// # #[injectable]
+    /// # #[derive(Default)]
+    /// # struct SearchIndex;
+    /// # impl SearchIndex {
+    /// #     async fn rebuild(&self) -> anyhow::Result<()> { Ok(()) }
+    /// # }
+    /// # #[module(providers = [SearchIndex])]
+    /// # struct BlogModule;
+    /// #[nest_rs_core::main]
+    /// async fn main() -> anyhow::Result<()> {
+    ///     let app = App::builder().module::<BlogModule>().build().await?;
+    ///     app.init().await?;
+    ///     let reindexed = match app.container().get::<SearchIndex>() {
+    ///         Some(index) => app.system_unit(|| index.rebuild()).await,
+    ///         None => Err(anyhow::anyhow!("BlogModule provides no SearchIndex")),
+    ///     };
+    ///     app.close().await;
+    ///     reindexed
+    /// }
+    /// ```
+    pub fn system_unit<'a, T, E, F, Fut>(&self, body: F) -> SystemUnit<'a, T>
+    where
+        E: Into<anyhow::Error>,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, E>> + Send + 'a,
+    {
+        let body = body();
+        SystemUnit::new(self.container.get_dyn(), async move {
+            body.await.map_err(Into::into)
+        })
     }
 
     /// Run the init lifecycle phases (`OnModuleInit`, then

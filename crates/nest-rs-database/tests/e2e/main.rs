@@ -21,6 +21,7 @@ mod module;
 #[path = "../harness/on_pool.rs"]
 mod on_pool;
 mod row_reader;
+mod system_unit;
 mod unique_key;
 mod unit_of_work;
 mod update;

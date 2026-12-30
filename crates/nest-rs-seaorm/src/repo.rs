@@ -1,7 +1,9 @@
 use std::any::TypeId;
 use std::marker::PhantomData;
 
-use nest_rs_authz::__private::{WrittenRow, is_outside, visitors_read_unnamed, written_row};
+use nest_rs_authz::__private::{
+    WrittenRow, found_row, is_outside, visitors_read_unnamed, written_row,
+};
 use nest_rs_authz::{Action, Predicate, current_ability};
 use nest_rs_database::{ExecutorScope, atomic, current_executor_scope};
 use sea_orm::sea_query::{
@@ -63,28 +65,29 @@ pub(crate) fn ability_scope<E: EntityTrait>(action: Action) -> Condition {
     }
 }
 
-/// What an `Update` or a `Create` holds a write to: [`scope_for`], or, under a grant
+/// What a write holds a row it finds, or created, to: [`scope_for`], or, under a grant
 /// whose `.fields` narrows what its action writes, the rows on which the grants
-/// permit each column `active` chooses
+/// permit each column of `chosen`
 /// ([`condition_for_columns`](nest_rs_authz::Ability::condition_for_columns)),
-/// refused by name when none does, which sends nothing. Read before a hook, a pin or
-/// a default fills `active`: what they set is the server's. A job holds no ability
-/// and no column is withheld from it.
-pub(crate) fn write_scope<A>(action: Action, active: &A) -> Result<Condition, DbErr>
-where
-    A: ActiveModelTrait,
-{
-    let class = TypeId::of::<A::Entity>();
-    let Some(ability) =
-        current_ability().filter(|ability| !ability.grants_every_column(action, class))
-    else {
-        return Ok(scope_for::<A::Entity>(action));
+/// refused by name when none does, which sends nothing. `chosen` is read before a hook,
+/// a pin or a default fills the row: what they set is the server's. A delete chooses none.
+/// A job holds no ability and no column is withheld from it.
+pub(crate) fn write_scope<E: EntityTrait>(
+    action: Action,
+    chosen: &[E::Column],
+) -> Result<Condition, DbErr> {
+    let Some(ability) = current_ability() else {
+        return Ok(scope_for::<E>(action));
     };
-    let columns = chosen_columns(action, active);
-    match ability.condition_for_columns::<A::Entity>(action, &columns) {
-        Ok(scope) => Ok(live_within::<A::Entity>(action, scope)),
+    let chosen = if ability.grants_every_column(action, TypeId::of::<E>()) {
+        &[]
+    } else {
+        chosen
+    };
+    match found_row::<E>(&ability, action, chosen) {
+        Ok(scope) => Ok(live_within::<E>(action, scope)),
         Err(refused) => {
-            let table = A::Entity::default().table_name();
+            let table = E::default().table_name();
             tracing::warn!(
                 target: crate::target::ORM,
                 entity = table,
@@ -608,13 +611,13 @@ impl<E: EntityTrait> Repo<E> {
         if barred_from_class::<E>(Action::Update) {
             return Ok(None);
         }
-        let scope = write_scope(Action::Update, &patch)?;
+        let scope = write_scope::<E>(Action::Update, &chosen_columns(Action::Update, &patch))?;
         if let Some(column) = crate::timestamps::updated_at_column::<E>() {
             patch.try_set(column, Value::from(crate::now()))?;
         }
         contained_values(&patch)?;
-        let operand =
-            crate::contained::contained(condition).map_err(crate::contained::refused::<E>)?;
+        let asked = Condition::all().add(crate::contained::asked_anew(condition.into()));
+        let operand = crate::contained::contained(asked).map_err(crate::contained::refused::<E>)?;
         let mut update = E::update_many().set(patch).filter(scope);
         if let Some(operand) = operand {
             update = update.filter(operand);
@@ -666,9 +669,9 @@ impl<E: EntityTrait> Repo<E> {
         if barred_from_class::<E>(Action::Update) {
             return Err(RepoError::NotFound);
         }
-        let scope = write_scope(Action::Update, &active)?;
         // Read before the hook, as the scope is: what it sets is no choice of the caller's.
         let chosen = chosen_columns(Action::Update, &active);
+        let scope = write_scope::<E>(Action::Update, &chosen)?;
         // The scope filter forces sea-orm's `Update::one`, which runs no hook of its own.
         let active = A::before_save(active, &conn, false).await?;
         contained_values(&active)?;
@@ -707,7 +710,7 @@ impl<E: EntityTrait> Repo<E> {
         let conn = Self::conn()?;
         Ok(Delete::one(model)
             .validate()?
-            .filter(scope_for::<E>(Action::Delete))
+            .filter(write_scope::<E>(Action::Delete, &[])?)
             .exec(&conn)
             .await?)
     }
@@ -811,7 +814,7 @@ impl<E: EntityTrait> Repo<E> {
             return Err(RepoError::NotFound);
         }
         // A soft delete's stamp is the framework's, whatever a grant's `.fields` say.
-        let scope = scope_for::<E>(Action::Delete);
+        let scope = write_scope::<E>(Action::Delete, &[])?;
         let row = pk_condition::<E>(&model);
         let active = E::ActiveModel::before_save(model.into_active_model(), &conn, false).await?;
         match tombstoning::<E>(active, stamp, scope.clone())?
@@ -2862,7 +2865,7 @@ mod tests {
         let mut written = a_stamped_row().into_active_model();
         written.note = Set(Some("mine".to_owned()));
 
-        let system = with_job_executor(pool(), async { write_scope(Action::Update, &written) })
+        let system = with_job_executor(pool(), async { update_scope(&written) })
             .await
             .expect("system work");
         assert!(system.is_empty(), "unscoped");
@@ -2873,7 +2876,7 @@ mod tests {
         let principal = Arc::new(b.build().expect("valid test ability"));
         let narrowed = with_job_executor(
             pool(),
-            nest_rs_authz::with_ability(principal, async { write_scope(Action::Update, &written) }),
+            nest_rs_authz::with_ability(principal, async { update_scope(&written) }),
         )
         .await;
         assert!(
@@ -3289,6 +3292,38 @@ mod tests {
         assert!(live.contains(LIVE), "{live}");
     }
 
+    /// A part holding a subquery is asked anew of a row the patch waited for, and one that holds
+    /// none still finds its index.
+    #[tokio::test]
+    async fn a_bulk_patch_keeps_each_subquery_of_its_condition_apart() {
+        let widgets = sea_orm::sea_query::Query::select()
+            .column(widget::Column::Id)
+            .from(widget::Entity)
+            .take();
+        let asked = Condition::all()
+            .add(widget::Column::Name.eq("old"))
+            .add(widget::Column::Id.in_subquery(widgets))
+            .add(raw_exists());
+        let patched = with_job_executor(pool(), async {
+            Repo::<widget::Entity>::patching(renamed_widget(), asked)
+        })
+        .await
+        .expect("the patch is built")
+        .expect("a job admits rows");
+        assert_eq!(
+            patch_where(patched),
+            r#"("widgets"."name" = 'old' AND ("widgets"."id" IN (SELECT "id" FROM "widgets")) IS TRUE AND (exists (select 1)) IS TRUE)"#
+        );
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a condition a developer writes raw"
+    )]
+    fn raw_exists() -> sea_orm::sea_query::Expr {
+        sea_orm::sea_query::Expr::cust("exists (select 1)")
+    }
+
     fn relabelled() -> clocked::ActiveModel {
         clocked::ActiveModel {
             label: Set("x".to_owned()),
@@ -3373,6 +3408,11 @@ mod tests {
         assert_eq!(line.level, "warn");
     }
 
+    /// What `Repo::update` holds `written` to.
+    fn update_scope<A: ActiveModelTrait>(written: &A) -> Result<Condition, DbErr> {
+        write_scope::<A::Entity>(Action::Update, &chosen_columns(Action::Update, written))
+    }
+
     /// The `WHERE` of `written`'s statement, as `Repo::update` sends it.
     fn update_where<A>(written: A, scope: Condition) -> String
     where
@@ -3404,7 +3444,7 @@ mod tests {
 
         let scope = with_request_executor(
             pool(),
-            install_ability(ability, async { write_scope(Action::Update, &written) }),
+            install_ability(ability, async { update_scope(&written) }),
         )
         .await
         .expect("a grant permits each column");
@@ -3433,7 +3473,7 @@ mod tests {
             pool(),
             install_ability(ability, async {
                 (
-                    write_scope(Action::Update, &written).expect("nothing narrowed"),
+                    update_scope(&written).expect("nothing narrowed"),
                     scope_for::<tombstone::Entity>(Action::Update),
                 )
             }),
@@ -3462,7 +3502,7 @@ mod tests {
 
         let scope = with_request_executor(
             pool(),
-            install_ability(ability, async { write_scope(Action::Update, &written) }),
+            install_ability(ability, async { update_scope(&written) }),
         )
         .await
         .expect("the grant permits it");

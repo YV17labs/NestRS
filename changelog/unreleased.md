@@ -1529,6 +1529,18 @@ A developer runs it on their own machine, like every other provider
   that `NotFound`, and for a `BEFORE` trigger rewriting such a value into the caller's own:
   move that line to the entity's `before_save` (upgrading, step 34).
 
+- **A write that waited for its row asks its rule of the row as it is.** Where another
+  transaction moved a row while a `Repo` write waited for it, a `cannot` through a relation was
+  asked of the parent the row had left: a page moved into a locked folder was deleted, though
+  no caller may delete a page there, and an update that `.from` bars there was made. So with a
+  `has_many` starting from another column than the primary key, and with a `belongs_to` on
+  PostgreSQL 19. The rule is now asked of the row as the other transaction left it, by
+  `delete`, `soft_delete`, `update` and `update_many`. A row moved between two parents its
+  caller may both reach was left out of the write, and is now written. A subquery in the
+  condition given to `update_many` had both faults, and holds as a rule now does. What either
+  reads in the other table stays as it was when the write began.
+  ([Relational scoping](https://nestrs.dev/main/authz/#relational-scoping))
+
 - **A rule on a relation holds what its relation says.** Where the filter handed to
   `related` is an `any`, the relation's own `on_condition` was one more way into it, so
   the rule reached rows neither names; it now narrows the filter whole. A `has_many` to

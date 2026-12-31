@@ -14,6 +14,10 @@ until that ORM is handed to apps. Correctness and simplicity decided what follow
   connection that comes back while it dials; a statement, at most its own and a second.
 - The maximum holds on the server too: `client_connection_check_interval` has it let go
   within a second of a statement its caller gave up, one waiting on a lock included.
+- A dial, or the question asked of an idle connection, goes on for the pool one second after its
+  caller is gone, on a task that holds the place: under timeouts shorter than a dial, a cold pool
+  still fills. A server that refuses it is not dialled again for that caller. bb8 and HikariCP open
+  theirs apart from the caller too; sqlx and deadpool drop it (`upstream/sqlx.md`).
 - A connection idle for a second is asked before it is lent. The first read or
   `BEGIN` of a lease is sent once more where its idle connection turns out dead; what
   may write never.
@@ -57,7 +61,11 @@ PgBouncer 1.22 in transaction mode (each refusal, then a transaction); the suite
 on a double. Behind one, nothing can be sent: a statement given up runs to the role's
 bound, so there the maximum is the pooler's to hold. A server that cannot watch its client
 (Postgres on Windows, or before 14) refuses the setting, and the boot. The pool has no
-health indicator: the change that opens it to apps brings one.
+health indicator: the change that opens it to apps brings one. A dial that hangs keeps its
+place one second after its caller is gone, so a caller may wait that long once the server is back;
+held for the connect timeout, it kept callers and readiness waiting for up to ten. A health probe's
+own goes with the probe. The price is that a login longer than its callers' patience and a second
+fills no cold pool.
 
 **2026-12-24, with the ORM's first reads** (`the-orm-types-its-entities.md`): behind a
 pooler, a read that binds a value runs in a transaction of its own unless one is open.

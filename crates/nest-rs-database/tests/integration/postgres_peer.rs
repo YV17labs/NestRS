@@ -133,6 +133,8 @@ pub(crate) struct Script {
     /// Whether it answers `S` to a client asking for TLS.
     pub(crate) encrypts: bool,
     pub(crate) login: Login,
+    /// How long after its startup message a client is answered.
+    pub(crate) login_after: Duration,
     /// The version it says it is, as a client is let in.
     pub(crate) version: &'static str,
     /// What it says its `statement_timeout` is, in milliseconds.
@@ -201,6 +203,7 @@ impl PostgresPeer {
             script: Mutex::new(Script {
                 encrypts: true,
                 login: Login::Taken,
+                login_after: Duration::ZERO,
                 version: "18.6",
                 bound: "15000",
                 answers_sync: true,
@@ -429,7 +432,13 @@ impl Shared {
         client: &mut (impl AsyncRead + AsyncWrite + Unpin),
         index: usize,
     ) -> std::io::Result<bool> {
-        let login = locked(&self.script).login.clone();
+        let (login, after) = {
+            let script = locked(&self.script);
+            (script.login.clone(), script.login_after)
+        };
+        if !after.is_zero() {
+            tokio::time::sleep(after).await;
+        }
         let refusal = match login {
             Login::Taken => None,
             Login::Password(taken) => {

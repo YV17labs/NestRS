@@ -298,3 +298,52 @@ async fn the_probes_answer_database_and_liveness_waits_on_nothing() {
     assert_eq!(back, (IndicatorStatus::Up, None));
     app.close().await;
 }
+
+/// The pool's only place, held by a dial that hangs: a probe's goes with the probe, a caller's one
+/// second after it.
+#[tokio::test]
+async fn a_probe_reads_up_as_soon_as_a_server_that_hung_is_back() {
+    let peer = PostgresPeer::start().await;
+    let app = App::builder()
+        .provide(DatabaseConfig {
+            max_connections: 1,
+            ..peer.config()
+        })
+        .module::<ProbedModule>()
+        .build()
+        .await
+        .expect("the peer answers");
+    let health = app.container().get::<HealthService>().expect("imported");
+    let clock = StillClock::hold();
+    peer.script(|script| {
+        script.answers_sync = false;
+        script.login = Login::Silent;
+    });
+    clock.advance(Duration::from_secs(1)).await;
+    // The first is cut as it asks the boot's connection, the second as it dials.
+    let asked = || peer.heard()[0].tags.contains(&'S');
+    let asking = clock.elapse_once(asked, read(&health, ProbeKind::Readiness));
+    assert_eq!(asking.await.0, IndicatorStatus::Down);
+    let dialled = || peer.heard().len() == 2;
+    let dialling = clock.elapse_once(dialled, read(&health, ProbeKind::Readiness));
+    assert_eq!(dialling.await.0, IndicatorStatus::Down);
+
+    peer.script(|script| script.login = Login::Taken);
+    let back = read(&health, ProbeKind::Readiness).await;
+    assert_eq!(back, (IndicatorStatus::Up, None));
+
+    let pool = app.container().get::<DatabasePool>().expect("imported");
+    peer.script(|script| script.login = Login::Silent);
+    clock.advance(Duration::from_secs(1)).await;
+    let asked = || peer.heard()[2].tags.contains(&'S');
+    let cut = tokio::time::timeout(Duration::from_millis(40), pool.lease());
+    assert!(clock.elapse_once(asked, cut).await.is_err());
+    // What it asked is silent for a second, and its dial then hangs for the 40 milliseconds left.
+    clock.pass(Duration::from_millis(970)).await;
+    clock.until(|| peer.heard().len() == 4).await;
+    peer.script(|script| script.login = Login::Taken);
+    clock.advance(Duration::from_millis(50)).await;
+    let back = read(&health, ProbeKind::Readiness).await;
+    assert_eq!(back, (IndicatorStatus::Up, None));
+    app.close().await;
+}

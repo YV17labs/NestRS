@@ -98,7 +98,7 @@ impl OpenUnit for InTransaction {
         let (ended, task) = transaction.settling(ok, escaped);
         Box::pin(async move {
             let ended = ended.await;
-            if ended.kept() {
+            if let Some(task) = task.filter(|_| ended.kept()) {
                 wait_for_held_work(task, deadline, transport).await;
             }
             settlement(ended, ok)

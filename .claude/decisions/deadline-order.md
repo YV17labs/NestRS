@@ -173,6 +173,9 @@ Correctness decided, for whatever runs a call again:
   is the developer's word, written for a method that writes on the pool, then calls a
   partner, or beside it. A block answered as its caller's time ended leaves the doubt:
   what cuts the caller next is that same end.
+- **A block that left nothing to make twice leaves no doubt**: over our own pool, which
+  knows what it sent, one that only read and held no work is worth another run. Held work
+  counts as a write does: its listeners would run twice.
 - **The policy's last poll adds an answer and never takes the cut away**: Tokio's timers
   wait too once a call spent its task's budget, so the first poll's timeout stands.
 - **A run dropped past its unit's deadline is read once more for its breaker**, and what
@@ -202,5 +205,6 @@ Held by `an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was` and
 `a_block_answers_as_its_units_time_ends_while_what_it_held_runs` over both drivers,
 `a_job_cut_over_what_its_block_committed_is_never_run_again` and
 `a_job_whose_listener_outlives_its_timeout_is_not_retried` for a job over each,
+`an_attempt_whose_block_left_nothing_is_sent_again` over our own pool,
 `a_call_that_never_waits_is_given_up_at_its_bound` for the last poll, and
 `a_failure_stands_unless_its_body_left_a_commit_in_doubt` for the port.

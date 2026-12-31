@@ -284,7 +284,7 @@ async fn a_commit_is_judged_by_the_commands_the_server_completed_and_never_by_a_
 }
 
 /// What `ASKED` answers in the unit running here.
-async fn asked() -> Result<u64, EngineError> {
+pub(crate) async fn asked() -> Result<u64, EngineError> {
     let mut turn = UnitTurn::to_read().await?;
     turn.lease().await?.run(&ASKED).await
 }

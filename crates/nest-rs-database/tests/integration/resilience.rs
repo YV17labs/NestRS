@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use nest_rs_core::{Problem, ToProblem, injectable, instance, module};
 use nest_rs_database::{
-    AtomicError, TransactionPolicy, UnhonouredError, after_commit, atomic, current_unit_of_work,
-    run_unit,
+    AtomicError, TransactionPolicy, UnhonouredError, after_commit, atomic, current_executor,
+    current_unit_of_work, run_unit,
 };
 use nest_rs_resilience::{
     ResilienceConfig, ResilienceError, ResilienceModule, ResiliencePolicy, resilient,
@@ -16,7 +16,7 @@ use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::HeadlessApp;
 
 use crate::postgres_peer::{PostgresPeer, Refusal, Reply};
-use crate::unit_of_work::{sent, unit, write, write_alone};
+use crate::unit_of_work::{asked, sent, unit, write, write_alone};
 
 #[instance]
 struct Ledger;
@@ -315,5 +315,75 @@ async fn an_attempt_cut_over_what_its_block_committed_is_in_doubt() {
         let told = unit.await.expect("a unit that ends");
         assert_eq!(told, Err(UnhonouredError::IN_DOUBT), "{meets:?}");
         assert_eq!(made.load(Ordering::Relaxed), 1, "{meets:?}");
+    }
+}
+
+/// What an attempt's block did before it was cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Did {
+    /// It read, and commits.
+    Read,
+    /// The same, work waiting for that commit.
+    ReadAndHeld,
+    /// It wrote and failed, and rolls back.
+    Failed,
+    /// It wrote, and a handle on it outlives it.
+    Escaped,
+}
+
+/// An attempt whose block leaves nothing to make twice is sent again, wherever it is cut; work held
+/// for a commit is made twice as a write is.
+#[tokio::test]
+async fn an_attempt_whose_block_left_nothing_is_sent_again() {
+    let clock = StillClock::hold();
+    let (_app, policy) = impatient().await;
+    for did in [Did::Read, Did::ReadAndHeld, Did::Failed, Did::Escaped] {
+        let (attempts, answer) = match did {
+            Did::ReadAndHeld => (1, Err(UnhonouredError::IN_DOUBT)),
+            _ => (3, Ok(false)),
+        };
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| {
+            script.replies = vec![("COMMIT", Reply::Silent), ("ROLLBACK", Reply::Silent)];
+        });
+        let made = Arc::new(AtomicU32::new(0));
+        let unit = {
+            let (policy, made) = (Arc::clone(&policy), Arc::clone(&made));
+            tokio::spawn(unit(peer.pool(), TransactionPolicy::Pool, async move {
+                let escaped = std::sync::Mutex::new(Vec::new());
+                let making = || async {
+                    made.fetch_add(1, Ordering::Relaxed);
+                    let block = atomic(async {
+                        match did {
+                            Did::Read | Did::ReadAndHeld => {
+                                asked().await.expect("a server that answers");
+                            }
+                            Did::Failed | Did::Escaped => write().await,
+                        }
+                        match did {
+                            Did::Read => {}
+                            Did::ReadAndHeld => after_commit(async {}).await,
+                            Did::Failed => return Err(AtomicError::Escaped),
+                            Did::Escaped => {
+                                let handle = current_executor().expect("a block runs here");
+                                escaped.lock().unwrap().push(handle);
+                            }
+                        }
+                        Ok(())
+                    });
+                    block.await.map_err(|met| LedgerFailed(met.into()))
+                };
+                let failed = policy.run_idempotent(making).await;
+                let failed = failed.expect_err("nothing it did is kept");
+                let in_doubt = matches!(failed, ResilienceError::InDoubt);
+                assert_eq!(in_doubt, did == Did::ReadAndHeld, "{failed:?}");
+                false
+            }))
+        };
+        clock.until(|| sent(&peer, "BEGIN")).await;
+        clock.advance_until(|| unit.is_finished()).await;
+        let told = unit.await.expect("a unit that ends");
+        assert_eq!(told, answer, "{did:?}");
+        assert_eq!(made.load(Ordering::Relaxed), attempts, "{did:?}");
     }
 }

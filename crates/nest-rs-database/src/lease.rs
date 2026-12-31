@@ -269,6 +269,11 @@ impl Lease {
         }
     }
 
+    /// Whether a statement that may write was sent since the last `BEGIN`.
+    pub(crate) fn may_have_written(&self) -> bool {
+        self.wrote
+    }
+
     /// Whether its `COMMIT` was sent over what it may have written, and nothing says that it was
     /// made.
     pub(crate) fn in_doubt(&self) -> bool {

@@ -46,7 +46,7 @@ impl UnitPool {
         }
         let (ended, task) = Arc::clone(transaction).settling(ok, escaped);
         let ended = ended.await;
-        if ended.kept() {
+        if let Some(task) = task.filter(|_| ended.kept()) {
             wait_for_held_work(task, None, ATOMIC).await;
         }
         ended

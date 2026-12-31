@@ -160,36 +160,19 @@ help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audi
    = note: this error originates in the derive macro `::core::clone::Clone` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: no `Audit` goes out
-  --> tests/integration/diagnostics/database/embedded_refused.rs:52:17
+  --> tests/integration/diagnostics/database/embedded_refused.rs:47:1
    |
-47 | #[entity]
-   | --------- in this attribute macro expansion
-...
-52 |     pub audits: HasMany<Audit>,
-   |                 ^^^^^^^ it exposes nothing
-   |
-help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
-  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
-   |
-42 | pub struct Audit {
-   | ^^^^^^^^^^^^^^^^
-   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
-   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
-             Page
-             Post
-             Tag
-             Team
-             User
-   = note: this error originates in the derive macro `::core::fmt::Debug` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: no `Audit` goes out
-  --> tests/integration/diagnostics/database/embedded_refused.rs:52:9
-   |
-47 | #[entity]
-   | --------- in this attribute macro expansion
-...
-52 |     pub audits: HasMany<Audit>,
-   |         ^^^^^^^^^^^^^^^ it exposes nothing
+47 |   #[entity]
+   |   ^--------
+   |   |
+   |  _in this attribute macro expansion
+   | |
+48 | | pub struct Page {
+49 | |     #[expose]
+50 | |     pub id: i64,
+51 | |     #[expose(embed)]
+52 | |     pub audits: HasMany<Audit>,
+   | |______________^ it exposes nothing
    |
 help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
   --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
@@ -206,19 +189,13 @@ help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audi
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: no `Audit` goes out
-  --> tests/integration/diagnostics/database/embedded_refused.rs:47:1
+  --> tests/integration/diagnostics/database/embedded_refused.rs:52:9
    |
-47 |   #[entity]
-   |   ^--------
-   |   |
-   |  _in this attribute macro expansion
-   | |
-48 | | pub struct Page {
-49 | |     #[expose]
-50 | |     pub id: i64,
-51 | |     #[expose(embed)]
-52 | |     pub audits: HasMany<Audit>,
-   | |______________^ it exposes nothing
+47 | #[entity]
+   | --------- in this attribute macro expansion
+...
+52 |     pub audits: HasMany<Audit>,
+   |         ^^^^^^^^^^^^^^^ it exposes nothing
    |
 help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
   --> tests/integration/diagnostics/database/embedded_refused.rs:42:1

@@ -561,11 +561,13 @@ impl Exposed {
         let private = quote!(::nest_rs_orm::__private);
         let root = quote!(#private::async_graphql);
         let (complexity, name, vis) = (self.complexity.iter(), quiet(&self.ident), &self.vis);
+        let at = Span::call_site().located_at(self.ty.span());
+        let lent = quote_spanned!(at=> &'__row #ty);
         let field = quote! {
             #(#docs)*
             #(#[graphql(complexity = #complexity)])*
             #[graphql(guard = #private::judged_field(self.__row.__judged, #table, #key))]
-            #name: &'__row #ty
+            #name: #lent
         };
         let getter = quote! {
             #[doc(hidden)]

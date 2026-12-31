@@ -163,6 +163,31 @@ fn no_one_reading_what_it_says_is_no_failure() {
     }
 }
 
+/// What the system refuses to print is said once, and the command does its work and ends with 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_cannot_be_printed_is_said_once_and_ends_with_1() {
+    let full = || fs::File::options().write(true).open("/dev/full").unwrap();
+    let workspace = listing(&NAMES[..1]);
+    let mut nestrs = workspace.command(&["add_slug", "--remove"]);
+    let mut version = std::process::Command::new(env!("CARGO_BIN_EXE_nestrs"));
+    let mut docs = std::process::Command::new(env!("CARGO_BIN_EXE_nestrs"));
+    let empty = tempfile::tempdir().unwrap();
+    docs.arg("docs").current_dir(empty.path());
+    for command in [&mut nestrs, version.arg("--version"), &mut docs] {
+        let output = command.stdout(full()).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{command:?}: {said}");
+        assert_eq!(said.matches("cannot write to stdout").count(), 1, "{said}");
+    }
+    assert_eq!(workspace.lib(), shortened());
+    // Nor is there anywhere to say so on a terminal that closed.
+    let workspace = listing(&NAMES[..1]);
+    let mut nestrs = workspace.command(&["add_slug", "--remove"]);
+    let ended = nestrs.stdout(full()).stderr(full()).status().unwrap();
+    assert_eq!(ended.code(), Some(1));
+}
+
 #[test]
 fn the_database_asked_is_the_one_the_recipes_apply_them_to() {
     let workspace = listing(&NAMES);

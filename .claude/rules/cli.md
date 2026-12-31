@@ -158,9 +158,10 @@ unfinished file listed for that answer alone, and never takes back a file that s
 A list of SeaORM's takes the templates' path, unchanged.
 
 **A command the developer waits for runs through `process`**, never `Command::status`: `replaced_by`
-where nothing follows it, `run` or `read` where something does, which end with 130 or 143 once a signal
-came. What writes calls `process::hold` first, as each `Scaffold` does, and is then done whole.
-`print!` and `println!` are `print.rs`'s: a reader who leaves, `| head`, ends no command. A probe
+where nothing follows it, `run` or `read` where something does, which end with 128 and the signal once
+one came. What writes calls `process::hold` first, as each `Scaffold` does, and is then done whole.
+`print!`, `println!` and `eprintln!` are `print.rs`'s: a reader who leaves, `| head`, ends no command,
+and a full disk has it end with 1, its work done. A probe
 that prints nothing (`doctor`'s, rustfmt) needs none.
 
 **Scaffolded span targets are app-style** (`features::<snake>`), never

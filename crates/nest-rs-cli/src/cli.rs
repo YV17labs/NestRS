@@ -16,11 +16,11 @@ fn after_help() -> String {
     )
 }
 
-pub fn print_version() {
+fn print_version() {
     println!("NestRS {}", env!("CARGO_PKG_VERSION"));
 }
 
-pub fn print_about() {
+fn print_about() {
     print!("{}", about());
 }
 
@@ -404,7 +404,8 @@ pub enum GenerateCommand {
 pub fn run(cli: Cli) -> CliResult<()> {
     dispatch(cli)?;
     // It did all it was asked, and a signal may have come meanwhile.
-    crate::process::unless_stopped()
+    crate::process::unless_stopped()?;
+    crate::print::unless_refused()
 }
 
 fn dispatch(cli: Cli) -> CliResult<()> {

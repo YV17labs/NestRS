@@ -88,5 +88,5 @@ pub mod __private {
         installed_scope, with_executor, with_job_executor, with_request_executor, withheld_rows,
     };
     pub use crate::unit::run_unit_bounded;
-    pub use crate::withheld::{AskedRow, WithheldRows};
+    pub use crate::withheld::{AskedRow, UnreadWrites, WithheldRows};
 }

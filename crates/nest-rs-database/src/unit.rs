@@ -361,7 +361,7 @@ where
     let ran = install_unit(open.executor(), spec.scope, bound, learnt, body);
     Either::Right(ran.then(move |outcome| async move {
         let settled = settle(open, outcome, ok, unhonoured, deadline).await;
-        withheld.settle(ok(&settled));
+        withheld.settle_unit(ok(&settled));
         settled
     }))
 }

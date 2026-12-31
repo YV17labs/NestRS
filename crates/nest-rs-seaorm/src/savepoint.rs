@@ -82,6 +82,11 @@ impl Savepoint {
         }
     }
 
+    /// How many blocks and units it sits in on its transaction.
+    pub(crate) fn depth(&self) -> usize {
+        self.depth
+    }
+
     fn transport(&self) -> &'static str {
         self.root().transport()
     }

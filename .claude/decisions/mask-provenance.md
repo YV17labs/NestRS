@@ -771,6 +771,12 @@ them. The last statement that reached a row is believed: a read held to `Read` s
 - **A "yes" takes back the "no" it answered, by its number, and no later one**: a block that found
   the row readable commits after a write beside it that hid the row.
 - **A task takes the notes and no executor**: it opens a unit of its own, as before.
+- **A unit inside a transaction takes back no "no" heard since that transaction wrote** (2026-12-31):
+  it reads on a connection of its own the row as it stood before, so a listener under a task had the
+  reply show the row its mutation had just closed. The transaction notes its first statement that is no
+  `SELECT` (`UnreadWrites`). The cost fails closed: a row the transaction wrote, then another unit
+  opened, is refused until the transaction reads it. Refused: a unit's "yes" taking nothing back
+  whatever was written, which refuses replies that are right today.
 - **`#[crud]`'s update asks again once the service returned**: what it wrote after the row, closing or
   opening the folder a reading goes by, decides who may read it. A row the service removed answers no
   read, whoever asks, so what `Repo` last found stands: a patch undoes no archive. The database

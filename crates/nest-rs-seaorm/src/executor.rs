@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use nest_rs_core::{Continuation, RequestContinuation};
+use nest_rs_database::__private::{UnreadWrites, withheld_rows};
 use nest_rs_database::{AtomicBlock, Deferred};
 
 use crate::atomic::AtomicExecutor;
@@ -76,6 +77,8 @@ pub struct LazyTransaction {
     /// committed, dropped unrun when it has not. `None` once settling begins, so
     /// an escaped handle's late registration is refused.
     after_commit: Mutex<Option<Vec<Deferred>>>,
+    /// What it wrote, which no other unit reads until it ends.
+    unread: Arc<UnreadWrites>,
     /// Held by an open atomic block from its `SAVEPOINT` until it settles.
     turn: Turn,
     /// Where the binding that opened it settles, handed on with its pool.
@@ -110,6 +113,7 @@ impl LazyTransaction {
             poisoned: AtomicU8::new(POISON_CLEAN),
             statements: std::sync::OnceLock::new(),
             after_commit: Mutex::new(Some(Vec::new())),
+            unread: Arc::default(),
             turn: Turn::new(),
             settles: None,
             #[cfg(feature = "queue")]
@@ -294,7 +298,9 @@ impl LazyTransaction {
         };
         self.settled.store(true, Ordering::Relaxed);
         let mut work = self.take_after_commit();
+        let unread = Arc::clone(&self.unread);
         let outcome = Self::settle(self, success, work.len()).await;
+        unread.end();
         abandoned.armed = false;
         let committed = match outcome {
             FinalizeOutcome::Committed => true,
@@ -685,6 +691,7 @@ impl ConnectionTrait for SeaOrmExecutor {
     }
 
     async fn execute_raw(&self, stmt: Statement) -> Result<ExecResult, DbErr> {
+        self.sends(&stmt.sql);
         match self {
             SeaOrmExecutor::Pool(c) => c.execute_raw(stmt).await,
             SeaOrmExecutor::Lazy(l) => l.run(|txn| txn.execute_raw(stmt)).await,
@@ -693,6 +700,7 @@ impl ConnectionTrait for SeaOrmExecutor {
     }
 
     async fn execute_unprepared(&self, sql: &str) -> Result<ExecResult, DbErr> {
+        self.sends(sql);
         match self {
             SeaOrmExecutor::Pool(c) => Statements::of(c).sent(sql, c.execute_unprepared(sql)).await,
             SeaOrmExecutor::Lazy(l) => {
@@ -707,6 +715,7 @@ impl ConnectionTrait for SeaOrmExecutor {
     }
 
     async fn query_one_raw(&self, stmt: Statement) -> Result<Option<QueryResult>, DbErr> {
+        self.sends(&stmt.sql);
         match self {
             SeaOrmExecutor::Pool(c) => c.query_one_raw(stmt).await,
             SeaOrmExecutor::Lazy(l) => l.run(|txn| txn.query_one_raw(stmt)).await,
@@ -715,6 +724,7 @@ impl ConnectionTrait for SeaOrmExecutor {
     }
 
     async fn query_all_raw(&self, stmt: Statement) -> Result<Vec<QueryResult>, DbErr> {
+        self.sends(&stmt.sql);
         match self {
             SeaOrmExecutor::Pool(c) => c.query_all_raw(stmt).await,
             SeaOrmExecutor::Lazy(l) => l.run(|txn| txn.query_all_raw(stmt)).await,
@@ -732,6 +742,22 @@ impl ConnectionTrait for SeaOrmExecutor {
 }
 
 impl SeaOrmExecutor {
+    /// Tell the running unit that its transaction holds a write, where `sql` may be one: the
+    /// pool's is committed as it is made.
+    fn sends(&self, sql: &str) {
+        let (lazy, blocks) = match self {
+            SeaOrmExecutor::Pool(_) => return,
+            SeaOrmExecutor::Lazy(lazy) => (&**lazy, 0),
+            SeaOrmExecutor::Savepoint(block) => (block.root(), block.depth()),
+        };
+        if !sql.starts_with("SELECT")
+            && let Some(rows) = withheld_rows()
+        {
+            lazy.unread.begin();
+            rows.writes(&lazy.unread, blocks);
+        }
+    }
+
     /// The pool this handle's statements run on, a block's or a lazy
     /// transaction's included.
     pub(crate) fn pool(&self) -> &DatabaseConnection {

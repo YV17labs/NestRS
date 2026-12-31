@@ -9,12 +9,13 @@ use nest_rs_authz::{
     Ability, AbilityBuilder, AbilityFactory, AbilityGuard, Action, Predicate, with_ability,
 };
 use nest_rs_core::{TaskContext, async_trait, code, injectable, module};
-use nest_rs_database::atomic;
+use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, atomic, run_unit};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
 use nest_rs_http::{EndpointGuards, controller};
 use nest_rs_seaorm::__private::written_for_replies;
 use nest_rs_seaorm::{
-    Access, CrudService, Repo, RepoError, SeaOrmDatabaseModule, Updatable, UpdateModel, expose,
+    Access, CrudService, Repo, RepoError, SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmUnitOfWork,
+    Updatable, UpdateModel, expose,
 };
 use nest_rs_testing::{EphemeralDatabase, TestApp};
 use sea_orm::prelude::Uuid;
@@ -688,6 +689,61 @@ async fn a_row_is_refused_where_it_goes_once_its_block_or_its_unit_is_left() {
         assert!(!tokio::spawn(task).await.expect("the task"));
     })
     .await;
+}
+
+/// `work`, in a transaction of its own.
+async fn in_a_unit<T: Send>(
+    binding: Arc<dyn UnitOfWork>,
+    work: impl Future<Output = Result<T, RepoError>> + Send,
+) -> T {
+    let spec = UnitSpec::new(
+        nest_rs_core::unit::HOOK,
+        ExecutorScope::Request,
+        TransactionPolicy::PerUnit,
+    );
+    let answered = run_unit(Some(&binding), spec, work, Result::is_ok, |why| {
+        panic!("the unit commits: {why}")
+    });
+    answered.await.expect("the unit's work")
+}
+
+/// A unit a task or a listener opens reads no write of the transaction it was opened in, so it
+/// takes back no refusal that write is why of. It does where the transaction wrote nothing.
+#[tokio::test]
+async fn a_row_a_transaction_wrote_out_of_sight_stays_refused_whatever_another_unit_reads() {
+    let (_own, conn) = database().await;
+    let [ability, _] = by_folder();
+    let (closed, hidden) = seed(&conn, false, 1).await;
+    let (_, papers) = seed(&conn, true, 2).await;
+    let pool = Arc::new(conn.clone());
+    let binding: Arc<dyn UnitOfWork> =
+        Arc::new(SeaOrmUnitOfWork::new(pool, &SeaOrmConfig::default()));
+    let read = |id: Uuid| in_a_unit(Arc::clone(&binding), Repo::<paper::Entity>::find_by_id(id));
+    let work = async {
+        let row = moved(papers[0], closed, true).await;
+        assert!(read(papers[0]).await.is_some());
+        assert!(!shown(&row), "read by a unit opened here");
+        let row = moved(papers[1], closed, true).await;
+        let task = TaskContext::current().carry(read(papers[1]));
+        assert!(tokio::spawn(task).await.expect("the task").is_some());
+        assert!(!shown(&row), "read by a unit a task opened");
+        Ok(())
+    };
+    under(
+        &conn,
+        ability.clone(),
+        in_a_unit(Arc::clone(&binding), work),
+    )
+    .await;
+    let work = async {
+        let row = reached(0, hidden[0]).await?.expect("the paper");
+        assert!(!shown(&row));
+        move_to(&conn, closed, true).await;
+        assert!(read(hidden[0]).await.is_some());
+        assert!(shown(&row));
+        Ok(())
+    };
+    under(&conn, ability, in_a_unit(Arc::clone(&binding), work)).await;
 }
 
 /// A query holds its rows to the rules it was built under, not to those it runs under.

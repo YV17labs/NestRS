@@ -1066,8 +1066,8 @@ writes it again:
   of `unscoped` is refused in one where `Repo` refused it in another;
 - a row an `atomic` block, or an attempt of a `#[resilient]` method, took out of the caller's
   sight before it was undone is refused until read again;
-- a read running beside the update or a block, on no transaction, may find the row before
-  it and answer after: it takes the refusal back.
+- a read that began before the update was committed may find the row before it and answer
+  after: it takes the refusal back.
 
 It holds wherever the row is written, not in a reply alone: a refused row put in the
 body of a webhook fails to serialize, and the `?` on it answers `500`.

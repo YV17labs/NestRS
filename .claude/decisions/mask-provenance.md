@@ -836,8 +836,8 @@ them. The last statement that reached a row is believed: a read held to `Read` s
   kept, a job's, and one of an entity with no primary key, which no statement can name.
 - **A narrower ability is another**: a "no" heard under one is not known inside `with_ability`.
   Narrowing only refuses more, so knowing it there would be right; it takes notes kept by rule set.
-- **A read begun before an update that hides the row, and ended after**, takes the "no" back where one
-  unit on the pool sends both at once, in a `join!`, or where the update's own unit ended meanwhile.
+- **A read begun before an update that hides the row was committed, and ended after**, takes the "no"
+  back: beside an update on the pool, or one whose unit ended meanwhile.
 - **The operations of one batch or one socket share their "no"s**, each refusing another's `unscoped`
   row until `Repo` reads it again. It fails closed.
 - **A `Read` rule binding some 65,000 values** passes a read and fails once the keys are added,

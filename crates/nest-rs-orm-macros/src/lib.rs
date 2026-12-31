@@ -11,6 +11,7 @@ mod column_group;
 mod column_size;
 mod column_type;
 mod entity;
+mod factory;
 mod index;
 mod inverse;
 mod literal;
@@ -279,4 +280,50 @@ pub fn migrations(input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(seeder::seeder(args.into(), input.into())).into()
+}
+
+/// Declares a factory, which makes rows for a test and for a seeder: `#[factory(Post)] pub struct
+/// PostFactory;`, whose `definition` says what a row is.
+///
+/// ```ignore
+/// #[factory(Post)]
+/// pub struct PostFactory;
+///
+/// impl PostFactory {
+///     fn definition(fake: &mut Fake) -> NewPost {
+///         NewPost { title: fake.sentence(), body: fake.paragraph() }
+///     }
+///
+///     pub fn published(self) -> Self {
+///         self.set(Post::status, PostStatus::Published)
+///     }
+/// }
+///
+/// let post = PostFactory::new().published().insert().await?;
+/// let posts = PostFactory::new()
+///     .each(|post, n| post.set(Post::title, format!("Post {n}")))
+///     .insert_many(20)
+///     .await?;
+/// ```
+///
+/// | Word | What it does |
+/// |---|---|
+/// | `.set(Post::title, …)` | This column, in every row. |
+/// | `.each(\|post, n\| …)` | What one row alone says, `n` its place from 0: `post` takes `.set` and `.set_if_some`. |
+/// | `.insert()`, `.insert_many(n)` | Makes them, a million at most, and answers the row, or the rows in their order. |
+///
+/// A row is what `definition` answers, then each `.set`, then each `.each`, whichever was written
+/// first. They are inserted as `Repo::<Post>::unscoped().insert_many(…)` does it: one refused is told
+/// by its place, and none is kept.
+///
+/// The same test makes the same rows. What one holds comes from the path of the test, its table, which
+/// call of the test on that table makes it, and its place: raising a count adds rows and moves none, a
+/// call added before another gives new rows to that one. A key that is one `Uuid`, and that nothing
+/// says, comes from the same four, a v7 in the order of the rows, whatever the definition says.
+///
+/// The rows are told by the thread that runs the test: in a task it spawned, or in two calls at once,
+/// say a unique column by hand.
+#[proc_macro_attribute]
+pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(factory::factory(args.into(), input.into())).into()
 }

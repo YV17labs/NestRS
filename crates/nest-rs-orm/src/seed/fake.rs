@@ -1,0 +1,370 @@
+//! [`Fake`] — what a factory makes up of a row.
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::ops::RangeInclusive;
+use std::time::{Duration, SystemTime};
+
+use ::fake::Fake as _;
+use ::fake::faker::address::en::{
+    BuildingNumber, CityName, CountryCode, CountryName, StreetName, ZipCode,
+};
+use ::fake::faker::company::en::CompanyName;
+use ::fake::faker::job::en::Title;
+use ::fake::faker::lorem::en::{Sentence, Sentences, Word};
+use ::fake::faker::name::en::{FirstName, LastName};
+use ::fake::rand::rngs::ChaCha8Rng;
+use ::fake::rand::{Rng as _, RngExt as _, SeedableRng as _};
+use nest_rs_database::__private::{Date, Decimal, LocalDateTime, Time, Timestamp};
+use uuid::{Builder, Uuid};
+
+use super::row_seed::RowSeed;
+
+/// Values made up for one row, the same ones each time the same test makes it.
+///
+/// No two rows a test makes in one table have the same `email`, `user_name`, `slug` or `serial`, and
+/// nothing made up reaches anyone: a mail goes to `example.com`, a telephone is of the range kept for
+/// fiction, an address of those kept for documentation. A range that goes down is its start alone.
+///
+/// Each type of column has a word that fills it, but a `#[column_group]` and a document, which are the
+/// app's own structs.
+pub struct Fake {
+    values: ChaCha8Rng,
+    serial: u64,
+}
+
+/// How many letters of a mail's address stand before its `@` at most (RFC 5321, 4.5.3.1.1).
+const LONGEST: usize = 64;
+
+/// The three ranges kept for documentation (RFC 5737).
+const NETWORKS: [[u8; 3]; 3] = [[192, 0, 2], [198, 51, 100], [203, 0, 113]];
+
+/// Codes of areas whose numbers 555-0100 to 555-0199 are kept for fiction.
+const AREAS: [u16; 6] = [202, 303, 415, 512, 617, 808];
+
+impl Fake {
+    pub(super) fn of(row: &RowSeed) -> Self {
+        Self {
+            values: ChaCha8Rng::from_seed(row.bytes),
+            serial: row.serial,
+        }
+    }
+
+    /// `Jane Doe`.
+    pub fn name(&mut self) -> String {
+        format!("{} {}", self.first_name(), self.last_name())
+    }
+
+    /// `Jane`.
+    pub fn first_name(&mut self) -> String {
+        FirstName().fake_with_rng(&mut self.values)
+    }
+
+    /// `Doe`.
+    pub fn last_name(&mut self) -> String {
+        LastName().fake_with_rng(&mut self.values)
+    }
+
+    /// `jane.doe.0@example.com`.
+    pub fn email(&mut self) -> String {
+        let words = [self.first_name(), self.last_name()];
+        format!("{}@example.com", self.marked(&words, '.'))
+    }
+
+    /// `jane_doe_0`.
+    pub fn user_name(&mut self) -> String {
+        let words = [self.first_name(), self.last_name()];
+        self.marked(&words, '_')
+    }
+
+    /// `quick-brown-fox-0`.
+    pub fn slug(&mut self) -> String {
+        let words = [self.word(), self.word(), self.word()];
+        self.marked(&words, '-')
+    }
+
+    /// `+12025550123`.
+    pub fn phone(&mut self) -> String {
+        format!("+1{}55501{:02}", self.pick(AREAS), self.number(0_u8..=99))
+    }
+
+    /// `voluptatem`.
+    pub fn word(&mut self) -> String {
+        Word().fake_with_rng(&mut self.values)
+    }
+
+    /// Four to nine words, and a dot.
+    pub fn sentence(&mut self) -> String {
+        Sentence(4..10).fake_with_rng(&mut self.values)
+    }
+
+    /// Three to six sentences.
+    pub fn paragraph(&mut self) -> String {
+        let sentences: Vec<String> = Sentences(3..7).fake_with_rng(&mut self.values);
+        sentences.join(" ")
+    }
+
+    /// `Doe Group`.
+    pub fn company(&mut self) -> String {
+        CompanyName().fake_with_rng(&mut self.values)
+    }
+
+    /// `Senior Sales Manager`.
+    pub fn job(&mut self) -> String {
+        Title().fake_with_rng(&mut self.values)
+    }
+
+    /// `123 Jane Street`.
+    pub fn street(&mut self) -> String {
+        let number: String = BuildingNumber().fake_with_rng(&mut self.values);
+        let name: String = StreetName().fake_with_rng(&mut self.values);
+        format!("{number} {name}")
+    }
+
+    /// `Doeville`.
+    pub fn city(&mut self) -> String {
+        CityName().fake_with_rng(&mut self.values)
+    }
+
+    /// `12345`, or `12345-6789`.
+    pub fn postcode(&mut self) -> String {
+        ZipCode().fake_with_rng(&mut self.values)
+    }
+
+    /// `France`.
+    pub fn country(&mut self) -> String {
+        CountryName().fake_with_rng(&mut self.values)
+    }
+
+    /// `FR`, which is not the one [`country`](Self::country) answers.
+    pub fn country_code(&mut self) -> String {
+        CountryCode().fake_with_rng(&mut self.values)
+    }
+
+    /// `203.0.113.7`.
+    pub fn ip(&mut self) -> IpAddr {
+        let [a, b, c] = self.pick(NETWORKS);
+        Ipv4Addr::new(a, b, c, self.number(1_u8..=254)).into()
+    }
+
+    /// `https://example.com/quick-brown-fox-0`.
+    pub fn url(&mut self) -> String {
+        format!("https://example.com/{}", self.slug())
+    }
+
+    /// A whole number `among` these, both ends included: `number(1..=100)`.
+    pub fn number<N: Copy + Into<i64> + TryFrom<i64>>(&mut self, among: RangeInclusive<N>) -> N {
+        let least = *among.start();
+        let drawn = self.drawn(least.into()..=(*among.end()).into());
+        N::try_from(drawn).unwrap_or(least)
+    }
+
+    /// An amount `among` these, both ends included, of two decimals: `amount(1..=500)` is `312.07`.
+    pub fn amount(&mut self, among: RangeInclusive<i32>) -> Decimal {
+        let cents = |units: &i32| i64::from(*units) * 100;
+        let drawn = self.drawn(cents(among.start())..=cents(among.end()));
+        // It always holds eleven digits.
+        Decimal::new(drawn.into(), 2).unwrap_or_else(|| i64::from(*among.start()).into())
+    }
+
+    /// A number from 0 to under 1.
+    pub fn fraction(&mut self) -> f64 {
+        self.values.random()
+    }
+
+    /// True `percent` times in a hundred.
+    pub fn boolean(&mut self, percent: u8) -> bool {
+        self.number(0_u8..=99) < percent
+    }
+
+    /// One of these: `pick([PostStatus::Draft, PostStatus::Published])`.
+    pub fn pick<T: Clone, const N: usize>(&mut self, among: [T; N]) -> T {
+        const { assert!(N > 0, "`pick` chooses among one value at least") };
+        among[self.values.random_range(0..N)].clone()
+    }
+
+    /// An instant of the last `days`, the one value that is counted back from now.
+    pub fn past_days(&mut self, days: u32) -> Timestamp {
+        let most = i64::from(days) * 86_400;
+        Timestamp::now() - Duration::from_secs(self.drawn(0..=most).unsigned_abs())
+    }
+
+    /// A day of these `years`: `date(1950..=2005)`.
+    pub fn date(&mut self, years: RangeInclusive<i32>) -> Date {
+        Date::in_utc(self.instant(years))
+    }
+
+    /// A time of the day, to the second.
+    pub fn time(&mut self) -> Time {
+        Time::in_utc(self.instant(2000..=2000))
+    }
+
+    /// A date and a time of these `years`, with no zone: `local_date_time(2020..=2030)`.
+    pub fn local_date_time(&mut self, years: RangeInclusive<i32>) -> LocalDateTime {
+        LocalDateTime::in_utc(self.instant(years))
+    }
+
+    /// `count` bytes.
+    pub fn bytes(&mut self, count: usize) -> Vec<u8> {
+        let mut bytes = vec![0; count];
+        self.values.fill_bytes(&mut bytes);
+        bytes
+    }
+
+    /// A v4, which is not the row's own key: a factory gives that one itself.
+    pub fn uuid(&mut self) -> Uuid {
+        let mut bytes = [0; 16];
+        self.values.fill_bytes(&mut bytes);
+        Builder::from_random_bytes(bytes).into_uuid()
+    }
+
+    /// The number of the row: its place in its call, a million for each call its test made on the
+    /// table before.
+    pub fn serial(&mut self) -> i64 {
+        self.serial.try_into().unwrap_or(i64::MAX)
+    }
+
+    /// A number `among` these, both ends included.
+    fn drawn(&mut self, among: RangeInclusive<i64>) -> i64 {
+        let (least, most) = among.into_inner();
+        self.values.random_range(least..=most.max(least))
+    }
+
+    /// An instant of these `years`, to the second.
+    fn instant(&mut self, years: RangeInclusive<i32>) -> Timestamp {
+        let (first, last) = years.into_inner();
+        let next = last.max(first).saturating_add(1);
+        let (first, next) = (Timestamp::of_year(first), Timestamp::of_year(next));
+        let within = SystemTime::from(next).duration_since(first.into());
+        let within = within.unwrap_or_default().as_secs().saturating_sub(1);
+        let past = i64::try_from(within).unwrap_or(i64::MAX);
+        first + Duration::from_secs(self.drawn(0..=past).unsigned_abs())
+    }
+
+    /// `words`, in letters `a` to `z`, then what no other row ends by, `between` them.
+    fn marked(&self, words: &[String], between: char) -> String {
+        let mark = format!("{between}{}", self.serial);
+        let mut said = String::new();
+        for word in words {
+            if !said.is_empty() {
+                said.push(between);
+            }
+            let letters = word.chars().filter(char::is_ascii_alphabetic);
+            said.extend(letters.map(|letter| letter.to_ascii_lowercase()));
+        }
+        said.truncate(LONGEST.saturating_sub(mark.len()));
+        said + &mark
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::seed::row_seed::Call;
+
+    fn fakes(calls: &[Call], rows: usize) -> impl Iterator<Item = Fake> {
+        let each = calls.iter();
+        each.flat_map(move |call| (0..rows).map(|place| Fake::of(&call.row(place))))
+    }
+
+    #[test]
+    fn no_two_rows_have_one_name_of_their_own() {
+        let calls = [Call::on("user"), Call::on("user")];
+        let mut held = HashSet::new();
+        for mut fake in fakes(&calls, 10_000) {
+            for (said, between) in [
+                (fake.email(), "."),
+                (fake.user_name(), "_"),
+                (fake.slug(), "-"),
+                (fake.serial().to_string(), ""),
+            ] {
+                let letters = said.strip_suffix("@example.com").unwrap_or(&said);
+                assert!(letters.len() <= LONGEST, "{said}");
+                let plain =
+                    |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || between.contains(c);
+                assert!(letters.chars().all(plain), "{said}");
+                assert!(
+                    !letters.contains(&between.repeat(2)) || between.is_empty(),
+                    "{said}"
+                );
+                assert!(held.insert(said.clone()), "twice: {said}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_made_up_reaches_no_one() {
+        let within = |ip: IpAddr| match ip {
+            IpAddr::V4(ip) => ip.is_documentation(),
+            IpAddr::V6(_) => false,
+        };
+        for mut fake in fakes(&[Call::on("user")], 500) {
+            let phone = fake.phone();
+            assert!(phone.starts_with("+1") && phone.len() == 12, "{phone}");
+            assert_eq!(&phone[5..10], "55501", "{phone}");
+            assert!(fake.email().ends_with("@example.com"));
+            assert!(fake.url().starts_with("https://example.com/"));
+            let ip = fake.ip();
+            assert!(within(ip), "{ip}");
+        }
+    }
+
+    #[test]
+    fn a_value_stays_in_its_range_and_reaches_its_ends() {
+        let mut numbers = HashSet::new();
+        let (mut odd, mut picked, mut years) = (0, HashSet::new(), HashSet::new());
+        for mut fake in fakes(&[Call::on("user")], 2_000) {
+            numbers.insert(fake.number(-1_i16..=2));
+            assert_eq!(fake.number(i64::MAX..=i64::MAX), i64::MAX);
+            let down = std::ops::RangeInclusive::new(5, 1);
+            assert_eq!(fake.number(down), 5, "a range that goes down");
+            let _: u32 = fake.number(0..=u32::MAX);
+            let amount = fake.amount(-1..=1);
+            assert!(
+                amount.scale() == 2 && amount.mantissa().abs() <= 100,
+                "{amount}"
+            );
+            assert!((0.0..1.0).contains(&fake.fraction()));
+            odd += u32::from(fake.boolean(25));
+            assert!(fake.boolean(100) && !fake.boolean(0));
+            picked.insert(fake.pick(["a", "b"]));
+            let date = fake.date(1999..=2000).to_string();
+            years.insert(date[..4].to_owned());
+            let local = fake.local_date_time(9999..=i32::MAX).to_string();
+            assert!(local.starts_with("9999-"), "{local}");
+            let _ = fake.time();
+            let now = Timestamp::now();
+            let past = fake.past_days(2);
+            assert!(past <= Timestamp::now() && past >= now - Duration::from_secs(172_800));
+            assert_eq!(fake.bytes(16).len(), 16);
+            assert_eq!(fake.uuid().get_version_num(), 4);
+        }
+        assert_eq!(numbers, HashSet::from([-1, 0, 1, 2]));
+        assert!((400..600).contains(&odd), "a quarter of 2000: {odd}");
+        assert_eq!(picked.len(), 2);
+        assert_eq!(years, ["1999", "2000"].map(str::to_owned).into());
+    }
+
+    #[test]
+    fn a_text_holds_words() {
+        for mut fake in fakes(&[Call::on("user")], 200) {
+            for said in [
+                fake.name(),
+                fake.word(),
+                fake.sentence(),
+                fake.paragraph(),
+                fake.company(),
+                fake.job(),
+                fake.street(),
+                fake.city(),
+                fake.postcode(),
+                fake.country(),
+            ] {
+                let left = said.contains(['{', '}', '#', '\n']);
+                assert!(!said.trim().is_empty() && !left, "{said:?}");
+            }
+            assert_eq!(fake.country_code().len(), 2);
+        }
+    }
+}

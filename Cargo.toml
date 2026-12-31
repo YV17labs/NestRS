@@ -146,6 +146,9 @@ fixed_decimal = { version = "0.7", default-features = false }
 # reader and its filling alone, never its storage or its process-wide language.
 rust-i18n = "4.2"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# The words a factory fills a row with, private to `nest-rs-orm`: none of its types is in what
+# an app calls, since a value of one word may change with each of its majors.
+fake = { version = "5.1", default-features = false }
 
 # Public. `=`: sea-orm's types are `Repo`'s API, so even a minor is a reviewed
 # bump, both pins together.

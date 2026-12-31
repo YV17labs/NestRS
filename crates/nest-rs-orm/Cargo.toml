@@ -13,8 +13,8 @@ categories = ["database"]
 publish = false
 
 [features]
-# `seed` and `#[seeder]` (`src/seed/`): no binary that serves carries what they write.
-seed = ["dep:anyhow"]
+# `seed`, `#[seeder]` and `#[factory]` (`src/seed/`): no binary that serves carries what they write.
+seed = ["dep:anyhow", "dep:fake"]
 # The database of a test's own (`src/testing.rs`), for another crate's suite.
 test-support = ["dep:anyhow", "dep:nest-rs-testing"]
 
@@ -44,6 +44,8 @@ aws-lc-rs.workspace = true
 # What a seeder answers, and behind `test-support` the boot a test's database is made in.
 anyhow = { workspace = true, optional = true }
 nest-rs-testing = { workspace = true, optional = true }
+# The words a factory fills its rows with.
+fake = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Its own suite is the first to use `src/testing.rs` and `src/seed/`.

@@ -18,7 +18,7 @@ use nest_rs_authz::Action;
 
 use crate::contained::{contained, refused};
 use crate::error::RepoError;
-use crate::readable::kept_for_replies;
+use crate::readable::{Reached, kept_for_replies};
 use crate::repo::{Repo, scope_for};
 
 /// One keyset page. `next_cursor` is the last row's primary key, present only
@@ -293,7 +293,7 @@ where
         cursor.first(limit + 1);
 
         let (items, has_more) = split_overfetched(cursor.all(&conn).await?, limit);
-        kept_for_replies::<E>(Action::Read, &items).await?;
+        kept_for_replies::<E>(Reached::to(Action::Read), &items).await?;
 
         let next_cursor = next_cursor_from(&items, has_more, |model| {
             <Uuid as ValueType>::try_from(ModelTrait::get(model, pk_col)).ok()
@@ -382,7 +382,7 @@ where
 
         let statement = conn.get_database_backend().build(&windowed);
         let rows = E::find().from_raw_sql(statement).all(&conn).await?;
-        kept_for_replies::<E>(Action::Read, &rows).await?;
+        kept_for_replies::<E>(Reached::to(Action::Read), &rows).await?;
 
         for row in rows {
             let value = ModelTrait::get(&row, fk);
@@ -565,8 +565,8 @@ mod tests {
         let answered = install_ability(Arc::clone(&ability), async {
             let another = asked_row::<child::Entity>(&ability, [Uuid::nil().into()]);
             withheld_rows().expect("a unit runs").keep(another, false);
-            for action in [Action::Update, Action::Read] {
-                let kept = kept_for_replies::<keyless::Entity>(action, std::slice::from_ref(&row));
+            for reached in [Reached::Otherwise, Reached::to(Action::Read)] {
+                let kept = kept_for_replies::<keyless::Entity>(reached, std::slice::from_ref(&row));
                 kept.await.expect("no statement is sent");
             }
             judge::<keyless::Entity>(&row).permits(keyless::Column::Label)

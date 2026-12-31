@@ -8,7 +8,7 @@ use sea_orm::{
 
 use crate::contained::{contained, contained_order, refused};
 use crate::error::RepoError;
-use crate::readable::kept_for_replies;
+use crate::readable::{Reached, kept_for_replies};
 use crate::repo::Repo;
 
 /// A query [`Repo`] built — [`scoped`](Repo::scoped), an escape such as
@@ -126,8 +126,8 @@ use crate::repo::Repo;
 pub struct RepoSelect<E: EntityTrait> {
     select: Select<E>,
     refused: Option<Uncontained>,
-    /// The action whose rules its rows are held to, and none for an escape.
-    action: Option<Action>,
+    /// What it says of who may read its rows, and none for an escape, whose rows nobody asks of.
+    reached: Option<Reached>,
 }
 
 impl<E: EntityTrait> RepoSelect<E> {
@@ -136,14 +136,14 @@ impl<E: EntityTrait> RepoSelect<E> {
         Self {
             select,
             refused: None,
-            action: None,
+            reached: None,
         }
     }
 
     /// The query, its rows held to what the caller may `action` by `scope`.
     pub(crate) fn held_to(self, action: Action, scope: Condition) -> Self {
         Self {
-            action: Some(action),
+            reached: Some(Reached::to(action)),
             ..self.within(scope)
         }
     }
@@ -283,20 +283,20 @@ impl<E: EntityTrait> RepoSelect<E> {
 
     /// Every row the query matches.
     pub async fn all(self) -> Result<Vec<E::Model>, RepoError> {
-        let action = self.action;
+        let reached = self.reached;
         let rows = self.runnable()?.all(&Repo::<E>::conn()?).await?;
-        if let Some(action) = action {
-            kept_for_replies::<E>(action, &rows).await?;
+        if let Some(reached) = reached {
+            kept_for_replies::<E>(reached, &rows).await?;
         }
         Ok(rows)
     }
 
     /// The first row the query matches, or `None`.
     pub async fn one(self) -> Result<Option<E::Model>, RepoError> {
-        let action = self.action;
+        let reached = self.reached;
         let row = self.runnable()?.one(&Repo::<E>::conn()?).await?;
-        if let Some(action) = action {
-            kept_for_replies::<E>(action, row.as_slice()).await?;
+        if let Some(reached) = reached {
+            kept_for_replies::<E>(reached, row.as_slice()).await?;
         }
         Ok(row)
     }

@@ -1,22 +1,27 @@
 //! Covers `src/readable.rs` against Postgres: a row reached by another action than `Read` is
 //! shown to a caller who may read it and to no other, where a rule its own columns do not decide
-//! says so, and a rule they decide costs no statement.
+//! says so, and a rule they decide costs no statement. A creation's reply is asked once its
+//! service wrote all it writes beside the row, and what a block that is undone wrote is forgotten.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_authz::{Ability, AbilityBuilder, AbilityFactory, Action, AuthzGuard, Predicate};
-use nest_rs_core::{injectable, module};
+use nest_rs_authz::{
+    Ability, AbilityBuilder, AbilityFactory, Action, AuthzGuard, Predicate, with_ability,
+};
+use nest_rs_core::{TaskContext, async_trait, code, injectable, module};
 use nest_rs_database::atomic;
-use nest_rs_http::{controller, crud};
+use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
+use nest_rs_http::{EndpointGuards, controller};
 use nest_rs_seaorm::{
-    Access, CrudService, Repo, RepoError, SeaOrmDatabaseModule, Updatable, expose,
+    Access, Creatable, CreateModel, CrudService, Repo, RepoError, SeaOrmDatabaseModule, Updatable,
+    expose,
 };
 use nest_rs_testing::{EphemeralDatabase, TestApp};
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::Condition;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Set};
-use serde_json::json;
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+use serde_json::{Value, json};
 
 use crate::Anyone;
 use crate::always_authenticated::AlwaysAuthenticated;
@@ -43,15 +48,16 @@ mod paper {
     use super::expose;
     use sea_orm::entity::prelude::*;
 
-    #[expose(name = "Paper")]
+    #[expose(name = "Paper", graphql)]
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
     #[sea_orm(table_name = "papers")]
     pub(super) struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         #[expose]
         pub id: Uuid,
+        #[expose(input(create))]
         pub folder_id: Uuid,
-        #[expose(input(update))]
+        #[expose(input(create, update))]
         pub title: String,
     }
 
@@ -68,7 +74,8 @@ mod paper {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-/// A paper by the folder it is in and its place there: two columns name one.
+/// A paper by the folder it is in and its place there: two columns name one, the second read back
+/// padded.
 mod place {
     use super::expose;
     use sea_orm::entity::prelude::*;
@@ -82,7 +89,7 @@ mod place {
         pub folder_id: Uuid,
         #[sea_orm(primary_key, auto_increment = false)]
         #[expose]
-        pub position: i32,
+        pub position: String,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -98,6 +105,105 @@ mod place {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+/// A shelf by its code, whose type holds the trailing spaces of a code apart.
+mod shelf {
+    use super::expose;
+    use sea_orm::entity::prelude::*;
+
+    #[expose(name = "Shelf")]
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "shelves")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        #[expose]
+        pub code: String,
+        pub folder_id: Uuid,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {
+        #[sea_orm(
+            belongs_to = "super::folder::Entity",
+            from = "Column::FolderId",
+            to = "super::folder::Column::Id"
+        )]
+        Folder,
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// Written by hand, the type naming its key narrower than the one its rows hold.
+mod receipt {
+    use nest_rs_authz::__private::judge;
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Copy, Clone, Default, Debug, DeriveEntity)]
+    pub(super) struct Entity;
+
+    impl EntityName for Entity {
+        fn table_name(&self) -> &'static str {
+            "receipts"
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq, DeriveModel, DeriveActiveModel)]
+    pub(super) struct Model {
+        pub number: i64,
+        pub folder_id: Uuid,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveColumn)]
+    pub(super) enum Column {
+        Number,
+        FolderId,
+    }
+
+    impl ColumnTrait for Column {
+        type EntityName = Entity;
+
+        fn def(&self) -> ColumnDef {
+            match self {
+                Self::Number => ColumnType::BigInteger.def(),
+                Self::FolderId => ColumnType::Uuid.def(),
+            }
+        }
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DerivePrimaryKey)]
+    pub(super) enum PrimaryKey {
+        Number,
+    }
+
+    impl PrimaryKeyTrait for PrimaryKey {
+        type ValueType = i32;
+
+        fn auto_increment() -> bool {
+            false
+        }
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter)]
+    pub(super) enum Relation {
+        Folder,
+    }
+
+    impl RelationTrait for Relation {
+        fn def(&self) -> RelationDef {
+            Entity::belongs_to(super::folder::Entity)
+                .from(Column::FolderId)
+                .to(super::folder::Column::Id)
+                .into()
+        }
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+
+    pub(super) fn shown(row: &Model) -> bool {
+        judge::<Entity>(row).permits(Column::Number)
+    }
+}
+
 struct Papers;
 
 impl ProbeTables for Papers {
@@ -105,9 +211,11 @@ impl ProbeTables for Papers {
         "CREATE TABLE folders (id uuid PRIMARY KEY, open bool NOT NULL);
          CREATE TABLE papers (id uuid PRIMARY KEY, folder_id uuid NOT NULL, title text NOT NULL);
          CREATE TABLE places (
-             folder_id uuid NOT NULL, position int NOT NULL, PRIMARY KEY (folder_id, position)
-         );"
-        .to_owned()
+             folder_id uuid NOT NULL, position char(4) NOT NULL, PRIMARY KEY (folder_id, position)
+         );
+         CREATE TABLE shelves (code text PRIMARY KEY, folder_id uuid NOT NULL);
+         CREATE TABLE receipts (number bigint PRIMARY KEY, folder_id uuid NOT NULL);"
+            .to_owned()
     }
 }
 
@@ -143,6 +251,24 @@ struct PapersService;
 
 impl CrudService for PapersService {
     type Entity = paper::Entity;
+}
+
+/// Files a paper, and opens its folder where it is titled so.
+#[async_trait]
+impl Creatable for PapersService {
+    type Create = paper::CreatePaper;
+
+    async fn create(&self, input: Self::Create) -> Result<paper::Model, RepoError> {
+        let paper = self.create_from_active(input.into_active_model()).await?;
+        if paper.title == "opening" {
+            let folder = folder::ActiveModel {
+                id: Set(paper.folder_id),
+                open: Set(true),
+            };
+            Repo::<folder::Entity>::update(folder).await?;
+        }
+        Ok(paper)
+    }
 }
 
 impl Updatable for PapersService {
@@ -332,7 +458,7 @@ async fn each_row_of_a_long_answer_is_asked() {
 }
 
 #[tokio::test]
-async fn a_row_two_columns_name_is_asked_by_both() {
+async fn a_row_two_columns_name_is_asked_by_both_and_by_what_the_database_pads() {
     let (_own, conn) = database().await;
     let ability = granting(|ab| {
         ab.can(Action::Update, place::Entity);
@@ -344,10 +470,10 @@ async fn a_row_two_columns_name_is_asked_by_both() {
     });
     for open in [true, false] {
         let (folder, _) = seed(&conn, open, 1).await;
-        for position in [1, 2] {
+        for position in ["a", "b"] {
             let place = place::ActiveModel {
                 folder_id: Set(folder),
-                position: Set(position),
+                position: Set(position.to_owned()),
             };
             place.insert(&conn).await.expect("a place");
         }
@@ -368,6 +494,160 @@ async fn a_row_two_columns_name_is_asked_by_both() {
     .await;
 }
 
+/// A key read back is compared as its row holds it: `a` and `a ` are two shelves, and a receipt's
+/// number is wider than the type `find_by_id` takes.
+#[tokio::test]
+async fn a_row_is_asked_by_the_key_it_holds() {
+    let (_own, conn) = database().await;
+    let ability = Arc::new(granting(|ab| {
+        ab.can(Action::Update, shelf::Entity);
+        ab.can(Action::Read, shelf::Entity).when(|p| {
+            p.related::<folder::Entity, _>(shelf::Relation::Folder, |f| {
+                f.eq(folder::Column::Open, true)
+            })
+        });
+        ab.can(Action::Update, receipt::Entity);
+        ab.can(Action::Read, receipt::Entity).when(|p| {
+            p.related::<folder::Entity, _>(receipt::Relation::Folder, |f| {
+                f.eq(folder::Column::Open, true)
+            })
+        });
+    }));
+    for (open, code, number) in [(true, "a", 1), (false, "a ", 2)] {
+        let (folder_id, _) = seed(&conn, open, 1).await;
+        let shelf = shelf::ActiveModel {
+            code: Set(code.to_owned()),
+            folder_id: Set(folder_id),
+        };
+        shelf.insert(&conn).await.expect("a shelf");
+        let receipt = receipt::ActiveModel {
+            number: Set(i64::from(i32::MAX) + number),
+            folder_id: Set(folder_id),
+        };
+        let receipt = receipt::Entity::insert(receipt);
+        receipt
+            .exec_without_returning(&conn)
+            .await
+            .expect("a receipt");
+    }
+    under(&conn, ability, async {
+        let shelves = Repo::<shelf::Entity>::scoped(Action::Update);
+        let shelves = shelves.order_by_asc(shelf::Column::Code).all().await;
+        for row in shelves.expect("a read") {
+            let shown = serde_json::to_string(&shelf::Shelf::from(&row)).is_ok();
+            assert_eq!(shown, row.code == "a", "{row:?}");
+        }
+        let receipts = Repo::<receipt::Entity>::scoped(Action::Update);
+        let receipts = receipts.order_by_asc(receipt::Column::Number).all().await;
+        let receipts = receipts.expect("a read, whatever type names the key");
+        let shown: Vec<_> = receipts.iter().map(receipt::shown).collect();
+        assert_eq!(shown, [true, false]);
+    })
+    .await;
+}
+
+/// `paper` put in `folder` in a block, kept or undone, and the row as the block wrote it.
+async fn moved(paper: Uuid, folder: Uuid, kept: bool) -> paper::Model {
+    let mut written = None;
+    let block = atomic(async {
+        let moved = paper::ActiveModel {
+            id: Set(paper),
+            folder_id: Set(folder),
+            ..Default::default()
+        };
+        written = Some(Repo::<paper::Entity>::update(moved).await?);
+        if kept {
+            Ok(())
+        } else {
+            Err(RepoError::NotFound)
+        }
+    });
+    assert_eq!(block.await.is_ok(), kept);
+    written.expect("the block ran")
+}
+
+/// A refusal a block heard outlives it, whether it is kept or undone, as a dry run is: the row it
+/// wrote can be answered, and so can the copy read before it. A read of the row that stands takes
+/// the refusal back.
+#[tokio::test]
+async fn a_row_a_block_was_refused_stays_so_until_it_is_read_again() {
+    let (_own, conn) = database().await;
+    let [ability, _] = by_folder();
+    let folders = [seed(&conn, true, 0).await.0, seed(&conn, false, 0).await.0];
+    for from in [true, false] {
+        for to in [true, false] {
+            for kept in [true, false] {
+                let place = |open: bool| folders[usize::from(!open)];
+                let paper = paper::ActiveModel {
+                    id: Set(Uuid::now_v7()),
+                    folder_id: Set(place(from)),
+                    title: Set("first".into()),
+                };
+                let id = paper.insert(&conn).await.expect("a paper").id;
+                under(&conn, ability.clone(), async {
+                    let case = format!("from open {from} to open {to}, kept {kept}");
+                    let row = reached(0, id).await.expect("a read").expect("the paper");
+                    assert_eq!(shown(&row), from, "{case}");
+                    let written = moved(id, place(to), kept).await;
+                    let known = to && (kept || from);
+                    assert_eq!((shown(&row), shown(&written)), (known, known), "{case}");
+                    let read = Repo::<paper::Entity>::find_by_id(id).await;
+                    let stands = read.expect("a read").is_some();
+                    assert_eq!(stands, if kept { to } else { from }, "{case}");
+                    assert_eq!(shown(&row), stands, "{case}");
+                })
+                .await;
+            }
+        }
+    }
+}
+
+/// A row read in a block can be answered though the block is undone, and so can one read in a
+/// unit be answered by the task that unit spawns.
+#[tokio::test]
+async fn a_row_is_refused_where_it_goes_once_its_block_or_its_unit_is_left() {
+    let (_own, conn) = database().await;
+    let [ability, _] = by_folder();
+    let (_, papers) = seed(&conn, false, 1).await;
+    under(&conn, ability, async {
+        let mut row = None;
+        let undone: Result<(), RepoError> = atomic(async {
+            row = reached(0, papers[0]).await?;
+            Err(RepoError::NotFound)
+        })
+        .await;
+        assert!(undone.is_err());
+        let row = row.expect("the paper");
+        assert!(!shown(&row));
+        let task = TaskContext::current().carry(async move { shown(&row) });
+        assert!(!tokio::spawn(task).await.expect("the task"));
+    })
+    .await;
+}
+
+/// A query holds its rows to the rules it was built under, not to those it runs under.
+#[tokio::test]
+async fn a_row_a_query_built_under_wider_rules_found_is_asked_under_the_rules_it_runs_under() {
+    let (_own, conn) = database().await;
+    let [ability, _] = by_folder();
+    let (_, papers) = seed(&conn, false, 1).await;
+    let every = granting(|ab| {
+        ab.can(Action::Manage, paper::Entity);
+    });
+    under(&conn, every, async {
+        for action in [Action::Update, Action::Read] {
+            let found = Repo::<paper::Entity>::scoped(action);
+            let found = found.filter(paper::Column::Id.eq(papers[0]));
+            let shows = with_ability(ability.clone(), async {
+                let row = found.one().await.expect("a read").expect("the paper");
+                shown(&row)
+            });
+            assert!(!shows.await, "{action:?}");
+        }
+    })
+    .await;
+}
+
 #[injectable]
 #[derive(Default)]
 struct PapersPolicy;
@@ -376,6 +656,8 @@ impl AbilityFactory for PapersPolicy {
     type Actor = Anyone;
 
     fn define(&self, _: &Anyone, ab: &mut AbilityBuilder) {
+        ab.can(Action::Update, folder::Entity);
+        ab.can(Action::Create, paper::Entity);
         ab.can(Action::Update, paper::Entity);
         ab.can(Action::Read, paper::Entity).when(in_a_folder(true));
     }
@@ -388,17 +670,31 @@ struct PapersController {
     svc: Arc<PapersService>,
 }
 
-#[crud(service = PapersService, ops = [update])]
+#[nest_rs_http::crud(service = PapersService, ops = [create, update])]
 impl PapersController {}
 
+#[resolver]
+struct PapersResolver {
+    #[inject]
+    svc: Arc<PapersService>,
+}
+
+#[nest_rs_graphql::crud(service = PapersService, ops = [create, get])]
+impl PapersResolver {}
+
 #[module(
-    imports = [SeaOrmDatabaseModule],
+    imports = [
+        SeaOrmDatabaseModule,
+        GraphqlModule::for_root(GraphqlConfig::default()),
+    ],
     providers = [
         PapersService,
         PapersPolicy,
         AuthzGuard<PapersPolicy>,
         AlwaysAuthenticated,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<PapersPolicy>)>,
         PapersController,
+        PapersResolver,
     ],
 )]
 struct PapersModule;
@@ -416,5 +712,49 @@ async fn an_update_answers_who_may_read_the_row_and_refuses_any_other_leaving_it
         assert_eq!(answer.status().as_u16(), status);
         let kept = paper::Entity::find_by_id(papers[0]).one(&*conn).await;
         assert_eq!(kept.expect("a read").expect("the paper").title, title);
+    }
+}
+
+/// The reply of a creation is asked once the service returned: what it wrote beside the row counts.
+#[tokio::test]
+async fn a_creation_answers_who_may_read_the_row_and_refuses_any_other() {
+    let app = TestApp::builder().module::<PapersModule>();
+    let app = app.ephemeral_database::<ProbeMigrator<Papers>>();
+    let app = app.build().await.expect("boots");
+    let conn = app.container().get::<DatabaseConnection>().expect("a pool");
+    for (open, title, readable) in [
+        (true, "first", true),
+        (false, "first", false),
+        (false, "opening", true),
+    ] {
+        let (folder, _) = seed(&conn, open, 0).await;
+        let sent = app.http().post("/papers");
+        let sent = sent.body_json(&json!({ "folder_id": folder, "title": title }));
+        let answer = sent.send().await;
+        let status = answer.0.status().as_u16();
+        let body: Value = answer.json().await.value().deserialize();
+        let filed = paper::Entity::find().filter(paper::Column::FolderId.eq(folder));
+        let filed = filed.all(&*conn).await.expect("a read").len();
+        if readable {
+            assert_eq!((status, filed), (201, 1));
+            assert_eq!(body["title"], title);
+        } else {
+            assert_eq!((status, filed), (403, 0));
+            assert_eq!(body["status"], 403, "{body}");
+            assert!(body.get("title").is_none_or(|told| told != title), "{body}");
+        }
+
+        let (folder, _) = seed(&conn, open, 0).await;
+        let create = format!(r#"createPaper(input: {{ folderId: "{folder}", title: "{title}" }})"#);
+        let query = format!("mutation {{ paper: {create} {{ title }} }}");
+        let sent = app.http().post("/graphql");
+        let answer = sent.body_json(&json!({ "query": query })).send().await;
+        let body: Value = answer.json().await.value().deserialize();
+        if readable {
+            assert_eq!(body["data"]["paper"]["title"], title, "{body}");
+        } else {
+            let refused = &body["errors"][0]["extensions"]["code"];
+            assert_eq!(refused, code::FORBIDDEN.as_str(), "{body}");
+        }
     }
 }

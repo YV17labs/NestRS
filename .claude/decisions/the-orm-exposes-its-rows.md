@@ -40,7 +40,9 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 - What the database said is kept beside the unit (`readable_rows.rs`), under the row's key and the
   columns the rules read: a new title changes nothing of it, a new author makes another row. What it
   said last counts. A row it was not asked of, by `unscoped()`, in a job, off a bus or built by hand,
-  is withheld, which one line says at `warn`, once for an entity.
+  is withheld, which one line says at `warn`, once for an entity; and it is shown where the same row,
+  its key and those columns alike, was said readable in this answer already, though another version of
+  it was.
 - Where the row surely meets a grant, it shows what those it meets give; where it surely meets none,
   what all those left open agree on.
 - It is known to the ability it was said for, and wherever that unit goes on: a block, a streamed
@@ -58,8 +60,8 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   holds the rows its reader may read.
 - HTTP, MCP and WebSocket write the same JSON, and GraphQL the same values. There, a row answers as
   one object: refused, it says neither a column, nor `__typename`, nor a field an app adds, whatever
-  reaches it. The reply of a mutation says the key and the `__typename` of a row its caller may no
-  longer read, and nothing more of it.
+  reaches it. The reply of a mutation says the key and the `__typename` of a row its caller may not
+  read, and nothing more of it.
 
 **Decided, and by which value:**
 
@@ -145,8 +147,10 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   as it runs, is withheld too once that block is undone.
 - What is read on the pool beside an open transaction is of before it, and counts last: a row the
   transaction closed to its reader is shown by it. Closing it takes an order the server does not give.
-- `__typename` asked of an app's own union or interface names the kind of a refused row, which
-  async-graphql answers before any member. Closing it: a derive of our own.
+- A refused row leaves its place in what a service answered: a list says at which index, and so how many
+  there are, and an app's own union or interface answers their `__typename` too, which async-graphql
+  does before any member. Closing the first is the service's, which reads by `scoped(Read)`; the second,
+  a derive of our own.
 - A rule for `Read` that can fail, a division in an SQL text, fails the update that answers its row,
   as it fails the read.
 - A column an SQL text names bare, out of a slot, is not known to be read: a row changed there by hand

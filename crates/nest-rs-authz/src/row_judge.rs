@@ -92,11 +92,11 @@ fn warn_unasked(entity: &EntityInfo) {
             target: crate::TARGET,
             entity = entity.table.name(),
             action = Action::Read.as_str(),
-            hint = "`Repo` asks the database as it reads or writes a row for its caller. \
-                    `unscoped()`, a push, a job, a row built by hand or changed in a column a rule \
-                    reads ask it nothing, and an item of a stream knows none read before it: read \
-                    it by `Repo::scoped(Read)` where it is exposed, once what makes it theirs is \
-                    written",
+            hint = "read it by `Repo::scoped(Read)` where it is exposed, under the same ability and \
+                    once what makes it theirs is written: nothing asked the database of a row \
+                    `unscoped()` or a job read, one pushed, built by hand or changed in a column a \
+                    rule reads, one read under a `with_ability` that ended, or for another item of \
+                    a stream",
             "access denied — a row not read for its caller, whose rules ask more than it holds",
         );
     }

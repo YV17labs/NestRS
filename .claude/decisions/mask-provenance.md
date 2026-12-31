@@ -773,7 +773,9 @@ them. The last statement that reached a row is believed: a read held to `Read` s
 - **A task takes the notes and no executor**: it opens a unit of its own, as before.
 - **`#[crud]`'s update asks again once the service returned**: what it wrote after the row, closing or
   opening the folder a reading goes by, decides who may read it. A row the service removed answers no
-  read, whoever asks, so what `Repo` last found stands: a patch undoes no archive.
+  read, whoever asks, so what `Repo` last found stands: a patch undoes no archive. The database
+  answers the same of a row it hides from the connection, by row security for one: hidden so after
+  its own write, it is shown, as on 7.2.0.
 - **A refused reply holds no header its route wrote**: they name the row, or have it cached.
 - **A query is held to the rules it was built under**: `scoped(Read)` built outside `with_ability`
   and run inside is asked as any other.

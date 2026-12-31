@@ -358,7 +358,8 @@ async fn a_key_said_of_a_relation_left_out_is_of_the_one_tenant() {
             why(on_his().set(Comment::by, &ada).insert()).await,
             elsewhere
         );
-        let each = comment().each(move |reply, n| {
+        let each = comment().set(Comment::by, &ada);
+        let each = each.each(move |reply, n| {
             let on = if n == 0 { hers.id } else { his.id };
             reply.set(Comment::reply_to, Some(on))
         });
@@ -392,7 +393,7 @@ async fn rows_that_nothing_chooses_among_are_refused() {
     let lab = Lab::holding(press()).await;
     let made = lab.made(async {
         let ada = UserFactory::new().insert().await?;
-        let label = LabelFactory::new().insert().await?;
+        let label = LabelFactory::new().insert_many(1).await?;
         let staff = std::slice::from_ref(&ada);
         let unused = |factory: &str, entity: &str| {
             format!(
@@ -400,7 +401,7 @@ async fn rows_that_nothing_chooses_among_are_refused() {
             )
         };
         assert_eq!(
-            why(PostFactory::new().among(&[label]).insert()).await,
+            why(PostFactory::new().among(&label).insert()).await,
             unused("PostFactory", "Label")
         );
         let given = PostFactory::new().set(Post::author, &ada).among(staff);
@@ -416,6 +417,8 @@ async fn rows_that_nothing_chooses_among_are_refused() {
         // None to make chooses none.
         let nobody: [User; 0] = [];
         let none = PostFactory::new().among(&nobody).insert_many(0).await?;
+        assert!(none.is_empty());
+        let none = PostFactory::new().among(&label).insert_many(0).await?;
         assert!(none.is_empty());
         Ok(())
     });
@@ -514,6 +517,176 @@ async fn a_relation_goes_by_a_unique_column_and_an_optional_one_is_a_state() {
     made.await.expect("they are made");
     // France and Italy, Spain, one for each of two customers, and one for two.
     assert!(lab.is("(SELECT count(*) FROM country) = 6").await);
+}
+
+#[tokio::test]
+async fn a_parent_the_attribute_names_is_not_left_out_by_hand() {
+    let mut lab = Lab::new().await;
+    lab.execute(COUNTRIES).await;
+    let made = lab.made(async {
+        let none = CustomerFactory::new().set(Customer::country_code, None);
+        Ok(why(none.insert_many(2)).await)
+    });
+    assert_eq!(
+        made.await.expect("it is refused"),
+        "`CustomerFactory` is told of no `country`: leave it out of #[factory], where a row may \
+         have none"
+    );
+}
+
+#[tokio::test]
+async fn a_call_refused_keeps_no_parent() {
+    let mut lab = Lab::holding(press()).await;
+    let made = lab.made(async {
+        let orphan = PostFactory::new()
+            .each(|post, n| post.set_if_some(Post::author_id, (n == 1).then_some(Uuid::nil())));
+        why(orphan.insert_many(2)).await;
+        Ok(())
+    });
+    made.await.expect("its caller goes on");
+    assert_eq!(lab.press_holds().await, [0, 0, 0, 0]);
+}
+
+#[tokio::test]
+async fn lists_to_choose_among_meet_in_every_pair() {
+    let lab = Lab::holding(press()).await;
+    let made = lab.made(async {
+        let org = OrgFactory::new().insert().await?;
+        let staff = UserFactory::new()
+            .set(User::org, &org)
+            .insert_many(4)
+            .await?;
+        let posts = PostFactory::new().among(&staff).insert_many(6).await?;
+        for (on, by) in [(4, 4), (2, 3), (3, 2), (2, 4), (4, 2), (6, 4), (1, 3)] {
+            let comments = CommentFactory::new()
+                .among(&posts[..on])
+                .among(&staff[..by]);
+            // Twice each.
+            let comments = comments.insert_many(on * by * 2).await?;
+            assert_eq!(
+                comments[..on].to_vec().each_by(|comment| comment.post_id),
+                posts[..on].to_vec().each_by(|post| post.id)
+            );
+            let mut pairs = std::collections::BTreeMap::<_, usize>::new();
+            for comment in comments {
+                *pairs.entry((comment.post_id, comment.by_id)).or_default() += 1;
+            }
+            assert_eq!(pairs.len(), on * by, "{on} posts, {by} users");
+            assert!(pairs.values().all(|times| *times == 2), "{pairs:?}");
+        }
+        Ok(())
+    });
+    made.await.expect("they are made");
+}
+
+/// One user's, on a post of an org.
+#[entity]
+struct Draft {
+    id: Uuid,
+    #[column(tenant)]
+    user_id: Uuid,
+    user: BelongsTo<User>,
+    post_id: Uuid,
+    post: BelongsTo<Post>,
+}
+
+#[factory(Draft, user = UserFactory, post = PostFactory)]
+struct DraftFactory;
+
+impl DraftFactory {
+    fn definition(_: &mut Fake, _: &User, post: &Post) -> NewDraft {
+        NewDraft { post_id: post.id }
+    }
+}
+
+/// Of an org it does not point to, under other names in its table.
+#[entity]
+struct Memo {
+    id: Uuid,
+    #[column(tenant, name = "organisation")]
+    org_id: Uuid,
+    #[column(name = "on_post")]
+    post_id: Uuid,
+    post: BelongsTo<Post>,
+}
+
+#[factory(Memo, post = PostFactory)]
+struct MemoFactory;
+
+impl MemoFactory {
+    fn definition(_: &mut Fake, post: &Post) -> NewMemo {
+        NewMemo { post_id: post.id }
+    }
+}
+
+#[factory(Memo)]
+struct LoneMemoFactory;
+
+impl LoneMemoFactory {
+    fn definition(_: &mut Fake) -> NewMemo {
+        NewMemo {
+            post_id: Uuid::nil(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_tenant_is_compared_with_those_of_its_kind() {
+    let mut lab = Lab::holding(press()).await;
+    lab.execute(
+        "CREATE TABLE draft (
+            id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES press.user,
+            post_id uuid NOT NULL REFERENCES press.post);
+         CREATE TABLE memo (
+            id uuid PRIMARY KEY, organisation uuid NOT NULL,
+            on_post uuid NOT NULL REFERENCES press.post)",
+    )
+    .await;
+    let made = lab.made(async {
+        let (ada, bo) = two_orgs().await?;
+        let post = PostFactory::new().set(Post::author, &ada).insert().await?;
+        let draft = DraftFactory::new;
+        draft().insert_many(2).await?;
+        let hers = draft().set(Draft::user, &ada).insert().await?;
+        assert_eq!(hers.user_id, ada.id);
+        let on_it = draft().set(Draft::user_id, ada.id);
+        on_it.set(Draft::post_id, post.id).insert().await?;
+        let his = draft().set(Draft::user, &bo).set(Draft::post, &post);
+        assert_eq!(
+            why(his.insert()).await,
+            "`DraftFactory` makes rows of one tenant, and `post_id` points to one of another"
+        );
+
+        let memo = MemoFactory::new().set(Memo::post, &post).insert().await?;
+        assert_eq!(memo.org_id, ada.org_id);
+        let his = MemoFactory::new().set(Memo::org_id, bo.org_id);
+        assert_eq!(
+            why(his.set(Memo::post, &post).insert()).await,
+            "`MemoFactory` makes rows of one tenant, and `post_id` points to one of another"
+        );
+        // Each says the field, which is what is written.
+        let moved = MemoFactory::new().set(Memo::post, &post);
+        let moved = moved.each(|memo, _| memo.set(Memo::post_id, Uuid::nil()));
+        assert_eq!(
+            why(moved.insert()).await,
+            "`MemoFactory`: a row says another `post_id` than the parent it is made with: give the \
+             parent, `.set(Memo::post, …)` or `.among(…)`"
+        );
+        assert_eq!(
+            why(LoneMemoFactory::new().insert()).await,
+            "`LoneMemoFactory` cannot say the `org_id` of its rows: write `.set(Memo::org_id, …)`, \
+             or give it a parent that has one"
+        );
+        Ok(())
+    });
+    made.await.expect("each says so");
+    assert!(
+        lab.is(
+            "NOT EXISTS (SELECT FROM draft d JOIN press.user u ON u.id = d.user_id
+                JOIN press.post p ON p.id = d.post_id WHERE p.org_id <> u.org_id)"
+        )
+        .await
+    );
 }
 
 /// A tenant that is itself of one.

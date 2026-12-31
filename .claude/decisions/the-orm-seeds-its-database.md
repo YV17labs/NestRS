@@ -52,7 +52,9 @@ The rustdoc of `seed`, `Seeder`, `TestDatabase::seed`, `#[factory]` and `Fake` s
   before a new row; it is compared before anything is made, and each row again once `.each` has spoken.
 - **A seeder's factory finds its unique key itself**: the row's key where each says it whole, else the
   first `unique` each says with no null. One named as a parent has no place to say `.or_existing(…)`.
-  Where neither is said it is refused, since each run would add the rows once more.
+  Where neither is said it is refused, since each run would add the rows once more. A row met is refused
+  where it holds another tenant, parent or unique column than its call was told: a loop over users that
+  gained one would otherwise answer each the posts of the one before.
 - **It is always unscoped**, and says so nowhere: it is no caller. What a role may create is proved
   through the service.
 - **Nothing made up reaches anyone.** `Fake` is ours over the crate `fake`, whose types appear nowhere,
@@ -89,6 +91,7 @@ The rustdoc of `seed`, `Seeder`, `TestDatabase::seed`, `#[factory]` and `Fake` s
 - A row whose code changed stays as a run before wrote it, and one deleted since fails the seeder.
 - A factory makes no children with their parent, nothing after a row, and no row it does not insert: the
   children take it by `.set(Post::author, &user)` or `.among`, and `NewPost { … }` is the last.
-- A new version of the crate `fake` may change a value, never a key; it speaks English alone.
+- A new version of the crate `fake` may change a value, never a `Uuid` key; where the database counts the
+  key, the rows found by a `unique` are written again if that value changed. It speaks English alone.
 - The CLI's `db seed`, `g seeder` and `g factory` come with the first app handed the ORM (`ROADMAP.md`,
   item 11).

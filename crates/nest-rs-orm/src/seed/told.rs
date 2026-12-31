@@ -1,12 +1,13 @@
 //! [`Told`] — what a factory was told of its rows.
 
-use nest_rs_database::__private::{Changeset, Entity, NewRow, RelationInfo, Value};
+use nest_rs_database::__private::{Changeset, Entity, NewRow, RelationInfo};
 
 use super::given::Given;
-use super::graph::{Graph, agrees, agrees_by, is_of_tenant, tenant_of};
+use super::graph::{Graph, agrees_by};
 use super::held::Held;
 use super::making::Making;
 use super::row_seed::{Call, MOST};
+use super::tenants::{Tenants, tenant_of};
 use crate::error::RepoError;
 
 /// How many calls of a factory may wait for one another: more come back to the first.
@@ -76,37 +77,30 @@ impl<E> Told<E> {
 impl<E: Entity> Told<E> {
     /// That `relation` points to a row of another tenant than the rest.
     pub(super) fn points_elsewhere(&self, relation: &RelationInfo) -> RepoError {
-        let key = E::info().columns[relation.key].name;
+        let key = E::info().columns[relation.key].field;
         self.of_two(format_args!("`{key}` points to one of another"))
     }
 
-    /// Whether what `.set` says of the tenant is what is `agreed`, which it becomes where nothing is
+    /// Whether what `.set` says of the tenant is what is agreed on, which it becomes where nothing is
     /// yet. What else it was given is compared too, and refused where it is another's.
-    pub(super) fn agree(&self, agreed: &mut Option<Value>) -> Result<bool, RepoError> {
+    pub(super) fn agree(&self, tenants: &mut Tenants) -> Result<bool, RepoError> {
         let entity = E::info();
-        let tenant = tenant_of(entity);
-        let said = tenant.and_then(|place| self.said.value(entity.columns[place].name));
-        if !agrees(agreed, said) {
+        let said = tenant_of(entity).and_then(|place| self.said.value(entity.columns[place].name));
+        if !tenants.agree(entity, said) {
             return Ok(false);
         }
         for (relation, given) in &self.given {
             let alike = match given {
-                Given::Row(row) => agrees_by::<E>(relation, row, agreed),
-                // Whose the tenants themselves are is another question.
-                Given::Factory(factory) if is_of_tenant::<E>(relation) => {
-                    factory.agree(&mut None)?
-                }
-                Given::Factory(factory) => factory.agree(agreed)?,
+                Given::Row(row) => agrees_by::<E>(relation, row, tenants),
+                Given::Factory(factory) => factory.agree(tenants)?,
             };
             if !alike {
                 return Err(self.points_elsewhere(relation));
             }
         }
-        for among in &self.among {
-            if !among.tenants().all(|tenant| agrees(agreed, tenant)) {
-                let name = among.entity.name;
-                return Err(self.of_two(format_args!("a `{name}` of `.among` is of another")));
-            }
+        if let Some(among) = self.among.iter().find(|among| !among.agree(tenants)) {
+            let name = among.entity.name;
+            return Err(self.of_two(format_args!("a `{name}` of `.among` is of another")));
         }
         Ok(true)
     }
@@ -123,7 +117,7 @@ impl<E: Entity> Told<E> {
                 "makes its parents without end: leave out of #[factory] the one that comes back to it",
             ));
         }
-        if !self.agree(&mut graph.tenant)? {
+        if !self.agree(&mut graph.tenants)? {
             return Err(self.of_two(format_args!("it is told to make them of another")));
         }
         let outside = graph.among.len();
@@ -137,6 +131,8 @@ impl<E: Entity> Told<E> {
             outside,
             call,
             pointed: Vec::new(),
+            turns: 1,
+            asked: Vec::new(),
         })
     }
 }

@@ -2,6 +2,7 @@
 
 use futures_util::future::BoxFuture;
 use nest_rs_database::__private::Entity;
+use nest_rs_database::atomic;
 
 use super::graph::Graph;
 use super::told::Told;
@@ -25,9 +26,9 @@ pub trait Factory<E: Entity>: Send + Sized + 'static {
     ) -> BoxFuture<'g, Result<Vec<E>, RepoError>>;
 }
 
-/// `count` rows of `factory`, which no other call asks for.
+/// `count` rows of `factory`, which no other call asks for. Refused, it keeps none of their parents.
 pub async fn make<E: Entity>(factory: impl Factory<E>, count: usize) -> Result<Vec<E>, RepoError> {
-    factory.made(count, &mut Graph::default()).await
+    atomic(async move { factory.made(count, &mut Graph::default()).await }).await
 }
 
 /// One row of `factory`, which no other call asks for.

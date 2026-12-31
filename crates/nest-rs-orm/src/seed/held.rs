@@ -3,9 +3,9 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use nest_rs_database::__private::{Changeset, Entity, EntityInfo, Value};
+use nest_rs_database::__private::{Changeset, Entity, EntityInfo};
 
-use super::graph::tenant_of;
+use super::tenants::{Tenants, tenant_of};
 use crate::error::RepoError;
 
 /// Rows of one entity that others point to, and what each holds in its columns.
@@ -39,10 +39,13 @@ impl Held {
         rows.map_err(|_rows| RepoError::other(format!("no row of `{}`", T::info().name)))
     }
 
-    /// Whose each of them is, where its entity says it.
-    pub(super) fn tenants(&self) -> impl Iterator<Item = Option<&Value>> {
-        let tenant = tenant_of(self.entity).map(|place| self.entity.columns[place].name);
-        let each = self.columns.iter();
-        each.map(move |row| tenant.and_then(|tenant| row.value(tenant)))
+    /// Whether they are all of the tenant agreed on, where their entity says one.
+    pub(super) fn agree(&self, tenants: &mut Tenants) -> bool {
+        let Some(place) = tenant_of(self.entity) else {
+            return true;
+        };
+        let tenant = self.entity.columns[place].name;
+        let mut rows = self.columns.iter();
+        rows.all(|row| tenants.agree(self.entity, row.value(tenant)))
     }
 }

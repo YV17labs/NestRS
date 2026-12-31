@@ -15,6 +15,7 @@ mod parents;
 mod row_seed;
 mod run;
 mod seeder;
+mod tenants;
 mod told;
 
 pub use self::fake::Fake;

@@ -320,10 +320,10 @@ async fn counted_on(seeder: &LinkedSeeder) -> anyhow::Result<()> {
 
 /// That `seeder` failed with `met`.
 fn failed(seeder: &LinkedSeeder, met: &anyhow::Error) -> Ended {
-    // One that names no constraint is of two rows of the call itself.
+    // One that names no table is of two rows of the call itself.
     let taken = matches!(
         find_in_chain::<RepoError>(met.as_ref()),
-        Some(RepoError::UniqueViolation(met)) if met.constraint().is_some()
+        Some(RepoError::UniqueViolation(met)) if met.table().is_some()
     );
     let remedy = taken.then_some(
         "a run before wrote it, or it is there, deleted: insert it with `.or_existing(…)`, or start \

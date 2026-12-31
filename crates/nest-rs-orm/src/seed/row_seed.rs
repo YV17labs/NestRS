@@ -1,14 +1,15 @@
 //! [`Call`] — one call of a factory, in a test or in a seeder that is [`Seeding`], and [`RowSeed`],
 //! what all that is made up of one row comes from.
 
+use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use aws_lc_rs::digest::{Context, SHA256};
 use nest_rs_core::{AmbientValue, ambient};
-use nest_rs_database::__private::Value;
+use nest_rs_database::__private::{Key, Value};
 use uuid::Builder;
 
 /// How many rows a call makes at most, which parts the numbers of a call from those of the next.
@@ -43,6 +44,8 @@ static OF_TESTS: Calls = Calls::new();
 pub(super) struct Seeding {
     name: &'static str,
     calls: Calls,
+    /// The keys of the rows its calls answered, in their order, but those a factory made up.
+    answered: Mutex<Vec<(TypeId, Vec<Value>)>>,
 }
 
 impl AmbientValue for Seeding {}
@@ -52,6 +55,7 @@ impl Seeding {
         Self {
             name,
             calls: Calls::new(),
+            answered: Mutex::default(),
         }
     }
 }
@@ -62,13 +66,34 @@ pub(super) struct Call {
     /// All that tells its rows from another's, their places left to say.
     said: Context,
     number: u64,
-    seeder: Option<&'static str>,
+    seeding: Option<Arc<Seeding>>,
 }
 
 impl Call {
+    /// Whether no other call of its seeder answered the row of `entity` whose key is `held`, its own at
+    /// `place`.
+    pub(super) fn answers(&self, entity: TypeId, place: usize, held: Vec<Value>) -> bool {
+        // No other call comes to a key made up for this one.
+        let Some(seeding) = self
+            .seeding
+            .as_ref()
+            .filter(|_| held != [self.row(place).key()])
+        else {
+            return true;
+        };
+        let answered = seeding.answered.lock();
+        let mut answered = answered.unwrap_or_else(PoisonError::into_inner);
+        let at = answered.binary_search_by(|(other, key)| {
+            let other = other.cmp(&entity);
+            other.then_with(|| Key(key).cmp(&Key(&held)))
+        });
+        at.map_err(|at| answered.insert(at, (entity, held)))
+            .is_err()
+    }
+
     /// Whether a seeder makes it, which runs again.
     pub(super) fn runs_again(&self) -> bool {
-        self.seeder.is_some()
+        self.seeding.is_some()
     }
 
     pub(super) fn on(table: impl fmt::Display) -> Self {
@@ -89,7 +114,7 @@ impl Call {
         Self {
             said,
             number,
-            seeder: seeding.map(|seeding| seeding.name),
+            seeding,
         }
     }
 
@@ -104,7 +129,7 @@ impl Call {
             bytes,
             place,
             serial: self.number * MOST as u64 + place,
-            seeder: self.seeder,
+            seeder: self.seeding.as_ref().map(|seeding| seeding.name),
         }
     }
 }

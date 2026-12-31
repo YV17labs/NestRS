@@ -335,12 +335,14 @@ pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
 /// | `.set(Post::title, …)` | This column, in every row. |
 /// | `.set(Post::author, &ada)`, or a factory | This parent, for every row. |
 /// | `.each(\|post, n\| …)` | What one row alone says, `n` its place from 0: `post` takes `.set` and `.set_if_some`. |
-/// | `.among(&users)` | Every `User` the rows and their parents need is one of these, in turn. |
+/// | `.among(&users)` | Every `User` the rows and their parents need is one of these, in turn: two lists meet in every pair. |
 /// | `.insert()`, `.insert_many(n)` | Makes them, a million at most, and answers the row, or the rows in their order. |
 ///
 /// A row is what `definition` answers, then each `.set`, then each `.each`, whichever was written
 /// first. They are inserted as `Repo::<Post>::unscoped().insert_many(…)` does it: one refused is told
-/// by its place, and none is kept.
+/// by its place, and none is kept, nor any parent made for them. So it writes past every rule of who
+/// may, in a caller's unit too; and a workspace built whole, `cargo build --workspace`, turns the feature
+/// `seed` on for the binary that serves.
 ///
 /// # Its parents
 ///
@@ -349,11 +351,12 @@ pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
 /// makes, for each row its own. A row that says nothing of a parent's key is given it. A relation the
 /// attribute leaves out is a state's to say, `self.set(Post::editor, UserFactory::new())`, and the row
 /// that a key said of it by hand points to is looked up. Rows of `.among` that none points to are
-/// refused.
+/// refused, and so is a parent named whose key `.set` says is `None`.
 ///
 /// The rows of a call and all their parents are of one tenant: the one said by `.set` on its column, by
 /// a row, a factory or an `.among` given, else that of the first parent. Whatever is of another is
-/// refused, and so is a row whose tenant nothing says.
+/// refused, and so is a row whose tenant nothing says. Two tenants are compared where both are the same
+/// entity's. A row given whose entity says no tenant is taken as it stands.
 ///
 /// # The same rows
 ///
@@ -368,10 +371,13 @@ pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
 /// # In a seeder
 ///
 /// The name of the seeder stands for the path of the test, and ends each `email`, `user_name` and
-/// `slug` made up. Run again, it leaves a row there as it is: one is found by its key where each row of
-/// the call says it whole, else by the first `unique` that each says with no null. A call that says
-/// neither is refused, since each run would add its rows again. A row deleted since fails the seeder, and
-/// so does one that is now of another tenant.
+/// `slug` made up: a seeder renamed writes its rows again. Run again, it leaves a row there as it is: one
+/// is found by its key where each row of the call says it whole, else by the first `unique` that each
+/// says with no null. A call that says neither is refused, since each run would add its rows again.
+///
+/// A row deleted since fails the seeder. So does one that is not what its call is told: of another
+/// tenant, of another parent or unique column than `.set`, `.among` or `.each` says, or already the row
+/// of another call. Read the rows given to `.among` in a fixed order, `.order_by(User::id.asc())`.
 #[proc_macro_attribute]
 pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(factory::factory(args.into(), input.into())).into()

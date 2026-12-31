@@ -1,8 +1,8 @@
 //! Covers `src/seed/row_seed.rs`: the rows a seeder's factories make, which a later run finds again.
 
 use nest_rs_core::{Module, module};
-use nest_rs_database::__private::BelongsTo;
-use nest_rs_orm::__private::{Fake, Seeder, factory, seeder};
+use nest_rs_database::__private::{BelongsTo, Timestamp};
+use nest_rs_orm::__private::{Fake, Repo, Seeder, factory, seeder};
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
 
@@ -182,23 +182,124 @@ CREATE TABLE reading (
     pub(super) struct TagsModule;
 }
 
+/// `$name`, which runs `$body`, of a module of its own.
+macro_rules! seeds {
+    ($module:ident, $name:ident, $body:expr) => {
+        pub(super) mod $module {
+            use super::*;
+
+            #[seeder]
+            struct $name;
+
+            impl Seeder for $name {
+                async fn seed(&self) -> anyhow::Result<()> {
+                    $body.await
+                }
+            }
+
+            #[module(imports = [PressModule], providers = [$name])]
+            pub(crate) struct Of;
+        }
+    };
+}
+
+seeds!(accounts, UsersSeeder, async {
+    UserFactory::new().insert_many(3).await?;
+    Ok(())
+});
+
+// The same seeder, once its code asks for users of its own.
+seeds!(admins, UsersSeeder, async {
+    let admin = UserFactory::new().set(User::email, "admin@acme.example");
+    admin.insert().await?;
+    Ok(())
+});
+seeds!(mailed, UsersSeeder, async {
+    let mailed = UserFactory::new()
+        .each(|user, n| user.set_if_some(User::email, (n == 2).then_some("two@acme.example")));
+    mailed.insert_many(3).await?;
+    Ok(())
+});
+
+seeds!(letters, LettersSeeder, async {
+    let users = Repo::<User>::unscoped().order_by(User::name.asc());
+    for user in users.all().await? {
+        let hers = PostFactory::new().set(Post::author, &user);
+        hers.published().insert_many(2).await?;
+    }
+    Ok(())
+});
+
+seeds!(joined, JoinedSeeder, async {
+    let (posts, comments, post) = tokio::join!(
+        PostFactory::new().insert_many(3),
+        CommentFactory::new().insert_many(2),
+        PostFactory::new().insert(),
+    );
+    (posts?, comments?, post?);
+    Ok(())
+});
+
+seeds!(twice, TwiceSeeder, async {
+    for _ in 0..2 {
+        LabelFactory::new()
+            .set(Label::slug, "same")
+            .insert()
+            .await?;
+    }
+    Ok(())
+});
+
+/// Rows found by a unique column that a deleted one leaves free, of an app of their own.
+mod names {
+    use super::*;
+
+    #[entity]
+    struct Name {
+        id: i64,
+        #[column(unique)]
+        slug: String,
+        deleted_at: Option<Timestamp>,
+    }
+
+    #[factory(Name)]
+    struct NameFactory;
+
+    impl NameFactory {
+        fn definition(fake: &mut Fake) -> NewName {
+            NewName { slug: fake.slug() }
+        }
+    }
+
+    seeds!(all, NamesSeeder, async {
+        NameFactory::new().insert_many(3).await?;
+        Ok(())
+    });
+
+    #[module(imports = [all::Of])]
+    pub(super) struct NamesModule;
+}
+
 /// Rows that may be of no org, of an app of their own.
 mod notices {
     use super::*;
 
+    pub(super) const TABLE: &str = "CREATE TABLE notice (
+        id uuid PRIMARY KEY, org_id uuid REFERENCES press.org, follows_id uuid REFERENCES notice)";
+
     /// Of no org, where every one reads it.
     #[entity]
-    struct Notice {
+    pub(super) struct Notice {
         id: Uuid,
         #[column(tenant)]
-        org_id: Option<Uuid>,
+        pub(super) org_id: Option<Uuid>,
         follows_id: Option<Uuid>,
         #[relation(key = follows_id)]
         follows: BelongsTo<Notice>,
     }
 
     #[factory(Notice)]
-    struct NoticeFactory;
+    pub(super) struct NoticeFactory;
 
     impl NoticeFactory {
         fn definition(_: &mut Fake) -> NewNotice {
@@ -356,9 +457,8 @@ async fn a_row_found_again_in_another_tenant_is_refused() {
         ))
         .await;
         let refused = lab.unseeded::<PostsModule>().await;
-        let why = format!(
-            "`{factory}` makes rows of one tenant, and one that a run before made is now of another"
-        );
+        let why =
+            format!("`{factory}` meets a row made before, of another `org_id` than it is told");
         assert!(refused.contains(&why), "{refused}");
     }
 }
@@ -366,14 +466,110 @@ async fn a_row_found_again_in_another_tenant_is_refused() {
 #[tokio::test]
 async fn a_row_of_no_tenant_is_of_every_one_until_it_moves() {
     let mut lab = Lab::holding(press()).await;
-    lab.execute(
-        "CREATE TABLE notice (id uuid PRIMARY KEY, org_id uuid REFERENCES press.org,
-            follows_id uuid REFERENCES notice)",
-    )
-    .await;
+    lab.execute(notices::TABLE).await;
     assert_eq!(lab.wrote::<notices::NoticesModule>().await, 3);
     assert_eq!(lab.wrote::<notices::NoticesModule>().await, 0);
     lab.execute("UPDATE notice SET org_id = NULL").await;
     let refused = lab.unseeded::<notices::NoticesModule>().await;
-    assert!(refused.contains("is now of another"), "{refused}");
+    assert!(
+        refused.contains("`NoticeFactory` meets a row made before, of another `org_id`"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn a_row_met_again_is_of_what_its_call_is_told() {
+    let mut lab = Lab::holding(press()).await;
+    assert_eq!(lab.wrote::<accounts::Of>().await, 4);
+    for (refused, factory, told) in [
+        (lab.unseeded::<admins::Of>().await, "UserFactory", "email"),
+        (lab.unseeded::<mailed::Of>().await, "UserFactory", "email"),
+        {
+            // Two posts of each user, then a user before the others.
+            assert_eq!(lab.wrote::<letters::Of>().await, 6);
+            lab.execute("UPDATE press.post SET status = 'draft'").await;
+            assert_eq!(lab.wrote::<letters::Of>().await, 0);
+            lab.execute(
+                "INSERT INTO press.user SELECT gen_random_uuid(), org_id, 'Aaa', 'aaa@acme.example'
+                 FROM press.user LIMIT 1",
+            )
+            .await;
+            let shifted = lab.unseeded::<letters::Of>().await;
+            (shifted, "PostFactory", "author_id")
+        },
+    ] {
+        let why =
+            format!("`{factory}` meets a row made before, of another `{told}` than it is told");
+        assert!(refused.contains(&why), "{refused}");
+        assert!(
+            refused.contains("migrate fresh") && !refused.contains("acme"),
+            "{refused}"
+        );
+    }
+    // What nobody told is its app's to change.
+    lab.execute("UPDATE press.user SET name = 'Eve', email = id || '@acme.example'")
+        .await;
+    assert_eq!(lab.wrote::<accounts::Of>().await, 0);
+}
+
+#[tokio::test]
+async fn one_row_answers_one_call_of_a_seeder() {
+    let mut lab = Lab::holding(press()).await;
+    let refused = lab.unseeded::<twice::Of>().await;
+    let why =
+        "`LabelFactory` makes one row in two calls of its seeder: say another `Label.slug` in each";
+    assert!(refused.contains(why), "{refused}");
+    assert!(lab.is("NOT EXISTS (SELECT FROM press.label)").await);
+}
+
+#[tokio::test]
+async fn a_row_deleted_is_not_made_again_by_its_unique_column() {
+    let mut lab = Lab::holding(press()).await;
+    lab.execute(
+        "CREATE TABLE name (
+            id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, slug text NOT NULL,
+            deleted_at timestamptz);
+         CREATE UNIQUE INDEX ON name (slug) WHERE deleted_at IS NULL",
+    )
+    .await;
+    assert_eq!(lab.wrote::<names::NamesModule>().await, 3);
+    lab.execute("UPDATE name SET deleted_at = now() WHERE id = 2")
+        .await;
+    let refused = lab.unseeded::<names::NamesModule>().await;
+    for said in ["a deleted row holds the same `Name.slug`", "migrate fresh"] {
+        assert!(refused.contains(said), "{said}: {refused}");
+    }
+    // One made since stands for it.
+    lab.execute("INSERT INTO name (slug) SELECT slug FROM name WHERE id = 2")
+        .await;
+    assert_eq!(lab.wrote::<names::NamesModule>().await, 0);
+}
+
+#[tokio::test]
+async fn rows_of_one_call_are_of_one_tenant_or_all_of_none() {
+    let mut lab = Lab::holding(press()).await;
+    lab.execute(notices::TABLE).await;
+    let made = lab.made(async {
+        let org = OrgFactory::new().insert().await?;
+        for first in [0, 1] {
+            let mixed = notices::NoticeFactory::new().each(move |notice, n| {
+                notice.set(notices::Notice::org_id, (n == first).then_some(org.id))
+            });
+            let refused = mixed.insert_many(2).await.expect_err("one is of none");
+            assert_eq!(
+                refused.to_string(),
+                "`NoticeFactory` makes rows of one tenant, and a row says another `org_id`"
+            );
+        }
+        Ok(())
+    });
+    made.await.expect("each says so");
+}
+
+#[tokio::test]
+async fn calls_made_at_once_wait_for_each_other() {
+    let lab = Lab::holding(press()).await;
+    // Posts and their authors, comments and theirs, and an org for each call.
+    assert_eq!(lab.wrote::<joined::Of>().await, 6 + 8 + 2 + 3);
+    assert_eq!(lab.wrote::<joined::Of>().await, 0);
 }

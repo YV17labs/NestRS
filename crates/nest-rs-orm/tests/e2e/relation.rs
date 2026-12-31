@@ -18,6 +18,7 @@ use crate::blog::{
     Author, Comment, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit,
 };
 use crate::lab::Lab;
+use crate::repo_aggregate::{PLANS, set};
 
 /// Two replies to each comment, a quarter of them deleted, and who pinned some of the comments.
 const REPLIES: &str = "\
@@ -388,20 +389,27 @@ async fn a_write_sets_what_its_caller_may_read_of_a_relation() {
             titles,
             ["nobody", "ada", "nobody", "eve", "nobody", "nobody"]
         );
-        let reset = Repo::<Post>::update_many(Condition::always()).set(Post::title, "Old");
-        reset.await?;
+        let reset = || Repo::<Post>::update_many(Condition::always()).set(Post::title, "Old");
+        let retitled = || {
+            let titled = Repo::<Post>::scoped(Read).filter(Post::title.ne("Old"));
+            let titled = titled.order_by(Post::id.asc());
+            titled.select((Post::id, Post::title)).all()
+        };
+        reset().await?;
         let met = Repo::insert(new("p150")).set(Post::org_id, 1);
         let met = met.set(Post::author_id, 1).or_update(Post::slug);
         met.set(Post::title, by_line()).await?;
-        let met = Repo::<Post>::insert_many([new("p110"), new("p120")]);
+        assert_eq!(retitled().await?, [(150, "nobody".to_owned())]);
+        reset().await?;
+        let met = Repo::<Post>::insert_many([new("p110"), new("p120"), new("p150")]);
         let met = met.set(Post::org_id, 1).set(Post::author_id, 1);
         let met = met.or_update(Post::slug).set(Post::title, by_line());
         met.await?;
-        let titles = Repo::<Post>::scoped(Read).filter(Post::title.ne("Old"));
-        let titles = titles.order_by(Post::id.asc());
-        let titles = titles.select((Post::id, Post::title)).all().await?;
         let model = [(110, "ada"), (120, "nobody"), (150, "nobody")];
-        assert_eq!(titles, model.map(|(id, title)| (id, title.to_owned())));
+        assert_eq!(
+            retitled().await?,
+            model.map(|(id, title)| (id, title.to_owned()))
+        );
         // The first of them, in an order of what they may read of it: 230 and 130 are by `eve`.
         let first = Repo::<Post>::update_many(Post::id.gt(0)).set(Post::title, "First");
         let name = Post::author.select(Author::name);
@@ -795,39 +803,48 @@ async fn a_value_of_a_row_joined_beside_is_read_off_it() {
     }
 }
 
-/// The server may make an inner join of the one a value reads, and then compute what reads it of a row
-/// before what holds that row to its reader, which costs more here.
+/// The server may make an inner join of the one a value reads, and then compute what reads it, or put it
+/// in an order, before what holds that row to its reader, which costs more here.
 #[tokio::test]
 async fn a_row_joined_beside_fails_nothing_its_caller_may_not_reach() {
-    let lab = Lab::holding(BLOG).await;
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("ANALYZE").await;
     let by_mal = || Author::posts.has(Post::author_id.eq(5));
     let readers: [fn(&mut RowRules<'_>); 2] = [
         |rules| rules.can(Read, (Post, Comment)),
         |rules| rules.tenant(1).can(Read, (Post, Comment)),
     ];
-    for reader in readers {
-        // `mal`, 5, is out of reach, and would fail it.
-        let caller = For::Caller(ability(|rules| {
-            reader(rules);
-            rules.can(Read, Author).when(!by_mal());
-        }));
-        let read = unit(lab.pool(), caller, async {
-            let id = Post::author.select(Author::id);
-            let of_slot = expression!("10 / ({id} - 5)" as Option<i64>);
-            let of_one = Post::author.select(expression!("10 / ({Author::id} - 5)" as i64));
-            for each in [of_slot, of_one] {
-                let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.asc());
-                let kept = posts().filter(each.clone().lt(0)).with(Post::author);
-                let kept = kept.all().await?;
-                assert!(!kept.is_empty());
-                assert!(kept.iter().all(|(_, author)| author.is_some()));
-                let ordered = Repo::<Post>::scoped(Read).order_by(each.asc().nulls_last());
-                let ordered = ordered.with(Post::author).all().await?;
-                assert_eq!(ordered.len(), posts().all().await?.len());
-            }
-            Ok(())
-        });
-        read.await.expect("none fails");
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for reader in readers {
+            // `mal`, 5, is out of reach, and would fail it.
+            let caller = For::Caller(ability(|rules| {
+                reader(rules);
+                rules.can(Read, Author).when(!by_mal());
+            }));
+            let read = unit(lab.pool(), caller, async {
+                let id = Post::author.select(Author::id);
+                let of_slot = expression!("10 / ({id} - 5)" as Option<i64>);
+                let of_one = Post::author.select(expression!("10 / ({Author::id} - 5)" as i64));
+                for (each, word) in [
+                    (&of_slot, Word::Scoped),
+                    (&of_slot, Word::Tombstones),
+                    (&of_one, Word::Tombstones),
+                ] {
+                    let kept = posts(word).filter(each.clone().lt(0)).with(Post::author);
+                    let kept = kept.all().await?;
+                    assert!(!kept.is_empty());
+                    assert!(kept.iter().all(|(_, author)| author.is_some()));
+                    let by_some = posts(word).filter(writer().gt(""));
+                    let ordered = by_some.clone().order_by(each.clone().asc().nulls_last());
+                    let ordered = ordered.with(Post::author).all().await?;
+                    assert_eq!(ordered.len(), by_some.all().await?.len());
+                }
+                Ok(())
+            });
+            let read = read.await;
+            assert!(read.is_ok(), "{plan}: {read:?}");
+        }
     }
 }
 

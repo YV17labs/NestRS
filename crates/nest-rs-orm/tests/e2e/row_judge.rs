@@ -280,7 +280,8 @@ async fn a_row_is_shown_where_its_caller_may_read_it_whatever_found_it() {
     }
 }
 
-/// Those a relation reaches are held to what their caller may read already.
+/// Those a relation reaches are held to what their caller may read already, and so are those of each side
+/// of a union of what they may read.
 #[tokio::test]
 async fn a_row_a_relation_reaches_is_asked_nothing_more() {
     let lab = Lab::holding(BLOG).await;
@@ -295,7 +296,7 @@ async fn a_row_a_relation_reaches_is_asked_nothing_more() {
         sent.any(|text| text.contains(") IS TRUE"))
     };
     assert!(asks("found by its key").await);
-    for way in ["joined", "beside its author", "loaded"] {
+    for way in ["joined", "beside its author", "loaded", "united"] {
         assert!(!asks(way).await, "{way}");
     }
 }

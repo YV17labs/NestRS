@@ -47,11 +47,10 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   body, a loader's batch, a listener after the commit. Where a unit lives as long as its connection,
   each answer knows its own: an operation of a graphql-ws socket, a subscription's opening and each of
   its items, each event of an `#[sse]` stream. A pushed row follows the same rule.
-- What can be undone inside a unit, an `atomic` block, an attempt a policy makes, a unit in another,
-  knows at once what it is told. Its unit is told each refusal as it is heard, and that a row may be
-  read once the block is kept, which takes back no refusal the unit heard after it. A unit keeps 65,536
-  rows past the statement that read them, and each block in it as many; past that, nothing heard before
-  counts, in the unit nor in its blocks.
+- One set of notes for one answer, whatever units, `atomic` blocks and attempts of a policy it opens.
+  Each row there says since when it may be read. What is not kept, undone or dropped before it ends,
+  forgets the rows that became readable since it opened, and takes back no refusal. An answer keeps
+  65,536 rows past the statement that read them, and past that forgets them all.
 - An exposed row answers the one it was judged for. Kept, sent to other connections, or answered in
   another unit, it is refused, and `Debug` prints the name of a refused one alone.
 - Each embedded row is judged on its own entity's rules. A relation to one row is `null` where there
@@ -74,10 +73,11 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   once for a statement, and a policy that goes by a column sends what it sent. Wrong, it asks for
   nothing or withholds, and never shows.
 - **Each answer of a unit that lives on learns its own.** Security: a yes would hold for hours.
-- **What can be undone learns in a home of its own, over its unit's, and a refusal goes to both.**
-  Security: a yes said of what it undid would show a row no committed state opens, while a refusal may
-  come of another's commit. Each answer is numbered as it is heard, and the later counts, since two homes
-  settle in another order than they heard. Elegance: one rule over both layers.
+- **What is not kept forgets what became readable since it opened, and nothing else.** Security: a yes
+  said of what it undid would show a row no committed state opens, while a refusal may come of another's
+  commit. Elegance: one set of notes and one moment, where a block that learnt in notes of its own, over
+  its unit's, needed the two put in one order as it settled. It withholds a row it need not have, and
+  shows none.
 - **The GraphQL object is a private struct lent the row, and the row asks whom it answers before
   it.** Correctness: async-graphql's derive answers `__typename` and an app's own fields with no
   guard, and an `ObjectType` written by hand drifts at each of its versions.
@@ -119,8 +119,7 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 - **The key alone as the proof, a hash of it, one spent at the first `.expose()`, or one that ages.**
   Each shows a row it should not, or withholds one it should.
 - **A refusal undone with its block.** It shows, by an older yes, a row someone else took from its
-  reader meanwhile. Forgetting all the unit knew refuses a row read before an attempt made again, and a
-  block that knows nothing of what is around it refuses one read before it.
+  reader meanwhile. Forgetting all the answer knew refuses a row read before an attempt made again.
 - **Asking for `unscoped()`, or taking a push at its word.** The first says that no rule holds, and the
   second is the row nobody asked of again.
 - **Blanking the values of a refused GraphQL row.** A field `String!` must then lie.
@@ -140,12 +139,12 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   statement writes, a tree's parent, is said by what stood before: barred by it, it is still shown in
   that one answer. Closing it: a second read of what was written.
 - A task handed on by `TaskContext`, and a body an app streams by hand, are one answer however long
-  they last. One handed on by a block, or a unit, dropped before it ends keeps what it was told.
-  Closing it: notes that forget when what opened them is dropped.
+  they last.
 - A row refused in a block that is undone stays refused until it is read again, though the block's own
-  write may be what refused it: the database does not say which it was.
-- Of two statements at once on the pool, the last answered counts, though it may have read the older
-  state. Closing it takes an order the server does not give.
+  write may be what refused it: the database does not say which it was. One first read beside a block,
+  as it runs, is withheld too once that block is undone.
+- What is read on the pool beside an open transaction is of before it, and counts last: a row the
+  transaction closed to its reader is shown by it. Closing it takes an order the server does not give.
 - `__typename` asked of an app's own union or interface names the kind of a refused row, which
   async-graphql answers before any member. Closing it: a derive of our own.
 - A rule for `Read` that can fail, a division in an SQL text, fails the update that answers its row,

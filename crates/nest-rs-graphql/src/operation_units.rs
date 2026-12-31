@@ -29,7 +29,7 @@ use nest_rs_core::__private::{RequestScopes, nested_continuation};
 use nest_rs_core::operation_log::{ERROR, FiledOnce, Line, OK, PANIC, Unwinding};
 use nest_rs_core::{Problem, code};
 use nest_rs_core::{RequestContinuation, RequestScope};
-use nest_rs_database::__private::{answered_apart, answering_apart};
+use nest_rs_database::__private::{AnswersApart, answered_apart};
 use nest_rs_database::{
     AtomicError, ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, run_unit,
 };
@@ -282,7 +282,7 @@ impl Stream for InScope {
         let unit = this.unit.get_or_insert_with(|| {
             let open =
                 || nested_continuation(this.scope.take(), nest_rs_core::Correlation::inherited());
-            answering_apart().enter(open)
+            AnswersApart::default().enter(open)
         });
         unit.enter(|| {
             let item = nest_rs_core::__private::as_pushed(|| this.stream.poll_next_unpin(cx));

@@ -543,7 +543,7 @@ pub(crate) mod __private {
 
     use super::{REQUEST_CTX, RequestContinuation, RequestCtx, RequestScope};
     use crate::Container;
-    use crate::ambient::{AmbientValue, Pending};
+    use crate::ambient::{AmbientValue, Entries, Entry};
 
     /// What [`with_ambient`](crate::with_ambient) installs around a future,
     /// derived once where it is built and held, to be entered around each poll
@@ -555,14 +555,8 @@ pub(crate) mod __private {
     impl ExtendedContext {
         /// What the unit running here carries, `value` in place of its `T`.
         pub fn with<T: AmbientValue>(value: Arc<T>) -> Self {
-            let mut added = Pending::default();
-            added.attach(value);
-            Self::holding(added)
-        }
-
-        /// What it carries, each value `added` recorded in place of the one of its type.
-        pub fn holding(added: Pending) -> Self {
-            let added = added.into_entries();
+            let mut added = Entries::default();
+            added.set(Entry::of(value));
             let current = super::current_request_ctx(Arc::clone);
             Self(match current {
                 Some(current) if super::carries(&current, &added) => current,

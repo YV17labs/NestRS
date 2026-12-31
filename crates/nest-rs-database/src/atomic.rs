@@ -7,7 +7,7 @@ use std::task::{Context, Poll};
 
 use crate::block_notes::BlockNotes;
 use crate::error::AtomicError;
-use crate::executor::{Executor, atomic_block, with_block};
+use crate::executor::{Executor, atomic_block, with_executor};
 
 /// Run `work` atomically: inside a savepoint of the ambient transaction, or in
 /// a transaction of its own when the ambient executor holds none. `Ok` keeps
@@ -144,11 +144,10 @@ where
                         return Poll::Ready(Err(AtomicError::Unsupported.into()));
                     };
                     let installed: Arc<dyn Executor> = block.clone();
-                    let notes = BlockNotes::default();
                     *this = Atomic::Running {
-                        work: Box::pin(with_block(installed, notes.clone(), work)),
+                        work: Box::pin(with_executor(installed, work)),
                         block,
-                        notes,
+                        notes: BlockNotes::open(),
                     };
                 }
                 Atomic::Running {
@@ -177,7 +176,7 @@ where
                 Atomic::Settling {
                     mut settle,
                     ended,
-                    notes,
+                    mut notes,
                 } => {
                     let Poll::Ready(settled) = settle.as_mut().poll(cx) else {
                         *this = Atomic::Settling {

@@ -4,14 +4,12 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, ready};
 
-use nest_rs_core::__private::{ExtendedContext, Pending, install_pending_from};
+use nest_rs_core::__private::ExtendedContext;
 use nest_rs_core::{AmbientValue, Continuation};
 
 use crate::atomic::AtomicBlock;
 use crate::block_notes::BlockNotes;
 use crate::outbox::{Outbox, OutboxKept};
-#[cfg(feature = "postgres")]
-use crate::readable_rows::ReadableRows;
 use crate::unit::Bound;
 
 /// Work held until the ambient unit of work commits — what [`after_commit`]
@@ -400,88 +398,17 @@ pub fn with_executor<F: Future>(
     executor: Arc<dyn Executor>,
     fut: F,
 ) -> impl Future<Output = F::Output> {
-    under(untagged(executor), None, fut)
-}
-
-/// [`with_executor`] for a block that can be undone, which keeps what it is told in `notes`.
-pub(crate) fn with_block<F: Future>(
-    executor: Arc<dyn Executor>,
-    notes: BlockNotes,
-    fut: F,
-) -> impl Future<Output = F::Output> {
-    under(untagged(executor), Some(notes), fut)
-}
-
-/// `executor` under the scope and the binding of the unit running where it is installed.
-fn untagged(
-    executor: Arc<dyn Executor>,
-) -> impl FnOnce(Option<&AmbientExecutor>) -> AmbientExecutor {
-    move |running| AmbientExecutor {
-        executor: Handle::Installed(executor),
-        scope: running.and_then(|ambient| ambient.scope),
-        bound: running.and_then(|ambient| ambient.bound.clone()),
-    }
-}
-
-/// Run `fut` under what `installed` makes of the executor running where `fut` first runs, what it is
-/// told of the rows it reaches kept in `notes` where it is a block or a unit.
-fn under<F: Future>(
-    installed: impl FnOnce(Option<&AmbientExecutor>) -> AmbientExecutor,
-    notes: Option<BlockNotes>,
-    fut: F,
-) -> impl Future<Output = F::Output> {
-    install_pending_from(
+    nest_rs_core::__private::with_ambient_from(
         move || {
             let running = nest_rs_core::ambient::<AmbientExecutor>();
-            let mut added = Pending::default();
-            added.attach(Arc::new(installed(running.as_deref())));
-            if let Some(notes) = notes {
-                notes.open(&mut added);
-            }
-            added
+            Arc::new(AmbientExecutor {
+                executor: Handle::Installed(executor),
+                scope: running.as_ref().and_then(|ambient| ambient.scope),
+                bound: running.and_then(|ambient| ambient.bound.clone()),
+            })
         },
         fut,
     )
-}
-
-/// Run `fut`, an answer of its own inside a unit that lives on, knowing of its rows what the
-/// database said for it alone.
-pub fn answered_apart<F: Future>(fut: F) -> impl Future<Output = F::Output> {
-    install_pending_from(knowing_nothing, fut)
-}
-
-/// What the unit running here carries, as [`answered_apart`] runs its future, held to be entered
-/// around each poll of a stream.
-pub fn answering_apart() -> ExtendedContext {
-    ExtendedContext::holding(knowing_nothing())
-}
-
-/// The items of a stream a unit answers with, each an answer of its own as [`answered_apart`] says it:
-/// what the next one is made under, from its first poll.
-#[derive(Default)]
-pub struct AnswersApart(Option<ExtendedContext>);
-
-impl AnswersApart {
-    /// `poll`, which polls for the next one.
-    pub fn poll<T>(&mut self, poll: impl FnOnce() -> Poll<T>) -> Poll<T> {
-        let polled = self.0.get_or_insert_with(answering_apart).enter(poll);
-        if polled.is_ready() {
-            self.0 = None;
-        }
-        polled
-    }
-}
-
-/// What an answer apart holds of its own.
-fn knowing_nothing() -> Pending {
-    #[cfg_attr(
-        not(feature = "postgres"),
-        expect(unused_mut, reason = "nothing is said of a row without a driver")
-    )]
-    let mut own = Pending::default();
-    #[cfg(feature = "postgres")]
-    own.attach(Arc::<ReadableRows>::default());
-    own
 }
 
 /// A savepoint of the transaction the ambient executor holds, installed as the
@@ -506,15 +433,12 @@ impl InstalledSavepoint {
             Holds::Transaction(transaction) => transaction.savepoint(),
             Holds::Pool(_) => return None,
         };
-        let notes = BlockNotes::default();
-        let mut added = Pending::default();
-        added.attach(Arc::new(AmbientExecutor {
+        let context = ExtendedContext::with(Arc::new(AmbientExecutor {
             executor: Handle::Block(block),
             scope: running.scope,
             bound: running.bound.clone(),
         }));
-        notes.open(&mut added);
-        let context = ExtendedContext::holding(added);
+        let notes = BlockNotes::open();
         Some(Self { context, notes })
     }
 
@@ -558,7 +482,8 @@ impl Future for SettlingSavepoint {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let settled = ready!(self.settle.as_mut().poll(cx));
-        self.notes.settle(self.keep && settled.is_ok());
+        let kept = self.keep && settled.is_ok();
+        self.notes.settle(kept);
         Poll::Ready(settled)
     }
 }
@@ -600,34 +525,36 @@ fn install<F: Future>(
     scope: ExecutorScope,
     fut: F,
 ) -> impl Future<Output = F::Output> {
-    under(
-        move |running| AmbientExecutor {
-            executor: Handle::Installed(executor),
-            scope: Some(within(running, scope)),
-            bound: running.and_then(|ambient| ambient.bound.clone()),
+    nest_rs_core::__private::with_ambient_from(
+        move || {
+            let running = nest_rs_core::ambient::<AmbientExecutor>();
+            Arc::new(AmbientExecutor {
+                executor: Handle::Installed(executor),
+                scope: Some(within(running.as_deref(), scope)),
+                bound: running.and_then(|ambient| ambient.bound.clone()),
+            })
         },
-        None,
         fut,
     )
 }
 
 /// Install a unit's `executor` under `scope`, with the binding that opened it,
-/// never wider than the unit it opens in, as [`install`]. What it is told of the rows it reaches is
-/// kept in `notes`.
+/// never wider than the unit it opens in, as [`install`].
 pub(crate) fn install_unit<F: Future>(
     executor: Arc<dyn Executor>,
     scope: ExecutorScope,
     bound: Bound,
-    notes: BlockNotes,
     fut: F,
 ) -> impl Future<Output = F::Output> {
-    under(
-        move |running| AmbientExecutor {
-            executor: Handle::Installed(executor),
-            scope: Some(within(running, scope)),
-            bound: Some(bound),
+    nest_rs_core::__private::with_ambient_from(
+        move || {
+            let running = nest_rs_core::ambient::<AmbientExecutor>();
+            Arc::new(AmbientExecutor {
+                executor: Handle::Installed(executor),
+                scope: Some(within(running.as_deref(), scope)),
+                bound: Some(bound),
+            })
         },
-        Some(notes),
         fut,
     )
 }

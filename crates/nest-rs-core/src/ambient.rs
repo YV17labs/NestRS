@@ -464,10 +464,6 @@ impl Pending {
         self.0.holds_type(id)
     }
 
-    pub(crate) fn into_entries(self) -> Entries {
-        self.0
-    }
-
     /// Record everything `later` recorded, each replacing a value of its type
     /// recorded here: a later stage of the same unit attaching on top.
     pub fn merge(&mut self, later: Pending) {
@@ -488,16 +484,7 @@ impl fmt::Debug for Pending {
 
 /// Run `fut` with everything `pending` recorded made ambient, in one install.
 pub fn install_pending<F: Future>(pending: Pending, fut: F) -> impl Future<Output = F::Output> {
-    install_pending_from(move || pending, fut)
-}
-
-/// [`install_pending`] with what `make` returns where `fut` first runs, so it can read what the
-/// unit carries there.
-pub fn install_pending_from<F: Future>(
-    make: impl FnOnce() -> Pending,
-    fut: F,
-) -> impl Future<Output = F::Output> {
-    request_scope::install(move || make().0, fut)
+    request_scope::install(move || pending.0, fut)
 }
 
 /// A handler's parameter reading the `T` a guard attached to its unit with

@@ -67,6 +67,7 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+mod answers_apart;
 #[cfg(feature = "postgres")]
 mod arithmetic;
 #[cfg(feature = "postgres")]
@@ -274,10 +275,11 @@ pub mod __private {
     //! Called by this framework's sibling crates. Not API: may change in any
     //! release.
 
+    pub use crate::answers_apart::{AnswersApart, answered_apart};
     pub use crate::error::{is_in_doubt, said_above_doubt};
     pub use crate::executor::{
-        AnswersApart, InstalledSavepoint, SettlingSavepoint, answered_apart, answering_apart,
-        installed_scope, with_executor, with_job_executor, with_request_executor,
+        InstalledSavepoint, SettlingSavepoint, installed_scope, with_executor, with_job_executor,
+        with_request_executor,
     };
     pub use crate::held_work::giving_up;
     #[cfg(feature = "postgres")]

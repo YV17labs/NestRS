@@ -1,11 +1,11 @@
-//! [`ReadableRows`] — what the database said of the rows a unit of work read: whether its caller may
-//! read each, where the row does not say it alone.
+//! [`ReadableRows`] — what the database said of the rows read for one answer: whether its caller may read
+//! each, where the row does not say it alone.
 
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nest_rs_core::{AmbientValue, Continuation};
 
@@ -16,21 +16,12 @@ use crate::key::Key;
 use crate::statement::ReadFor;
 use crate::value::Value;
 
-/// The rows a unit read, and what the database said of each. A row is what it holds in its key and in
-/// the columns the rules read, so one an app changed there, or built, is another, of which nothing is
-/// known. Of all that was said of one, the last counts.
-///
-/// A block that can be undone holds its own over those of what it opens in. A refusal is told to both
-/// as it is heard, since a row can leave a block that is undone, or cut. That a row may be read waits
-/// for the block to be kept, and takes back no refusal heard after it.
+/// The rows read for one answer, by the units and the blocks it opens, and what the database said of
+/// each. A row is what it holds in its key and in the columns the rules read, so one an app changed
+/// there, or built, is another, of which nothing is known. Of all that was said of one, the last counts;
+/// and what is undone takes back that a row may be read, where it is since that opened, and no refusal.
 #[derive(Default)]
-pub(crate) struct ReadableRows {
-    said: Mutex<HashMap<Whose, Said>>,
-    /// When some of its unit's were last forgotten, said by the unit's own: nothing heard before counts.
-    forgotten: AtomicU64,
-    /// Those of what the block they are of opens in.
-    around: OnceLock<Arc<Self>>,
-}
+pub(crate) struct ReadableRows(Mutex<HashMap<Whose, Said>>);
 
 /// Who reads a row, an ability by its id, and its entity.
 type Whose = (u64, TypeId);
@@ -39,22 +30,15 @@ type Whose = (u64, TypeId);
 struct Said {
     /// The columns their rules read.
     columns: Vec<ColumnName>,
-    rows: HashMap<Held, Heard>,
+    /// Since when their reader may read each: none where the last said is that they may not.
+    rows: HashMap<Held, Option<u64>>,
 }
 
 /// What a row holds in its key, then in each of these columns.
-#[derive(Clone)]
 struct Held(Vec<Value>);
 
-/// Whether its reader may read a row, and when that was heard: the later is the greater.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Heard {
-    at: u64,
-    readable: bool,
-}
-
-/// How many rows a unit keeps past the statement that read them, and each block of it. Past that it
-/// forgets them all, its blocks' too, and each is refused until it is read again.
+/// How many rows an answer keeps past the statement that read them. Past that it forgets them all, and
+/// each is refused until it is read again.
 const KEPT: usize = 1 << 16;
 
 /// Known wherever the unit goes on, as its caller's rules are: a reply is not always built where its
@@ -65,7 +49,7 @@ impl AmbientValue for ReadableRows {
     }
 }
 
-/// Those of the unit running here, which outside one are nobody's.
+/// Those of the answer made here, which outside a unit is nobody's.
 pub(crate) fn running() -> Option<Arc<ReadableRows>> {
     nest_rs_core::ambient::<ReadableRows>()
 }
@@ -79,7 +63,7 @@ pub fn readable<E: Entity>(reader: u64, row: &E) -> Option<bool> {
 }
 
 /// A moment later than each it answered before.
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
     LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
@@ -87,115 +71,48 @@ fn now() -> u64 {
 impl ReadableRows {
     /// That the database said whether the one `row` was read `for_whom` may read it.
     pub(crate) fn keep<E: Entity>(&self, for_whom: &ReadFor, row: &E, readable: bool) {
-        let Some(held) = Held::of(row, &for_whom.columns) else {
-            return;
-        };
-        let whose = (for_whom.reader, E::info().id);
-        let heard = Heard {
-            at: now(),
-            readable,
-        };
-        self.hear(whose, &for_whom.columns, held, heard);
-    }
-
-    fn hear(&self, whose: Whose, columns: &[ColumnName], held: Held, heard: Heard) {
-        if !heard.readable
-            && let Some(around) = self.around.get()
-        {
-            around.hear(whose, columns, held.clone(), heard);
+        if let Some(held) = Held::of(row, &for_whom.columns) {
+            let whose = (for_whom.reader, E::info().id);
+            self.hear(whose, &for_whom.columns, held, readable);
         }
-        let mut said = self.said();
-        let said = said.entry(whose).or_insert_with(|| Said::to(columns));
-        said.hear(held, heard);
     }
 
-    /// These, held over those of the unit running here.
-    pub(crate) fn opened(self: &Arc<Self>) -> Arc<Self> {
-        if let Some(around) = running() {
-            self.around.get_or_init(|| around);
-        }
-        Arc::clone(self)
+    fn hear(&self, whose: Whose, columns: &[ColumnName], held: Held, readable: bool) {
+        let mut said = self.said();
+        let said = said.entry(whose).or_insert_with(|| Said {
+            columns: columns.to_vec(),
+            rows: HashMap::new(),
+        });
+        let since = said.rows.entry(held).or_default();
+        *since = readable.then(|| since.unwrap_or_else(now));
     }
 
-    /// Hand them to those around them where their block is `kept`, or forget them: a row it opened is
-    /// closed again.
-    pub(crate) fn settle(&self, kept: bool) {
-        let mut said = self.said();
-        match self.around.get() {
-            _ if !kept => said.clear(),
-            None => {}
-            Some(around) => {
-                // Both are held: a task the block handed on finds each row in one of them.
-                let mut around = around.said();
-                for (whose, Said { columns, rows }) in said.drain() {
-                    let said = around.entry(whose).or_insert_with(|| Said::to(&columns));
-                    for (held, mut heard) in rows {
-                        // Told again: read beside the block, the row was as it stood before it.
-                        if !heard.readable {
-                            heard.at = now();
-                        }
-                        said.hear(held, heard);
-                    }
-                }
-            }
+    /// Forget each that may be read since `opened`: what opened then is undone.
+    pub(crate) fn undo(&self, opened: u64) {
+        let stands = |since: &mut Option<u64>| since.is_none_or(|since| since < opened);
+        for said in self.said().values_mut() {
+            said.rows.retain(|_, since| stands(since));
         }
     }
 
     /// Whether it last said that they may read the row `held` makes out in the columns their rules
     /// read.
     fn readable(&self, whose: Whose, held: &dyn Fn(&[ColumnName]) -> Option<Held>) -> Option<bool> {
-        let last = self.last(whose, held)?;
-        (last.at > self.unit().forgotten.load(Ordering::Relaxed)).then_some(last.readable)
+        let said = self.said();
+        let said = said.get(&whose)?;
+        said.rows.get(&held(&said.columns)?).map(Option::is_some)
     }
 
-    /// What was heard of it last: in a block, there, but for a refusal heard later around it.
-    fn last(&self, whose: Whose, held: &dyn Fn(&[ColumnName]) -> Option<Held>) -> Option<Heard> {
-        // Its own before those around, to which a block being kept hands them.
-        let own = self.said().get(&whose).and_then(|said| {
-            let held = held(&said.columns)?;
-            said.rows.get(&held).copied()
-        });
-        let around = self
-            .around
-            .get()
-            .and_then(|around| around.last(whose, held));
-        let counts = |around: &Heard| own.is_none_or(|own| !around.readable && *around > own);
-        around.filter(counts).or(own)
-    }
-
-    /// Make room for the rows of one more statement, here and around, where a block's refusals go too.
+    /// Make room for the rows of one more statement.
     pub(crate) fn make_room(&self) {
-        if let Some(around) = self.around.get() {
-            around.make_room();
-        }
         let mut said = self.said();
         if said.values().map(|said| said.rows.len()).sum::<usize>() > KEPT {
             said.clear();
-            self.unit().forgotten.fetch_max(now(), Ordering::Relaxed);
         }
-    }
-
-    /// Those of the unit itself, around every block of it.
-    fn unit(&self) -> &Self {
-        self.around.get().map_or(self, |around| around.unit())
     }
 
     fn said(&self) -> MutexGuard<'_, HashMap<Whose, Said>> {
-        self.said.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl Said {
-    fn to(columns: &[ColumnName]) -> Self {
-        Self {
-            columns: columns.to_vec(),
-            rows: HashMap::new(),
-        }
-    }
-
-    fn hear(&mut self, held: Held, heard: Heard) {
-        let last = self.rows.entry(held).or_insert(heard);
-        *last = heard.max(*last);
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -229,16 +146,8 @@ impl Hash for Held {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-
-    /// What the database says of the row numbered 0, to a statement of a block or to one beside it.
-    #[derive(Clone, Copy, Debug)]
-    enum Says {
-        Inside(bool),
-        Beside(bool),
-    }
-    use Says::{Beside, Inside};
 
     fn whose() -> Whose {
         (1, TypeId::of::<()>())
@@ -249,78 +158,50 @@ mod tests {
     }
 
     impl ReadableRows {
-        fn told(&self, number: usize, readable: bool) {
-            let heard = Heard {
-                at: now(),
-                readable,
-            };
-            self.hear(whose(), &[], row(number), heard);
+        /// That the database says of the row `number` whether it is `readable`.
+        pub(crate) fn told(&self, number: usize, readable: bool) {
+            self.hear(whose(), &[], row(number), readable);
         }
 
-        /// What is known of the one numbered 0.
-        fn known(&self) -> Option<bool> {
-            self.readable(whose(), &|_| Some(row(0)))
+        /// What is known of it.
+        pub(crate) fn known(&self, number: usize) -> Option<bool> {
+            self.readable(whose(), &|_| Some(row(number)))
         }
-    }
-
-    /// A unit, and as many blocks open in it.
-    fn opened<const N: usize>() -> (Arc<ReadableRows>, [ReadableRows; N]) {
-        let unit = Arc::<ReadableRows>::default();
-        let blocks = [(); N].map(|()| ReadableRows {
-            around: Arc::clone(&unit).into(),
-            ..ReadableRows::default()
-        });
-        (unit, blocks)
     }
 
     #[test]
-    fn what_a_block_opens_takes_back_the_refusal_before_it_and_none_after() {
-        for (says, kept, undone) in [
-            (&[Inside(true), Beside(false)][..], false, false),
-            (&[Beside(false), Inside(true)], true, false),
-            (&[Beside(false), Inside(true), Beside(false)], false, false),
-            (&[Inside(false), Beside(true)], false, true),
-            (&[Inside(false), Beside(true), Inside(true)], true, true),
-            (&[Inside(false), Beside(false), Inside(true)], true, false),
+    fn what_is_undone_takes_back_the_row_it_opened_and_no_refusal() {
+        for (before, since, known) in [
+            (&[][..], &[][..], None),
+            (&[], &[true], None),
+            (&[], &[true, false], Some(false)),
+            (&[true], &[], Some(true)),
+            (&[true], &[true], Some(true)),
+            (&[true], &[false], Some(false)),
+            (&[true], &[false, true], None),
+            (&[false], &[], Some(false)),
+            (&[false], &[true], None),
         ] {
-            for (settles, known) in [(true, kept), (false, undone)] {
-                let (unit, [block]) = opened();
-                for says in says {
-                    match *says {
-                        Inside(readable) => block.told(0, readable),
-                        Beside(readable) => unit.told(0, readable),
-                    }
-                }
-                assert_eq!(block.known(), Some(kept), "in the block: {says:?}");
-                block.settle(settles);
-                assert_eq!(unit.known(), Some(known), "kept, {settles}: {says:?}");
-            }
+            let rows = ReadableRows::default();
+            before.iter().for_each(|says| rows.told(0, *says));
+            let opened = now();
+            since.iter().for_each(|says| rows.told(0, *says));
+            let last = since.last().or(before.last()).copied();
+            assert_eq!(rows.known(0), last, "{before:?}, then {since:?}");
+            rows.undo(opened);
+            assert_eq!(rows.known(0), known, "{before:?}, then {since:?}, undone");
         }
     }
 
-    /// As the row stood before what the first wrote was committed.
     #[test]
-    fn what_a_block_opens_takes_back_no_refusal_another_is_kept_with() {
-        let (unit, [closes, reads]) = opened();
-        closes.told(0, false);
-        reads.told(0, true);
-        closes.settle(true);
-        reads.settle(true);
-        assert_eq!(unit.known(), Some(false));
-    }
-
-    #[test]
-    fn a_unit_that_makes_room_knows_nothing_it_heard_before() {
-        for in_the_block in [false, true] {
-            let (unit, [block]) = opened();
-            block.told(0, !in_the_block);
-            unit.told(0, in_the_block);
-            let filled = if in_the_block { &block } else { &unit };
-            (1..=KEPT + 1).for_each(|number| filled.told(number, true));
-            filled.make_room();
-            assert_eq!(block.known(), None, "{in_the_block}");
-            block.settle(true);
-            assert_eq!(unit.known(), None, "{in_the_block}");
-        }
+    fn an_answer_that_makes_room_knows_nothing_it_heard_before() {
+        let rows = ReadableRows::default();
+        let fill = |to| (0..to).for_each(|number| rows.told(number, number % 2 == 0));
+        fill(KEPT);
+        rows.make_room();
+        assert_eq!((rows.known(0), rows.known(1)), (Some(true), Some(false)));
+        fill(KEPT + 1);
+        rows.make_room();
+        assert_eq!((rows.known(0), rows.known(1)), (None, None));
     }
 }

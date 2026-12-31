@@ -89,9 +89,13 @@ pub(crate) fn stamp_answer<'a>(caller: impl Fn() -> &'a Uri, response: &mut Resp
 
 /// File the refusal a reply's wire row met as it serialized (`Json`), at the unit
 /// `handler` dispatches, served at `served`: once, by the first stage holding the
-/// answer that names the unit.
+/// answer that names the unit. What the route wrote about the row goes, but for the
+/// status it set.
 fn file_refused_reply(handler: &Handler, served: ServedAddress<'_>, response: &mut Response) {
     if let Some(refused) = response.extensions_mut().remove::<RefusedAnswer>() {
+        let status = response.status();
+        *response = problem_response(&refused.refusal().problem());
+        response.set_status(status);
         refused.file_at(Some(handler), served);
     }
 }

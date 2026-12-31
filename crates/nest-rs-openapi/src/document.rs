@@ -527,9 +527,14 @@ fn operation_object(
             // A bare `Multipart`: the media type is known, the parts are not.
             None => json!({ "type": "object", "additionalProperties": true }),
         };
+        let mut content = media_content(body.media_type(), schema);
+        if let RequestBodyMeta::Upload(_, file) = body {
+            content[body.media_type()]["encoding"] =
+                json!({ file.part(): { "contentType": file.accept().join(", ") } });
+        }
         op.insert(
             "requestBody".into(),
-            json!({ "required": !raw, "content": media_content(body.media_type(), schema) }),
+            json!({ "required": !raw, "content": content }),
         );
     }
 

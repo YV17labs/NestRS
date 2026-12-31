@@ -7,11 +7,11 @@ use nest_rs_http::Multipart;
 use nest_rs_http::StatusCode;
 use nest_rs_http::{
     ApiVersioning, Created, Header, HttpConfig, HttpModule, HttpSecurityHeaders, Json, Paginated,
-    controller, routes,
+    UploadedFile, controller, routes, upload,
 };
 use nest_rs_openapi::{OpenApiConfig, OpenApiModule, OpenApiSetup};
 use nest_rs_testing::TestApp;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct TokenForm {
@@ -62,6 +62,18 @@ impl WidgetsController {
         trace.into_inner().request_id
     }
 
+    #[post("/covers")]
+    #[public]
+    async fn cover(&self, cover: CoverDto) -> String {
+        cover.title
+    }
+
+    #[post("/covers/optional")]
+    #[public]
+    async fn optional_cover(&self, cover: nest_rs_http::Result<OptionalCoverDto>) -> String {
+        cover.map(|cover| cover.file.is_some()).is_ok().to_string()
+    }
+
     #[post("/")]
     #[public]
     async fn create(&self) -> nest_rs_http::Result<Created<Json<Widget>>> {
@@ -97,6 +109,22 @@ struct Trace {
 struct ImportForm {
     #[schemars(extend("format" = "binary"))]
     file: String,
+}
+
+/// A widget's cover.
+#[upload]
+struct CoverDto {
+    #[validate(length(max = 80))]
+    title: String,
+    /// The picture.
+    #[file(max_bytes = 2 * 1024 * 1024, accept = ["image/png", "image/jpeg"])]
+    file: UploadedFile,
+}
+
+#[upload]
+struct OptionalCoverDto {
+    #[file(max_bytes = 1024, accept = ["image/png"])]
+    file: Option<UploadedFile>,
 }
 
 fn openapi(enabled: Surface) -> OpenApiSetup {
@@ -844,4 +872,54 @@ fn in_profile<F: std::future::Future>(profile: &str, boot: impl FnOnce() -> F) -
         Ok(())
     });
     out.expect("the jailed boot ran")
+}
+
+#[tokio::test]
+async fn an_upload_documents_its_files_size_and_types() {
+    let app = TestApp::for_module::<DocumentedApp>().await.expect("boots");
+    let resp = app.http().get("/api-json").send().await;
+    let body = resp.0.into_body().into_bytes().await.expect("a body");
+    let doc: Value = serde_json::from_slice(&body).expect("/api-json is JSON");
+    let form = |path: &str| {
+        let operation = &doc["paths"][path]["post"];
+        for status in ["400", "413", "415"] {
+            assert!(operation["responses"][status].is_object(), "{operation}");
+        }
+        operation["requestBody"]["content"]["multipart/form-data"].clone()
+    };
+
+    assert_eq!(
+        form("/widgets/covers"),
+        json!({
+            "schema": { "$ref": "#/components/schemas/CoverDto" },
+            "encoding": { "file": { "contentType": "image/png, image/jpeg" } },
+        }),
+    );
+    assert_eq!(
+        doc["components"]["schemas"]["CoverDto"],
+        json!({
+            "type": "object",
+            "description": "A widget's cover.",
+            "properties": {
+                "title": { "type": "string", "maxLength": 80 },
+                "file": {
+                    "type": "string",
+                    "description": "The picture.",
+                    "format": "binary",
+                    "maxLength": 2 * 1024 * 1024,
+                },
+            },
+            "required": ["title", "file"],
+            "additionalProperties": false,
+        }),
+    );
+
+    let optional = form("/widgets/covers/optional");
+    assert_eq!(optional["encoding"]["file"]["contentType"], "image/png");
+    let schema = &doc["components"]["schemas"]["OptionalCoverDto"];
+    assert_eq!(
+        (&schema["properties"]["file"]["type"], &schema["required"]),
+        (&json!("string"), &Value::Null),
+        "a file left out is no `null`: {schema}",
+    );
 }

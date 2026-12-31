@@ -52,6 +52,7 @@ pub(crate) fn expand(args: TokenStream, input: TokenStream) -> syn::Result<Token
             false => parse_quote!(::std::string::String),
         };
         file.attrs.push(parse_quote!(#[schemars(extend(
+            "type" = "string",
             "format" = "binary",
             "maxLength" = __UPLOAD_FILE.max_bytes()
         ))]));

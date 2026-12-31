@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use futures_util::FutureExt;
 use http::header::AsHeaderName;
 use http::request::Parts as RequestParts;
 use http::uri::Scheme;
@@ -775,8 +776,13 @@ impl<'a> FromRequest<'a> for Body {
 }
 
 impl<'a, T: FromRequest<'a>> FromRequest<'a> for Result<T> {
-    async fn from_request(req: &'a Request, body: &mut RequestBody) -> Result<Self> {
-        Ok(T::from_request(req, body).await)
+    // An `async fn` here has a route proving its future `Send` again, for every
+    // lifetime, which rustc cannot (rust-lang/rust#100013).
+    fn from_request(
+        req: &'a Request,
+        body: &mut RequestBody,
+    ) -> impl Future<Output = Result<Self>> + Send {
+        T::from_request(req, body).map(Ok)
     }
 }
 

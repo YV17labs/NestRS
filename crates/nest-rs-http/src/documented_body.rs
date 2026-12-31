@@ -38,6 +38,17 @@ impl DocumentedBody for Body {
     }
 }
 
+/// A handler reading its body as a `Result` takes the same one.
+impl<T: DocumentedBody> DocumentedBody for crate::Result<T> {
+    fn request_body() -> RequestBodyMeta {
+        T::request_body()
+    }
+
+    fn refusal() -> Option<SchemaFn> {
+        T::refusal()
+    }
+}
+
 /// Asks the compiler whether `T` is a [`DocumentedBody`].
 ///
 /// Both arms below answer `request_body()` and `refusal()`; the inherent ones are

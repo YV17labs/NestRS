@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use crate::HttpConfig;
 use crate::client_ip::trusted_proxies;
 use crate::compression::Compression;
-use crate::controller::{HttpControllerMeta, HttpRouteMeta, access_is_implicit};
+use crate::controller::{HttpControllerMeta, HttpRouteMeta, RequestBodyMeta, access_is_implicit};
 use crate::cors::{CorsPolicy, HttpCors};
 use crate::default_headers::DefaultHeaders;
 use crate::detached::DetachedWork;
@@ -432,12 +432,14 @@ impl HttpTransport {
         normalize: bool,
         known_methods: KnownMethods,
         probes: Probes,
+        largest_upload: usize,
     ) -> BoxEndpoint {
         BoxEndpoint::new(EdgeEndpoint::new(
             inner,
             container.clone(),
             timeout,
             self.max_body_bytes,
+            largest_upload,
             self.deadlines.body_read,
             headers,
             normalize,
@@ -507,6 +509,7 @@ impl Transport for HttpTransport {
             .filter_map(|d| d.host_type_id)
             .collect();
         let mut probes: Vec<(Method, String)> = Vec::new();
+        let mut largest_upload = 0;
         for d in discovery.meta::<HttpControllerMeta>() {
             let controller = d.meta.controller();
             let probing = d
@@ -533,6 +536,9 @@ impl Transport for HttpTransport {
                 for r in d.meta.routes() {
                     if !HttpControllerMeta::serves(r, version) {
                         continue;
+                    }
+                    if let Some(RequestBodyMeta::Upload(_, file)) = r.request_body() {
+                        largest_upload = largest_upload.max(file.max_bytes());
                     }
                     let path = join_path(&prefix, r.path());
                     let template = template_of(&path, controller)?;
@@ -856,6 +862,7 @@ impl Transport for HttpTransport {
             fuse_normalize,
             known_methods,
             Probes::new(probes),
+            largest_upload,
         );
         let trusted_proxies =
             || trusted_proxies(container.get::<crate::HttpConfig>().as_deref()).into();

@@ -83,9 +83,11 @@ impl TestForm {
                 disposition.push_str(&format!("; filename=\"{}\"", quoted(&filename)));
             }
             body.extend_from_slice(format!("--{}\r\n", Self::BOUNDARY).as_bytes());
-            body.extend_from_slice(
-                format!("content-disposition: {disposition}\r\n\r\n").as_bytes(),
-            );
+            body.extend_from_slice(format!("content-disposition: {disposition}\r\n").as_bytes());
+            if let Some(content_type) = field.content_type {
+                body.extend_from_slice(format!("content-type: {content_type}\r\n").as_bytes());
+            }
+            body.extend_from_slice(b"\r\n");
             body.extend_from_slice(&field.data);
             body.extend_from_slice(b"\r\n");
         }
@@ -99,6 +101,7 @@ impl TestForm {
 pub struct TestFormField {
     name: Option<String>,
     filename: Option<String>,
+    content_type: Option<&'static str>,
     data: Vec<u8>,
 }
 
@@ -108,6 +111,7 @@ impl TestFormField {
         Self {
             name: None,
             filename: None,
+            content_type: None,
             data: data.into(),
         }
     }
@@ -123,6 +127,13 @@ impl TestFormField {
     #[must_use]
     pub fn filename(mut self, filename: impl Into<String>) -> Self {
         self.filename = Some(filename.into());
+        self
+    }
+
+    /// Declares the field's media type, as a browser writes one beside a file.
+    #[must_use]
+    pub fn content_type(mut self, content_type: &'static str) -> Self {
+        self.content_type = Some(content_type);
         self
     }
 }
@@ -147,7 +158,8 @@ mod tests {
             .field(
                 TestFormField::bytes(b"0123".to_vec())
                     .name("file")
-                    .filename("a \"b\".txt"),
+                    .filename("a \"b\".txt")
+                    .content_type("text/plain"),
             )
             .into_bytes();
         let boundary = TestForm::BOUNDARY;
@@ -156,7 +168,7 @@ mod tests {
             format!(
                 "--{boundary}\r\ncontent-disposition: form-data; name=\"title\"\r\n\r\nHello\r\n\
                  --{boundary}\r\ncontent-disposition: form-data; name=\"file\"; \
-                 filename=\"a \\\"b\\\".txt\"\r\n\r\n0123\r\n--{boundary}--"
+                 filename=\"a \\\"b\\\".txt\"\r\ncontent-type: text/plain\r\n\r\n0123\r\n--{boundary}--"
             )
         );
     }

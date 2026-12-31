@@ -122,6 +122,9 @@ pub(crate) struct EdgeEndpoint<E> {
     /// The cap a body is held to, and what its readers read
     /// (`current_body_limit`).
     body_limit: usize,
+    /// How far past the cap a declared length is let through: the largest file
+    /// a mounted route takes.
+    largest_upload: usize,
     /// The gap a body may leave between two frames once something reads it.
     body_read_timeout: Duration,
     /// Written on every answer the edge sends, by [`DefaultHeaders::fill`].
@@ -155,6 +158,7 @@ impl<E> EdgeEndpoint<E> {
         container: Container,
         timeout: Option<Duration>,
         body_limit: usize,
+        largest_upload: usize,
         body_read_timeout: Duration,
         headers: DefaultHeaders,
         normalize: bool,
@@ -176,6 +180,7 @@ impl<E> EdgeEndpoint<E> {
             scopes: RequestScopes::new(container),
             timeout,
             body_limit,
+            largest_upload,
             body_read_timeout,
             headers,
             normalize,
@@ -219,16 +224,16 @@ impl<E> EdgeEndpoint<E> {
 }
 
 impl<E: Endpoint> EdgeEndpoint<E> {
-    /// Wrap a body that is not empty in [`Capped`], counted where its declared
-    /// length cannot be trusted; the verdict the edge answers from, if it
-    /// wrapped one. Nothing is read.
-    fn wrap_body(&self, req: &mut Request, declared: bool) -> Option<Verdict> {
+    /// Wrap a body that is not empty in [`Capped`], counted unless a length it
+    /// declares holds it `under_the_cap`; the verdict the edge answers from, if
+    /// it wrapped one. Nothing is read.
+    fn wrap_body(&self, req: &mut Request, under_the_cap: bool) -> Option<Verdict> {
         let body = req.take_body();
         if body.is_empty() {
             req.set_body(body);
             return None;
         }
-        let limit = (!declared || self.counts_body).then_some(self.body_limit);
+        let limit = (!under_the_cap || self.counts_body).then_some(self.body_limit);
         let verdict = Verdict::default();
         let capped = Capped::new(body, limit, self.body_read_timeout, Arc::clone(&verdict));
         req.set_body(Body::from_boxed(BoxBody::new(capped)));
@@ -255,17 +260,21 @@ impl<E: Endpoint> EdgeEndpoint<E> {
         let caller_uri = req.uri().clone();
         req.extensions_mut().insert(CallerUri(caller_uri));
 
-        // A declared length past the cap is refused unread. Below it, a length is
-        // a claim hyper's decoder holds the body to, unless an outer layer can
-        // falsify it (`counts_body`).
+        // A declared length past the cap, and past the largest file a route
+        // takes, is refused unread. Below the cap, a length is a claim hyper's
+        // decoder holds the body to, unless an outer layer can falsify it
+        // (`counts_body`).
         let version = req.version();
         let declared = req
             .header(header::CONTENT_LENGTH)
             .and_then(|declared| declared.parse::<u64>().ok());
-        if declared.is_some_and(|declared| declared > self.body_limit as u64) {
-            return self.finish(refused(Overrun::Cap(self.body_limit), version));
+        let past = |bound: usize| declared.is_some_and(|declared| declared > bound as u64);
+        let largest = self.body_limit.saturating_add(self.largest_upload);
+        if past(largest) {
+            return self.finish(refused(Overrun::Cap(largest), version));
         }
-        let verdict = self.wrap_body(&mut req, declared.is_some());
+        let under_the_cap = declared.is_some() && !past(self.body_limit);
+        let verdict = self.wrap_body(&mut req, under_the_cap);
 
         // A unit of work under the request takes the cut over through it.
         let deadline = self.timeout.map(|timeout| {
@@ -451,6 +460,7 @@ mod tests {
             Container::builder().build().expect("the container builds"),
             timeout,
             body_limit.unwrap_or(crate::RawBody::DEFAULT_LIMIT),
+            0,
             GAP,
             DefaultHeaders::new(headers),
             false,
@@ -472,6 +482,7 @@ mod tests {
             Container::builder().build().expect("the container builds"),
             None,
             body_limit.unwrap_or(crate::RawBody::DEFAULT_LIMIT),
+            0,
             GAP,
             DefaultHeaders::new(headers),
             true,
@@ -592,6 +603,7 @@ mod tests {
             container,
             None,
             crate::RawBody::DEFAULT_LIMIT,
+            0,
             GAP,
             DefaultHeaders::default(),
             false,

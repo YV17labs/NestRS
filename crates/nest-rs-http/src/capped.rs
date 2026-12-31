@@ -4,6 +4,7 @@
 //! routing and the guards rather than at the edge.
 
 use std::io;
+use std::mem;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
@@ -15,6 +16,12 @@ use http_body::{Frame, SizeHint};
 use crate::body::Body;
 use crate::error::BodyError;
 use crate::stall::Stall;
+
+tokio::task_local! {
+    /// How far past its cap the body may be read by whoever polls it now: the
+    /// bytes of the file an upload declares, and never another reader's.
+    pub(crate) static RAISE: usize;
+}
 
 /// Where a read through [`Capped`] stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +65,8 @@ pub(crate) struct Capped {
     /// length under the cap.
     limit: Option<usize>,
     seen: usize,
+    /// What a frame holds past the bound, handed over if a [`RAISE`] lets it.
+    held: Bytes,
     /// The wait for the next frame, from the first `Pending` after the last.
     gap: Stall,
     verdict: Verdict,
@@ -71,6 +80,7 @@ impl Capped {
             inner: body,
             limit,
             seen: 0,
+            held: Bytes::new(),
             gap: Stall::new(gap),
             verdict,
         }
@@ -97,13 +107,23 @@ impl http_body::Body for Capped {
         if this.verdict.get().is_some() {
             return Poll::Ready(None);
         }
-        match Pin::new(&mut this.inner).poll_frame(cx) {
-            Poll::Ready(Some(Ok(frame))) => {
+        let polled = match mem::take(&mut this.held) {
+            held if held.is_empty() => Pin::new(&mut this.inner).poll_frame(cx),
+            held => Poll::Ready(Some(Ok(Frame::data(held)))),
+        };
+        match polled {
+            Poll::Ready(Some(Ok(mut frame))) => {
                 this.gap.clear();
-                if let (Some(limit), Some(data)) = (this.limit, frame.data_ref()) {
+                if let (Some(limit), Some(data)) = (this.limit, frame.data_mut()) {
                     this.seen = this.seen.saturating_add(data.len());
                     if this.seen > limit {
-                        return Poll::Ready(Some(Err(this.stop(Overrun::Cap(limit)))));
+                        let bound = limit.saturating_add(RAISE.try_with(|by| *by).unwrap_or(0));
+                        let past = this.seen.saturating_sub(bound);
+                        if past >= data.len() {
+                            return Poll::Ready(Some(Err(this.stop(Overrun::Cap(bound)))));
+                        }
+                        this.held = data.split_off(data.len() - past);
+                        this.seen -= past;
                     }
                 }
                 Poll::Ready(Some(Ok(frame)))
@@ -123,7 +143,7 @@ impl http_body::Body for Capped {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.verdict.get().is_some() || self.inner.is_end_stream()
+        self.verdict.get().is_some() || (self.held.is_empty() && self.inner.is_end_stream())
     }
 
     fn size_hint(&self) -> SizeHint {

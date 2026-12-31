@@ -27,7 +27,7 @@ use crate::request::{FromRequest, Request, RequestBody};
 
 /// How many of the body's bytes the parser takes at once, past the frame
 /// reaching it.
-const READ_AHEAD: usize = 64 * 1024;
+pub(crate) const READ_AHEAD: usize = 64 * 1024;
 
 /// How far the parser may read the body, shared by the body it reads
 /// ([`Metered`]) and whoever polls it.
@@ -170,18 +170,31 @@ impl Multipart {
     /// the one before is still held is the handler's mistake, and answers the
     /// opaque `500`.
     pub async fn next_field(&mut self) -> Result<Option<Field>> {
-        let part = poll_fn(|cx| {
-            ready!(self.poll_skipped(cx))?;
-            let Self { parts, room, .. } = self;
-            room.seeking(cx, |cx| parts.poll_next_field(cx))
-        })
-        .await
-        .map_err(malformed)?;
-        Ok(part.map(|part| Field {
+        poll_fn(|cx| self.poll_next_part(cx))
+            .await
+            .map_err(malformed)
+    }
+
+    /// [`next_field`](Self::next_field), failing as a part's stream does.
+    pub(crate) fn poll_next_field(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<IoResult<Option<Field>>> {
+        self.poll_next_part(cx).map_err(unreadable)
+    }
+
+    fn poll_next_part(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<std::result::Result<Option<Field>, multer::Error>> {
+        ready!(self.poll_skipped(cx))?;
+        let Self { parts, room, .. } = self;
+        let part = ready!(room.seeking(cx, |cx| parts.poll_next_field(cx)))?;
+        Poll::Ready(Ok(part.map(|part| Field {
             part: Some(part),
             room: self.room.clone(),
             dropped: Arc::clone(&self.dropped),
-        }))
+        })))
     }
 
     /// The rest of a part dropped before its end, read and let go.

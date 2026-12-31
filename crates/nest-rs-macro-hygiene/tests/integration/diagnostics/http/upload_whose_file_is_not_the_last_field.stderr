@@ -1,0 +1,25 @@
+error: #[upload] takes a struct whose last field, and no other, is its `#[file(…)]`: the texts before it are held to their rules before the file is read, and with two the first would be stored before the second is judged
+ --> tests/integration/diagnostics/http/upload_whose_file_is_not_the_last_field.rs:7:8
+  |
+7 | struct TextAfterDto {
+  |        ^^^^^^^^^^^^
+
+error: #[upload] takes a struct whose last field, and no other, is its `#[file(…)]`: the texts before it are held to their rules before the file is read, and with two the first would be stored before the second is judged
+  --> tests/integration/diagnostics/http/upload_whose_file_is_not_the_last_field.rs:14:8
+   |
+14 | struct TwoFilesDto {
+   |        ^^^^^^^^^^^
+
+error: #[upload] takes a struct whose last field, and no other, is its `#[file(…)]`: the texts before it are held to their rules before the file is read, and with two the first would be stored before the second is judged
+  --> tests/integration/diagnostics/http/upload_whose_file_is_not_the_last_field.rs:22:8
+   |
+22 | struct NoFileDto {
+   |        ^^^^^^^^^
+
+warning: unused import: `UploadedFile`
+ --> tests/integration/diagnostics/http/upload_whose_file_is_not_the_last_field.rs:4:21
+  |
+4 | use nest_rs::http::{UploadedFile, upload};
+  |                     ^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

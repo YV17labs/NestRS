@@ -52,6 +52,9 @@ struct Exposed {
 struct Written {
     /// The field of the struct.
     field: TokenStream,
+    /// The field of the GraphQL object, where there is one, lent the struct's, and what an
+    /// interface of the app's reads it by.
+    of_object: Option<(TokenStream, TokenStream)>,
     /// The function its schema is made by, where its type does not say it.
     schema: Option<TokenStream>,
     /// What it holds of the row.
@@ -186,12 +189,14 @@ impl Exposure {
         let (entity, vis) = (&item.ident, &item.vis);
         let name = entity.unraw().to_string();
         let docs = item.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
+        let docs: Vec<_> = docs.collect();
         let table = quote! {
             <#entity as ::nest_rs_database::__private::Entity>::info().table.name()
         };
         let object = self.graphql.then_some(&table);
         let (mut fields, mut schemas, mut values) = (vec![], vec![], vec![]);
-        let (mut serialized, mut answered) = (vec![], vec![]);
+        let (mut serialized, mut answered, mut printed) = (vec![], vec![], vec![]);
+        let mut of_object = vec![];
         for field in &self.fields {
             let written = if field.embed.is_some() {
                 field.embedded(entity, object)
@@ -206,10 +211,12 @@ impl Exposure {
                 field.column(column, exposed, object)
             };
             fields.push(written.field);
+            of_object.extend(written.of_object);
             schemas.extend(written.schema);
             values.push(written.value);
             let (ident, name) = (&field.ident, quiet(&field.ident));
             let key = LitStr::new(&ident.unraw().to_string(), ident.span());
+            printed.push(quote!(::core::fmt::DebugStruct::field(&mut row, #key, &self.#name);));
             serialized.push(quote! {
                 ::nest_rs_orm::__private::serde::ser::SerializeStruct::serialize_field(
                     &mut row, #key, &self.#name,
@@ -225,23 +232,10 @@ impl Exposure {
             (quote!((Self, #(#added),*)), quote!((row, #(#locals),*)))
         };
         let exposes = exposes(entity, exposed, embedded.is_empty());
-        let width = self.fields.len();
-        let (object, object_says, skip) = if self.graphql {
-            let complex = self.complex.then(|| quote!(, complex));
-            (
-                quote!(::nest_rs_orm::__private::async_graphql::SimpleObject,),
-                quote! {
-                    #[graphql(
-                        crate = "::nest_rs_orm::__private::async_graphql",
-                        name = #name
-                        #complex
-                    )]
-                },
-                quote!(#[graphql(skip)]),
-            )
-        } else {
-            (quote!(), quote!(), quote!())
-        };
+        let (width, printed_as) = (self.fields.len(), exposed.to_string());
+        let object = self
+            .graphql
+            .then(|| self.object(exposed, &name, &docs, &table, &of_object));
         let asked = self.asked_of_types();
         let no_object = (cfg!(feature = "graphql") && !self.graphql).then(|| {
             let asked = quote!(::nest_rs_orm::__private::AnExposedRowIsNoObject<#exposed>);
@@ -256,18 +250,30 @@ impl Exposure {
             #(#docs)*
             #[derive(
                 ::core::clone::Clone,
-                ::core::fmt::Debug,
                 ::nest_rs_orm::__private::schemars::JsonSchema,
-                #object
             )]
             #[schemars(crate = "::nest_rs_orm::__private::schemars", rename = #name)]
-            #object_says
             #vis struct #exposed {
                 #(#fields,)*
                 #[schemars(skip)]
-                #skip
                 __judged: ::nest_rs_orm::__private::Judged,
             }
+
+            // What its reader may not read is there, and goes out of no wire: nor of a line.
+            impl ::core::fmt::Debug for #exposed {
+                fn fmt(
+                    &self,
+                    f: &mut ::core::fmt::Formatter<'_>,
+                ) -> ::core::fmt::Result {
+                    let mut row = ::core::fmt::Formatter::debug_struct(f, #printed_as);
+                    if !self.__judged.is_refused() {
+                        #(#printed)*
+                    }
+                    ::core::fmt::DebugStruct::finish_non_exhaustive(&mut row)
+                }
+            }
+
+            #object
 
             impl #exposed {
                 #(#schemas)*
@@ -345,6 +351,131 @@ impl Exposure {
     }
 }
 
+impl Exposure {
+    /// The GraphQL object `exposed` is, `name` and `docs` being the entity's, `table` naming its
+    /// own, and `fields` each it has.
+    ///
+    /// async-graphql's derive answers `__typename` and an app's own fields without asking a guard,
+    /// so it stands on a struct lent the row, and the row asks whom it answers first.
+    fn object(
+        &self,
+        exposed: &Ident,
+        name: &str,
+        docs: &[&Attribute],
+        table: &TokenStream,
+        fields: &[(TokenStream, TokenStream)],
+    ) -> TokenStream {
+        let (fields, getters): (Vec<_>, Vec<_>) = fields.iter().cloned().unzip();
+        let private = quote!(::nest_rs_orm::__private);
+        let root = quote!(#private::async_graphql);
+        let names: Vec<_> = self
+            .fields
+            .iter()
+            .map(|field| quiet(&field.ident))
+            .collect();
+        let complex = self.complex.then(|| quote!(, complex));
+        let own = self.complex.then(|| {
+            quote! {
+                impl #root::ComplexObject for __Object<'_> {
+                    fn fields(
+                        registry: &mut #root::registry::Registry,
+                    ) -> ::std::vec::Vec<(::std::string::String, #root::registry::MetaField)> {
+                        <#exposed as #root::ComplexObject>::fields(registry)
+                    }
+
+                    async fn resolve_field(
+                        &self,
+                        ctx: &#root::Context<'_>,
+                    ) -> #root::ServerResult<::core::option::Option<#root::Value>> {
+                        self.__row.__answers(ctx, ctx.item.pos, false)?;
+                        #root::ComplexObject::resolve_field(self.__row, ctx).await
+                    }
+                }
+            }
+        });
+        quote! {
+            const _: () = {
+                #(#docs)*
+                #[derive(#root::SimpleObject)]
+                #[graphql(
+                    crate = "::nest_rs_orm::__private::async_graphql",
+                    name = #name
+                    #complex
+                )]
+                struct __Object<'__row> {
+                    #(#fields,)*
+                    #[graphql(skip)]
+                    __row: &'__row #exposed,
+                }
+
+                impl #exposed {
+                    #(#getters)*
+
+                    fn __object(&self) -> __Object<'_> {
+                        __Object { #(#names: &self.#names,)* __row: self }
+                    }
+
+                    fn __answers<T>(
+                        &self,
+                        ctx: &#root::ContextBase<'_, T>,
+                        at: #root::Pos,
+                        key: bool,
+                    ) -> #root::ServerResult<()> {
+                        let answers = #private::judged_at(ctx, self.__judged, #table, key);
+                        answers.map_err(|refused| {
+                            ctx.set_error_path(refused.into_server_error(at))
+                        })
+                    }
+                }
+
+                #own
+
+                impl #root::OutputType for #exposed {
+                    fn type_name() -> ::std::borrow::Cow<'static, str> {
+                        <__Object<'_> as #root::OutputType>::type_name()
+                    }
+
+                    fn create_type_info(
+                        registry: &mut #root::registry::Registry,
+                    ) -> ::std::string::String {
+                        <__Object<'_> as #root::OutputType>::create_type_info(registry)
+                    }
+
+                    async fn resolve(
+                        &self,
+                        ctx: &#root::ContextSelectionSet<'_>,
+                        field: &#root::Positioned<#root::parser::types::Field>,
+                    ) -> #root::ServerResult<#root::Value> {
+                        self.__answers(ctx, field.pos, true)?;
+                        #root::OutputType::resolve(&self.__object(), ctx, field).await
+                    }
+                }
+
+                impl #root::ContainerType for #exposed {
+                    async fn resolve_field(
+                        &self,
+                        ctx: &#root::Context<'_>,
+                    ) -> #root::ServerResult<::core::option::Option<#root::Value>> {
+                        #root::ContainerType::resolve_field(&self.__object(), ctx).await
+                    }
+
+                    // How a union or an interface of the app's reaches it.
+                    fn collect_all_fields<'__at>(
+                        &'__at self,
+                        ctx: &#root::ContextSelectionSet<'__at>,
+                        fields: &mut #root::resolver_utils::Fields<'__at>,
+                    ) -> #root::ServerResult<()> {
+                        self.__answers(ctx, ctx.item.pos, true)?;
+                        fields.add_set(ctx, self)
+                    }
+                }
+
+                impl #root::ObjectType for #exposed {}
+            };
+        }
+    }
+}
+
 impl Exposed {
     /// What the `#[expose]` of `field`, one of `of`, says, taken off, where it has one.
     fn take(field: &mut Field, of: &Ident, refusals: &mut Refusals) -> Option<Self> {
@@ -417,25 +548,44 @@ impl Exposed {
         })
     }
 
-    /// What GraphQL reads of it, `table` naming the entity's and `key` saying whether it is of its
-    /// key: the row it is of answers it to whom the row was judged for, and to no other.
-    fn on_graphql(&self, table: &TokenStream, key: bool) -> TokenStream {
-        let complexity = self.complexity.iter();
-        quote! {
+    /// What GraphQL reads of it, written as `ty` and said by `docs`, `table` naming the entity's and
+    /// `key` saying whether it is of its key: the row it is of answers it to whom the row was judged
+    /// for, and to no other. Beside it, what an interface of the app's calls, which asks no guard.
+    fn on_graphql(
+        &self,
+        table: &TokenStream,
+        key: bool,
+        docs: &[TokenStream],
+        ty: &TokenStream,
+    ) -> (TokenStream, TokenStream) {
+        let private = quote!(::nest_rs_orm::__private);
+        let root = quote!(#private::async_graphql);
+        let (complexity, name, vis) = (self.complexity.iter(), quiet(&self.ident), &self.vis);
+        let field = quote! {
+            #(#docs)*
             #(#[graphql(complexity = #complexity)])*
-            #[graphql(
-                guard = ::nest_rs_orm::__private::judged_field(self.__judged, #table, #key)
-            )]
-        }
+            #[graphql(guard = #private::judged_field(self.__row.__judged, #table, #key))]
+            #name: &'__row #ty
+        };
+        let getter = quote! {
+            #[doc(hidden)]
+            #vis async fn #name(&self, ctx: &#root::Context<'_>) -> #root::Result<&#ty> {
+                #private::judged_at(ctx, self.__judged, #table, #key)?;
+                ::core::result::Result::Ok(&self.#name)
+            }
+        };
+        (field, getter)
     }
 
     /// It as a column, `column`, of the struct `exposed`, where that is a GraphQL object one of
     /// `object`, the name of its table.
     fn column(&self, column: &Column, exposed: &Ident, object: Option<&TokenStream>) -> Written {
-        let graphql = object.map(|table| self.on_graphql(table, column.is_of_the_key()));
         let (ident, vis, name) = (&self.ident, &self.vis, quiet(&self.ident));
         let at = Span::call_site().located_at(self.ty.span());
         let (column_name, wire, docs) = (&column.name, self.wire(at), self.docs(column));
+        let of_object = |ty: &TokenStream| {
+            object.map(|table| self.on_graphql(table, column.is_of_the_key(), &docs, ty))
+        };
         let shown = quote!(judgement.shows(entity, #column_name));
         let value = quote_spanned!(at=> ::nest_rs_orm::__private::WireType::wire(row.#ident));
         if self.nullable.is_some() {
@@ -443,7 +593,8 @@ impl Exposed {
             let by = format!("{exposed}::{schema}");
             let ty = quote_spanned!(at=> ::core::option::Option<#wire>);
             return Written {
-                field: quote!(#(#docs)* #graphql #[schemars(schema_with = #by)] #vis #name: #ty),
+                of_object: of_object(&ty),
+                field: quote!(#(#docs)* #[schemars(schema_with = #by)] #vis #name: #ty),
                 schema: Some(quote! {
                     #[doc(hidden)]
                     fn #schema(
@@ -461,7 +612,8 @@ impl Exposed {
             quote!(#name: #value)
         };
         Written {
-            field: quote!(#(#docs)* #graphql #vis #name: #wire),
+            of_object: of_object(&wire),
+            field: quote!(#(#docs)* #vis #name: #wire),
             schema: None,
             value,
         }
@@ -470,15 +622,15 @@ impl Exposed {
     /// It as a relation of `entity`: each row it reaches, as its reader may see it. One they may
     /// not read is not there, and none is where they may not read the column it goes by.
     fn embedded(&self, entity: &Ident, object: Option<&TokenStream>) -> Written {
-        // How many there are says something of the row, so it is guarded as a column is.
-        let graphql = object.map(|table| self.on_graphql(table, false));
-        let (vis, name, docs) = (&self.vis, quiet(&self.ident), &self.docs);
+        let (vis, name) = (&self.vis, quiet(&self.ident));
+        let docs: Vec<_> = self.docs.iter().map(|doc| quote!(#doc)).collect();
         let ((at, kind, to), local) = (self.relation(), self.local());
         let exposable = quote_spanned!(at=> <#to as ::nest_rs_orm::__private::Exposable>);
+        let ty = quote_spanned!(at=> #kind::Added<#exposable::Exposed>);
         Written {
-            field: quote_spanned!(at=>
-                #(#docs)* #graphql #vis #name: #kind::Added<#exposable::Exposed>
-            ),
+            // How many there are says something of the row, so it is guarded as a column is.
+            of_object: object.map(|table| self.on_graphql(table, false, &docs, &ty)),
+            field: quote_spanned!(at=> #(#docs)* #vis #name: #ty),
             schema: None,
             value: quote_spanned! {at=>
                 #name: if judgement.shows(entity, <#entity>::#name.__nestrs_near()) {

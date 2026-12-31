@@ -111,12 +111,12 @@ pub mod __private {
     pub use crate::ability::{WrittenRow, found_row, is_outside, written_row};
     pub use crate::contained::{Uncontained, contained_text, contained_value};
     pub use crate::context::{AmbientAbility, install_ability, visitors_read_unnamed};
-    #[cfg(feature = "graphql")]
-    pub use crate::judged::judged_field;
     pub use crate::judged::{
         Judged, JudgedRow, Judgement, PushedItem, PushedItemFallback, PushedRows, Refused,
         WireColumns, judge,
     };
+    #[cfg(feature = "graphql")]
+    pub use crate::judged::{judged_at, judged_field};
     #[cfg(feature = "orm")]
     pub use crate::{
         action::Actions,

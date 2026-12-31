@@ -50,6 +50,7 @@ enum Mood {
 
 type Mutation {
 	piece: Piece!
+	ticket: Ticket!
 }
 
 """

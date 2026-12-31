@@ -83,11 +83,11 @@ pub mod __private {
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
-    #[cfg(feature = "graphql")]
-    pub use nest_rs_authz::__private::judged_field;
     pub use nest_rs_authz::__private::{
         ExposedColumns, Judged, JudgedRow, RefusedAnswer, RowJudge, WireRow, inventory,
     };
+    #[cfg(feature = "graphql")]
+    pub use nest_rs_authz::__private::{judged_at, judged_field};
     pub use nest_rs_authz::Grantable;
     pub use nest_rs_database::__private::{RowCondition, RowCount, WireType};
     #[cfg(feature = "graphql")]

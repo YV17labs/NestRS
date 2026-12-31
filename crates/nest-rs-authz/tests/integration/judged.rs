@@ -1354,8 +1354,8 @@ async fn a_json_scalars_refusal_is_answered_and_names_its_root_field() {
     }
 }
 
-/// A field resolver reads its parent's columns: a parent judged for another caller
-/// hands it nothing to derive from, as its own columns resolve for no one.
+/// A field resolver reads its parent's columns: a parent judged for another caller is
+/// refused before any of them runs, naming the field that answers it.
 #[tokio::test]
 async fn a_field_resolver_under_a_row_judged_for_another_caller_answers_nothing() {
     let app = TestApp::for_module::<MembersGraphqlModule>()
@@ -1383,8 +1383,9 @@ async fn a_field_resolver_under_a_row_judged_for_another_caller_answers_nothing(
         ("entity", "member"),
         ("reason", "judged_for_another"),
         ("host", "MembersResolver"),
-        ("method", "email_domain"),
-        ("field", "emailDomain"),
+        ("method", "cached"),
+        ("kind", "query"),
+        ("field", "cached"),
     ] {
         assert_eq!(filed[0].field(field).as_deref(), Some(named), "{field}");
     }

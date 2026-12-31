@@ -205,6 +205,11 @@ impl Judged {
     pub fn withheld(&self) -> bool {
         self.refused && matches!(self.judge, Judge::Ability(_))
     }
+
+    /// Whether it is refused, by those grants or for want of a caller.
+    pub fn is_refused(&self) -> bool {
+        self.refused
+    }
 }
 
 /// `refused`, of a row of the table `entity`, as the edge answering hands it on.
@@ -252,12 +257,7 @@ fn file(refused: &RefusedAnswer, handler: Option<&Handler>, served: ServedAddres
     }
 }
 
-/// The guard an exposed row puts on each of its GraphQL columns, `entity` being the table it
-/// is of: the column resolves only for the caller the row was judged for. `key` is the primary
-/// key's, which a row the caller's grants refuse still answers in a mutation's reply
-/// alone — a write names the row it wrote (F6) — and nowhere else, so a query or a
-/// push never hands a caller the key of a row it may not read. A refusal is filed
-/// once per operation and reason, however many rows and columns repeat it.
+/// The guard an exposed row puts on each of its GraphQL columns, as [`judged_at`] says it.
 #[cfg(feature = "graphql")]
 pub fn judged_field(
     judged: Judged,
@@ -267,30 +267,44 @@ pub fn judged_field(
 + Send
 + Sync
 + 'static {
+    move |ctx| judged_at(ctx, judged, entity, key)
+}
+
+/// Whether a row of the table `entity`, `judged`, answers `ctx`, one of its columns or the object
+/// it is: only for the caller it was judged for. `key` is the primary key's, and the object's
+/// own, which a row the caller's grants refuse still answers in a mutation's reply
+/// alone — a write names the row it wrote (F6) — and nowhere else, so a query or a
+/// push never hands a caller the key of a row it may not read, nor says that there is one. A
+/// refusal is filed once per operation and reason, however many rows and columns repeat it.
+#[cfg(feature = "graphql")]
+pub fn judged_at<T>(
+    ctx: &nest_rs_graphql::async_graphql::ContextBase<'_, T>,
+    judged: Judged,
+    entity: &'static str,
+    key: bool,
+) -> nest_rs_graphql::async_graphql::Result<()> {
     use nest_rs_graphql::async_graphql::parser::types::OperationType;
 
-    move |ctx| {
-        let refused = match judged.answers() {
-            Ok(()) => return Ok(()),
-            Err(Refused::Withheld)
-                if key && ctx.query_env.operation.node.ty == OperationType::Mutation =>
-            {
-                return Ok(());
-            }
-            Err(refused) => refused,
-        };
-        nest_rs_graphql::__private::file_below_root(
-            ctx,
-            &refused_answer(entity, refused),
-            nest_rs_graphql::__private::root_site(ctx),
-        );
-        Err(match refused {
-            Refused::Withheld => crate::graphql::forbidden(),
-            _ => nest_rs_graphql::denial_to_graphql_error(nest_rs_guards::Denial::internal(
-                "a wire row answered a caller it was not judged for",
-            )),
-        })
-    }
+    let refused = match judged.answers() {
+        Ok(()) => return Ok(()),
+        Err(Refused::Withheld)
+            if key && ctx.query_env.operation.node.ty == OperationType::Mutation =>
+        {
+            return Ok(());
+        }
+        Err(refused) => refused,
+    };
+    nest_rs_graphql::__private::file_below_root(
+        ctx,
+        &refused_answer(entity, refused),
+        nest_rs_graphql::__private::root_site(ctx),
+    );
+    Err(match refused {
+        Refused::Withheld => crate::graphql::forbidden(),
+        _ => nest_rs_graphql::denial_to_graphql_error(nest_rs_guards::Denial::internal(
+            "a wire row answered a caller it was not judged for",
+        )),
+    })
 }
 
 /// A wire row a push may carry: implemented by `#[expose]` on its wire type, never

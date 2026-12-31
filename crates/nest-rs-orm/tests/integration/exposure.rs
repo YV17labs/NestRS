@@ -509,3 +509,17 @@ async fn an_exposed_row_is_read_by_its_fields() {
     assert_eq!(row.big, i64::MAX);
     assert_eq!(row.home.street, "1, High St");
 }
+
+/// A line prints what its reader may read, and of a row out of reach nothing.
+#[tokio::test]
+async fn a_row_out_of_reach_prints_none_of_its_values() {
+    let printed = async |rules: fn(&mut RowRules<'_>)| {
+        under(rules, || format!("{:?}", post().expose())).await
+    };
+    let read = printed(|rules| drop(rules.can(Read, Post).fields((Post::votes, Post::title))));
+    let some = "ExposedPost { id: 1, title: Some(\"Q3\"), summary: None, votes: 3, .. }";
+    assert_eq!(read.await, some);
+    assert_eq!(printed(|_| {}).await, "ExposedPost { .. }");
+    let by_nobody = format!("{:?}", post().expose());
+    assert_eq!(by_nobody, "ExposedPost { .. }");
+}

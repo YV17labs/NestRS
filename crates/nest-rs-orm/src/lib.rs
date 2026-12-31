@@ -30,6 +30,7 @@ mod repo_lock;
 mod repo_rows;
 mod repo_scope;
 mod repo_select;
+mod repo_sync;
 mod repo_union;
 mod repo_unscoped;
 mod repo_update;
@@ -40,6 +41,7 @@ mod scratch_database;
 #[cfg(feature = "seed")]
 mod seed;
 mod slug;
+mod synced;
 #[cfg(feature = "test-support")]
 mod testing;
 mod upsertion;
@@ -71,6 +73,7 @@ pub mod __private {
     pub use crate::repo_load::RepoLoad;
     pub use crate::repo_lock::{RepoLock, Unwaiting, Waiting};
     pub use crate::repo_select::RepoSelect;
+    pub use crate::repo_sync::RepoSync;
     pub use crate::repo_union::{RepoUnion, UnionSide};
     pub use crate::repo_unscoped::RepoUnscoped;
     pub use crate::repo_update::{RepoUpdate, Set, Unset};
@@ -80,6 +83,7 @@ pub mod __private {
     #[cfg(feature = "seed")]
     pub use crate::seed::{LinkedSeeder, Seeder, run_seed, seed};
     pub use crate::slug::resolve_unique_slug;
+    pub use crate::synced::Synced;
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;

@@ -341,6 +341,39 @@ async fn a_test_that_ends_drops_what_no_test_holds_and_nothing_else() {
     }
 }
 
+/// Dropping what others left may take the server longer than a test waits.
+#[tokio::test]
+async fn a_test_that_ends_drops_its_own_before_what_others_left() {
+    let mut lab = Lab::new().await;
+    let mine = database_of(lab.url());
+    let (_, number) = parts(&mine);
+    let left = [1, 2, 3, 4].map(|day| format!("nestrs_scratch_{number}_2020010{day}"));
+    // The server lists them in no order: some of them on each side of its own.
+    let (before, after) = left.split_at(2);
+    for database in before {
+        lab.execute(&format!("CREATE DATABASE {database}")).await;
+    }
+    let made = TestDatabase::create_with(server(), &[]).await;
+    let made = made.expect("one more");
+    let own = database_of(made.url());
+    for database in after {
+        lab.execute(&format!("CREATE DATABASE {database}")).await;
+    }
+    let mut held = lab.session().await;
+    run(&mut held, "BEGIN").await;
+    for database in &left {
+        let hold = format!("COMMENT ON DATABASE {database} IS 'held'");
+        run(&mut held, &hold).await;
+    }
+    let dropping = std::thread::spawn(move || drop(made));
+    lab.until_true(&format!("NOT {}", exists(&own))).await;
+    run(&mut held, "ROLLBACK").await;
+    dropping.join().expect("dropped");
+    for database in &left {
+        lab.until_true(&format!("NOT {}", exists(database))).await;
+    }
+}
+
 #[tokio::test]
 async fn a_list_that_fails_says_where_to_every_test_that_asks() {
     let logs = LogCapture::install_global();

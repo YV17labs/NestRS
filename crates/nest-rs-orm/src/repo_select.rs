@@ -58,9 +58,20 @@ impl<E, R> Clone for RepoSelect<E, R> {
 
 impl<E: Entity> RepoSelect<E> {
     pub(crate) fn new(scope: RepoScope) -> Self {
-        Self {
-            rows: RepoRows::new(E::info(), scope),
-            read: ReadAs::new(E::read),
+        Self::of_criteria(scope, Criteria::default(), ReadAs::new(E::read))
+    }
+
+    /// Those `asked` asks for, each read as `read` says.
+    pub(crate) fn of_criteria<R>(
+        scope: RepoScope,
+        asked: Criteria,
+        read: ReadAs<R>,
+    ) -> RepoSelect<E, R> {
+        let mut rows = RepoRows::new(E::info(), scope);
+        rows.asked = asked;
+        RepoSelect {
+            rows,
+            read,
             of: PhantomData,
         }
     }

@@ -110,8 +110,8 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::ag
 ...
    |     pub fn aggregate<A>(&self, one: A) -> Expression<E, A::Value>
 ...
-   |         A: Selectable<Rows<K::To>, Value: ColumnType>,
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K>::aggregate`
+   |         A: Selectable<Rows<K::Found>, Value: ColumnType>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K>::aggregate`
 
 error[E0277]: a `nest_rs::database::__private::Expression<Post, std::option::Option<std::string::String>>` adds nothing to rows of `Author`
   --> tests/integration/diagnostics/database/relation_value_refused.rs:30:34

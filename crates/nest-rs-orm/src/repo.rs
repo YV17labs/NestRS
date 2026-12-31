@@ -4,8 +4,8 @@ use std::marker::PhantomData;
 
 use nest_rs_authz::{Action, ActionMarker};
 use nest_rs_database::__private::{
-    Condition, Entity, Granted, Insertable, IntoNewRow, Loadable, Relation, RelationKind,
-    SoftDeletable,
+    BelongsToMany, Condition, Entity, Granted, Insertable, IntoNewRow, KeyValue, Link, Loadable,
+    Relation, RelationKind, SoftDeletable, Writable,
 };
 
 use crate::error::RepoError;
@@ -13,9 +13,11 @@ use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_insert::RepoInsert;
 use crate::repo_insert_many::RepoInsertMany;
+use crate::repo_insert_many_or_existing::RepoInsertManyOrExisting;
 use crate::repo_load::RepoLoad;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
+use crate::repo_sync::RepoSync;
 use crate::repo_unscoped::RepoUnscoped;
 use crate::repo_update::RepoUpdate;
 use crate::repo_update_many::RepoUpdateMany;
@@ -134,6 +136,142 @@ impl<E: Entity> Repo<E> {
         rows: impl IntoIterator<Item = N>,
     ) -> RepoInsertMany<E, Granted> {
         RepoInsertMany::new(RepoScope::Caller(Action::Create), rows)
+    }
+
+    /// Link the row whose key is `id` to each of `links` by `relation`: the key of a row, or a [`Link`] to it
+    /// saying what the link holds. One linked already stands as it is, and each link is answered, in the order
+    /// given. A row given twice is linked once, by the first.
+    ///
+    /// Both ends are live rows its caller may read, or the whole is refused: a key to one that is not is a
+    /// [`RepoError::UnknownReference`]. A link is written as any row of its entity is, under the grants of its caller.
+    ///
+    /// Where a link they may not read holds the pair, or one deleted that its key still counts, the write is a
+    /// [`RepoError::UniqueViolation`]: it tells that a link is there, and nothing of it. An `attach` and a
+    /// [`sync`](Self::sync) of one row at once may wait for each other, and one of them is then a
+    /// [`RepoError::SerializationFailure`], which [`retry_on_conflict`](crate::retry::retry_on_conflict) runs again.
+    ///
+    /// `relation` is written through where the two columns of its links and those its filter holds to one
+    /// value are together their key, or a unique index's, and it asks nothing more: `owners`, of a
+    /// `Membership` keyed by its project, its person and its role. Each link made says those values. Any
+    /// other is read alone, and refused before anything is sent.
+    ///
+    /// ```
+    /// use nest_rs_database::__private::{BelongsTo, BelongsToMany, Link};
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     tags: BelongsToMany<Tag, PostTag>,
+    /// }
+    ///
+    /// #[entity]
+    /// struct Tag {
+    ///     id: i64,
+    /// }
+    ///
+    /// #[entity]
+    /// struct PostTag {
+    ///     #[column(key)]
+    ///     post_id: i64,
+    ///     post: BelongsTo<Post>,
+    ///     #[column(key)]
+    ///     tag_id: i64,
+    ///     tag: BelongsTo<Tag>,
+    ///     #[column(default)]
+    ///     position: i32,
+    /// }
+    ///
+    /// # async fn file(post: i64, tags: Vec<i64>, old: i64) -> Result<(), RepoError> {
+    /// Repo::attach(Post::tags, post, [Link::to(old).set(PostTag::position, 9)]).await?;
+    /// Repo::detach(Post::tags, post, [old]).await?;
+    /// // Those a form says, in its order, and no other.
+    /// let links = tags.into_iter().zip(0..).map(|(tag, at)| Link::to(tag).set(PostTag::position, at));
+    /// let synced = Repo::sync(Post::tags, post, links).await?;
+    /// println!("{} new, {} gone", synced.attached.len(), synced.detached.len());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn attach<T: Entity, L: Entity>(
+        relation: Relation<E, BelongsToMany<T, L>>,
+        id: E::Key,
+        links: impl IntoIterator<Item = impl Into<Link<T::Key, L>>>,
+    ) -> RepoInsertManyOrExisting<L> {
+        let of = relation.links_of(id);
+        let links = of.given(links);
+        RepoInsertManyOrExisting::of(RepoScope::Caller(Action::Create), &of, links)
+    }
+
+    /// Erase the links by which `relation` reaches the rows whose keys are `to` from the one whose key is `id`,
+    /// deleted already or not. It answers how many they were.
+    ///
+    /// They are links whose row its caller may read at either end, and the number tells of no other.
+    /// `relation` is one that [`attach`](Self::attach) writes through.
+    pub fn detach<T: Entity, L: Entity>(
+        relation: Relation<E, BelongsToMany<T, L>>,
+        id: E::Key,
+        to: impl IntoIterator<Item = T::Key>,
+    ) -> RepoDeleteMany<L> {
+        let to = to.into_iter().flat_map(KeyValue::into_values).collect();
+        let of = relation.links_of(id);
+        let found = of.found_between(to);
+        RepoDeleteMany::of(
+            RepoScope::Caller(Action::Delete),
+            RepoDeletion::Erase,
+            &of,
+            found,
+        )
+    }
+
+    /// Make `links` those by which `relation` reaches rows from the one whose key is `id`: those left out are
+    /// erased, those that say something else changed, and those that do not stand yet made.
+    ///
+    /// It is whole or not at all, and two of one row run one after the other. `repeatable read` is refused, since
+    /// the second would read the links of before the first. An `attach` of the row at once, or a session that
+    /// erases a link as it is changed, may leave it a [`RepoError::SerializationFailure`], worth another run.
+    ///
+    /// What a [`Link`] does not say, or says as it stands, is not written, but a column its caller may not read,
+    /// whose value a refusal would tell. A link they may not read, or to a row they may not, is neither touched
+    /// nor told, but by the [`RepoError::UniqueViolation`] of one given over it, as [`attach`](Self::attach)
+    /// says. One they may read, and not erase or change, is a [`RepoError::Forbidden`]. `relation` is one that
+    /// [`attach`](Self::attach) writes through, and a refusal is of the link at its place among those given.
+    ///
+    /// ```
+    /// # use nest_rs_database::__private::{BelongsTo, BelongsToMany};
+    /// # use nest_rs_orm::__private::{Repo, RepoError};
+    /// # use nest_rs_orm_macros::entity;
+    /// # #[entity]
+    /// # struct Post { id: i64, tags: BelongsToMany<Tag, PostTag> }
+    /// # #[entity]
+    /// # struct Tag { id: i64 }
+    /// # #[entity]
+    /// # struct PostTag {
+    /// #     #[column(key)]
+    /// #     post_id: i64,
+    /// #     post: BelongsTo<Post>,
+    /// #     #[column(key)]
+    /// #     tag_id: i64,
+    /// #     tag: BelongsTo<Tag>,
+    /// # }
+    /// # async fn file(post: i64, tags: Vec<i64>) -> Result<(), RepoError> {
+    /// Repo::sync(Post::tags, post, tags).await?;
+    /// // None at all, whose type nothing else says.
+    /// Repo::sync(Post::tags, post, Vec::<i64>::new()).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn sync<T: Entity, L: Writable>(
+        relation: Relation<E, BelongsToMany<T, L>>,
+        id: E::Key,
+        links: impl IntoIterator<Item = impl Into<Link<T::Key, L>>>,
+    ) -> RepoSync<E, L>
+    where
+        E: Writable,
+    {
+        let of = relation.links_of(id);
+        let links = of.given(links);
+        RepoSync::new(RepoScope::Caller(Action::Create), of, links)
     }
 
     /// The row whose key is `id`, for its caller to change where they may.

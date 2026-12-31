@@ -260,10 +260,7 @@ impl Statement {
         let written = |stands: &dyn Fn(&&Mark) -> bool| bound.written.iter().rfind(stands)?.place;
         match at {
             At::Value(at) => match written(&|mark| mark.values <= at) {
-                Some(place) => {
-                    let said = format!("`{}` is not written: {met}", bound.entity.field(place));
-                    EngineError::met(met.class(), said)
-                }
+                Some(place) => bound.entity.unwritten(place, &met),
                 None => met,
             },
             At::Table(at) => match inventory::standing_in(&self.text[self.byte(at)..]) {

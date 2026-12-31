@@ -621,7 +621,9 @@ fail (`.claude/decisions/the-orm-selects-values.md`); a new place for a select a
 ends its `EXISTS` by `closed`. Whose rows a relation reaches is said by the statement that starts,
 `Sql::starting`, or by the select inside it, `inner`, and by nothing in between.
 What a delete takes with it is `RepoDeletion`'s alone. The types hold the filter; review holds that
-a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`. Outside `Repo` and the
+a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`. What links two rows is an entity
+of its own, whose rule is asked beside those of its two ends, and a write through a relation finds its
+links by `LinksOf` alone (`.claude/decisions/the-orm-links-its-rows.md`). Outside `Repo` and the
 migrations, `nest-rs-orm` sends three things alone, and none answers a row of an entity: an advisory
 lock; what `seed` asks before it boots, its lock and whose the database is; and what moves its counted
 columns past the keys a seeder gave (`.claude/decisions/the-orm-seeds-its-database.md`).

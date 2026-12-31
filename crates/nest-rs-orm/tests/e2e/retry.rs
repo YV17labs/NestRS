@@ -19,7 +19,7 @@ use crate::repo_chunks::WAITS_FOR_A_LOCK;
 const POLICIES: [TransactionPolicy; 2] = [TransactionPolicy::Pool, TransactionPolicy::PerUnit];
 
 /// One whose sessions from here on open with `set`.
-async fn lab_with(set: &str) -> Lab {
+pub(crate) async fn lab_with(set: &str) -> Lab {
     let mut lab = Lab::holding(BLOG).await;
     let database = database_of(lab.url());
     lab.execute(&format!(r#"ALTER DATABASE "{database}" SET {set}"#))

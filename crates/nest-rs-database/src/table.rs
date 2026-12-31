@@ -680,7 +680,11 @@ impl Join {
             ..
         } = &self.related;
         let entity = target();
-        sql.push(" LEFT JOIN ");
+        sql.push(if self.related.needed {
+            " JOIN "
+        } else {
+            " LEFT JOIN "
+        });
         sql.called(&texts(entity).table, self.row);
         sql.push(" ON ");
         if !entity.is_unique(&[*far]) {
@@ -900,7 +904,7 @@ pub(crate) fn valued(mut related: Related, sql: &mut Sql) {
         target,
         many,
         mut asked,
-        test: _,
+        ..
     } = related;
     let (entity, points, bounded) = (target(), sql.row(), asked.counts_off());
     let several = !many && !bounded && !entity.is_unique(&[far]);
@@ -1672,7 +1676,7 @@ const NOT_GIVEN: &str = "a row is met by what the insert gives here, and it leav
 const NULL: &str = "a null meets no row, so each call would insert one more: give it, or insert \
                     it alone";
 
-const DELETED: &str = "a row is met among the live ones, and this one is inserted deleted: \
+pub(crate) const DELETED: &str = "a row is met among the live ones, and this one is inserted deleted: \
                        insert it alone";
 
 /// The insert of `row`, a column it does not set being the database's to give, up to what it

@@ -55,7 +55,7 @@ impl AskedColumns {
         mut self,
         relation: &Relation<E, K, R>,
     ) -> Self {
-        relation.clone().related().asks(E::info(), &mut self);
+        relation.clone().parted().0.asks(E::info(), &mut self);
         self
     }
 

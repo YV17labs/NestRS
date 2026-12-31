@@ -201,6 +201,12 @@ impl Node {
         Self::Compare(left, op, right)
     }
 
+    /// What holds one of `keys` in `column`.
+    pub(crate) fn one_of(column: &'static ColumnInfo, keys: Vec<Value>) -> Self {
+        let keys = Expr::Value(Value::List(&column.sql, keys));
+        Self::compare(Expr::Column(column.name), Op::In, keys)
+    }
+
     /// What meets each of `nodes`, a group of them counting for those it holds: how many calls
     /// said them changes nothing.
     pub(crate) fn all(nodes: impl IntoIterator<Item = Self>) -> Self {

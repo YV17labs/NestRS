@@ -1,16 +1,19 @@
 //! [`Changeset`] — what a write sets.
 
 use std::collections::BTreeSet;
+use std::slice;
 
 use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::comparison::list;
-use crate::engine_error::EngineError;
+use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::expression::Expr;
 use crate::field::Field;
 use crate::insertable::Insertable;
+use crate::json::is_one_document;
+use crate::key::Key;
 use crate::minted::Minted;
 use crate::settable::{Kept, Settable};
 use crate::sql::operator;
@@ -39,6 +42,18 @@ impl Change {
     /// Whether it leaves its column null.
     pub(crate) fn is_null(&self) -> bool {
         matches!(self.to, Expr::Value(Value::Null(_)))
+    }
+}
+
+/// Whether a column holds the two alike.
+fn alike(one: &Value, other: &Value) -> bool {
+    match (one, other) {
+        (Value::Json(one), Value::Json(other)) => is_one_document(one, other),
+        (Value::List(_, one), Value::List(_, other)) => {
+            let mut each = one.iter().zip(other);
+            one.len() == other.len() && each.all(|(one, other)| alike(one, other))
+        }
+        _ => Key(slice::from_ref(one)) == Key(slice::from_ref(other)),
     }
 }
 
@@ -191,6 +206,41 @@ impl Changeset {
             ..filled
         }));
         self
+    }
+
+    /// What it says of all but `columns`.
+    pub fn without(mut self, columns: &[ColumnName]) -> Self {
+        self.changes
+            .retain(|change| !columns.contains(&change.column));
+        self
+    }
+
+    /// What of it changes a row of `entity` that holds `held`, column by column: what is computed of it may, and
+    /// what it says of a column `withheld` from its caller does, whatever that one holds.
+    pub fn changing(
+        mut self,
+        entity: &EntityInfo,
+        held: &[Value],
+        withheld: &[ColumnName],
+    ) -> Self {
+        let stands = |change: &Change| match (&change.to, held.get(entity.place(change.column))) {
+            (Expr::Value(to), Some(held)) => change.keys.is_empty() && alike(to, held),
+            _ => false,
+        };
+        self.changes
+            .retain(|change| withheld.contains(&change.column) || !stands(change));
+        self
+    }
+
+    /// Why it is written to no row of `entity`, where it gives a column a value none holds.
+    pub fn refused(&self, entity: &EntityInfo) -> Option<EngineError> {
+        self.changes.iter().find_map(|change| {
+            let Expr::Value(value) = &change.to else {
+                return None;
+            };
+            let met = EngineError::met(ErrorClass::Unwritable, value.unwritable()?);
+            Some(entity.unwritten(entity.place(change.column), &met))
+        })
     }
 
     /// That each column of `entity` it sets whole to a value holds it as it is: the database rounds a

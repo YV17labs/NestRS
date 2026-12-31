@@ -422,16 +422,17 @@ Ours are held to semver from their first release: each design is settled before 
   the entities with their tables, and `Repo` are built: its reads, its writes and its deletes, one row or many, each
   held to its caller's rules, a key a write gives to a row its writer may read, with an upsert in one statement, many
   rows inserted in one call, and `on_delete` over a row kept deleted; its relations, read beside the rows, into rows
-  held or from one parent; the values a select chooses, computes, adds up and groups, those a relation answers among
-  them; a select inside a condition, and the union of two; a table walked in pieces, by its key; rows and names held
-  until a transaction ends, and what met another transaction run again; migrations drafted from the entities, and a
-  list of them squashed to one; and so are the seeders, run in the order their module lists them. No app reaches them
-  yet (`the-orm-opens-its-own-pool.md`, `the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`,
-  `the-boot-holds-entities-to-the-schema.md`, `the-orm-holds-every-row-to-its-caller.md`,
-  `the-orm-loads-its-relations.md`, `the-orm-selects-values.md`, `the-orm-walks-and-locks.md`,
-  `a-migration-is-drafted-from-the-entities.md`, `migrations-go-up-and-down.md`, `the-orm-seeds-its-database.md`).
-  Left before an app does: views, the outbox and the occurrence lock over this pool, factories, and rows exposed on
-  the edges; then the change that removes SeaORM. The design:
+  held or from one parent, and rows linked by a third entity, read alike, attached, detached and synced; the values a
+  select chooses, computes, adds up and groups, those a relation answers among them; a select inside a condition, and
+  the union of two; a table walked in pieces, by its key; rows and names held until a transaction ends, and what met
+  another transaction run again; migrations drafted from the entities, and a list of them squashed to one; and so are
+  the seeders, run in the order their module lists them. No app reaches them yet (`the-orm-opens-its-own-pool.md`,
+  `the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`, `the-boot-holds-entities-to-the-schema.md`,
+  `the-orm-holds-every-row-to-its-caller.md`, `the-orm-loads-its-relations.md`, `the-orm-links-its-rows.md`,
+  `the-orm-selects-values.md`, `the-orm-walks-and-locks.md`, `a-migration-is-drafted-from-the-entities.md`,
+  `migrations-go-up-and-down.md`, `the-orm-seeds-its-database.md`). Left before an app does: views, the outbox and the
+  occurrence lock over this pool, factories, and rows exposed on the edges; then the change that removes SeaORM. The
+  design:
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
     reaches an edge, and `#[expose]` stays on each field;
   - a column is `Post::title`, in the field's own case;

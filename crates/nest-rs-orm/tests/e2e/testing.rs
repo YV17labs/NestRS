@@ -117,6 +117,25 @@ fn parts(clone: &str) -> (&str, &str) {
     parts.unwrap_or_else(|| panic!("{clone} is a clone"))
 }
 
+/// A file whose migration waits, once it made a table, for the lock 1 of the database `gate`.
+fn waits_for(gate: &str) -> String {
+    format!(
+        "CREATE TABLE made (by text);\n\
+         DO $$ BEGIN WHILE EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+         WHERE l.locktype = 'advisory' AND l.classid = 0 AND l.objid = 1 AND d.datname = '{gate}') \
+         LOOP PERFORM pg_sleep(0.02); END LOOP; END $$;\n\
+         CREATE TABLE whole ();\n\n-- down\nDROP TABLE made, whole;\n"
+    )
+}
+
+/// Such a migration, as it runs: a session keeps its last query, and one made this database.
+fn waiting_for(gate: &str) -> String {
+    format!(
+        "SELECT pid FROM pg_stat_activity \
+         WHERE datname <> '{gate}' AND state = 'active' AND query LIKE '%{gate}%'"
+    )
+}
+
 /// A database whose name is almost one of ours, dropped however the test ends.
 struct Neighbour<'a> {
     name: String,
@@ -196,20 +215,9 @@ async fn a_template_whose_maker_was_killed_is_made_again_whole() {
     let mut lab = Lab::new().await;
     lab.execute("SELECT pg_advisory_lock(1)").await;
     let gate = database_of(lab.url());
-    let made = format!(
-        "CREATE TABLE made (by text);\n\
-         DO $$ BEGIN WHILE EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
-         WHERE l.locktype = 'advisory' AND d.datname = '{gate}') LOOP PERFORM pg_sleep(0.02); \
-         END LOOP; END $$;\n\
-         CREATE TABLE whole ();\n\n-- down\nDROP TABLE made, whole;\n"
-    );
-    let list = Folder::new(&[("1_made", &made)]);
+    let list = Folder::new(&[("1_made", &waits_for(&gate))]);
     let test = list.on(lab.url());
-    // Its migration, as it runs: a session keeps its last query, and one made this database.
-    let making = format!(
-        "SELECT pid FROM pg_stat_activity \
-         WHERE datname <> '{gate}' AND state = 'active' AND query LIKE '%{gate}%'"
-    );
+    let making = waiting_for(&gate);
     let maker = test.start_test("testing::an_app");
     lab.until_true(&format!("EXISTS ({making})")).await;
     let killed: Vec<(i32,)> = lab.rows(&making).await;
@@ -236,13 +244,70 @@ async fn a_template_whose_maker_was_killed_is_made_again_whole() {
 }
 
 #[tokio::test]
+async fn runs_that_name_two_databases_of_a_server_agree_on_one_template() {
+    let mut lab = Lab::new().await;
+    let other = Lab::new().await;
+    lab.execute("SELECT pg_advisory_lock(1)").await;
+    let gate = database_of(lab.url());
+    let list = Folder::new(&[("1_made", &waits_for(&gate))]);
+    let mut apps = [&lab, &other].map(|lab| list.on(lab.url()).start_test("testing::an_app"));
+    // Neither sees the other's lock, so both make it, and neither has named it yet.
+    let both = format!("(SELECT count(*) = 2 FROM ({}) maker)", waiting_for(&gate));
+    lab.until_true(&both).await;
+    lab.execute("SELECT pg_advisory_unlock(1)").await;
+
+    let clones = apps.each_mut().map(database);
+    for clone in &clones {
+        let mut session = session(&url_on(lab.url(), clone)).await;
+        session.execute("SELECT FROM whole").await.expect("whole");
+    }
+    let (template, _) = parts(&clones[0]);
+    assert_eq!(parts(&clones[1]).0, template);
+    let closed = format!("(SELECT NOT datallowconn FROM pg_database WHERE datname = '{template}')");
+    assert!(lab.is(&closed).await);
+    apps.into_iter().for_each(end);
+    for clone in &clones {
+        assert!(!lab.is(&exists(clone)).await, "it went with its app");
+    }
+    lab.execute(&format!("DROP DATABASE {template}")).await;
+}
+
+#[tokio::test]
+async fn a_database_is_made_from_the_one_its_url_names() {
+    let mut lab = Lab::new().await;
+    let role = Role::new(&mut lab, "CREATEDB").await;
+    let server = DatabaseConfig {
+        url: role.url().into(),
+        ..server()
+    };
+    let made = ScratchDatabase::alone(server, &[]).await;
+    let made = made.expect("a database");
+    let on = format!(
+        "SELECT DISTINCT datname::text FROM pg_stat_activity WHERE usename = '{}'",
+        role.name
+    );
+    let on: Vec<(String,)> = lab.rows(&on).await;
+    drop(made);
+    assert_eq!(on, [(database_of(lab.url()),)], "a role may have no other");
+}
+
+#[tokio::test]
+async fn a_url_whose_database_is_not_made_yet_names_its_server() {
+    let missing = DatabaseConfig {
+        url: url_on(server().url.expose_secret(), "nestrs_not_made_yet").into(),
+        ..server()
+    };
+    let made = TestDatabase::create_with(missing, &[]).await;
+    session(made.expect("a clone").url()).await;
+}
+
+#[tokio::test]
 async fn a_test_that_ends_drops_what_no_test_holds_and_nothing_else() {
     let mut lab = Lab::new().await;
     let mine = database_of(lab.url());
     let (template, number) = parts(&mine);
     let left = [
-        format!("nestrs_scratch_20200101_{number}"),
-        format!("nestrs_scratch_20200101_{number}_making"),
+        format!("nestrs_scratch_{number}_20200101"),
         format!("{template}_{}", number.chars().rev().collect::<String>()),
     ];
     let url = lab.url().to_owned();
@@ -254,8 +319,13 @@ async fn a_test_that_ends_drops_what_no_test_holds_and_nothing_else() {
         lab.execute(&format!("CREATE DATABASE {database}")).await;
     }
 
+    // One that names another database of the server than those that hold theirs.
+    let elsewhere = DatabaseConfig {
+        url: lab.url().into(),
+        ..server()
+    };
     drop(
-        TestDatabase::create_with(server(), &[])
+        TestDatabase::create_with(elsewhere, &[])
             .await
             .expect("one more"),
     );

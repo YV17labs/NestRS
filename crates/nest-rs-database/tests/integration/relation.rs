@@ -397,6 +397,10 @@ fn the_rows_of_one_row_are_asked_beside_it() {
         )
     );
     assert_eq!(
+        of(Seller::offers.filter(None::<Condition<Offer>>), None),
+        of(Seller::offers, None)
+    );
+    assert_eq!(
         of(Seller::offers.limit(3), Some(Offer::id.gt(9))),
         concat!(
             r#"t1."deleted_at" IS NULL AND EXISTS (SELECT 1 FROM "seller" AS t2 "#,

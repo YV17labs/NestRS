@@ -28,12 +28,17 @@ mod indicator;
 mod module;
 mod page;
 mod repo;
+mod resilience;
 mod savepoint;
 mod schedule;
 mod service;
 #[path = "../harness/system_store.rs"]
 mod system_store;
 mod unit;
+
+use std::sync::Arc;
+
+use tokio::sync::Notify;
 
 /// The principal the suite's authentication stand-ins attach: a caller with no
 /// identity of its own.
@@ -88,47 +93,53 @@ pub(crate) fn postgres_message(tag: u8, body: &[u8]) -> Vec<u8> {
     message
 }
 
-/// A Postgres double over TLS, its certificate issued by a test authority, letting
-/// every client in and answering each statement with the `ErrorResponse` `fields`
-/// make (each a field's kind and its value), then `ReadyForQuery`; a bare `Sync`, a
-/// pool's ping, is answered ready. It answers at the statement's `Parse`, where a
-/// server meets a constraint at its `Execute`: sqlx decodes either alike. The URL
-/// it hands back trusts the authority through the file handed back beside it, which
-/// the test holds while it connects.
+/// What a [`postgres_double`] meets a statement with.
+pub(crate) enum Reply {
+    /// It ran.
+    Done,
+    /// The `ErrorResponse` its fields make, each a field's kind and its value.
+    Refused(Vec<(u8, &'static str)>),
+    /// The connection closes on it.
+    Lost,
+    /// It is told of on the first, and ran once the second lets it.
+    Held(Arc<Notify>, Arc<Notify>),
+}
+
+/// A Postgres double refusing every statement with the fields it is given.
 pub(crate) async fn postgres_refusing_every_statement(
-    fields: &[(u8, &str)],
+    fields: &'static [(u8, &'static str)],
+) -> (String, tempfile::NamedTempFile) {
+    postgres_double(|_| Reply::Refused(fields.to_vec())).await
+}
+
+/// A Postgres double over TLS, its certificate issued by a test authority, letting
+/// every client in and meeting each statement with what `meets` answers its text,
+/// empty for a prepared one, then `ReadyForQuery`; a bare `Sync`, a pool's ping, is
+/// answered ready. It answers at the statement's `Parse`, where a server meets a
+/// constraint at its `Execute`: sqlx decodes either alike. The URL it hands back
+/// trusts the authority through the file handed back beside it, which the test holds
+/// while it connects.
+pub(crate) async fn postgres_double(
+    meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
 ) -> (String, tempfile::NamedTempFile) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     let authority = nest_rs_testing::TestAuthority::new();
     let root = tempfile::NamedTempFile::new().expect("a file for the authority");
     std::fs::write(root.path(), authority.pem()).expect("the authority's certificate");
-    let mut body = Vec::new();
-    for (kind, value) in fields {
-        body.push(*kind);
-        body.extend_from_slice(value.as_bytes());
-        body.push(0);
-    }
-    body.push(0);
-    let mut refusal = postgres_message(b'E', &body);
-    let ready = postgres_message(b'Z', b"I");
-    refusal.extend_from_slice(&ready);
     let mut welcome = postgres_message(b'R', &0_u32.to_be_bytes());
-    welcome.extend_from_slice(&ready);
+    welcome.extend_from_slice(&postgres_message(b'Z', b"I"));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("a port");
     let port = listener.local_addr().expect("its address").port();
     let acceptor = authority.server(&["127.0.0.1", "localhost"]).acceptor(None);
+    let meets = Arc::new(meets);
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
-            let (acceptor, refusal, ready, welcome) = (
-                acceptor.clone(),
-                refusal.clone(),
-                ready.clone(),
-                welcome.clone(),
-            );
+            let (acceptor, welcome, meets) =
+                (acceptor.clone(), welcome.clone(), Arc::clone(&meets));
             tokio::spawn(async move {
                 let mut request = [0_u8; 8];
                 if socket.read_exact(&mut request).await.is_err()
@@ -152,7 +163,7 @@ pub(crate) async fn postgres_refusing_every_statement(
                 {
                     return;
                 }
-                let mut statement = false;
+                let (mut prepared, mut stands) = (Vec::new(), b"I");
                 loop {
                     let mut header = [0_u8; 5];
                     if tls.read_exact(&mut header).await.is_err() {
@@ -162,20 +173,43 @@ pub(crate) async fn postgres_refusing_every_statement(
                     let rest = usize::try_from(u32::from_be_bytes(length))
                         .unwrap_or(0)
                         .saturating_sub(4);
-                    if tls.read_exact(&mut vec![0_u8; rest]).await.is_err() {
+                    let mut body = vec![0_u8; rest];
+                    if tls.read_exact(&mut body).await.is_err() {
                         return;
                     }
-                    let answer = match tag {
+                    let text = String::from_utf8_lossy(&body);
+                    let text = text.trim_end_matches('\0');
+                    let reply = match tag {
                         b'X' => return,
-                        b'Q' => &refusal,
-                        b'S' if std::mem::take(&mut statement) => &refusal,
-                        b'S' => &ready,
+                        b'Q' => Some(meets(text)),
+                        b'S' => (!prepared.is_empty()).then(|| meets("")),
                         _ => {
-                            statement = true;
+                            prepared.extend(prepared_answer(tag, &body));
                             continue;
                         }
                     };
-                    if tls.write_all(answer).await.is_err() {
+                    match (tag, text) {
+                        (b'Q', "BEGIN") => stands = b"T",
+                        (b'Q', "COMMIT" | "ROLLBACK") => stands = b"I",
+                        _ => {}
+                    }
+                    let ran = match std::mem::take(&mut prepared) {
+                        prepared if prepared.is_empty() => postgres_message(b'C', b"DONE\0"),
+                        prepared => prepared,
+                    };
+                    let mut answer = match reply {
+                        None => Vec::new(),
+                        Some(Reply::Done) => ran,
+                        Some(Reply::Refused(fields)) => refusal(&fields),
+                        Some(Reply::Lost) => return,
+                        Some(Reply::Held(met, go)) => {
+                            met.notify_one();
+                            go.notified().await;
+                            ran
+                        }
+                    };
+                    answer.extend_from_slice(&postgres_message(b'Z', stands));
+                    if tls.write_all(&answer).await.is_err() {
                         return;
                     }
                 }
@@ -187,4 +221,33 @@ pub(crate) async fn postgres_refusing_every_statement(
         root.path().display()
     );
     (url, root)
+}
+
+/// What answers one message of a prepared statement taking no argument and
+/// returning no row.
+fn prepared_answer(tag: u8, body: &[u8]) -> Vec<u8> {
+    match (tag, body.first()) {
+        (b'P', _) => postgres_message(b'1', b""),
+        (b'B', _) => postgres_message(b'2', b""),
+        (b'C', _) => postgres_message(b'3', b""),
+        (b'D', Some(b'S')) => {
+            let mut answer = postgres_message(b't', &0_u16.to_be_bytes());
+            answer.extend(postgres_message(b'n', b""));
+            answer
+        }
+        (b'D', _) => postgres_message(b'n', b""),
+        _ => postgres_message(b'C', b"DONE\0"),
+    }
+}
+
+/// The `ErrorResponse` `fields` make.
+pub(crate) fn refusal(fields: &[(u8, &str)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (kind, value) in fields {
+        body.push(*kind);
+        body.extend_from_slice(value.as_bytes());
+        body.push(0);
+    }
+    body.push(0);
+    postgres_message(b'E', &body)
 }

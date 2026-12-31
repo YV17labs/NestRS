@@ -89,7 +89,7 @@ pub mod __private {
         ExposedColumns, Judged, JudgedRow, RefusedAnswer, RowJudge, WireRow, inventory,
     };
     pub use nest_rs_authz::Grantable;
-    pub use nest_rs_database::__private::{RowCount, WireType};
+    pub use nest_rs_database::__private::{RowCondition, RowCount, WireType};
     #[cfg(feature = "graphql")]
     pub use nest_rs_graphql::async_graphql;
     pub use nest_rs_orm_macros::migrations;

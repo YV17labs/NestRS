@@ -14,6 +14,7 @@ use crate::entity::{Entity, EntityInfo};
 use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
 use crate::relation_kind::{RelationKind, ToMany};
+use crate::row_condition::RowCondition;
 use crate::row_count::RowCount;
 use crate::row_with::Lengthens;
 use crate::value::{ColumnType, Listed, Value};
@@ -174,10 +175,12 @@ impl<E, K: RelationKind, R> Clone for Relation<E, K, R> {
 }
 
 impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
-    /// Of the rows it reaches, those that meet `condition` too. A row left with none stays: a select
-    /// drops it where it asks [`exists`](Self::exists).
-    pub fn filter(mut self, condition: Condition<K::To>) -> Self {
-        self.asked.filter(condition);
+    /// Of the rows it reaches, those that meet `condition` too; `None` for all of them. A row left
+    /// with none stays: a select drops it where it asks [`exists`](Self::exists).
+    pub fn filter(mut self, condition: impl RowCondition<K::To>) -> Self {
+        if let Some(condition) = condition.condition() {
+            self.asked.filter(condition);
+        }
         self
     }
 

@@ -100,6 +100,8 @@ nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "http",
 # neither.
 nest-rs-authn = { path = "../nest-rs-authn" }
 nest-rs-http = { path = "../nest-rs-http" }
+# A policy reads doubt off what a call of this pool failed on. Path-only, as above.
+nest-rs-resilience = { path = "../nest-rs-resilience" }
 # The other binding of a unit of work, refused beside this one. Path-only, as above.
 nest-rs-seaorm = { path = "../nest-rs-seaorm" }
 # The probes the pool's indicator answers on, and the edges whose units run on it: a request's,

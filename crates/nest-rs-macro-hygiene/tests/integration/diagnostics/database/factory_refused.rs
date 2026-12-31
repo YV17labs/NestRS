@@ -85,6 +85,10 @@ impl CommentFactory {
     fn made(self) -> Self {
         self.set(Comment::post, UserFactory::new())
     }
+
+    fn each_on(self, post: Post) -> Self {
+        self.each(move |comment, _| comment.set(Comment::post, &post))
+    }
 }
 
 /// Whose parent another entity's factory makes.

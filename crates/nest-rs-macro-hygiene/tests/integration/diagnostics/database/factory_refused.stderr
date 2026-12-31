@@ -100,10 +100,30 @@ note: required by a bound in `CommentFactory::set`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `CommentFactory::set`
    = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: `UserFactory` makes no row of `Post`
-  --> tests/integration/diagnostics/database/factory_refused.rs:91:27
+error[E0277]: a write of `Comment` does not set a `nest_rs_database::__private::Relation<Comment, nest_rs_database::__private::BelongsTo<Post>, Post>` to a `_`
+  --> tests/integration/diagnostics/database/factory_refused.rs:90:49
    |
-91 | #[factory(Comment, post = UserFactory)]
+90 |         self.each(move |comment, _| comment.set(Comment::post, &post))
+   |                                             --- ^^^^^^^^^^^^^ no such write
+   |                                             |
+   |                                             required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs_database::__private::Settable<Comment, (), _, _>` is not implemented for `nest_rs_database::__private::Relation<Comment, nest_rs_database::__private::BelongsTo<Post>, Post>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+   = note: a row takes the key of a relation; a factory is given the relation itself, by `.set(Post::author, &ada)` or `.among(&users)`
+note: required by a bound in `nest_rs_database::__private::NewRow::<E, W>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/new_row.rs
+   |
+   | impl<E, W> NewRow<E, W> {
+...
+   |     pub fn set<V, S>(self, what: impl Settable<E, W, V, S>, value: V) -> Self {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `NewRow::<E, W>::set`
+
+error[E0277]: `UserFactory` makes no row of `Post`
+  --> tests/integration/diagnostics/database/factory_refused.rs:95:27
+   |
+95 | #[factory(Comment, post = UserFactory)]
    |                           ^^^^^^^^^^^ no factory of `Post`
    |
    = note: a parent is named with the factory of the entity its relation points to: `#[factory(Post, author = UserFactory)]`
@@ -124,9 +144,9 @@ note: required by a bound in `nest_rs_orm::__private::Making::<'_, E>::parents`
    = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0308]: mismatched types
-   --> tests/integration/diagnostics/database/factory_refused.rs:101:1
+   --> tests/integration/diagnostics/database/factory_refused.rs:105:1
     |
-101 | #[factory(Comment, post = PostFactory)]
+105 | #[factory(Comment, post = PostFactory)]
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&User`, found `&Post`
     |
     = note: expected reference `&User`

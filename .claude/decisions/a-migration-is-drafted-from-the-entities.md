@@ -120,7 +120,6 @@ of them, and no time is.
   one that makes a name out of pieces is not found.
 - A field that took the name of another of the same type is not seen: the column is the same to
   Postgres. The old name is listed as kept, and `--drop post.note --rename post.note_ref=note` says it.
-- A column, a type or a label that is kept is asked about again beside each new one it may be.
 - Two columns of a table that change type apart, no key joining them, write it again twice.
 - Rows that break a change are met by `up`, not by the draft: the file says which.
 - A `NOT NULL` and an identity's sequence keep their first name after a rename, and an emptied schema
@@ -142,8 +141,8 @@ and one that differs is made the field's (`the-boot-holds-entities-to-the-schema
 
 - A longer length, and a larger precision of the same scale, write no row again, and keep each index of
   plain columns. Postgres still builds again one with a condition or an expression, a live unique index
-  among them, and holds each check to every row, all under the statement's lock: the file says it. Two
-  million rows: 1061 ms against 2.
+  among them, and holds each check it validated to every row, all under the statement's lock: the file
+  says it. Two million rows: 1061 ms against 2.
 - The size of a column of a domain is its domain's: none is drafted, for the type of the field would
   leave the domain's checks and its default behind. Another type does leave them, and the file says it.
 - A column the database computes is cast by itself, `USING` being refused there, then its rows are
@@ -153,7 +152,8 @@ and one that differs is made the field's (`the-boot-holds-entities-to-the-schema
   nothing. Postgres still cuts the spaces a text ends with past its length, so the file says it.
 - Fewer places are a line to write, for they round, and so is a precision given to a `numeric` that had
   none. A release still running has its own writes rounded from then on, which the file says too.
-- A default its own column does not hold drafts nothing: no insert would pass, and the entity says both.
+- A default its column does not hold drafts nothing, whichever entity of the table says the size: no
+  insert would pass.
 - No length is written by a `USING`, which casts, and a cast cuts any text without a word.
 - Each way down has the size that stood.
 - What a foreign key joins changes size one column after the other, the key in place: Postgres compares
@@ -161,3 +161,57 @@ and one that differs is made the field's (`the-boot-holds-entities-to-the-schema
 - A size no field says stays: a word taken off reads as one never written, and dropping a limit is the
   developer's to say. It is listed with the word to write; one that rounds, which the boot refuses, has
   a line of its own.
+
+## 2026-12-30 — a draft is asked, checked and taken back
+
+Where someone reads and may type, the draft asks its questions there. `--check` answers CI by its
+code, `keeping` says in the `draft` binary what stays for good, and `--remove` takes a draft back.
+`draft`'s rustdoc holds the words and the codes.
+
+| Decided | By |
+|---|---|
+| One question a round, on a new database: the answer to one takes the next away, or changes its ways. All at once would ask what the first settles, and one applied on the database of the question before would be a second way to play it | correctness |
+| The line typed is a number, or a name of the list shown. No flag is read there: it would be a second reader of the command's words | elegance |
+| The flags stay beside the numbers, and the command that asks nothing is printed after: what is typed teaches what CI and the pull request need | elegance |
+| No library for prompts, no arrow key and no colour: two calls of the standard library and a thread, which is none of the runtime's, for it waits for its own as it ends | lean |
+| `--check` on `g migration`, as Django's `makemigrations --check`, and no recipe of `db.just`. It prints the draft's own text and never says that the two agree | standards; correctness |
+| What is kept for good is in the `draft` binary: said once, reviewed, held to what stands at each draft and each check, and refused once it is stale. `--keep` stays for the release that still reads a column the next one drops | elegance; correctness |
+| An index an answer keeps is not dropped for the one that does its work: an app leaves SeaORM's own by two releases | correctness |
+| `--remove` stands after the name, as `--squash` does, and takes those listed after it: they were written over it | elegance; correctness |
+| It undoes nothing in the database: a generator that drops a column's values would be the surprise of EF Core's `--force` | security |
+| It asks the app's `migrate` what the database of development holds, the one `db.just` applies them to whatever the shell says, though no draft reads it: a file taken back after it was applied leaves a column no migration knows | correctness |
+| It asks with the list as it stands, so no source changes before the answer: a pipe that breaks or a terminal that closes leaves the tree whole. A name not said to be pending is held, one a squash applied from another branch replaced included | correctness |
+| A file with a line left to write does not compile, so for that one question `nestrs` sets `<PREFIX>_UNFINISHED_MIGRATIONS` on the `cargo` it runs, and `migrations!` lists it as unfinished. That binary answers `status` alone: every other verb, and a draft, refuses, so the variable left set applies no list with a hole in it. Set only where a file is unfinished, it costs a build of `migrations`, and `option_env!` has the next build made anew without it | correctness |
+| "Never applied, since it never compiled" is refused as a reason not to ask: a merge lists a colleague's file, applied, after one left unfinished | correctness |
+| The new list takes the place of the old by a rename, then the files go: an error leaves the old one whole, and no list names a file that is gone. Every file a scaffold changes is written so, and keeps its owner, for root in a container writes a developer's files. Where the system lets nothing take its place, one mounted alone, it is written over | correctness |
+| A file that says above its first statement that it stands for others is never taken back: the history would go with it, and the names it replaced are what the database holds. Git gives them back | security |
+| It prints the SQL of each file it removed, once it did: what a hand wrote there is in no other place. That no one reads on ends nothing; what the system refuses to print is said once, and the command, its work done, ends with 1 | correctness |
+| A signal ends a draft, a squash or a taking back with 130 or 143, 129 for a terminal that closes, 131 for `SIGQUIT`, and nothing written, until the write begins; from then on the write is done whole, then the same code said | correctness |
+| Where nothing follows the command, `nestrs run` and `--check`, it takes the place of `nestrs`: no process stands between it and its signals. Where something does, `nestrs` hears them, never ignoring one, for a child inherits that, and passes on a `SIGTERM` or a second Ctrl-C. `signal-hook` tells the two apart, which `ctrlc` does not, with no handler of ours; `rustix` sends the signal | correctness; elegance |
+| What is typed before a question is shown answers none: the terminal drops it, for a second `5` would drop a column unseen | security |
+| A draft writes nothing where the list moved while its question stood, as a squash does: its files would follow a list that is no more | correctness |
+
+A change of type says three things more, measured on Postgres 18.7:
+
+- One between two types that compare a text otherwise, `citext` or a nondeterministic collation and
+  `text`, writes no row again and builds each index on the column again; back to the first, a unique
+  one may find two rows equal.
+- Going back to a domain that refuses a value writes the table again and asks each row, a check of it
+  never validated included.
+- A table's check never validated is neither read nor held to a row that stood, so nothing is said.
+
+**Known limits:**
+
+- A pseudo-terminal in CI is a terminal: a job that has one is asked. `< /dev/null` is not.
+- `--remove` needs the database of development to answer, one never created included.
+- `down N` counts in the order of what was applied: where one listed before was applied after, it takes
+  two turns, and `--remove` says how many are left at each.
+- Ctrl-C is the terminal's, which gives it to the command too. A `SIGINT` sent to `nestrs` alone waits
+  for the command to end, and a second ends it.
+- A `SIGINT` or a `SIGHUP` whoever started `nestrs` had it ignore, as a shell does for a job in the
+  background and `nohup` does, is heard.
+- A list that does not compile for another reason, the file of one gone, is taken back by no command:
+  the compiler says what to mend.
+- A `kill -9` in the middle of the write leaves files that no list names, never the other way round.
+- Not run: Windows, where a command never takes the place of `nestrs`, a second Ctrl-C kills it, and
+  what is typed ahead of a question is kept.

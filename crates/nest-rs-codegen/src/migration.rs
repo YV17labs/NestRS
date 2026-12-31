@@ -9,6 +9,19 @@ const NEVER: &str = "-- cannot be undone:";
 const TO_WRITE: &str = "-- to write:";
 const REPLACES: &str = "-- replaces";
 
+/// The variable under which `migrations!` lists a file with a line left to write, for a binary that
+/// answers `status` alone. `nestrs g migration <name> --remove` sets it on the `cargo` it runs, and no
+/// one else does.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a macro reads the process that compiles, before any config: `nestrs` and it agree on the name"
+)]
+pub fn unfinished_variable() -> String {
+    let prefix = std::env::var("NESTRS_ENV_PREFIX").unwrap_or_default();
+    let prefix = if prefix.is_empty() { "NESTRS" } else { &prefix };
+    format!("{prefix}_UNFINISHED_MIGRATIONS")
+}
+
 /// A migration file, cut in its two parts.
 #[derive(Clone, Debug)]
 pub struct MigrationFile {
@@ -53,16 +66,11 @@ impl MigrationFile {
     /// Cut `text`, or say what makes it no migration, as the end of a sentence
     /// beginning with the migration's name.
     pub fn read(text: &str) -> Result<Self, String> {
-        // One saved on Windows is the same file: its byte order mark, its line ends.
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let file = &text.replace("\r\n", "\n");
+        let file = &as_written(text);
         let (statements, comments) = read_sql(file);
-        let said = |c: &SqlComment| file[c.start..c.end].trim_end();
+        let said = |c: &SqlComment| c.said(file);
 
-        if let Some((c, what)) = comments
-            .iter()
-            .find_map(|c| Some((c, said(c).strip_prefix(TO_WRITE)?)))
-        {
+        if let Some((c, what)) = to_write(file, &comments) {
             return Err(format!(
                 "still has a line to write, line {}: {}",
                 line_of(file, c.start),
@@ -71,12 +79,7 @@ impl MigrationFile {
         }
         let first = statements.first().map_or(file.len(), |one| one.start);
         let mut replaces: Vec<String> = Vec::new();
-        for (c, names) in comments
-            .iter()
-            .filter(|c| c.alone)
-            .filter_map(|c| Some((c, said(c).strip_prefix(REPLACES)?)))
-            .filter(|(_, names)| names.is_empty() || names.starts_with(char::is_whitespace))
-        {
+        for (c, names) in replacing(file, &comments) {
             let line = line_of(file, c.start);
             if c.start > first {
                 return Err(format!(
@@ -145,6 +148,42 @@ impl MigrationFile {
             down,
         })
     }
+
+    /// Whether `text` still has a line to write: it is no migration yet.
+    pub fn is_unfinished(text: &str) -> bool {
+        let file = &as_written(text);
+        to_write(file, &read_sql(file).1).is_some()
+    }
+
+    /// Whether `text`, a migration or not yet, says above its first statement that it stands for others.
+    pub fn stands_for_others(text: &str) -> bool {
+        let file = &as_written(text);
+        let (statements, comments) = read_sql(file);
+        let first = statements.first().map_or(file.len(), |one| one.start);
+        replacing(file, &comments).any(|(c, _)| c.start < first)
+    }
+}
+
+/// `text`, saved on Windows or not: the same file, its byte order mark and its line ends aside.
+fn as_written(text: &str) -> String {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.replace("\r\n", "\n")
+}
+
+/// The first line of `file` left to write, and what it is to say.
+fn to_write<'a>(file: &'a str, comments: &'a [SqlComment]) -> Option<(&'a SqlComment, &'a str)> {
+    let mut comments = comments.iter();
+    comments.find_map(|c| Some((c, c.said(file).strip_prefix(TO_WRITE)?)))
+}
+
+/// Each line `-- replaces` of `file`, and what follows it.
+fn replacing<'a>(
+    file: &'a str,
+    comments: &'a [SqlComment],
+) -> impl Iterator<Item = (&'a SqlComment, &'a str)> {
+    let alone = comments.iter().filter(|c| c.alone);
+    let said = alone.filter_map(|c| Some((c, c.said(file).strip_prefix(REPLACES)?)));
+    said.filter(|(_, names)| names.is_empty() || names.starts_with(char::is_whitespace))
 }
 
 impl MigrationPart {
@@ -347,6 +386,21 @@ mod tests {
         assert_eq!(file.replaces, ["m2_b", "a-1"]);
         let none = MigrationFile::read("-- replacesx y\nSELECT 1;\n-- down\n");
         assert_eq!(none.expect("a comment").replaces, [""; 0]);
+    }
+
+    #[test]
+    fn one_not_yet_a_migration_says_what_it_is_already() {
+        let head = "\u{feff}-- replaces a\r\n-- to write: it\r\nSELECT 1;\n";
+        assert!(MigrationFile::is_unfinished(head) && MigrationFile::stands_for_others(head));
+        // What a statement holds is its own, and below the first nothing is replaced.
+        for text in [
+            "SELECT 1;\n-- replaces a\n",
+            "SELECT 1; -- replaces a\nSELECT '\n-- to write: it\n';",
+            "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$\n-- replaces a\n-- to write: it\nSELECT 1 $$;",
+        ] {
+            assert!(!MigrationFile::stands_for_others(text), "{text}");
+            assert!(!MigrationFile::is_unfinished(text), "{text}");
+        }
     }
 
     #[test]

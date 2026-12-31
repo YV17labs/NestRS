@@ -56,6 +56,7 @@ async fn status_says_where_each_migration_stands() {
     folder.write("3_a", &table("other"));
     folder.write("4_tag", &table("tag"));
     folder.remove("5_b");
+    folder.write("6_rank", "-- to write: the rank\n");
     let printed = migrate.run("status", 0);
     let (_, rest) = printed.split_once('\n').expect(&printed);
     assert_eq!(
@@ -65,7 +66,8 @@ async fn status_says_where_each_migration_stands() {
          \x20 changed     3_a      2026-12-24 09:14 UTC, development\n\
          \x20 pending     4_tag\n\
          \x20 unknown     5_b      2026-12-24 09:14 UTC, development\n\
-         2 pending\n"
+         \x20 pending     6_rank   a line is left to write\n\
+         3 pending\n"
     );
 }
 

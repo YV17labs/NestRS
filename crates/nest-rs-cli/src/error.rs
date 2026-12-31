@@ -167,10 +167,56 @@ pub enum CliError {
     /// A migration name the migrations crate already registers.
     #[error(
         "a migration named `{name}` is registered already: `{}`. A change to its table takes \
-         a name of its own (`add_<column>_to_<table>`)",
+         a name of its own (`add_<column>_to_<table>`){or}",
         path.display()
     )]
-    MigrationExists { name: String, path: PathBuf },
+    MigrationExists {
+        name: String,
+        path: PathBuf,
+        /// What else may be done, where the migrations are files of SQL.
+        or: String,
+    },
+
+    /// A migration to take back, which the list does not hold.
+    #[error("no migration listed is named `{0}`")]
+    MigrationUnlisted(String),
+
+    /// How many migrations to take back the database of development holds.
+    #[error(
+        "nothing was removed: the database of `development` holds {0} of these. Undo {them} first: \
+         nestrs run db down {0}",
+        them = if *.0 == 1 { "it" } else { "them" }
+    )]
+    MigrationsHeld(usize),
+
+    /// The same, where a file listed has a line left to write: nothing undoes them before.
+    #[error(
+        "nothing was removed: the database of `development` holds {held} of these, and the list \
+         compiles once each line left to write is written, in: {unfinished}. Then undo {them} first: \
+         nestrs run db down {held}",
+        them = if *.held == 1 { "it" } else { "them" }
+    )]
+    MigrationsHeldUnfinished { held: usize, unfinished: String },
+
+    /// A migration to take back, which the database of development holds for good.
+    #[error(
+        "nothing was removed: the database of `development` holds `{name}`, which cannot be undone: \
+         {why}. Go on from it with a migration of its own"
+    )]
+    MigrationKept { name: String, why: String },
+
+    /// A migration to take back, written in place of others.
+    #[error(
+        "nothing was removed: `{0}` stands for the migrations it replaced, and this gives none of \
+         them back. Git does"
+    )]
+    MigrationStandsForOthers(String),
+
+    /// An answer of the app's `migrate` that is none.
+    #[error(
+        "nothing was removed: `migrate status` did not say what the database of `development` holds"
+    )]
+    StatusUnread,
 
     /// A name of the framework's own, for a migration that is a file of SQL.
     #[error("`{0}` starts with `nestrs_`, which names the framework's own: take another name")]
@@ -178,8 +224,8 @@ pub enum CliError {
 
     /// What only a list of SQL files takes, asked of a workspace whose migrations are not.
     #[error(
-        "`--rename`, `--keep`, `--drop`, `--empty` and `--squash` belong to a list of SQL files, \
-         `migrations![…]`, and `{}` holds none",
+        "`--rename`, `--new`, `--keep`, `--drop`, `--reorder`, `--empty`, `--squash`, `--remove` and \
+         `--check` belong to a list of SQL files, `migrations![…]`, and `{}` holds none",
         path.display()
     )]
     NoMigrationList { path: PathBuf },
@@ -209,14 +255,14 @@ pub enum CliError {
     #[error("nothing was written: what `pg_dump` says is no migration, which {0}")]
     NoSquash(String),
 
-    /// The list, or a file of it, is no longer what a squash made its own of.
-    #[error("nothing was written: the migrations were edited while they were dumped: run it again")]
+    /// The list, or a file of it, is no longer what the app was run over.
+    #[error("nothing was written: the migrations were edited meanwhile: run it again")]
     MigrationsEdited,
 
-    /// A draft asked for in a deployed environment.
+    /// A draft, or one to take back, asked for in a deployed environment.
     #[error(
-        "nothing was written: `{variable}` is `{declared}` here, and a draft makes and drops a \
-         database on the server this shell names. Run it where `{variable}` is `development`, or \
+        "nothing was written: `{variable}` is `{declared}` here, and what drafts a migration or takes \
+         one back works on the server this shell names. Run it where `{variable}` is `development`, or \
          unset"
     )]
     DraftDeployed { variable: String, declared: String },
@@ -373,6 +419,10 @@ pub enum CliError {
         #[source]
         source: std::io::Error,
     },
+
+    /// What it ran failed and said why: the CLI ends with its code, and says nothing.
+    #[error("the command it ran exited with {0}")]
+    Ended(i32),
 
     /// A commit refused midway, whose rollback could not reverse every step.
     #[error("the scaffold stopped midway, and its rollback left these as written: {left}")]

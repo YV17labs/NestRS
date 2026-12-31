@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-#[cfg(feature = "logging")]
 use nest_rs_core::__private::stop_signal;
 #[cfg(feature = "logging")]
 use nest_rs_core::logging::{LogSettings, install_console};
@@ -137,7 +136,6 @@ const WAITS_FOR: Duration = Duration::from_secs(30);
 /// The signal a command heard, then what the next one already holds.
 #[cfg(feature = "logging")]
 const HEARD: &str = "WAY-DOWN-CHILD HEARD";
-#[cfg(feature = "logging")]
 const ALREADY: &str = "WAY-DOWN-CHILD ALREADY";
 
 /// What `main` printed of the error the boot returned.
@@ -491,6 +489,9 @@ fn way_down_child_process() {
     match crate::child_role().as_deref() {
         Some("fallback") => {
             let _ = run_on_a_runtime_of_its_own();
+            // What a scratch database asks, made by a later test of the same process.
+            let heard = stop_signal("draft").received();
+            println!("{ALREADY} {}", heard.map_or("nothing", |it| it.name()));
         }
         Some(role) => {
             let _ = run_child(role.to_owned());
@@ -802,4 +803,6 @@ fn an_app_run_outside_the_kernels_main_still_stops_at_the_signal() {
         .find(|line| line.contains("app draining"))
         .unwrap_or_else(|| panic!("the transition line: {printed:#?}"));
     assert!(draining.contains("sigint"), "{draining}");
+    let nothing = format!("{ALREADY} nothing");
+    assert!(printed.contains(&nothing), "{printed:#?}");
 }

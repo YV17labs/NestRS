@@ -260,7 +260,7 @@ async fn confirm_reads_back_the_object_its_declaration_takes_and_none_where_noth
 async fn confirm_refuses_what_its_declaration_does_not_take_and_leaves_it_stored() {
     let (_app, storage) = booted().await;
     let page = b"<script>zzqx".as_slice();
-    let large = [PNG, &[0; 5]].concat();
+    let large = [page, &[b' '; 5]].concat();
     for (bytes, content_type, status) in [
         (&large[..], "image/png", 413),
         (page, "image/png", 415),

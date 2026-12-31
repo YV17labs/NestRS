@@ -95,11 +95,8 @@ impl UploadedFile {
             return Poll::Ready(Some(Ok(chunk)));
         }
         // What follows the file is held to the cap, the file aside.
-        match ready!(
-            RAISE
-                .sync_scope(self.read, || form.poll_next_part(cx))
-                .map_err(unreadable)
-        )? {
+        let next = RAISE.sync_scope(self.read, || form.poll_next_part(cx));
+        match ready!(next).map_err(unreadable)? {
             None => Poll::Ready(None),
             Some(_) => Poll::Ready(Some(Err(refused(MultipartError::Malformed(
                 "a part follows the file, which is the form's last".into(),

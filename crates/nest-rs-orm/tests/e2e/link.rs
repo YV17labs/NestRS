@@ -1,8 +1,9 @@
 //! Covers `nest-rs-database`'s `src/link.rs`: what links a row to others, and erases links.
 
 use nest_rs_authz::{Create, Delete, Read, Update};
-use nest_rs_database::__private::{Condition, Link};
+use nest_rs_database::__private::{BelongsTo, BelongsToMany, Condition, Link};
 use nest_rs_orm::__private::{Insertion, Repo, RepoError};
+use nest_rs_orm_macros::entity;
 
 use crate::BLOG;
 use crate::blog::{
@@ -355,6 +356,54 @@ async fn a_relation_read_alone_is_refused_to_who_may_erase_no_link_of_it() {
         Ok(())
     });
     assert!(went_on.await.is_err());
+}
+
+/// One course at most, of many students each.
+#[entity]
+struct Course {
+    id: i64,
+    #[relation(key = (course_id, student_id))]
+    students: BelongsToMany<Person, Enrollment>,
+}
+
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+#[entity]
+struct Enrollment {
+    id: i64,
+    course_id: i64,
+    course: BelongsTo<Course>,
+    #[column(unique)]
+    student_id: i64,
+    #[relation(key = student_id)]
+    student: BelongsTo<Person>,
+}
+
+#[tokio::test]
+async fn a_link_unique_by_one_column_alone_is_said_what_it_lacks() {
+    let lab = Lab::new().await;
+    let courses = Repo::<Course>::unscoped;
+    let said = "a relation is written through where the two columns of its links are unique together, and here one is \
+                alone: make `Enrollment.course_id` and `Enrollment.student_id` unique together";
+    let met = unit(lab.pool(), For::Job, async {
+        courses().attach(Course::students, 1, [1]).await
+    });
+    assert_eq!(refused(met.await), said);
+    let met = unit(lab.pool(), For::Job, async {
+        courses().detach(Course::students, 1, [1]).await
+    });
+    assert_eq!(refused(met.await), said);
+    let met = unit(lab.pool(), For::Job, async {
+        courses().sync(Course::students, 1, [1]).await
+    });
+    assert_eq!(refused(met.await), said);
+    let met = unit(lab.pool(), For::Job, async {
+        let some = Course::students.filter(Enrollment::id.gt(0));
+        courses().attach(some, 1, [1]).await
+    });
+    assert_eq!(refused(met.await), ALONE);
 }
 
 /// Its key is made as any new row's is, and its pair finds it.

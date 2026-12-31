@@ -1705,7 +1705,7 @@ const NOT_GIVEN: &str = "a row is met by what the insert gives here, and it leav
 const NULL: &str = "a null meets no row, so each call would insert one more: give it, or insert \
                     it alone";
 
-const DELETED: &str = "a row is met among the live ones, and this one is inserted deleted: \
+pub(crate) const DELETED: &str = "a row is met among the live ones, and this one is inserted deleted: \
                        insert it alone";
 
 /// The insert of `row`, a column it does not set being the database's to give, up to what it

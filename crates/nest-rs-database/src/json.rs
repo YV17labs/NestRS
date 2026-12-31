@@ -44,6 +44,63 @@ pub(crate) fn kept(value: &impl Serialize) -> Value {
     written
 }
 
+/// Whether a `jsonb` holds the two texts alike: whatever the order of their keys, and each number for
+/// what it counts.
+pub(crate) fn is_one_document(one: &str, other: &str) -> bool {
+    let read = |text| serde_json::from_str::<serde_json::Value>(&exact(text)).ok();
+    one == other || read(one).is_some_and(|one| read(other) == Some(one))
+}
+
+/// The document of `text`, each number a text of what it counts, which a float would round, and told
+/// from the texts it holds.
+fn exact(text: &str) -> String {
+    let mut told = String::with_capacity(text.len() + 16);
+    let mut rest = text;
+    while let Some(at) = rest.find(|c: char| matches!(c, '"' | '-' | '0'..='9')) {
+        let (before, from) = rest.split_at(at);
+        told.push_str(before);
+        rest = if let Some(from) = from.strip_prefix('"') {
+            let mut escaped = false;
+            let past = |c: char| {
+                let ends = c == '"' && !escaped;
+                escaped = c == '\\' && !escaped;
+                ends
+            };
+            let ends = from.find(past).map_or(from.len(), |at| at + 1);
+            told.push_str("\"t");
+            told.push_str(&from[..ends]);
+            &from[ends..]
+        } else {
+            let past = |c: char| !matches!(c, '0'..='9' | '-' | '+' | '.' | 'e' | 'E');
+            let (number, rest) = from.split_at(from.find(past).unwrap_or(from.len()));
+            told.push_str(&format!("\"n{}\"", counted(number)));
+            rest
+        };
+    }
+    told.push_str(rest);
+    told
+}
+
+/// What `number` counts, written in one way.
+fn counted(number: &str) -> String {
+    let (held, power) = number.split_once(['e', 'E']).unwrap_or((number, "0"));
+    let (sign, held) = match held.strip_prefix('-') {
+        Some(held) => ("-", held),
+        None => ("", held),
+    };
+    let (whole, part) = held.split_once('.').unwrap_or((held, ""));
+    let digits = format!("{whole}{part}");
+    let told = digits.trim_end_matches('0');
+    match (told.trim_start_matches('0'), power.parse::<i32>()) {
+        ("", _) => "0".to_owned(),
+        (_, Err(_)) => number.to_owned(),
+        (told_by, Ok(power)) => {
+            let power = i64::from(power) + (digits.len() - told.len()) as i64 - part.len() as i64;
+            format!("{sign}{told_by}e{power}")
+        }
+    }
+}
+
 /// A `T` in a `jsonb`, read and written by its serde.
 ///
 /// A condition asks one of its paths, never the whole of it: the database drops the order
@@ -177,5 +234,34 @@ mod tests {
     fn a_float_reads_back_as_itself() {
         let held = Json(51.248178375505404_f64);
         assert_eq!(Json::from_value(Scalar::into_value(held.clone())), Ok(held));
+    }
+
+    #[test]
+    fn a_document_is_one_however_it_is_written() {
+        for (one, other) in [
+            (r#"{"a":1,"b":[["z",1]]}"#, r#"{"b": [["z", 1]], "a": 1}"#),
+            ("[1.50,-0.0,100,0.001]", "[1.5, 0, 1e2, 1E-3]"),
+            (r#"{"a":1,"a":2}"#, r#"{"a": 2}"#),
+            (r#""\u00e9\\\"1""#, r#""é\\\"1""#),
+            ("1e300", &format!("1{}", "0".repeat(300))),
+        ] {
+            assert!(is_one_document(one, other), "{one} {other}");
+        }
+        let (most, less) = (u128::MAX.to_string(), (u128::MAX - 1).to_string());
+        for (one, other) in [
+            (most.as_str(), less.as_str()),
+            ("1", "-1"),
+            ("10", "1"),
+            ("0.1", "0.01"),
+            ("1", r#""1""#),
+            (r#""1e0""#, r#""1.0""#),
+            (r#""n1e0""#, "1"),
+            ("[1,2]", "[2,1]"),
+            (r#"{"a":null}"#, "{}"),
+            (r#"{"a\\":1}"#, r#"{"a\\":2}"#),
+            ("1e99999999999", "1e99999999998"),
+        ] {
+            assert!(!is_one_document(one, other), "{one} {other}");
+        }
     }
 }

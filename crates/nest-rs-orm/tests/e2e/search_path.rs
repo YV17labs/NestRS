@@ -7,7 +7,8 @@ use std::net::IpAddr;
 
 use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{
-    BelongsTo, Condition, Date, Decimal, Entity as _, HasMany, Json, LocalDateTime, Time, Timestamp,
+    BelongsTo, BelongsToMany, Condition, Date, Decimal, Entity as _, HasMany, Json, Link,
+    LocalDateTime, Time, Timestamp,
 };
 use nest_rs_orm::__private::{
     Answer, Insertion, Outcome, Repo, RepoError, Upsertion, advisory_lock, drafted,
@@ -53,6 +54,29 @@ struct Parcel {
     deleted_at: Option<Timestamp>,
     #[relation(key = inside)]
     held: HasMany<Parcel>,
+    #[relation(key = (code, other))]
+    beside: BelongsToMany<Parcel, Beside>,
+}
+
+/// That a parcel stands beside another.
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+#[entity]
+struct Beside {
+    #[column(key)]
+    code: String,
+    #[relation(key = code)]
+    parcel: BelongsTo<Parcel>,
+    #[column(key)]
+    other: String,
+    #[relation(key = other)]
+    to: BelongsTo<Parcel>,
+    #[column(tenant)]
+    org_id: i64,
+    #[column(default)]
+    gap: i64,
 }
 
 const PARCELS: &str = r#"
@@ -74,6 +98,10 @@ const PARCELS: &str = r#"
         deleted_at instant
     );
     CREATE UNIQUE INDEX ON parcel (label) WHERE deleted_at IS NULL;
+    CREATE TABLE beside (
+        code varchar REFERENCES parcel, other varchar REFERENCES parcel, org_id org NOT NULL,
+        gap grams NOT NULL DEFAULT 0, PRIMARY KEY (code, other)
+    );
     CREATE TABLE sample (
         id uuid PRIMARY KEY, tiny int2 NOT NULL, small int4 NOT NULL, big int8 NOT NULL,
         yes bool NOT NULL, near float4 NOT NULL, exact float8 NOT NULL, host inet NOT NULL,
@@ -146,7 +174,7 @@ const TRAPS: &str = "
             ('jsonb_typeof(details)', 'text'), ('count(grams)', 'bigint'),
             ('sum(grams)', 'numeric'), ('avg(grams)', 'numeric'), ('min(grams)', 'bigint'),
             ('max(grams)', 'bigint'), ('counted(bigint)', 'bigint'),
-            ('pg_advisory_xact_lock(bigint)', 'void'),
+            ('pg_advisory_xact_lock(bigint)', 'void'), ('current_setting(text)', 'text'),
             ('pg_try_advisory_xact_lock(bigint)', 'boolean'),
             ('jsonb_path_exists(details, jsonpath, jsonb)', 'boolean'),
             ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb')
@@ -173,6 +201,7 @@ fn seven() -> For {
     For::Caller(ability(|rules| {
         let mut org = rules.tenant(7);
         org.can(Read, Parcel);
+        org.can((Read, Create, Update, Delete), Beside);
         org.can((Create, Update, Delete), Parcel)
             .when(Parcel::stage.eq(Stage::Packed));
     }))
@@ -362,6 +391,17 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
     let two = Decimal::from(2);
     let told = (2, 2, Some(4), Some(two), Some(1), Some(3));
     assert_eq!(added.await.expect("what they weigh"), told);
+    let linked = unit(pool.clone(), seven(), async {
+        let link = |other: &str, gap| Link::to(other.to_owned()).set(Beside::gap, gap);
+        let beside = || Parcel::beside;
+        Repo::attach(beside(), "box".into(), [link("box", 1), link("crate", 1)]).await?;
+        let synced = Repo::sync(beside(), "box".into(), [link("crate", 2)]).await?;
+        assert_eq!((synced.updated.len(), synced.detached.len()), (1, 1));
+        let read = Repo::<Parcel>::scoped(Read).of(beside(), "box".into());
+        assert_eq!(read.all().await?.len(), 1);
+        Repo::detach(beside(), "box".into(), ["crate".to_owned()]).await
+    });
+    assert_eq!(linked.await.expect("what is beside the box"), 1);
     let sample = unit(pool.clone(), For::Job, every_type_named());
     sample.await.expect("a sample");
     let related = unit(pool.clone(), seven(), async {

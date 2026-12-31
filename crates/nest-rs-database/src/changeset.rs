@@ -12,6 +12,7 @@ use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::expression::Expr;
 use crate::field::Field;
 use crate::insertable::Insertable;
+use crate::json::is_one_document;
 use crate::key::Key;
 use crate::minted::Minted;
 use crate::settable::{Kept, Settable};
@@ -41,6 +42,18 @@ impl Change {
     /// Whether it leaves its column null.
     pub(crate) fn is_null(&self) -> bool {
         matches!(self.to, Expr::Value(Value::Null(_)))
+    }
+}
+
+/// Whether a column holds the two alike.
+fn alike(one: &Value, other: &Value) -> bool {
+    match (one, other) {
+        (Value::Json(one), Value::Json(other)) => is_one_document(one, other),
+        (Value::List(_, one), Value::List(_, other)) => {
+            let mut each = one.iter().zip(other);
+            one.len() == other.len() && each.all(|(one, other)| alike(one, other))
+        }
+        _ => Key(slice::from_ref(one)) == Key(slice::from_ref(other)),
     }
 }
 
@@ -210,8 +223,6 @@ impl Changeset {
         held: &[Value],
         withheld: &[ColumnName],
     ) -> Self {
-        let alike =
-            |one: &Value, other: &Value| Key(slice::from_ref(one)) == Key(slice::from_ref(other));
         let stands = |change: &Change| match (&change.to, held.get(entity.place(change.column))) {
             (Expr::Value(to), Some(held)) => change.keys.is_empty() && alike(to, held),
             _ => false,

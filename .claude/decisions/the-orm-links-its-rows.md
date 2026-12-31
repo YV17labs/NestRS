@@ -12,7 +12,8 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
 `nest-rs-orm/src/repo_sync.rs`):
 
 - What is reached is the row a live link its caller may `Read` points to, live and one they may `Read`
-  too. Where either is not, the row is not there: no list, no count and no refusal tells of it.
+  too. Where either is not, the row is not there: no list and no count tells of it, and no refusal but
+  that of a link made over it (*Known limits*).
 - `with`, `load`, `.of`, `has`, `exists`, `count` and `aggregate` answer what a select of the links,
   each beside the row it points to, answers. A row stands once, since a pair has one link.
 - A condition or an order goes by either entity, and each column it asks is asked of its caller, of the
@@ -31,7 +32,7 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
 - `sync` is whole or not at all. It holds the row, then the links it finds; erases, then changes, then
   makes, so that a place that must be unique is free for the next link; and names the link a refusal is
   of by its place among those given. A link its caller may not see, or to a row they do not, is neither
-  touched nor told. A column said as it stands is not written, so no grant is asked for it; one its caller
+  touched nor told, but by that same refusal. A column said as it stands is not written, so no grant is asked for it; one its caller
   may not read is, whatever it holds, or the refusal would tell.
 
 **Decided, and what each refuses:**
@@ -51,7 +52,9 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
 - **`detach` erases a link that a delete stamped too, and `attach` gives none back.** What came back was
   the old link, with the role it held. An `attach` over one is a `UniqueViolation` where the key holds
   deleted links too.
-- **No sync without a lock.** Two at once would leave the two lists together.
+- **No sync without a lock, nor under `repeatable read`.** Two at once would leave the two lists together:
+  that level reads the links of before the wait, and a row only locked is no conflict to it. An update of
+  the row that changes nothing would be one, and would fire the app's triggers, an `updated_at` among them.
 - **No `toggle`**, since a request sent twice undoes itself; and no word for `sync(…, [])`, for `attach`,
   nor for `Repo::<PostTag>::update((post, tag))`.
 
@@ -66,8 +69,11 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
 - Two links that swap a unique place are refused by the server at the first of the two, whose constraint
   would have to be `DEFERRABLE`.
 - An end is found by its key, of one column.
+- A pair held by a link its writer may not read, or by one deleted that its key still counts, is a
+  `UniqueViolation` to `attach` and to `sync`: it says that a link is there. The key is the server's, and
+  the pair is one its writer named.
 - `attach` waits for no sync: a link another session makes while a sync runs may stand beside those it
-  was given.
+  was given, and the two may meet in a deadlock, which is worth another run.
 - `sync` compares a text key as Rust does. Under a collation that folds case, which the boot refuses, a
   key given in another case is erased and made again.
 - `updated_at` of the row its links change does not move: the app writes a column of its own.

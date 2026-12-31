@@ -1,17 +1,26 @@
 //! Covers `src/repo_sync.rs`: the links of a row, made those it is given.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_authz::{Read, Update};
-use nest_rs_database::__private::Link;
-use nest_rs_orm::__private::{Repo, RepoError, Synced};
+use nest_rs_authz::{Create, Delete, Read, Update};
+use nest_rs_core::Secret;
+use nest_rs_database::__private::{
+    BelongsTo, BelongsToMany, Date, Decimal, Json, Link, LocalDateTime, Time, Timestamp,
+};
+use nest_rs_orm::__private::{Repo, RepoError, Synced, retry_on_conflict};
+use nest_rs_orm_macros::{column_enum, column_group, condition, entity};
+use uuid::Uuid;
 
 use crate::BLOG;
-use crate::blog::{For, Post, PostTag, TAGS, Tag, ability, forbidden, unit, unknown};
+use crate::blog::{Failed, For, Post, PostTag, TAGS, Tag, ability, forbidden, unit, unknown};
 use crate::lab::Lab;
 use crate::link::{ALONE, editor, held, refused, tags, unpinner};
 use crate::projects::{Membership, PROJECTS, Person, Project, Seat};
 use crate::repo_chunks::WAITS_FOR_A_LOCK;
+use crate::retry::lab_with;
 
 /// The links given, and those their caller does not see, against a model of each post.
 #[tokio::test]
@@ -134,48 +143,63 @@ async fn the_links_of_a_row_become_those_given() {
     none.await.expect("synced");
 }
 
-/// The second waits for the first, then reads what it left: the links are those of one, never of both.
-#[tokio::test]
-async fn two_syncs_of_one_row_leave_the_links_of_one() {
-    let mut lab = Lab::holding(BLOG).await;
+/// What the second of two syncs of the post 100 is answered, `[1, 2]` then `[3]`, where it began before
+/// the first was kept, and the links they leave.
+async fn crossed(lab: &mut Lab) -> (Result<Synced<PostTag>, Failed>, Vec<i64>) {
     lab.execute(TAGS).await;
     lab.execute("DELETE FROM post_tag WHERE post_id = 100")
         .await;
-    let sync = |tags: [i64; 2]| {
-        Repo::sync(
-            Post::tags,
-            100,
-            tags.map(|tag| Link::to(tag).set(PostTag::position, 0)),
-        )
-    };
+    let link = |tag| Link::to(tag).set(PostTag::position, 0);
     let (made, first) = tokio::sync::oneshot::channel();
     let (go, held_until) = tokio::sync::oneshot::channel::<()>();
     let one = tokio::spawn(unit(lab.pool(), editor(), async move {
-        sync([1, 2]).await?;
+        Repo::sync(Post::tags, 100, [1, 2].map(link)).await?;
         made.send(()).expect("told");
         held_until.await.expect("let go");
         Ok(())
     }));
     first.await.expect("the first is written");
-    let other = tokio::spawn(unit(
-        lab.pool(),
-        editor(),
-        async move { sync([2, 3]).await },
-    ));
+    let other = async move { Repo::sync(Post::tags, 100, [link(3)]).await };
+    let other = tokio::spawn(unit(lab.pool(), editor(), other));
     lab.until_true(WAITS_FOR_A_LOCK).await;
     go.send(()).expect("told");
     one.await.expect("run").expect("synced");
-    let other = other.await.expect("run").expect("synced");
+    let other = other.await.expect("run");
+    let left = held(lab, 100).await;
+    (other, left.into_iter().map(|link| link.0).collect())
+}
+
+/// The second waits for the first, then reads what it left: the links are those of one, never of both.
+#[tokio::test]
+async fn two_syncs_of_one_row_leave_the_links_of_one() {
+    let mut lab = Lab::holding(BLOG).await;
+    let (other, left) = crossed(&mut lab).await;
+    let other = other.expect("synced");
     assert_eq!(
         (tags(&other.attached), tags(&other.detached)),
-        (vec![(3, 0)], vec![(1, 0)])
+        (vec![(3, 0)], vec![(1, 0), (2, 0)])
     );
-    let left: Vec<i64> = held(&mut lab, 100)
-        .await
-        .into_iter()
-        .map(|link| link.0)
-        .collect();
-    assert_eq!(left, [2, 3]);
+    assert_eq!(left, [3]);
+}
+
+#[tokio::test]
+async fn a_sync_that_would_read_the_links_of_before_is_run_again_or_refused() {
+    let mut lab = lab_with("default_transaction_isolation = 'serializable'").await;
+    let (other, left) = crossed(&mut lab).await;
+    let lost = matches!(other, Err(Failed::Repo(RepoError::SerializationFailure(_))));
+    assert_eq!((lost, left), (true, vec![1, 2]));
+    let mut lab = lab_with("default_transaction_isolation = 'repeatable read'").await;
+    lab.execute(TAGS).await;
+    let before = held(&mut lab, 100).await;
+    let met = unit(lab.pool(), editor(), async {
+        Repo::sync(Post::tags, 100, Vec::<i64>::new()).await
+    });
+    assert_eq!(
+        refused(met.await),
+        "a sync reads the links of a row once it holds it, and `repeatable read` shows those of before: \
+         run it under `read committed` or `serializable`"
+    );
+    assert_eq!(held(&mut lab, 100).await, before);
 }
 
 /// A sync waits for who erases one of the links, and finds it gone: it is neither refused nor told.
@@ -334,6 +358,20 @@ async fn a_link_to_a_row_out_of_reach_stands_as_it_was() {
         ),
         (vec![(3, 3)], vec![], vec![(1, 1)])
     );
+    // The pair is taken, and nothing more is told of who holds it.
+    let place = |tag| Link::to(tag).set(PostTag::position, tag);
+    let attached = unit(lab.pool(), editor(), async {
+        let made = Repo::attach(Post::tags, 100, [place(2)]);
+        made.await.map(drop)
+    });
+    let synced = unit(lab.pool(), editor(), async {
+        let synced = Repo::sync(Post::tags, 100, [place(3), place(2)]);
+        synced.await.map(drop)
+    });
+    for met in [attached.await, synced.await] {
+        let taken = matches!(met, Err(Failed::Repo(RepoError::UniqueViolation(_))));
+        assert!(taken, "{met:?}");
+    }
     let left: Vec<i64> = held(&mut lab, 100)
         .await
         .iter()
@@ -442,6 +480,254 @@ async fn a_link_made_meanwhile_says_what_the_sync_does() {
         held(&mut lab, 100).await,
         [(1, 10, false, 1, false), (2, 20, false, 1, false)]
     );
+}
+
+/// It is met, then erased by another session before the sync holds it: nothing says its writer may not.
+#[tokio::test]
+async fn a_link_met_then_erased_is_a_race_and_no_refusal() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    // Reads one link once the other session lets go of the name.
+    lab.execute(
+        "DELETE FROM post_tag; CREATE FUNCTION let_go() RETURNS boolean LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_advisory_xact_lock(7); RETURN true; END $$",
+    )
+    .await;
+    let mut other = lab.session().await;
+    let link = "SELECT pg_advisory_lock(7); BEGIN; INSERT INTO post_tag VALUES (100, 1, 1, 0, false, NULL)";
+    crate::lab::run(&mut other, link).await;
+    let writer = For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, (Post, Tag));
+        org.can((Create, Update, Delete), PostTag);
+        org.can(Read, PostTag).when(condition!("let_go()"));
+    }));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let ran = Arc::clone(&runs);
+    let waits = tokio::spawn(unit(lab.pool(), writer, async move {
+        retry_on_conflict(|| {
+            ran.fetch_add(1, Ordering::Relaxed);
+            Repo::sync(Post::tags, 100, [Link::to(1).set(PostTag::position, 5)]).into_future()
+        })
+        .await
+    }));
+    lab.until_true(WAITS_FOR_A_LOCK).await;
+    crate::lab::run(&mut other, "COMMIT").await;
+    let met = "SELECT count(*) = 1 FROM pg_stat_activity \
+               WHERE datname = current_database() AND wait_event = 'advisory'";
+    lab.until_true(met).await;
+    let gone = "DELETE FROM post_tag; SELECT pg_advisory_unlock(7)";
+    crate::lab::run(&mut other, gone).await;
+    let synced = waits.await.expect("run").expect("synced, run again");
+    assert_eq!(
+        (tags(&synced.attached), synced.updated.len()),
+        (vec![(1, 5)], 0)
+    );
+    assert_eq!(runs.load(Ordering::Relaxed), 2);
+}
+
+/// Its writer is asked for no grant to change it.
+#[tokio::test]
+async fn a_link_made_meanwhile_as_it_is_given_stands() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag").await;
+    let mut other = lab.session().await;
+    let link = "BEGIN; INSERT INTO post_tag VALUES (100, 1, 1, 0, false, NULL)";
+    crate::lab::run(&mut other, link).await;
+    let writer = For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, (Post, Tag, PostTag));
+        org.can(Create, PostTag);
+    }));
+    let sync = async { Repo::sync(Post::tags, 100, [Link::to(1).set(PostTag::position, 0)]).await };
+    let waits = tokio::spawn(unit(lab.pool(), writer, sync));
+    lab.until_true(WAITS_FOR_A_LOCK).await;
+    crate::lab::run(&mut other, "COMMIT").await;
+    let synced = waits.await.expect("run").expect("synced");
+    assert!(synced.attached.is_empty() && synced.updated.is_empty());
+}
+
+#[column_enum(type = "mood")]
+enum Mood {
+    Calm,
+    Loud,
+}
+
+#[column_group]
+struct Spot {
+    room: String,
+    shelf: Option<i32>,
+}
+
+#[entity]
+struct Reader {
+    id: i64,
+    books: BelongsToMany<Book, Loan>,
+}
+
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+#[entity]
+struct Book {
+    id: i64,
+}
+
+/// A link that holds a column of each type.
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+#[entity]
+struct Loan {
+    #[column(key)]
+    reader_id: i64,
+    reader: BelongsTo<Reader>,
+    #[column(key)]
+    book_id: i64,
+    book: BelongsTo<Book>,
+    tiny: Option<i8>,
+    small: Option<i16>,
+    medium: Option<i32>,
+    yes: Option<bool>,
+    near: Option<f32>,
+    exact: Option<f64>,
+    host: Option<IpAddr>,
+    price: Option<Decimal>,
+    day: Option<Date>,
+    hour: Option<Time>,
+    local: Option<LocalDateTime>,
+    at: Option<Timestamp>,
+    bytes: Option<Vec<u8>>,
+    token: Option<Uuid>,
+    name: Option<String>,
+    secret: Option<Secret<String>>,
+    mood: Option<Mood>,
+    held: Option<Json<serde_json::Value>>,
+    large: Option<Json<u128>>,
+    spot: Option<Spot>,
+    names: Option<Vec<String>>,
+    prices: Option<Vec<Decimal>>,
+    moods: Option<Vec<Mood>>,
+    note: Option<String>,
+}
+
+const LOANS: &str = "\
+CREATE TYPE mood AS ENUM ('calm', 'loud');
+CREATE TABLE reader (id bigint PRIMARY KEY); CREATE TABLE book (id bigint PRIMARY KEY);
+CREATE TABLE loan (reader_id bigint REFERENCES reader, book_id bigint REFERENCES book, tiny int2,
+    small int2, medium int4, yes bool, near float4, exact float8, host inet, price numeric, day date,
+    hour time, local timestamp, at timestamptz, bytes bytea, token uuid, name varchar(20), secret text, mood mood,
+    held jsonb, large jsonb, spot_room text, spot_shelf int4, names text[], prices numeric[],
+    moods mood[], note text, PRIMARY KEY (reader_id, book_id));
+INSERT INTO reader VALUES (1); INSERT INTO book VALUES (1);";
+
+/// Whoever may only read a link says of it what stands, in any words of its own.
+#[tokio::test]
+async fn a_value_of_any_type_given_as_it_stands_is_not_written() {
+    let mut lab = Lab::new().await;
+    lab.execute(LOANS).await;
+    macro_rules! twice {
+        ($($column:ident: $first:expr, $again:expr;)+) => {{
+            let link = || Link::<i64, Loan, _>::to(1);
+            let made = link()$(.set(Loan::$column, $first))+;
+            let made = unit(lab.pool(), For::Job, async {
+                Repo::<Reader>::unscoped().attach(Reader::books, 1, [made]).await
+            });
+            made.await.expect("a link");
+            let mut written = Vec::new();
+            $(
+                let reader = For::Caller(ability(|rules| {
+                    rules.can(Read, (Reader, Book, Loan));
+                }));
+                let again = Link::to(1).set(Loan::$column, $again);
+                let synced = unit(lab.pool(), reader, async {
+                    Repo::sync(Reader::books, 1, [again]).await
+                });
+                if !synced.await.is_ok_and(|synced| synced.updated.is_empty()) {
+                    written.push(stringify!($column));
+                }
+            )+
+            written
+        }};
+    }
+    let spot = || Spot {
+        room: "a".into(),
+        shelf: None,
+    };
+    let at = |text: &str| text.parse::<Timestamp>().expect("an instant");
+    let hour = |text: &str| text.parse::<Time>().expect("an hour");
+    let local = |text: &str| text.parse::<LocalDateTime>().expect("a time");
+    let price = |text: &str| text.parse::<Decimal>().expect("a number");
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("a document");
+    let day = "2026-01-01".parse::<Date>().expect("a day");
+    let written = twice! {
+        tiny: 1_i8, 1_i8;
+        small: 2_i16, 2_i16;
+        medium: 3, 3;
+        yes: true, true;
+        near: 0.1_f32, 0.1_f32;
+        exact: 0.0, -0.0;
+        host: IpAddr::from([127, 0, 0, 1]), IpAddr::from([127, 0, 0, 1]);
+        price: price("1.50"), price("1.5");
+        day: day, day;
+        hour: hour("10:30:00.123456789"), hour("10:30:00.123456789");
+        local: local("2026-01-01T10:30:00.123456789"), local("2026-01-01T10:30:00.123456789");
+        at: at("2026-01-01T23:30:00.123456789Z"), at("2026-01-02T00:30:00.123456789+01:00");
+        bytes: vec![0, 255], vec![0, 255];
+        token: Uuid::nil(), Uuid::nil();
+        name: "Zoé", "Zoé";
+        secret: Secret::new("k3y".to_owned()), Secret::new("k3y".to_owned());
+        mood: Mood::Loud, Mood::Loud;
+        held: Json(json(r#"{"b": [["z", 1]], "a": 1.50, "c": "é\n", "d": 1e300}"#)),
+            Json(json(r#"{"a": 1.5, "b": [["z", 1.0]], "c": "\u00e9\n", "d": 1e300}"#));
+        large: Json(u128::MAX), Json(u128::MAX);
+        spot: spot(), spot();
+        names: vec!["a,b".to_owned()], vec!["a,b".to_owned()];
+        prices: vec![price("1.50")], vec![price("1.5")];
+        moods: vec![Mood::Loud, Mood::Calm], vec![Mood::Loud, Mood::Calm];
+        note: None::<String>, None::<String>;
+    };
+    assert_eq!(written, [""; 0]);
+    // The two are one float, and not one document.
+    let changed = unit(lab.pool(), For::Job, async {
+        let one = [Link::to(1).set(Loan::large, Json(u128::MAX - 1))];
+        Repo::<Reader>::unscoped().sync(Reader::books, 1, one).await
+    });
+    assert_eq!(changed.await.expect("synced").updated.len(), 1);
+}
+
+/// It would be told as changed, and stand no more.
+#[tokio::test]
+async fn no_link_is_deleted_by_what_it_says() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag; INSERT INTO post_tag VALUES (100, 1, 1, 0, false, NULL)")
+        .await;
+    let posts = Repo::<Post>::unscoped;
+    let said = "rows[1]: `PostTag.deleted_at` is not written: a row is met among the live ones, and this one is \
+                inserted deleted: insert it alone";
+    for tag in [1, 2] {
+        let links = || {
+            let link = |tag| {
+                let link = Link::to(tag).set(PostTag::position, 0);
+                link.set(PostTag::org_id, 1)
+            };
+            let deleted = link(tag).set(PostTag::deleted_at, Some(Timestamp::now()));
+            [link(3).set(PostTag::deleted_at, None::<Timestamp>), deleted]
+        };
+        let met = unit(lab.pool(), For::Job, async {
+            posts().sync(Post::tags, 100, links()).await
+        });
+        assert_eq!(refused(met.await), said);
+        let met = unit(lab.pool(), For::Job, async {
+            posts().attach(Post::tags, 100, links()).await
+        });
+        assert_eq!(refused(met.await), said);
+    }
+    assert_eq!(held(&mut lab, 100).await, [(1, 0, false, 1, false)]);
 }
 
 /// The links of one role, and those keyed by a column of their own, whose pair a deleted one holds too.

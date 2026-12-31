@@ -145,6 +145,11 @@ impl<E: Entity> Repo<E> {
     /// Both ends are live rows its caller may read, or the whole is refused: a key to one that is not is a
     /// [`RepoError::UnknownReference`]. A link is written as any row of its entity is, under the grants of its caller.
     ///
+    /// Where a link they may not read holds the pair, or one deleted that its key still counts, the write is a
+    /// [`RepoError::UniqueViolation`]: it tells that a link is there, and nothing of it. An `attach` and a
+    /// [`sync`](Self::sync) of one row at once may wait for each other, and one of them is then a
+    /// [`RepoError::SerializationFailure`], which [`retry_on_conflict`](crate::retry::retry_on_conflict) runs again.
+    ///
     /// `relation` is written through where the two columns of its links and those its filter holds to one
     /// value are together their key, or a unique index's, and it asks nothing more: `owners`, of a
     /// `Membership` keyed by its project, its person and its role. Each link made says those values. Any
@@ -222,10 +227,14 @@ impl<E: Entity> Repo<E> {
     /// Make `links` those by which `relation` reaches rows from the one whose key is `id`: those left out are
     /// erased, those that say something else changed, and those that do not stand yet made.
     ///
-    /// It is whole or not at all, and two of one row run one after the other. What a [`Link`] does not say,
-    /// or says as it stands, is not written, but a column its caller may not read, whose value a refusal would
-    /// tell. A link its caller may not read, or to a row they may not, is neither touched nor told; one they
-    /// may read, and not erase or change, is a [`RepoError::Forbidden`]. `relation` is one that
+    /// It is whole or not at all, and two of one row run one after the other. `repeatable read` is refused, since
+    /// the second would read the links of before the first. An `attach` of the row at once, or a session that
+    /// erases a link as it is changed, may leave it a [`RepoError::SerializationFailure`], worth another run.
+    ///
+    /// What a [`Link`] does not say, or says as it stands, is not written, but a column its caller may not read,
+    /// whose value a refusal would tell. A link they may not read, or to a row they may not, is neither touched
+    /// nor told, but by the [`RepoError::UniqueViolation`] of one given over it, as [`attach`](Self::attach)
+    /// says. One they may read, and not erase or change, is a [`RepoError::Forbidden`]. `relation` is one that
     /// [`attach`](Self::attach) writes through, and a refusal is of the link at its place among those given.
     pub fn sync<T: Entity, L: Writable>(
         relation: Relation<E, BelongsToMany<T, L>>,

@@ -206,6 +206,17 @@ impl EntityInfo {
         EngineError::met(ErrorClass::Refused, said)
     }
 
+    /// That a relation is not written through where the two columns of a link, its `key`, are not
+    /// unique together.
+    pub(crate) fn unique_by_one(&self, key: &[ColumnName]) -> EngineError {
+        let said = format!(
+            "a relation is written through where the two columns of its links are unique together, \
+             and here one is alone: make {} unique together",
+            self.fields(key)
+        );
+        EngineError::met(ErrorClass::Unwritable, said)
+    }
+
     /// The field the column at `place` is read into, alone or with the rest of its group:
     /// `Customer.shipping.city`.
     pub fn field(&self, place: usize) -> String {

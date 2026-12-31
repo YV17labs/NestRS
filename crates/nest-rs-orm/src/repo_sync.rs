@@ -7,7 +7,8 @@ use std::slice;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Changeset, EngineError, Entity, Key, Lease, LinksOf, ReadAs, RowReader, Value, Writable,
+    Changeset, Criteria, EngineError, Entity, Key, Lease, LinksOf, ReadAs, RowReader, Value,
+    Writable,
 };
 use nest_rs_database::atomic;
 use nest_rs_orm_macros::expression;
@@ -20,7 +21,7 @@ use crate::repo_insert_many_or_existing::RepoInsertManyOrExisting;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_update::{RepoUpdate, Set};
-use crate::repo_write::{RepoWrite, unfound};
+use crate::repo_write::{LOST, RepoWrite, unfound};
 use crate::synced::Synced;
 
 /// The links of a row, made those it is given, as [`Repo::sync`](crate::repo::Repo::sync) says.
@@ -57,19 +58,14 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
         for (at, key) in keys.iter().enumerate() {
             new.entry(Key(slice::from_ref(key))).or_insert(at);
         }
-        let stand = RepoSelect::<L>::of_criteria(
-            self.scope.by(Action::Read),
-            self.links.standing(keys.clone()),
-            ReadAs::new(standing::<L>),
-        );
         let mut synced = Synced {
             attached: Vec::new(),
             updated: Vec::new(),
             detached: Vec::new(),
         };
         let (mut gone, mut changed) = (Vec::new(), Vec::new());
-        let stand = stand.for_update().all().await?.into_iter();
-        let (held, stand): (Vec<Vec<Value>>, Vec<L>) = stand.unzip();
+        let stand = self.stood(self.links.standing(keys.clone())).await?;
+        let (held, stand): (Vec<Vec<Value>>, Vec<L>) = stand.into_iter().unzip();
         // What its caller may not read is written whatever it holds, or its refusal would tell.
         let said = entity.columns.iter().map(|column| column.name);
         let said = said.filter(|name| self.given.iter().any(|given| given.gives(*name)));
@@ -102,10 +98,18 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
             match made {
                 Insertion::New(link) => synced.attached.push(link),
                 // Another session linked it since they were read.
-                Insertion::Existing(_) if self.said(at).is_empty() => {}
                 Insertion::Existing(_) => {
-                    let changed = self.change(at, &keys[at], self.said(at));
-                    synced.updated.push(changed.await?);
+                    let stood = self.stood(self.links.found(vec![keys[at].clone()]));
+                    let Some((held, _)) = stood.await?.pop() else {
+                        // And another erased it.
+                        let lost = async |lease: &mut Lease| Err(lease.lost(LOST).into());
+                        return RepoWrite::begin().await?.run(lost).await;
+                    };
+                    let changes = self.said(at).changing(entity, &held, &withheld);
+                    if !changes.is_empty() {
+                        let changed = self.change(at, &keys[at], changes);
+                        synced.updated.push(changed.await?);
+                    }
                 }
             }
         }
@@ -123,14 +127,28 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
         Ok(())
     }
 
+    /// Those of its links that are `found`, each with what it holds, and held.
+    async fn stood(&self, found: Criteria) -> Result<Vec<(Vec<Value>, L)>, RepoError> {
+        let read = ReadAs::new(standing::<L>);
+        let stood = RepoSelect::<L>::of_criteria(self.scope.by(Action::Read), found, read);
+        stood.for_update().all().await
+    }
+
     /// Hold the row whose links they are, where its caller may read it.
     async fn hold(&self) -> Result<(), RepoError> {
         let (reads, asked) = (self.scope.by(Action::Read), self.links.row());
         let mut row = asked.clone();
-        let read = row.select::<E, _>(expression!("true" as bool));
+        // It reads the links as they stood before it waited for the row.
+        let before = expression!(
+            "pg_catalog.current_setting('transaction_isolation') \
+             OPERATOR(pg_catalog.=) 'repeatable read'" as bool
+        );
+        let read = row.select::<E, _>(before);
         let row = RepoSelect::<E>::of_criteria(reads, row, read).for_update();
-        if row.one().await?.is_some() {
-            return Ok(());
+        match row.one().await? {
+            Some(true) => return Err(self.links.read_before().into()),
+            Some(false) => return Ok(()),
+            None => {}
         }
         if let RepoScope::Everyone = self.scope {
             return Err(self.links.missing().map_or(RepoError::NotFound, Into::into));

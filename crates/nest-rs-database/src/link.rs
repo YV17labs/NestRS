@@ -11,6 +11,7 @@ use crate::entity::{EntityInfo, KeyValue};
 use crate::expression::Expr;
 use crate::relation::Related;
 use crate::settable::{Granted, Settable};
+use crate::table::DELETED;
 use crate::value::{Ordered, Value};
 
 /// A row to link by a `BelongsToMany`, found by its key, and what its link, a row of `L`, says beside. A key
@@ -73,10 +74,15 @@ const UNSAID: &str = "each link holds it: say it, `Link::to(id).set(PostTag::pos
 const MORE: &str = "a relation is written through where it holds the other columns of its links' key to one value \
                     each, and asks nothing more: this one is read alone, link by one that asks nothing";
 
+const BEFORE: &str = "a sync reads the links of a row once it holds it, and `repeatable read` shows those of before: \
+                      run it under `read committed` or `serializable`";
+
 /// The links by which a relation reaches rows from one, for a write of them.
 #[derive(Clone)]
 pub struct LinksOf {
     entity: &'static EntityInfo,
+    /// Why they are read alone, where they are.
+    unwritable: Option<EngineError>,
     /// What each says, whatever it links: the row it is of, then what the relation holds it to.
     each: Vec<(ColumnName, Value)>,
     /// The row it is of.
@@ -87,7 +93,7 @@ pub struct LinksOf {
 
 impl LinksOf {
     /// Those of `entity` that say `each`, of `row` and pointing to `reached`, `alone` where the relation asks
-    /// nothing more. A value refused stands in their statements where it does not, and none is sent.
+    /// nothing more.
     pub(crate) fn new(
         entity: &'static EntityInfo,
         each: Vec<(ColumnName, Value)>,
@@ -96,15 +102,20 @@ impl LinksOf {
     ) -> Self {
         let mut links = Self {
             entity,
+            unwritable: None,
             each,
             row,
             reached,
         };
-        if !alone || !entity.is_unique(&links.key()) {
-            for (column, value) in &mut links.each {
-                *value = Value::Refused(entity.columns[entity.place(*column)].sql, MORE);
+        let key = links.key();
+        links.unwritable = match alone && entity.is_unique(&key) {
+            true => None,
+            // Of the two that link, which several links never hold alike, one is unique alone.
+            false if alone && key.len() == 2 && entity.tells_apart(&key) => {
+                Some(entity.unique_by_one(&key))
             }
-        }
+            false => Some(EngineError::met(ErrorClass::Unwritable, MORE)),
+        };
         links
     }
 
@@ -140,6 +151,13 @@ impl LinksOf {
                     row.fill(column.name, Value::Refused(column.sql, UNSAID));
                 }
             }
+            if let Some(deleted) = self.entity.deleted_at.map(|at| &self.entity.columns[at])
+                && row
+                    .whole(deleted.name)
+                    .is_some_and(|at| !matches!(at, Expr::Value(Value::Null(_))))
+            {
+                row.fill(deleted.name, Value::Refused(deleted.sql, DELETED));
+            }
             row
         };
         links.into_iter().map(Into::into).map(row).collect()
@@ -147,10 +165,12 @@ impl LinksOf {
 
     /// Refuse a relation that is read alone, whatever is linked by it.
     pub fn writable(&self) -> Result<(), EngineError> {
-        let why = self.each.iter().find_map(|(_, value)| value.unwritable());
-        why.map_or(Ok(()), |why| {
-            Err(EngineError::met(ErrorClass::Unwritable, why))
-        })
+        self.unwritable.clone().map_or(Ok(()), Err)
+    }
+
+    /// That a sync would read them as they stood before it held their row.
+    pub fn read_before(&self) -> EngineError {
+        EngineError::met(ErrorClass::Refused, BEFORE)
     }
 
     /// That the row each is of is not there, as the key to it says so.

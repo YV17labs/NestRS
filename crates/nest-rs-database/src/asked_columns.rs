@@ -1,6 +1,6 @@
 //! [`AskedColumns`] — which columns a statement asks of the rows it reads.
 
-use std::mem;
+use std::{iter, mem};
 
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
@@ -180,7 +180,36 @@ impl AskedColumns {
     }
 }
 
-/// Each word of `text`, SQL an app wrote.
+/// Each name in `text`, SQL an app wrote: what stands between single quotes holds none, nor is one the
+/// type a `::` turns a value into.
 pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|letter: char| letter.is_ascii() && !letter.is_ascii_alphanumeric() && letter != '_')
+    let mut rest = text;
+    iter::from_fn(move || {
+        loop {
+            if let Some(quoted) = rest.strip_prefix('\'') {
+                rest = quoted.split_once('\'').map_or("", |(_, after)| after);
+            } else if let Some(typed) = rest.strip_prefix("::") {
+                let typed = typed.trim_start();
+                rest = name(typed).map_or(typed, |(_, after)| after);
+            } else if let Some((name, after)) = name(rest) {
+                rest = after;
+                return Some(name);
+            } else {
+                let mut letters = rest.chars();
+                letters.next()?;
+                rest = letters.as_str();
+            }
+        }
+    })
+}
+
+/// The name `text` starts with, out of its quotes, and what follows it.
+fn name(text: &str) -> Option<(&str, &str)> {
+    if let Some(quoted) = text.strip_prefix('"') {
+        return quoted.split_once('"');
+    }
+    let starts = |letter: char| letter == '_' || letter.is_ascii_alphabetic() || !letter.is_ascii();
+    let end = text.find(|letter| !starts(letter) && !letter.is_ascii_digit());
+    let named = text.starts_with(starts);
+    named.then(|| text.split_at(end.unwrap_or(text.len())))
 }

@@ -273,8 +273,21 @@ fn a_text_asks_for_the_columns_it_names_by_hand() {
         ),
         (condition!("post.slug = 'a'"), &["post.slug"]),
         (
-            condition!("home_city = 'votes'"),
-            &["post.home_city", "post.votes"],
+            condition!("home_city = 'votes' OR 'it''s a slug, title' = 'b'"),
+            &["post.home_city"],
+        ),
+        (
+            condition!("'a' || slug = 'b' AND \"it's\" < title AND 'c' = home_city"),
+            &["post.slug", "post.title", "post.home_city"],
+        ),
+        // Nor is a type one.
+        (
+            condition!("title::votes = 'a' OR {Post::slug}:: \"title\" = 'b'"),
+            &["post.title", "post.slug"],
+        ),
+        (
+            condition!("(slug::votes).title > 1"),
+            &["post.slug", "post.title"],
         ),
         (condition!("slug_of(home) > 1 AND slugs = my_slug"), &[]),
         (

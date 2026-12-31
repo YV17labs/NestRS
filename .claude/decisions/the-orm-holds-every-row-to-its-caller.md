@@ -79,7 +79,8 @@ one reads.
 - A column that a text of `condition!` or `expression!` names by hand is asked for as one in its
   slots, and of the row the server reads it off: the nearest around that has one of that name, and each
   joined to it, which a lock reads apart. Inside a select or a relation, `has(condition!("slug = 'a'"))`
-  reads the outer row where the inner has no `slug`.
+  reads the outer row where the inner has no `slug`. A word between single quotes names none, nor a
+  type after `::`.
 - What a statement names beside a row starts with `nestrs_`, which no column does and no text may name: a
   column an app called `v` was read as the value of a select around it, and a delete took three rows
   for one.

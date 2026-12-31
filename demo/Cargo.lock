@@ -3092,6 +3092,7 @@ version = "7.0.0"
 dependencies = [
  "futures-util",
  "nest-rs-core",
+ "pin-project-lite",
  "tokio",
  "tracing",
  "uuid",

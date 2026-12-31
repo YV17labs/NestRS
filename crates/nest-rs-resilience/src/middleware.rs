@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use http::Extensions;
 use nest_rs_core::{Instance, Unnamed};
-use nest_rs_database::__private::is_in_doubt;
 use nest_rs_reqwest::__private::{Resent, Traced, asked};
 use reqwest::header::HeaderName;
 use reqwest::{Request, Response, ResponseBuilderExt};
@@ -24,7 +23,7 @@ use crate::class;
 use crate::error::{ResilienceError, ResilienceRefusal};
 use crate::held::Held;
 use crate::policy::ResiliencePolicy;
-use crate::run::Run;
+use crate::run::{Over, Run};
 use crate::verdict::{Ended, Verdict};
 
 /// The header a client sends to make a request it could not otherwise replay
@@ -267,9 +266,11 @@ where
         },
         Ended::Refused(refusal) => {
             let refusal = run.finish(refusal);
-            Err(Error::middleware(match run.resent() {
-                0 => ResilienceError::<Infallible>::refused(refusal, run.instance()),
-                _ => ResilienceError::<Infallible>::refused_once_sent(refusal, run.instance()),
+            let over = run.unless_in_doubt(Over::Refused(refusal), &*call);
+            Err(Error::middleware(match (over, run.resent()) {
+                (Over::InDoubt, _) => ResilienceError::<Infallible>::InDoubt,
+                (_, 0) => ResilienceError::refused(refusal, run.instance()),
+                _ => ResilienceError::refused_once_sent(refusal, run.instance()),
             }))
         }
         Ended::Unwound(payload) => resume_unwind(payload),
@@ -332,8 +333,7 @@ pub(crate) struct TracedOutside;
 /// middleware's fail, whatever status or problem the latter holds, and what
 /// sent nothing counts in neither direction — a refusal unsent a policy below
 /// made, and a header refused below, of the client's request a middleware
-/// writes or of a middleware's own. A commit in doubt below fails, and is not
-/// sent again. What each
+/// writes or of a middleware's own. What each
 /// failed on is read where it is told ([`Statuses`]'s `failure`): a transport
 /// failure as its chain, without the URL it was sent to, a status by its code.
 fn judged(answer: &Result<Response>) -> Verdict {
@@ -344,7 +344,6 @@ fn judged(answer: &Result<Response>) -> Verdict {
         Ok(_) => Verdict::Succeeded,
         Err(error) => match class::read(error, None) {
             reading if !reading.fails() => Verdict::Ignored,
-            _ if is_in_doubt(error) => Verdict::Final,
             reading => Verdict::Failed {
                 asked: reading.asked,
             },
@@ -617,25 +616,66 @@ mod tests {
         }
     }
 
-    /// A middleware below whose own write ended on a commit in doubt: the request sent
-    /// again makes that write twice.
-    #[test]
-    fn a_commit_in_doubt_below_is_a_failure_never_sent_again() {
-        use nest_rs_core::__private::OpaqueCause;
-        use nest_rs_database::{AtomicError, UnhonouredError};
+    /// Writes each request it is handed in a transaction of its own, whose `COMMIT` is `lost`,
+    /// or answers nothing: a middleware after the policy's.
+    struct Auditing {
+        audits: Arc<AtomicU32>,
+        lost: bool,
+    }
 
-        for (why, verdict) in [
-            (UnhonouredError::IN_DOUBT, Verdict::Final),
-            (
-                UnhonouredError::retryable("a conflict"),
-                Verdict::Failed { asked: None },
-            ),
-        ] {
-            let block = || AtomicError::Database(Box::new(why));
-            let opaque = OpaqueCause::because("the audit was not kept", block());
-            for error in [Error::middleware(block()), Error::middleware(opaque)] {
-                assert_eq!(judged(&Err(error)), verdict);
+    #[async_trait::async_trait]
+    impl Middleware for Auditing {
+        async fn handle(
+            &self,
+            _req: Request,
+            _extensions: &mut Extensions,
+            _next: Next<'_>,
+        ) -> Result<Response> {
+            use nest_rs_core::__private::OpaqueCause;
+            use nest_rs_database::{AtomicError, UnhonouredError, UnseenCommit};
+
+            self.audits.fetch_add(1, Ordering::SeqCst);
+            let commit = UnseenCommit::sent();
+            if !self.lost {
+                return std::future::pending().await;
             }
+            commit.lost();
+            let why = AtomicError::Database(Box::new(UnhonouredError::IN_DOUBT));
+            let opaque = OpaqueCause::because("the audit was not kept", why);
+            Err(Error::middleware(opaque))
+        }
+    }
+
+    /// The request sent again would be written twice: it fails once, as the middleware failed it or
+    /// in doubt where the policy cut it, and nothing around sends it again either.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_in_doubt_below_is_a_failure_never_sent_again() {
+        for lost in [true, false] {
+            let config = crate::ResilienceConfig {
+                retries: Some(2),
+                ..crate::ResilienceConfig::default()
+            };
+            let policy =
+                Arc::new(ResiliencePolicy::<Unnamed>::new(&config).expect("a valid policy"));
+            let audits = Arc::new(AtomicU32::new(0));
+            let client = reqwest_middleware::ClientBuilder::new(reqwest::Client::new())
+                .with(ResilienceMiddleware::new(Arc::clone(&policy)))
+                .with(Auditing {
+                    audits: Arc::clone(&audits),
+                    lost,
+                })
+                .build();
+            let failed = client.get("https://upstream.example/").send().await;
+            let failed = failed.expect_err("nothing vouches for its audit");
+            let cut = match &failed {
+                Error::Middleware(met) => met.downcast_ref::<ResilienceError<Infallible>>(),
+                Error::Reqwest(_) => None,
+            };
+            assert_eq!(matches!(cut, Some(ResilienceError::InDoubt)), !lost);
+            assert!(nest_rs_database::__private::is_in_doubt(&failed));
+            assert_eq!(audits.load(Ordering::SeqCst), 1, "lost: {lost}");
+            let counted = policy.breaker_stats().expect("a breaker");
+            assert_eq!((counted.outcomes, counted.failures), (1, 1));
         }
     }
 

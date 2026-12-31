@@ -490,7 +490,7 @@ async fn a_seeder_that_fails_is_undone_alone_and_the_last() {
     let role = Role::new(&mut lab, "").await;
     let theirs = Seed(seed.0.clone().var(var_name("database", "URL"), &role.url()));
     let end = last_event(&theirs.run("updated --in production", 1));
-    assert_eq!(end["error"], "database error 42501 on table \"country\"");
+    assert_eq!(end["error"], "database error 42501, writing to \"country\"");
 }
 
 #[tokio::test]

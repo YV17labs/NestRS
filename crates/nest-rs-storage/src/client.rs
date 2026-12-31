@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use http::Method;
 use http::header::{HeaderName, HeaderValue};
 use nest_rs_config::ConfigModule;
@@ -29,6 +29,9 @@ use crate::transfer::download;
 /// Bytes buffered before a multipart part is shipped: S3 requires every part
 /// but the last to be at least 5 MiB.
 pub const MULTIPART_PART_SIZE: usize = 5 * 1024 * 1024;
+
+/// Under this, a chunk of an upload is copied beside its neighbours.
+const GATHERED_BELOW: usize = 4096;
 
 /// The lifetimes a SigV4 presigned URL may carry, signed in whole seconds
 /// (`X-Amz-Expires`): S3 refuses a URL past seven days when it is used.
@@ -446,8 +449,7 @@ impl Storage {
         );
 
         let mut stream = std::pin::pin!(stream);
-        let mut pending: Vec<Bytes> = Vec::new();
-        let mut pending_len = 0usize;
+        let mut pending = Part::default();
         while let Some(chunk) = stream.next().await {
             let chunk = match chunk {
                 Ok(chunk) => chunk,
@@ -456,25 +458,20 @@ impl Storage {
                     return Err(StorageError::PutSource(source));
                 }
             };
-            pending_len += chunk.len();
             pending.push(chunk);
-            if pending_len < MULTIPART_PART_SIZE {
+            if pending.len < MULTIPART_PART_SIZE {
                 continue;
             }
-            // S3 bounds a part only from below, so the chunks ship uncopied.
-            let part = upload
-                .get()
-                .put_part(PutPayload::from_iter(pending.drain(..)));
+            let part = upload.get().put_part(pending.take());
             if let Err(e) = self.answered(part).await {
                 upload.abort().await;
                 return Err(self.put_failed(e));
             }
-            pending_len = 0;
         }
 
         // The tail ships even when empty: a multipart upload with no part at all
         // is rejected on completion, so a zero-byte stream still needs one.
-        let tail = upload.get().put_part(PutPayload::from_iter(pending));
+        let tail = upload.get().put_part(pending.take());
         if let Err(e) = self.answered(tail).await {
             upload.abort().await;
             return Err(self.put_failed(e));
@@ -518,6 +515,34 @@ impl Storage {
         bounded(self.config.operation_timeout, self.store.backend, call)
             .await
             .and_then(|answer| answer)
+    }
+}
+
+/// The bytes of a part not shipped yet, as they came: S3 bounds a part only from
+/// below. The chunks under [`GATHERED_BELOW`] are copied into one, since each kept
+/// on its own holds far more than its bytes.
+#[derive(Default)]
+struct Part {
+    chunks: Vec<Bytes>,
+    gathered: BytesMut,
+    len: usize,
+}
+
+impl Part {
+    fn push(&mut self, chunk: Bytes) {
+        self.len += chunk.len();
+        if chunk.len() < GATHERED_BELOW {
+            self.gathered.extend_from_slice(&chunk);
+        } else {
+            let gathered = self.gathered.split().freeze();
+            self.chunks.extend([gathered, chunk]);
+        }
+    }
+
+    fn take(&mut self) -> PutPayload {
+        self.len = 0;
+        self.chunks.push(self.gathered.split().freeze());
+        self.chunks.drain(..).collect()
     }
 }
 
@@ -985,6 +1010,25 @@ mod tests {
             self.0.store(true, Ordering::SeqCst);
             Ok(())
         }
+    }
+
+    #[test]
+    fn small_chunks_of_a_part_are_gathered_and_large_ones_ship_as_they_came() {
+        let mut part = Part::default();
+        let large = Bytes::from(vec![b'l'; GATHERED_BELOW]);
+        for chunk in [&b"ab"[..], b"c"] {
+            part.push(Bytes::from_static(chunk));
+        }
+        part.push(large.clone());
+        for _ in 0..10_000 {
+            part.push(Bytes::from_static(b"d"));
+        }
+        assert_eq!(part.len, 3 + large.len() + 10_000);
+        let shipped = part.take();
+        assert_eq!(shipped.as_ref()[..2], [Bytes::from("abc"), large.clone()]);
+        assert_eq!(shipped.as_ref()[2..], [Bytes::from(vec![b'd'; 10_000])]);
+        assert_eq!(shipped.as_ref()[1].as_ptr(), large.as_ptr(), "uncopied");
+        assert_eq!((part.len, part.take().content_length()), (0, 0));
     }
 
     #[test]

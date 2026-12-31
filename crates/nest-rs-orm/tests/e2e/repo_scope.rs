@@ -2997,6 +2997,84 @@ async fn a_rule_asks_a_select_of_everyones_rows() {
     }
 }
 
+/// The author of 150, found from it: `mal`, 5.
+fn its_author() -> RepoSelect<Author, i64> {
+    let of = Repo::<Author>::unscoped().of(Post::author, 150);
+    of.select(Author::id)
+}
+
+/// A rule asks what a relation reaches from one row by `.of(..)` as by `has`: deleting that row, or one
+/// it reaches, opens nothing and lifts nothing.
+#[tokio::test]
+async fn deleting_what_a_rule_reaches_from_one_row_opens_nothing_and_lifts_nothing() {
+    let policies: [Policy; 4] = [
+        (
+            || barred(Post::author_id.is_in(its_author())),
+            &[110, 120, 130, 140],
+            &[110, 120, 130, 140],
+        ),
+        (
+            || opened(Post::author_id.is_null() | Post::author_id.not_in(its_author())),
+            &[100, 110, 120, 130, 140],
+            &[100, 110, 120, 130, 140],
+        ),
+        (|| opened(Post::author_id.is_in(its_author())), &[150], &[]),
+        (
+            || {
+                let his = Repo::<Post>::unscoped().of(Author::posts, 5);
+                opened(Post::id.is_in(his.select(Post::id)))
+            },
+            &[150],
+            &[],
+        ),
+    ];
+    for (place, (policy, before, after)) in policies.into_iter().enumerate() {
+        let mut lab = Lab::holding(BLOG).await;
+        for (left, deletes) in [
+            (before, "UPDATE post SET deleted_at = now() WHERE id = 150"),
+            (after, "UPDATE author SET deleted_at = now()"),
+            (after, "SELECT 1"),
+        ] {
+            for locked in [false, true] {
+                let read = Repo::<Post>::with_tombstones(Read).order_by(Post::id.asc());
+                let read = read.filter(any_of([100, 110, 120, 130, 140, 150]));
+                let read = read.select(Post::id);
+                let read = unit(lab.pool(), For::Caller(policy()), async {
+                    match locked {
+                        true => read.for_update().all().await,
+                        false => read.all().await,
+                    }
+                });
+                let read = read.await.expect("answers");
+                assert_eq!(read, left, "{place}, locked: {locked}, then {deletes}");
+            }
+            lab.execute(deletes).await;
+        }
+    }
+    // The one chosen gives its place to the next once it is deleted.
+    let posts = Repo::<Post>::unscoped;
+    let latest = || posts().of(Author::latest_post, 1).select(Post::id);
+    let last = || {
+        let last = Author::posts.order_by(Post::id.desc()).limit(1);
+        posts().of(last, 1).select(Post::id)
+    };
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("UPDATE post SET deleted_at = NULL").await;
+    for chosen in [&latest as &dyn Fn() -> RepoSelect<Post, i64>, &last] {
+        for policy in [
+            opened(Post::id.is_in(chosen())),
+            opened(Post::id.not_in(chosen())),
+            barred(Post::id.is_in(chosen())),
+        ] {
+            let read = Repo::<Post>::scoped(Read).select(Post::id);
+            let read = unit(lab.pool(), For::Caller(policy), read.all()).await;
+            let refused = format!("{:?}", read.expect_err("a refusal"));
+            let why = "a rule asks no relation with an order or a bound";
+            assert!(refused.contains(why), "{refused}");
+        }
+    }
+}
+
 /// Under each of them 110, by `ada`, is its caller's to write, and 150, by `mal`, is not.
 #[tokio::test]
 async fn a_rule_that_asks_a_select_holds_every_write() {

@@ -34,15 +34,15 @@ of its builders and of `RowRules` says how each is written.
   accident.
 - A rule's relation finds live rows alone where finding one opens, and deleted ones too where
   finding one bars: in a `cannot`, or under a `!`, two of which undo each other, through every
-  relation nested in it. Read alike in both, a denial was lifted by a soft delete of the row it
-  names, which the one it bars may be allowed to do.
+  relation nested in it, whether `has` asks it or `.of(..)` in a select. Read alike in both, a denial was
+  lifted by a soft delete of the row it names, which the one it bars may be allowed to do.
 - A select inside a statement reads the rows its own word says, `scoped`, `with_tombstones` or
   `unscoped()`, in the unit of the statement around, whose word says nothing for it, nor its own for that
   one. The same holds of each side of a union.
 - A rule asks a select of everyone's rows alone, for the reason a relation of its is of everyone's: one
   of a caller's is refused, at any depth. Where it bars, it reads the deleted rows too.
 - A rule asks no select that has a bound, groups or an aggregate, and no relation with an order or a bound,
-  whichever way it stands. `strikes.count().lt(1)` and the latest post being a draft open where few are
+  by `has` or by `.of(..)`, whichever way it stands. `strikes.count().lt(1)` and the latest post being a draft open where few are
   found, or where one is not: deleting a row would open what it closes. What is left, `is_in` of a plain
   select, `has` and `exists`, opens fewer rows once one is deleted. So a rule asks a relation by the
   last two alone: never by a value of it, null or one less once a row is deleted, nor by a condition

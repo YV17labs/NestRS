@@ -711,9 +711,14 @@ impl Join {
     }
 }
 
-/// The rows of `entity` that a relation written here reaches.
+/// The rows of `entity` that a relation written here reaches: the live ones, and the deleted too where a
+/// rule bars what it finds, or a soft delete would lift the bar.
 fn reachable(entity: &'static EntityInfo, sql: &Sql) -> RowFilter {
-    RowFilter::scoped(sql.reaches()(entity), sql.reaches())
+    let filter = RowFilter::scoped(sql.reaches()(entity), sql.reaches());
+    match sql.bars() {
+        true => filter.with_deleted(),
+        false => filter,
+    }
 }
 
 /// Keep to the live rows of `entity` whose key is one of `keys`, a value for each of its columns.
@@ -857,8 +862,7 @@ const CHOSEN: &str = "a rule asks no relation with an order or a bound: deleting
                       open what it closes. Say it of every row";
 
 /// Whether a row `related` reaches is there, one its reader may read, and meets what is asked: false
-/// where it reaches none. It is a live one, but where a rule bars what it finds: a soft delete of
-/// that row would else lift the bar.
+/// where it reaches none.
 pub(crate) fn related(related: Related, sql: &mut Sql) {
     let Related {
         near,
@@ -876,10 +880,6 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
     }
     let (entity, points) = (target(), sql.row());
     let filter = reachable(entity, sql);
-    let filter = match sql.bars() {
-        true => filter.with_deleted(),
-        false => filter,
-    };
     let holds = |sql: &mut Sql| sql.off(points, |sql| sql.column(near));
     let conditions = mem::take(&mut asked.conditions);
     if !asked.counts_off() {
@@ -948,8 +948,8 @@ pub(crate) fn valued(mut related: Related, sql: &mut Sql) {
     sql.push(")");
 }
 
-/// Whether the row read here is one of those `origin` reaches: from one row alone, live and one
-/// their reader may read, as the rows it reaches are.
+/// Whether the row read here is one of those `origin` reaches: from one row alone, which its reader may
+/// read, as the rows it reaches are.
 pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
     let Origin {
         entity,
@@ -963,6 +963,9 @@ pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
         mut asked,
         ..
     } = related;
+    if sql.is_ruled() && asked.counts_off() {
+        return sql.bind(Value::Refused(SqlType::Bool, CHOSEN));
+    }
     let (entity, target, row) = (entity(), target(), sql.row());
     let (filter, keyed) = (reachable(entity, sql), vec![keyed]);
     if !asked.counts_off() {

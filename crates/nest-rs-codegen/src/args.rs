@@ -20,7 +20,10 @@ pub fn require_str_lit(value: &Expr, attr: &str, key: &str, example: &str) -> sy
             takes_value(
                 attr,
                 Some(key),
-                &format!("a string literal, e.g. `{key} = \"{example}\"`"),
+                &format!(
+                    "a string literal, e.g. `{}`",
+                    with_a_value(key, &format!("\"{example}\""))
+                ),
             ),
         )),
     }

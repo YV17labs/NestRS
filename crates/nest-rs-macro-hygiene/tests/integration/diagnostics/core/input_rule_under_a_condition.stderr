@@ -1,0 +1,11 @@
+error: #[input]: `validate` is written on a line of its own, since this reads it before any condition is known: put the condition on the field as a `#[cfg]`
+  --> tests/integration/diagnostics/core/input_rule_under_a_condition.rs:14:5
+   |
+14 |     #[cfg_attr(all(), validate(skip))]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[input]: `validate` is written on a line of its own, since this reads it before any condition is known: put the condition on the field as a `#[cfg]`
+  --> tests/integration/diagnostics/core/input_rule_under_a_condition.rs:16:5
+   |
+16 |     #[cfg_attr(unix, doc = "Where it goes.", validate(nested))]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

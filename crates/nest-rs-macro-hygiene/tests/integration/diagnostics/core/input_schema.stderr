@@ -1,0 +1,11 @@
+error: unknown #[input] argument `schema(codes)`; expected `function`, `code`, `message` or `skip_on_field_errors`
+ --> tests/integration/diagnostics/core/input_schema.rs:7:39
+  |
+7 | #[validate(schema(function = "check", codes = "late"))]
+  |                                       ^^^^^
+
+error: #[input] requires `schema(function)` — write `schema(function = check)`
+ --> tests/integration/diagnostics/core/input_schema.rs:8:12
+  |
+8 | #[validate(schema(code = "late"))]
+  |            ^^^^^^^^^^^^^^^^^^^^^

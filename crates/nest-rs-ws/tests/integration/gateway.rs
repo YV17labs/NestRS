@@ -1,7 +1,7 @@
 //! `#[messages]`-generated `Gateway::dispatch` — its return-type shapes — and
 //! the address the generated `Discoverable` mounts it at.
 
-use nest_rs_core::{Layer, async_trait, injectable, module};
+use nest_rs_core::{Layer, async_trait, injectable, input, module};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::{StatusCode, header};
 use nest_rs_pipes::{
@@ -59,6 +59,17 @@ impl Pipe for Reject {
 struct NameInput {
     #[validate(length(min = 1))]
     name: String,
+}
+
+#[input]
+struct GuestDto {
+    #[validate(length(min = 1))]
+    name: String,
+}
+
+#[input]
+struct GreetDto {
+    guests: Vec<Option<GuestDto>>,
 }
 
 /// A signup a handler validates itself, the way its service does.
@@ -162,6 +173,12 @@ impl TestGateway {
     #[public]
     async fn named_handler(&self, input: NameInput) -> String {
         input.name
+    }
+
+    #[subscribe_message("greet")]
+    #[public]
+    async fn greet_handler(&self, input: GreetDto) -> usize {
+        input.guests.len()
     }
 
     // `literal` is what the macro can see; `renamed_*` hide the `Result` behind an alias.
@@ -569,6 +586,19 @@ async fn a_payload_whose_type_declares_rules_is_validated_before_the_handler() {
         }
         _ => panic!("expected a validation error frame"),
     }
+}
+
+#[tokio::test]
+async fn a_payloads_fields_are_held_to_the_rules_of_their_types() {
+    let greeted = serde_json::json!({ "guests": [{ "name": "ada" }, null, { "name": "" }] });
+    let refused = TestGateway
+        .dispatch(&WsClient::for_test(), "greet", greeted)
+        .await;
+    let WsReply::Error(refused) = refused else {
+        panic!("the third guest breaks the rule of its type");
+    };
+    let errors = refused.errors.expect("the failing fields");
+    assert_eq!(errors["guests"]["2"]["name"][0]["code"], "length");
 }
 
 #[tokio::test]

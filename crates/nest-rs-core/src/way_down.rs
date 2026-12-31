@@ -24,6 +24,8 @@
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
+#[cfg(unix)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -269,7 +271,15 @@ impl Signals {
 
     #[cfg(unix)]
     fn open() -> std::io::Result<Self> {
+        use signal_hook::consts::{SIGINT, SIGTERM};
         use tokio::signal::unix::{SignalKind, signal};
+        for (signal, of) in [
+            (SIGINT, Received::Interrupt),
+            (SIGTERM, Received::Terminate),
+        ] {
+            let code = usize::from(of.exit_code());
+            signal_hook::flag::register_usize(signal, Arc::clone(&GIVEN), code)?;
+        }
         Ok(Self {
             interrupt: signal(SignalKind::interrupt())?,
             terminate: signal(SignalKind::terminate())?,
@@ -322,6 +332,28 @@ static PROCESS: Mutex<Process> = Mutex::new(Process {
 static ASKED: LazyLock<watch::Sender<Option<Received>>> =
     LazyLock::new(|| watch::Sender::new(None));
 
+/// The exit code of the last signal the process was given, 0 for none: known as the kernel hands it
+/// over, where the watcher tells it once its task runs.
+#[cfg(unix)]
+static GIVEN: LazyLock<Arc<AtomicUsize>> = LazyLock::new(Arc::default);
+
+/// Whether a command was answered what [`GIVEN`] holds: the watcher, late, finds it heard.
+static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+/// The signal the watcher is yet to tell.
+fn given() -> Option<Received> {
+    #[cfg(unix)]
+    let code = GIVEN.load(Ordering::SeqCst);
+    #[cfg(not(unix))]
+    let code = 0;
+    let all = [Received::Interrupt, Received::Terminate];
+    let signal = all
+        .into_iter()
+        .find(|one| usize::from(one.exit_code()) == code)?;
+    ANSWERED.store(true, Ordering::SeqCst);
+    Some(signal)
+}
+
 /// Take the process's first stop signal for `command`, which `main` runs in
 /// place of an app: while one [`StopSignal`] is held, that signal no longer
 /// exits the process, and the next one still does. A signal already received
@@ -345,9 +377,10 @@ pub fn joined_stop_signal() -> StopSignal {
 pub struct StopSignal(watch::Receiver<Option<Received>>);
 
 impl StopSignal {
-    /// The signal, once one came.
+    /// The signal, once one came, told by the watcher or not yet.
     pub fn received(&self) -> Option<Received> {
-        *self.0.borrow()
+        let told = *self.0.borrow();
+        told.or_else(given)
     }
 
     /// Wait for the signal. Cancel safe.
@@ -403,7 +436,7 @@ fn watch_process() -> Option<Watching> {
     tokio::spawn(async move {
         let first = signals.next().await;
         // Counted first: a command may be done the moment it hears.
-        let mut heard = ASKED.receiver_count() > 0;
+        let mut heard = ASKED.receiver_count() > 0 || ANSWERED.load(Ordering::SeqCst);
         let apps: Vec<Arc<AppLifecycle>> = {
             let process = locked(&PROCESS);
             ASKED.send_replace(Some(first));

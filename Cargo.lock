@@ -3236,6 +3236,7 @@ dependencies = [
  "sea-orm",
  "serde",
  "serde_json",
+ "signal-hook",
  "thiserror 2.0.24",
  "tokio",
  "tokio-util",

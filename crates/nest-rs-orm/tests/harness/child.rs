@@ -121,9 +121,23 @@ impl Running {
         printed
     }
 
+    /// Send it the signal `name`, by the thread its command runs on: the kernel has the one it is sent by
+    /// handle it, the main one in an app, where libtest gives a test one of its own. A thread that test
+    /// starts takes its name, so it is the first of that name; before it, the main one.
     pub(crate) fn signal(&self, name: &str) {
+        let tasks = std::fs::read_dir(format!("/proc/{}/task", self.0.id())).expect("it runs");
+        let named_as_a_test = tasks.map(|task| task.expect("a thread")).filter(|task| {
+            let named = std::fs::read_to_string(task.path().join("comm"));
+            named.is_ok_and(|named| named.contains("::"))
+        });
+        let ids = named_as_a_test.map(|task| {
+            let id = task.file_name().into_string().expect("a number");
+            id.parse::<u32>().expect("a number")
+        });
+        let thread = ids.min().unwrap_or(self.0.id());
         let sent = Command::new("kill")
-            .args([format!("-{name}"), self.0.id().to_string()])
+            .arg(format!("-{name}"))
+            .arg(thread.to_string())
             .status()
             .expect("`kill` runs");
         assert!(sent.success(), "SIG{name} was delivered");

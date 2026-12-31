@@ -220,11 +220,11 @@ impl<E: Entity> Repo<E> {
     /// Make `links` those by which `relation` reaches rows from the one whose key is `id`: those left out are
     /// erased, those that say something else changed, and those that do not stand yet made.
     ///
-    /// It is whole or not at all, and two of one row run one after the other. What a [`Link`] does not say
-    /// stands as it was; given again, it writes nothing. A link its caller may not read, or to a row they may
-    /// not, is neither touched nor told; one they may read, and not erase or change, is a
-    /// [`RepoError::Forbidden`]. `relation` is one that [`attach`](Self::attach) writes through, and a
-    /// refusal is of the link at its place among those given.
+    /// It is whole or not at all, and two of one row run one after the other. What a [`Link`] does not say,
+    /// or says as it stands, is not written, but a column its caller may not read, whose value a refusal would
+    /// tell. A link its caller may not read, or to a row they may not, is neither touched nor told; one they
+    /// may read, and not erase or change, is a [`RepoError::Forbidden`]. `relation` is one that
+    /// [`attach`](Self::attach) writes through, and a refusal is of the link at its place among those given.
     pub fn sync<T: Entity, L: Writable>(
         relation: Relation<E, BelongsToMany<T, L>>,
         id: E::Key,

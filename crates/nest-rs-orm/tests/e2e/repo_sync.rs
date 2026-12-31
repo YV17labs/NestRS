@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use nest_rs_authz::Read;
+use nest_rs_authz::{Read, Update};
 use nest_rs_database::__private::Link;
 use nest_rs_orm::__private::{Repo, RepoError, Synced};
 
@@ -377,6 +377,44 @@ async fn a_sync_is_held_to_its_writers_grants() {
         held(&mut lab, 100).await,
         [(1, 0, true, 1, false), (2, 1, false, 1, false)]
     );
+}
+
+/// Whether what they give is what a link holds would tell it.
+#[tokio::test]
+async fn a_column_its_writer_does_not_read_is_changed_whatever_it_holds() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag; INSERT INTO post_tag VALUES (100, 1, 1, 7, false, NULL), (100, 2, 1, 7, false, NULL)")
+        .await;
+    for column in [None, Some(PostTag::pinned)] {
+        let writer = For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, (Post, Tag));
+            org.can(Read, PostTag)
+                .fields((PostTag::post_id, PostTag::tag_id, PostTag::position));
+            match column {
+                None => org.can(Update, PostTag).fields(PostTag::position),
+                Some(pinned) => org.can(Update, PostTag).fields(pinned),
+            };
+        }));
+        let synced = unit(lab.pool(), writer, async {
+            let mut told = Vec::new();
+            for pinned in [false, true] {
+                let link = |tag| Link::to(tag).set(PostTag::position, 7);
+                let links = [link(1).set(PostTag::pinned, pinned), link(2)];
+                told.push(match Repo::sync(Post::tags, 100, links).await {
+                    Ok(synced) => (synced.updated.len(), Vec::new()),
+                    met => (0, forbidden(met)),
+                });
+            }
+            Ok(told)
+        });
+        let told = match column {
+            None => (0, vec!["pinned".to_owned()]),
+            Some(_) => (1, Vec::new()),
+        };
+        assert_eq!(synced.await.expect("told"), [told.clone(), told]);
+    }
 }
 
 /// Who links a post meanwhile is not waited for: the link stands once the sync reaches it, and says what it gives.

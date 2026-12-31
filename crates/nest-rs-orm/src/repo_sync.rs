@@ -70,11 +70,14 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
         let (mut gone, mut changed) = (Vec::new(), Vec::new());
         let stand = stand.for_update().all().await?.into_iter();
         let (held, stand): (Vec<Vec<Value>>, Vec<L>) = stand.unzip();
+        // What its caller may not read is written whatever it holds, or its refusal would tell.
+        let said = entity.columns.iter().map(|column| column.name);
+        let said = said.filter(|name| self.given.iter().any(|given| given.gives(*name)));
+        let withheld = self.scope.withheld(entity, &said.collect::<Vec<_>>())?;
         for (held, link) in held.iter().zip(stand) {
             let one = &held[entity.place(to)];
             match new.remove(&Key(slice::from_ref(one))) {
-                Some(at) if self.said(at).changes(entity, held) => changed.push(at),
-                Some(_) => {}
+                Some(at) => changed.push((at, self.said(at).changing(entity, held, &withheld))),
                 None => {
                     gone.push(one.clone());
                     synced.detached.push(link);
@@ -82,9 +85,12 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
             }
         }
         self.erase(gone).await?;
-        changed.sort_unstable();
-        for at in changed {
-            synced.updated.push(self.change(at, &keys[at]).await?);
+        changed.retain(|(_, changes)| !changes.is_empty());
+        changed.sort_unstable_by_key(|(at, _)| *at);
+        for (at, changes) in changed {
+            synced
+                .updated
+                .push(self.change(at, &keys[at], changes).await?);
         }
         let mut new: Vec<usize> = new.into_values().collect();
         new.sort_unstable();
@@ -97,7 +103,10 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
                 Insertion::New(link) => synced.attached.push(link),
                 // Another session linked it since they were read.
                 Insertion::Existing(_) if self.said(at).is_empty() => {}
-                Insertion::Existing(_) => synced.updated.push(self.change(at, &keys[at]).await?),
+                Insertion::Existing(_) => {
+                    let changed = self.change(at, &keys[at], self.said(at));
+                    synced.updated.push(changed.await?);
+                }
             }
         }
         Ok(synced)
@@ -157,10 +166,10 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
         Ok(())
     }
 
-    /// The link to `to`, which stands, once it says what the one given at `at` does.
-    async fn change(&self, at: usize, to: &Value) -> Result<L, RepoError> {
+    /// The link to `to`, which stands, once it says the `changes` of the one given at `at`.
+    async fn change(&self, at: usize, to: &Value, changes: Changeset) -> Result<L, RepoError> {
         let asked = self.links.found(vec![to.clone()]);
-        let update = RepoUpdate::<L, Set>::of(self.scope.by(Action::Update), asked, self.said(at));
+        let update = RepoUpdate::<L, Set>::of(self.scope.by(Action::Update), asked, changes);
         let refused = |met| match met {
             RepoError::NotFound => RepoError::forbidden(Vec::new()),
             met => met,

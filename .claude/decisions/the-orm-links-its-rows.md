@@ -31,7 +31,8 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
 - `sync` is whole or not at all. It holds the row, then the links it finds; erases, then changes, then
   makes, so that a place that must be unique is free for the next link; and names the link a refusal is
   of by its place among those given. A link its caller may not see, or to a row they do not, is neither
-  touched nor told.
+  touched nor told. A column said as it stands is not written, so no grant is asked for it; one its caller
+  may not read is, whatever it holds, or the refusal would tell.
 
 **Decided, and what each refuses:**
 

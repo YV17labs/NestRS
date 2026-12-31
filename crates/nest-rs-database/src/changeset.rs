@@ -202,15 +202,23 @@ impl Changeset {
         self
     }
 
-    /// Whether it changes a row of `entity` that holds `held`, column by column: what is computed of it may.
-    pub fn changes(&self, entity: &EntityInfo, held: &[Value]) -> bool {
+    /// What of it changes a row of `entity` that holds `held`, column by column: what is computed of it may, and
+    /// what it says of a column `withheld` from its caller does, whatever that one holds.
+    pub fn changing(
+        mut self,
+        entity: &EntityInfo,
+        held: &[Value],
+        withheld: &[ColumnName],
+    ) -> Self {
         let alike =
             |one: &Value, other: &Value| Key(slice::from_ref(one)) == Key(slice::from_ref(other));
         let stands = |change: &Change| match (&change.to, held.get(entity.place(change.column))) {
             (Expr::Value(to), Some(held)) => change.keys.is_empty() && alike(to, held),
             _ => false,
         };
-        !self.changes.iter().all(stands)
+        self.changes
+            .retain(|change| withheld.contains(&change.column) || !stands(change));
+        self
     }
 
     /// Why it is written to no row of `entity`, where it gives a column a value none holds.

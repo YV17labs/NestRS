@@ -36,7 +36,8 @@
 pub struct Synced<L> {
     /// Those it made.
     pub attached: Vec<L>,
-    /// Those that stood and say something else since, as it left them.
+    /// Those that stood and say something else since, as it left them, and any whose `Link` says a column its
+    /// caller may not read.
     pub updated: Vec<L>,
     /// Those it erased, as they stood.
     pub detached: Vec<L>,

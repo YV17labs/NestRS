@@ -9,6 +9,7 @@ use nest_rs_core::{AmbientValue, Continuation};
 use crate::atomic::AtomicBlock;
 use crate::outbox::{Outbox, OutboxKept};
 use crate::unit::Bound;
+use crate::withheld::WithheldRows;
 
 /// Work held until the ambient unit of work commits — what [`after_commit`]
 /// hands a [`HeldTransaction`] to keep.
@@ -282,6 +283,8 @@ struct AmbientExecutor {
     executor: Handle,
     scope: Option<ExecutorScope>,
     bound: Option<Bound>,
+    /// One for all that runs inside the outermost install, and wherever that continues.
+    withheld: Arc<WithheldRows>,
 }
 
 /// The executor itself, or the pool a continuation opens on its first touch.
@@ -324,6 +327,7 @@ impl AmbientValue for AmbientExecutor {
                     executor: Handle::Pool(OnceLock::new()),
                     scope: self.scope,
                     bound: self.bound.clone(),
+                    withheld: Arc::clone(&self.withheld),
                 }))
             }
             _ => None,
@@ -350,6 +354,7 @@ impl AmbientValue for AmbientExecutor {
             },
             scope: Some(installed),
             bound: self.bound.clone(),
+            withheld: Arc::clone(&self.withheld),
         }))
     }
 }
@@ -368,6 +373,11 @@ fn within(running: Option<&AmbientExecutor>, scope: ExecutorScope) -> ExecutorSc
 /// than the running unit's.
 pub fn installed_scope(scope: ExecutorScope) -> ExecutorScope {
     within(nest_rs_core::ambient::<AmbientExecutor>().as_deref(), scope)
+}
+
+/// The rows the running unit found its caller may not read, or `None` outside any scope.
+pub fn withheld_rows() -> Option<Arc<WithheldRows>> {
+    nest_rs_core::ambient::<AmbientExecutor>().map(|ambient| Arc::clone(&ambient.withheld))
 }
 
 /// The installed ambient executor, or `None` outside any scope. An
@@ -402,6 +412,7 @@ pub fn with_executor<F: Future>(
             Arc::new(AmbientExecutor {
                 executor: Handle::Installed(executor),
                 scope: running.as_ref().and_then(|ambient| ambient.scope),
+                withheld: withheld_rows().unwrap_or_default(),
                 bound: running.and_then(|ambient| ambient.bound.clone()),
             })
         },
@@ -432,6 +443,7 @@ impl InstalledSavepoint {
             executor: Handle::Block(block),
             scope: running.scope,
             bound: running.bound.clone(),
+            withheld: Arc::clone(&running.withheld),
         }))))
     }
 
@@ -506,6 +518,7 @@ fn install<F: Future>(
             Arc::new(AmbientExecutor {
                 executor: Handle::Installed(executor),
                 scope: Some(within(running.as_deref(), scope)),
+                withheld: withheld_rows().unwrap_or_default(),
                 bound: running.and_then(|ambient| ambient.bound.clone()),
             })
         },
@@ -527,6 +540,7 @@ pub(crate) fn install_unit<F: Future>(
             Arc::new(AmbientExecutor {
                 executor: Handle::Installed(executor),
                 scope: Some(within(running.as_deref(), scope)),
+                withheld: withheld_rows().unwrap_or_default(),
                 bound: Some(bound),
             })
         },
@@ -825,6 +839,7 @@ mod tests {
             executor: Handle::Installed(executor),
             scope: Some(ExecutorScope::Request),
             bound: None,
+            withheld: Arc::default(),
         })
         .carry(into)
     }

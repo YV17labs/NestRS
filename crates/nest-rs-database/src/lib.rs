@@ -233,6 +233,7 @@ mod unseen_commits;
 mod url;
 #[cfg(feature = "postgres")]
 mod value;
+mod withheld;
 #[cfg(feature = "postgres")]
 mod writable;
 
@@ -256,10 +257,11 @@ pub mod __private {
     pub use crate::error::{is_in_doubt, said_above_doubt};
     pub use crate::executor::{
         InstalledSavepoint, installed_scope, with_executor, with_job_executor,
-        with_request_executor,
+        with_request_executor, withheld_rows,
     };
     pub use crate::unit::run_unit_bounded;
     pub use crate::unseen_commits::UnseenCommits;
+    pub use crate::withheld::{AskedRow, WithheldRows};
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;
 

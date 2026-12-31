@@ -15,7 +15,7 @@ use nest_rs_core::{
     App, Collecting, ContainerBuilder, ContestedDeclarationError, Continuation, Deadline, Module,
     Registering, RequestContinuation, hooks, injectable, module,
 };
-use nest_rs_database::__private::with_job_executor;
+use nest_rs_database::__private::{with_executor, with_job_executor, withheld_rows};
 use nest_rs_database::{
     AtomicBlock, BACKEND_REMEDY, Executor, ExecutorScope, HeldPool, Holds, OpenUnit, OutboxKept,
     Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, current_executor,
@@ -287,6 +287,59 @@ async fn a_job_unit_opened_inside_a_request_runs_under_the_request() {
             >= 3,
         "each job unit is opened as the edge declared it",
     );
+}
+
+/// `body` as a unit of `binding` under `scope`.
+async fn unit<T: Send>(
+    binding: &Arc<dyn UnitOfWork>,
+    scope: ExecutorScope,
+    body: impl Future<Output = T> + Send,
+) -> T {
+    run_unit(
+        Some(binding),
+        spec(scope),
+        body,
+        |_| true,
+        |_| panic!("settled"),
+    )
+    .await
+}
+
+/// A row is judged where its reply is built, which may not be where it was read.
+#[tokio::test]
+async fn what_a_unit_learns_of_its_rows_is_known_wherever_it_continues_and_to_no_other_unit() {
+    let (binding, _) = Stub::answering(Settlement::Settled);
+    let learnt = || async { withheld_rows().expect("a unit runs here") };
+    let captured = |into| RequestContinuation::capture(into).expect("the unit crosses");
+    let request = ExecutorScope::Request;
+    assert!(withheld_rows().is_none());
+
+    let (own, met) = unit(&binding, request, async {
+        let handle = || current_executor().expect("the unit's executor");
+        let met = [
+            with_executor(handle(), learnt()).await,
+            with_job_executor(handle(), learnt()).await,
+            unit(&binding, request, learnt()).await,
+            captured(Continuation::Body).scope(learnt()).await,
+            captured(Continuation::Batch).scope(learnt()).await,
+            captured(Continuation::Commit).scope(learnt()).await,
+        ];
+        (learnt().await, met)
+    })
+    .await;
+    for (place, met) in met.iter().enumerate() {
+        assert!(
+            Arc::ptr_eq(met, &own),
+            "the install or continuation {place}"
+        );
+    }
+    assert!(!Arc::ptr_eq(&unit(&binding, request, learnt()).await, &own));
+
+    // A job's capture runs as the request it is re-entered in, and keeps what the job learnt.
+    let job = async { (learnt().await, captured(Continuation::Body)) };
+    let (own, carried) = unit(&binding, ExecutorScope::Job, job).await;
+    let met = unit(&binding, request, carried.scope(learnt())).await;
+    assert!(Arc::ptr_eq(&met, &own));
 }
 
 #[tokio::test]

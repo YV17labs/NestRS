@@ -111,7 +111,7 @@ pub mod __private {
     pub use crate::judged::judged_field;
     pub use crate::judged::{
         Judged, JudgedRow, Judgement, PushedItem, PushedItemFallback, PushedRows, Refused,
-        WireColumns, judge,
+        WireColumns, asked_row, is_undecided, judge, key_of,
     };
     #[cfg(feature = "orm")]
     pub use crate::{

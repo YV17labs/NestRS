@@ -642,8 +642,7 @@ async fn one_run_at_a_time_fills_a_database() {
     assert!(lab.codes().await.is_empty());
     lab.execute("SELECT pg_advisory_unlock_all()").await;
     for printed in runs.map(|run| run.exits(0)) {
-        let waiting = events(&printed, "another run holds the seed lock: waiting");
-        assert!(waiting[0]["pid"].is_number(), "{printed}");
+        // Who held it is not asked: it may have let go before the run looked.
         let first = printed.lines().next().expect("a line");
         assert!(first.contains("waiting"), "it booted: {printed}");
     }

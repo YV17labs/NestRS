@@ -16,6 +16,7 @@ mod controller;
 mod cors;
 mod created;
 mod edge;
+mod error;
 mod exclusive_paths;
 mod fallback;
 mod form;

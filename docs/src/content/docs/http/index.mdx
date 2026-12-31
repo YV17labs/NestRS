@@ -1026,6 +1026,13 @@ feature's own type is held to nothing: `ServiceError` is, its log line naming th
 SQLSTATE, never the server's message. `ServiceError::internal_because("could not
 sign the export", err)` answers that `500` whatever `err` holds.
 
+One failure stays the client's under `.opaque()`: the request's own body, streamed
+into a store and cut on the way, stalled, past the cap or impossible to decompress. It
+answers `400`, `408` or `413` as an extractor does, and files no line. So does an
+`anyhow` chain holding it, and an error of yours whose `to_problem` answers `None`.
+A status you write other than `500` stands, and a body you read from another service
+is a failure of yours: the opaque `500`, with its line.
+
 ### Returning a framework error
 
 A framework error carries its own mapping, so `?` on a service call needs no

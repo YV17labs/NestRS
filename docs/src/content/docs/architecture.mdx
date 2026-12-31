@@ -201,7 +201,7 @@ policy, in `ability.rs`, named for what it is.
 | Interceptor | `AuditHttpInterceptor` | `interceptor.rs`, `interceptors/` | `AuditInterceptor` under `http/` |
 | Exception filter | `DomainExceptionFilter` | `exception_filter.rs`, `exception_filters/` | `DomainFilter` |
 | Strategy | `AuthnStrategy`, `JwtStrategy` | `strategy.rs`, `strategies/jwt.rs` | `AuthnJwt` |
-| App-wide pipe | `TrimStringsPipe` | `pipe.rs`, `pipes/` | `TrimStrings` |
+| App-wide pipe | `NoNulPipe` | `pipe.rs`, `pipes/` | `NoNul` |
 | An argument's pipe | `Trim` | `pipes/trim.rs` | `TrimPipe` |
 | Entity | `User` | `entity.rs`, `entities/user.rs` | `UserModel` |
 | Capability | `City`, `Transcoding` | `capability.rs`, `transcoding.rs` | `blog/blog.rs` |

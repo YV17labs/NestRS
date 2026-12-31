@@ -271,48 +271,56 @@ behind a type alias does not compile rather than skip those rules.
 A global pipe shapes every input of the app at once. It is a provider, reading
 the raw JSON before anything decodes it:
 
-```rust title="crates/features/src/trim_strings/pipe.rs"
+```rust title="crates/features/src/no_nul/pipe.rs"
 use nest_rs::core::{Layer, UnitContext, injectable};
 use nest_rs::pipes::{ArgumentKind, GlobalPipe, PipeError};
 use serde_json::Value;
 
 #[injectable]
 #[derive(Layer)]
-pub struct TrimStringsPipe;
+pub struct NoNulPipe;
 
-impl GlobalPipe for TrimStringsPipe {
+impl GlobalPipe for NoNulPipe {
     fn transform(
         &self,
         _cx: &UnitContext<'_>,
-        argument: ArgumentKind,
+        _argument: ArgumentKind,
         input: &mut Value,
     ) -> Result<(), PipeError> {
-        if argument != ArgumentKind::Body {
-            return Ok(());
-        }
-        if let Some(fields) = input.as_object_mut() {
-            for field in fields.values_mut() {
-                if let Value::String(text) = field {
-                    *text = text.trim().to_owned();
-                }
-            }
+        if holds_nul(input) {
+            return Err(PipeError::new("a text holds U+0000"));
         }
         Ok(())
     }
 }
+
+fn holds_nul(input: &Value) -> bool {
+    match input {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, value)| name.contains('\0') || holds_nul(value)),
+        _ => false,
+    }
+}
 ```
+
+A Postgres `text` cannot hold U+0000, so the pipe refuses one at any depth, and it
+alters nothing. A global pipe reads every field, a password among them: rewrite a
+value with [a pipe on its extractor](#binding-to-one-extractor).
 
 The module the app boots lists it once, and the pool registers it unless the app
 already does:
 
 ```rust title="apps/blog/src/module.rs"
 use nest_rs::pipes::GlobalPipes;
-use features::trim_strings::TrimStringsPipe;
+use features::no_nul::NoNulPipe;
 use nest_rs::core::module;
 
 #[module(
     imports = [/* … */],
-    providers = [GlobalPipes<(TrimStringsPipe,)>],
+    providers = [GlobalPipes<(NoNulPipe,)>],
 )]
 pub struct BlogModule;
 ```
@@ -339,7 +347,7 @@ included, or to one method:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
 #[controller(path = "/posts")]
-#[use_pipes(TrimStringsPipe)]
+#[use_pipes(NoNulPipe)]
 pub struct PostsController {
     // …
 }
@@ -347,7 +355,7 @@ pub struct PostsController {
 
 ```rust title="crates/features/src/orgs/http/controller.rs"
 #[post("/")]
-#[use_pipes(TrimStringsPipe)]
+#[use_pipes(NoNulPipe)]
 async fn create(&self, Json(input): Json<CreateOrg>) -> Result<Json<Org>> { /* … */ }
 ```
 

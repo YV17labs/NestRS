@@ -6,7 +6,7 @@ use nest_rs_authz::Read;
 use nest_rs_database::__private::{
     AskedColumns, BelongsTo, Changeset, ColumnName, Condition, Criteria, Decimal, Entity,
     EntityInfo, Expression, HasMany, HasOne, Json, Lengthens, OfCaller, OrderBy, ReadAs, Rows,
-    Said, Subquery, Timestamp,
+    Said, Statement, Subquery, Timestamp, Value,
 };
 use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{column_group, condition, entity, expression};
@@ -259,6 +259,30 @@ fn a_union_asks_each_side_for_what_it_reads_and_a_whole_row_for_its_order() {
         let by_said = asks(of_posts(false, side), by.clone().asc());
         assert_eq!(by_said, ["comment.body"]);
     }
+}
+
+/// Its sides are done with their rows once it puts what they answer in an order.
+#[test]
+fn a_union_is_ordered_by_no_value_of_a_relation() {
+    let refused = |select: bool, order: OrderBy<Post, Said>| {
+        let mut side = Criteria::new();
+        if select {
+            drop(side.select::<Post, _>((Post::id, Post::comments.count())));
+        }
+        let side = Subquery::new(Post::info(), side, None, false, None);
+        let mut union = Criteria::new();
+        union.order_union(&side, order);
+        let union = Statement::union(vec![(false, side)], union, false);
+        let refused = |value: &Value| matches!(value, Value::Refused(..));
+        union.values().iter().any(refused)
+    };
+    let count = || Post::comments.count();
+    let slot = count();
+    let slot = expression!("{slot} + 1" as i64);
+    assert!(refused(false, count().desc()));
+    assert!(refused(true, slot.asc()));
+    // One a side answers is a column of what it answered.
+    assert!(!refused(true, count().desc()));
 }
 
 /// A word of a text is a column where a server reads it as one, and where it may.

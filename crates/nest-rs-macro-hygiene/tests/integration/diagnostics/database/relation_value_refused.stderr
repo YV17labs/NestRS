@@ -1,0 +1,147 @@
+error[E0277]: a `nest_rs::database::__private::HasMany<Post>` reaches several rows, and `select` reads a value off one
+  --> tests/integration/diagnostics/database/relation_value_refused.rs:24:19
+   |
+24 |     Author::posts.select(Post::title);
+   |                   ^^^^^^ reaches several rows
+   |
+   = help: the trait `nest_rs::database::__private::ToOne` is not implemented for `nest_rs::database::__private::HasMany<Post>`
+   = note: what they add up to is a value, `.count()` or `.aggregate(Post::votes.max())`; the first of them in an order is a `HasOne`, which says it where it is declared, `#[relation(order_by = Post::created_at.desc())]`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::select`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind> Relation<E, K> {
+...
+   |     pub fn select<V>(&self, one: V) -> Expression<E, Option<<V::Value as ColumnType>::Scalar>>
+   |     where
+   |         K: ToOne,
+   |            ^^^^^ required by this bound in `Relation::<E, K>::select`
+
+error[E0277]: a `nest_rs::database::__private::BelongsTo<Author>` is one row, never a list
+  --> tests/integration/diagnostics/database/relation_value_refused.rs:25:18
+   |
+25 |     Post::author.count();
+   |                  ^^^^^ the trait `nest_rs::database::__private::ToMany` is not implemented for `nest_rs::database::__private::BelongsTo<Author>`
+   |
+   = note: `order_by`, `limit` and `offset` are a `HasMany`'s; the order of a `HasOne` is said where it is declared
+   = note: a value of the one row is `.select(Author::name)`, and whether there is one `.exists()`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::count`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind> Relation<E, K> {
+...
+   |     pub fn count(&self) -> Expression<E, i64>
+   |     where
+   |         K: ToMany,
+   |            ^^^^^^ required by this bound in `Relation::<E, K>::count`
+
+error[E0277]: a `nest_rs::database::__private::BelongsTo<Author>` is one row, never a list
+  --> tests/integration/diagnostics/database/relation_value_refused.rs:26:18
+   |
+26 |     Post::author.aggregate(Author::id.max());
+   |                  ^^^^^^^^^ the trait `nest_rs::database::__private::ToMany` is not implemented for `nest_rs::database::__private::BelongsTo<Author>`
+   |
+   = note: `order_by`, `limit` and `offset` are a `HasMany`'s; the order of a `HasOne` is said where it is declared
+   = note: a value of the one row is `.select(Author::name)`, and whether there is one `.exists()`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::aggregate`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind> Relation<E, K> {
+...
+   |     pub fn aggregate<A>(&self, one: A) -> Expression<E, A::Value>
+   |     where
+   |         K: ToMany,
+   |            ^^^^^^ required by this bound in `Relation::<E, K>::aggregate`
+
+error[E0277]: `(i64, std::string::String)` is not the type of one column
+  --> tests/integration/diagnostics/database/relation_value_refused.rs:27:18
+   |
+27 |     Post::author.select((Author::id, Author::name));
+   |                  ^^^^^^ the trait `nest_rs::database::__private::ColumnType` is not implemented for `(i64, std::string::String)`
+   |
+   = note: a `#[column_group]` stands over several: name one of its members, `Customer::shipping.city`, and nest no group in a group
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
+
+error[E0277]: a `nest_rs::database::__private::Column<Post, std::string::String>` is no value of `Author`
+  --> tests/integration/diagnostics/database/relation_value_refused.rs:28:25
+   |
+28 |     Post::author.select(Post::title);
+   |                  ------ ^^^^^^^^^^^ no value of `Author`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
+help: the trait `Selectable<Author>` is not implemented for `nest_rs::database::__private::Column<Post, std::string::String>`
+      but trait `Selectable<Post>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   |
+   | impl<E, T: ColumnType> Selectable<E> for Column<E, T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Post`, found `Author`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::select`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind> Relation<E, K> {
+...
+   |     pub fn select<V>(&self, one: V) -> Expression<E, Option<<V::Value as ColumnType>::Scalar>>
+...
+   |         V: Selectable<K::To, Value: ColumnType>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K>::select`
+
+error[E0277]: a `nest_rs::database::__private::Column<Post, std::string::String>` is no value of `nest_rs::database::__private::Rows<Post>`
+  --> tests/integration/diagnostics/database/relation_value_refused.rs:29:29
+   |
+29 |     Author::posts.aggregate(Post::title);
+   |                   --------- ^^^^^^^^^^^ no value of `nest_rs::database::__private::Rows<Post>`
+   |                   |
+   |                   required by a bound introduced by this call
+   |
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
+help: the trait `Selectable<nest_rs::database::__private::Rows<Post>>` is not implemented for `nest_rs::database::__private::Column<Post, std::string::String>`
+      but trait `Selectable<Post>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   |
+   | impl<E, T: ColumnType> Selectable<E> for Column<E, T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Post`, found `nest_rs::database::__private::Rows<Post>`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::aggregate`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind> Relation<E, K> {
+...
+   |     pub fn aggregate<A>(&self, one: A) -> Expression<E, A::Value>
+...
+   |         A: Selectable<Rows<K::To>, Value: ColumnType>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K>::aggregate`
+
+error[E0277]: a `nest_rs::database::__private::Expression<Post, std::option::Option<std::string::String>>` adds nothing to rows of `Author`
+  --> tests/integration/diagnostics/database/relation_value_refused.rs:30:34
+   |
+30 |     Repo::<Author>::scoped(Read).with(Post::author.select(Author::name));
+   |                                  ^^^^ adds nothing here
+   |
+   = note: `with` takes a relation `Author` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among
+help: the trait `Adds<Author>` is not implemented for `nest_rs::database::__private::Expression<Post, std::option::Option<std::string::String>>`
+      but trait `Adds<Post>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/row_with.rs
+   |
+   | impl<E, T: ColumnType> Adds<E> for Expression<E, T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Post`, found `Author`
+   = note: required for `nest_rs::database::__private::Expression<Post, std::option::Option<std::string::String>>` to implement `nest_rs::database::__private::Lengthens<Author, Author>`
+
+error[E0277]: the column may be null — say `.nulls_first()` or `.nulls_last()`
+  --> tests/integration/diagnostics/database/relation_value_refused.rs:31:41
+   |
+31 |     Repo::<Post>::scoped(Read).order_by(Post::author.select(Author::name).asc());
+   |                                -------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing says where its nulls go
+   |                                |
+   |                                required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::NullsSaid` is not implemented for `nest_rs::database::__private::Unsaid`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::order_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
+...
+   |     pub fn order_by<N: NullsSaid>(mut self, order: OrderBy<E, N>) -> Self {
+   |                        ^^^^^^^^^ required by this bound in `RepoSelect::<E, R>::order_by`

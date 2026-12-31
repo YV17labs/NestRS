@@ -188,7 +188,7 @@ impl Criteria {
         let answered = first.answered();
         if let Some(place) = values(&answered).position(|by| *by == order.by) {
             order.by = Expr::Column(names(&answered)[place]);
-        } else if !are_of(values(&answered), &order.by) {
+        } else if order.by.is_related() || !are_of(values(&answered), &order.by) {
             order.by = Expr::Value(Value::Refused(SqlType::Int, NOT_ANSWERED));
         }
         self.orders.push(order);

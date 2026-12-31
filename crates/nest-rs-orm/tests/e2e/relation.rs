@@ -1,0 +1,592 @@
+//! Covers `nest-rs-database`'s `src/relation.rs`: a value asked of the rows a relation reaches is what a
+//! select of them answers, wherever it stands and whoever asks.
+
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::pin::Pin;
+
+use nest_rs_authz::{Create, Delete, Read, Update};
+use nest_rs_database::__private::{
+    ColumnType, Condition, Entity, Expression, Nulls, OrderBy, Said, Selectable,
+};
+use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
+use nest_rs_orm_macros::expression;
+
+use crate::BLOG;
+use crate::blog::{Author, Comment, Failed, For, NewPost, Post, ability, forbidden, unit};
+use crate::lab::Lab;
+
+/// Two replies to each comment, a quarter of them deleted, and who pinned some of the comments.
+const REPLIES: &str = "\
+    UPDATE comment SET pinned_by =
+        CASE WHEN id % 3 = 0 THEN 1 WHEN id % 50 = 0 THEN 2 WHEN id % 7 = 0 THEN 5 END;
+    INSERT INTO comment (id, org_id, post_id, reply_to, body, deleted_at)
+        SELECT 5000 + n * 10000 + id, org_id, post_id, id, 'reply',
+               CASE WHEN (id + n) % 4 = 0 THEN now() END
+        FROM comment, generate_series(0, 1) AS n";
+
+/// One of a tenant, one held by what relations of the rows ask, one who reads some of the rows alone, and
+/// everyone.
+const CALLERS: [fn() -> For; 4] = [
+    || {
+        For::Caller(ability(|rules| {
+            rules.tenant(1).can(Read, (Author, Post, Comment));
+        }))
+    },
+    || {
+        For::Caller(ability(|rules| {
+            rules.can(Read, Author).when(Author::org_id.eq(1));
+            let unbanned = Post::author.has(Author::banned.eq(false));
+            rules.can(Read, Post).when(unbanned);
+            let ours = Comment::post.has(Post::author.has(Author::org_id.eq(1)));
+            rules.can(Read, Comment).when(ours);
+        }))
+    },
+    || {
+        For::Caller(ability(|rules| {
+            rules.can(Read, Post);
+            rules.can(Read, Author).when(Author::id.ne(1));
+            rules.can(Read, Comment).when(Comment::id.lt(5000));
+            rules.can(Read, Comment).when(Comment::pinned_by.eq(1));
+        }))
+    },
+    || For::Job,
+];
+
+/// The word a select says whose rows it reads by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Word {
+    Scoped,
+    Tombstones,
+    Unscoped,
+}
+
+fn posts(word: Word) -> RepoSelect<Post> {
+    match word {
+        Word::Scoped => Repo::scoped(Read),
+        Word::Tombstones => Repo::with_tombstones(Read),
+        Word::Unscoped => Repo::unscoped().limit(None),
+    }
+}
+
+/// The rows a relation reaches there, which are live.
+fn reached<E: Entity>(word: Word) -> RepoSelect<E> {
+    match word {
+        Word::Unscoped => Repo::unscoped().limit(None),
+        _ => Repo::scoped(Read),
+    }
+}
+
+fn on(word: Word, post: &Post) -> RepoSelect<Comment> {
+    reached(word).filter(Comment::post_id.eq(post.id))
+}
+
+fn replies(word: Word, comment: &Comment) -> RepoSelect<Comment> {
+    reached(word).filter(Comment::reply_to.eq(comment.id))
+}
+
+async fn author(word: Word, post: &Post) -> Result<Option<Author>, RepoError> {
+    match post.author_id {
+        Some(id) => reached(word).find_by_id(id).await,
+        None => Ok(None),
+    }
+}
+
+/// A number, or none.
+trait Number: ColumnType<Scalar = i64> {
+    fn known(self) -> Option<i64>;
+
+    /// The greatest first and none last.
+    fn greatest(value: Expression<Post, Self>) -> OrderBy<Post, Said>;
+}
+
+impl Number for i64 {
+    fn known(self) -> Option<i64> {
+        Some(self)
+    }
+
+    fn greatest(value: Expression<Post, Self>) -> OrderBy<Post, Said> {
+        value.desc()
+    }
+}
+
+impl Number for Option<i64> {
+    fn known(self) -> Option<i64> {
+        self
+    }
+
+    fn greatest(value: Expression<Post, Self>) -> OrderBy<Post, Said> {
+        value.desc().nulls_last()
+    }
+}
+
+/// What a select of the rows a relation reaches answers for one post.
+type Model = fn(Word, Post) -> Pin<Box<dyn Future<Output = Result<Option<i64>, RepoError>> + Send>>;
+
+fn known<T: Number>(rows: Vec<(i64, T)>) -> Vec<(i64, Option<i64>)> {
+    let known = |(id, value): (i64, T)| (id, value.known());
+    rows.into_iter().map(known).collect()
+}
+
+/// `value` of each post, wherever one stands, is what `model` answers.
+async fn holds<T: Number>(
+    word: Word,
+    said: &str,
+    value: Expression<Post, T>,
+    model: Model,
+) -> Result<(), RepoError>
+where
+    Expression<Post, T>: Selectable<Post, Value = T>,
+    <T::OfNoRow as Nulls>::Of<i64>: Number,
+{
+    let said = format!("{said}, {word:?}");
+    let by_id = || posts(word).order_by(Post::id.asc());
+    let mut told = Vec::new();
+    for post in by_id().all().await? {
+        told.push((post.id, model(word, post).await?));
+    }
+    let chosen = by_id().select((Post::id, value.clone())).all().await?;
+    assert_eq!(known(chosen), told, "chosen: {said}");
+    for above in [0, 1, 2, 4, 1200] {
+        let kept = by_id().filter(value.clone().gt(above));
+        let kept = kept.select(Post::id).all().await?;
+        let model = told.iter().filter(|(_, held)| *held > Some(above));
+        let model: Vec<i64> = model.map(|(id, _)| *id).collect();
+        assert_eq!(kept, model, "past {above}: {said}");
+    }
+    let mut greatest = told.clone();
+    greatest.sort_by_key(|(id, held)| Reverse((*held, *id)));
+    for bound in [None, Some(3)] {
+        let rows = posts(word).order_by(T::greatest(value.clone()));
+        let rows = rows.with(value.clone()).limit(bound).all().await?;
+        let rows = rows.into_iter().map(|(post, value)| (post.id, value));
+        let model = &greatest[..bound.map_or(greatest.len(), |_| greatest.len().min(3))];
+        assert_eq!(known(rows.collect()), model, "in order: {said}");
+    }
+    let mut sizes: BTreeMap<Option<i64>, i64> = BTreeMap::new();
+    for (_, held) in &told {
+        *sizes.entry(*held).or_default() += 1;
+    }
+    // Asked for with the key, a tuple of a number of any kind is no row `with` lengthens here.
+    let size = posts(word)
+        .group_by(value.clone())
+        .order_by(Post::id.count().desc());
+    let mut keys: Vec<Option<i64>> = Vec::new();
+    for key in size.all().await? {
+        keys.push(key.known());
+    }
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        sizes.keys().copied().collect::<Vec<_>>(),
+        "groups: {said}"
+    );
+    let slot = value.clone();
+    let twice = expression!("{slot} + {slot}" as Option<i64>);
+    let twice = by_id().select(twice).all().await?;
+    let model: Vec<_> = told.iter().map(|(_, held)| Some((*held)? * 2)).collect();
+    assert_eq!(twice, model, "in a slot: {said}");
+    let slot = value.clone();
+    let sum = posts(word).aggregate(expression!("sum({slot})::bigint" as Option<i64>));
+    let held: Vec<i64> = told.iter().filter_map(|(_, held)| *held).collect();
+    let model = (!held.is_empty()).then(|| held.iter().sum());
+    assert_eq!(sum.await?, model, "added up: {said}");
+    // Beside the posts of an author, and of the one a comment is on.
+    let of_authors = reached::<Author>(word).with(Author::posts.with(value.clone()));
+    let of_authors = of_authors.all().await?;
+    let of_authors = of_authors.into_iter().flat_map(|(_, posts)| posts);
+    let of_comments = reached::<Comment>(word).with(Comment::post.with(value));
+    let of_comments = of_comments.all().await?;
+    let of_comments = of_comments.into_iter().filter_map(|(_, post)| post);
+    for (post, value) in of_authors.chain(of_comments) {
+        let model = told.iter().find(|(id, _)| *id == post.id);
+        assert_eq!(Some(&(post.id, value.known())), model, "beside one: {said}");
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a model answers what may be missing"
+)]
+fn many(count: u64) -> Option<i64> {
+    Some(i64::try_from(count).expect("a few"))
+}
+
+async fn every_value(word: Word) -> Result<(), RepoError> {
+    let pinned = || Comment::pinned_by.is_not_null();
+    let page = || {
+        Post::comments
+            .order_by(Comment::id.desc())
+            .limit(2)
+            .offset(1)
+    };
+    fn page_on(word: Word, post: &Post) -> RepoSelect<Comment> {
+        let last = on(word, post).order_by(Comment::id.desc());
+        last.limit(2).offset(1)
+    }
+    holds(word, "how many", Post::comments.count(), |word, post| {
+        Box::pin(async move { Ok(many(on(word, &post).count().await?)) })
+    })
+    .await?;
+    let some = Post::comments.filter(pinned()).count();
+    holds(word, "how many of some", some, |word, post| {
+        Box::pin(async move {
+            let pinned = on(word, &post).filter(Comment::pinned_by.is_not_null());
+            Ok(many(pinned.count().await?))
+        })
+    })
+    .await?;
+    holds(word, "how many of a page", page().count(), |word, post| {
+        Box::pin(async move { Ok(many(page_on(word, &post).count().await?)) })
+    })
+    .await?;
+    let sum = page().aggregate(Comment::id.sum());
+    holds(word, "the sum of a page", sum, |word, post| {
+        Box::pin(async move { page_on(word, &post).aggregate(Comment::id.sum()).await })
+    })
+    .await?;
+    let greatest = Post::comments.aggregate(Comment::pinned_by.max());
+    holds(word, "the greatest", greatest, |word, post| {
+        Box::pin(async move { on(word, &post).aggregate(Comment::pinned_by.max()).await })
+    })
+    .await?;
+    let distinct = Post::comments.aggregate(Comment::pinned_by.count_distinct());
+    holds(word, "how many apart", distinct, |word, post| {
+        Box::pin(async move {
+            let distinct = on(word, &post).aggregate(Comment::pinned_by.count_distinct());
+            distinct.await.map(Some)
+        })
+    })
+    .await?;
+    let one = Post::author.select(Author::id);
+    holds(word, "of the one", one, |word, post| {
+        Box::pin(async move { Ok(author(word, &post).await?.map(|author| author.id)) })
+    })
+    .await?;
+    let some = Post::author.filter(Author::banned.eq(false));
+    holds(
+        word,
+        "of the one, of some",
+        some.select(Author::id),
+        |word, post| {
+            Box::pin(async move {
+                let author = author(word, &post).await?.filter(|author| !author.banned);
+                Ok(author.map(|author| author.id))
+            })
+        },
+    )
+    .await?;
+    let latest = Post::author.select(Author::latest_post.select(Post::id));
+    holds(word, "of the first of the one", latest, |word, post| {
+        Box::pin(async move {
+            let Some(author) = author(word, &post).await? else {
+                return Ok(None);
+            };
+            let latest = reached::<Post>(word).filter(Post::author_id.eq(author.id));
+            latest.aggregate(Post::id.max()).await
+        })
+    })
+    .await?;
+    let siblings = Post::author.select(Author::posts.count());
+    holds(word, "how many of the one", siblings, |word, post| {
+        Box::pin(async move {
+            let Some(author) = author(word, &post).await? else {
+                return Ok(None);
+            };
+            let siblings = reached::<Post>(word).filter(Post::author_id.eq(author.id));
+            Ok(many(siblings.count().await?))
+        })
+    })
+    .await?;
+    let answers = Post::comments.aggregate(Comment::replies.count().sum());
+    holds(word, "the sum of how many", answers, |word, post| {
+        Box::pin(async move {
+            let mut sum = None;
+            for comment in on(word, &post).all().await? {
+                let count = many(replies(word, &comment).count().await?);
+                sum = Some(sum.unwrap_or(0) + count.unwrap_or(0));
+            }
+            Ok(sum)
+        })
+    })
+    .await?;
+    let latest = Comment::latest_reply.select(Comment::id);
+    let latest = Post::comments.aggregate(latest.max());
+    holds(word, "the greatest of the first", latest, |word, post| {
+        Box::pin(async move {
+            let mut greatest = None;
+            for comment in on(word, &post).all().await? {
+                let last = replies(word, &comment).order_by(Comment::id.desc());
+                greatest = greatest.max(last.select(Comment::id).one().await?);
+            }
+            Ok(greatest)
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_value_of_a_relation_is_what_a_select_of_its_rows_answers() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(REPLIES).await;
+    for (place, caller) in CALLERS.into_iter().enumerate() {
+        let words: &[Word] = match caller() {
+            For::Caller(_) => &[Word::Scoped, Word::Tombstones, Word::Unscoped],
+            _ => &[Word::Unscoped],
+        };
+        for word in words {
+            let held = unit(lab.pool(), caller(), every_value(*word)).await;
+            assert!(held.is_ok(), "{place}: {word:?}: {held:?}");
+        }
+    }
+}
+
+/// `mal`, 5, is banned, and out of the reach of one who reads the authors who are not.
+fn editor_of_unbanned() -> For {
+    For::Caller(ability(|rules| {
+        rules.can((Read, Update, Create), Post);
+        rules.can(Read, Author).when(Author::banned.eq(false));
+    }))
+}
+
+/// The name of who wrote it, as a title.
+fn by_line() -> Expression<Post, String> {
+    let name = Post::author.select(Author::name);
+    expression!("coalesce({name}, 'nobody')" as String)
+}
+
+/// By an update of one and of many, and of what an upsert meets. 110 is by `ada`, 120 by `bob`, deleted,
+/// and 150 by `mal`.
+#[tokio::test]
+async fn a_write_sets_what_its_caller_may_read_of_a_relation() {
+    let lab = Lab::holding(BLOG).await;
+    let new = |slug: &str| NewPost {
+        slug: slug.into(),
+        title: "New".into(),
+    };
+    let set = unit(lab.pool(), editor_of_unbanned(), async {
+        let mut one = Vec::new();
+        for id in [110, 120, 150] {
+            one.push(
+                Repo::<Post>::update(id)
+                    .set(Post::title, by_line())
+                    .await?
+                    .title,
+            );
+        }
+        assert_eq!(one, ["ada", "nobody", "nobody"]);
+        let of_two = Repo::<Post>::update_many(Post::id.gte(200)).set(Post::title, by_line());
+        of_two.await?;
+        let titles = Repo::<Post>::scoped(Read).filter(Post::id.gte(200));
+        let titles = titles.order_by(Post::id.asc()).select(Post::title);
+        let titles = titles.all().await?;
+        assert_eq!(
+            titles,
+            ["nobody", "ada", "nobody", "eve", "nobody", "nobody"]
+        );
+        let reset = Repo::<Post>::update_many(Condition::always()).set(Post::title, "Old");
+        reset.await?;
+        let met = Repo::insert(new("p150")).set(Post::org_id, 1);
+        let met = met.set(Post::author_id, 1).or_update(Post::slug);
+        met.set(Post::title, by_line()).await?;
+        let met = Repo::<Post>::insert_many([new("p110"), new("p120")]);
+        let met = met.set(Post::org_id, 1).set(Post::author_id, 1);
+        let met = met.or_update(Post::slug).set(Post::title, by_line());
+        met.await?;
+        let titles = Repo::<Post>::scoped(Read).filter(Post::title.ne("Old"));
+        let titles = titles.order_by(Post::id.asc());
+        let titles = titles.select((Post::id, Post::title)).all().await?;
+        let model = [(110, "ada"), (120, "nobody"), (150, "nobody")];
+        assert_eq!(titles, model.map(|(id, title)| (id, title.to_owned())));
+        // The first of them, in an order of what they may read of it: 230 and 130 are by `eve`.
+        let first = Repo::<Post>::update_many(Post::id.gt(0)).set(Post::title, "First");
+        let name = Post::author.select(Author::name);
+        let first = first.order_by(name.desc().nulls_last()).limit(2);
+        assert_eq!(first.await?, 2);
+        let first = Repo::<Post>::scoped(Read).filter(Post::title.eq("First"));
+        let first = first.order_by(Post::id.asc()).select(Post::id);
+        assert_eq!(first.all().await?, [130, 230]);
+        Ok(())
+    });
+    set.await.expect("titles");
+}
+
+/// A row it is asked of in an order that is not sent tells nothing of it.
+#[tokio::test]
+async fn an_order_no_statement_sends_asks_for_no_column() {
+    let lab = Lab::holding(BLOG).await;
+    let caller = For::Caller(ability(|rules| {
+        rules.can(Read, Post);
+        let told = (Comment::id, Comment::post_id);
+        rules.can(Read, Comment).fields(told);
+    }));
+    let read = unit(lab.pool(), caller, async {
+        let by_body = || Post::comments.order_by(Comment::body.asc());
+        let posts = || Repo::<Post>::scoped(Read);
+        let read = posts().filter(by_body().has(Comment::id.gt(0)));
+        let read = read.with(by_body().count()).all().await?;
+        assert!(!read.is_empty() && read.iter().all(|(_, many)| *many > 0));
+        let first = posts().with(by_body().limit(1).count()).all().await;
+        assert_eq!(forbidden(first), ["body"]);
+        Ok(())
+    });
+    read.await.expect("answers");
+}
+
+/// The posts by `eve`, of org 2, are asked for as their writer asked: she is no author to one of org 1.
+#[tokio::test]
+async fn a_write_that_finds_no_row_its_caller_may_see_answers_that_none_is_there() {
+    let lab = Lab::holding(BLOG).await;
+    let caller = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, (Author, Post));
+            org.can((Update, Delete), Post);
+        }))
+    };
+    let by_eve: [fn() -> Condition<Post>; 2] = [
+        || Post::author.select(Author::name).eq("eve"),
+        || Post::author.has(Author::name.eq("eve")),
+    ];
+    for by_eve in by_eve {
+        // A key it gives is asked of again where nothing was written.
+        let many = Repo::<Post>::update_many(by_eve()).set(Post::author_id, 1);
+        let many = unit(lab.pool(), caller(), many.into_future()).await;
+        assert_eq!(many.expect("none is there"), 0);
+        for way in [
+            Repo::<Post>::delete_many,
+            Repo::<Post>::soft_delete_many,
+            Repo::<Post>::restore_many,
+        ] {
+            let taken = unit(lab.pool(), caller(), way(by_eve()).into_future()).await;
+            assert_eq!(taken.expect("none is there"), 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn groups_are_ordered_by_a_relation_whose_key_is_theirs() {
+    let lab = Lab::holding(BLOG).await;
+    let caller = For::Caller(ability(|rules| {
+        rules.can(Read, (Author, Post));
+    }));
+    let read = unit(lab.pool(), caller, async {
+        let posts = || Repo::<Post>::scoped(Read).filter(Post::author_id.is_not_null());
+        let name = || Post::author.select(Author::name);
+        let names = posts().group_by(name());
+        let names = names.order_by(name().asc().nulls_last()).all().await?;
+        let names: Vec<_> = names.iter().map(Option::as_deref).collect();
+        assert_eq!(names, [Some("ada"), Some("eve"), Some("mal"), None]);
+        let authors = posts().group_by(Post::author_id);
+        let authors = authors.order_by(name().desc().nulls_last());
+        let authors = authors.order_by(Post::author_id.asc().nulls_last());
+        let authors = authors.all().await?;
+        assert_eq!(authors, [Some(5), Some(3), Some(1), Some(2), Some(4)]);
+        let status = posts().group_by(Post::status);
+        let status = status.order_by(name().asc().nulls_last()).all().await;
+        let why = format!("{:?}", status.expect_err("no key of theirs"));
+        assert!(
+            why.contains("an order of groups goes by one of their keys"),
+            "{why}"
+        );
+        // What they add up to, though no key says it.
+        let most = posts()
+            .group_by(Post::org_id)
+            .order_by(Post::author.select(Author::id).max().desc().nulls_last());
+        assert_eq!(most.all().await?.len(), 2);
+        Ok(())
+    });
+    read.await.expect("ordered");
+}
+
+/// Deleting a row makes a value of it null, or counts one less, which opens as much as it closes.
+#[tokio::test]
+async fn a_rule_asks_no_value_of_a_relation() {
+    let lab = Lab::holding(BLOG).await;
+    let rules: [fn() -> Condition<Post>; 7] = [
+        || Post::comments.count().lt(3),
+        || !Post::comments.count().gte(3),
+        || Post::author.select(Author::name).is_null(),
+        || Post::author.select(Author::name).eq("ada"),
+        || Post::author.has(Author::posts.count().gt(0)),
+        || {
+            let unanswered = Comment::replies.count().eq(0);
+            Post::comments.filter(unanswered).exists()
+        },
+        || {
+            let writers = Repo::<Author>::unscoped().filter(Author::posts.count().gt(1));
+            Post::author_id.is_in(writers.select(Author::id))
+        },
+    ];
+    for (place, rule) in rules.into_iter().enumerate() {
+        for barred in [false, true] {
+            let caller = For::Caller(ability(|of| {
+                if barred {
+                    of.can(Read, Post);
+                    of.cannot(Read, Post).when(rule());
+                } else {
+                    of.can(Read, Post).when(rule());
+                }
+            }));
+            // The row is there beside each post, whose value a rule would else find.
+            let read = Repo::<Post>::scoped(Read).with(Post::author);
+            let read = unit(lab.pool(), caller, read.all()).await;
+            let Err(Failed::Repo(why)) = read else {
+                panic!("{place}, barred: {barred}: read")
+            };
+            let why = format!("{why:?}");
+            assert!(why.contains("a rule asks a relation by"), "{place}: {why}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_value_of_a_relation_is_compared_and_named_as_a_column_is() {
+    let lab = Lab::holding(BLOG).await;
+    let everyone = || {
+        For::Caller(ability(|rules| {
+            rules.can(Read, (Author, Post, Comment));
+        }))
+    };
+    let read = unit(lab.pool(), everyone(), async {
+        let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.asc());
+        let named = || Post::author.select(Author::name.ignore_case());
+        let hers = posts().filter(named().eq("ADA")).select(Post::id);
+        assert_eq!(hers.all().await?, [110, 210]);
+        let hers = named().in_order_of(["ADA"]);
+        let hers = Repo::<Post>::scoped(Read).order_by(hers).select(Post::id);
+        let hers = hers.limit(2).all().await?;
+        assert_eq!(hers, [110, 210]);
+        // A name is the nearest row's: an author has a `name`, and the post around a `title`.
+        let of_one = posts().filter(Post::id.eq(110));
+        let said = Post::author.select(expression!("name || ' ' || title" as String));
+        assert_eq!(
+            of_one.select(said).all().await?,
+            [Some("ada Post 110".to_owned())]
+        );
+        // Two texts of a union sort alike, and its order goes by what its sides answer.
+        let name = || Post::author.select(Author::name);
+        let sides = || posts().select(name()).union(posts().select(name()));
+        let names = sides().order_by(name().asc().nulls_last()).limit(2);
+        let names = names.all().await?;
+        assert_eq!(names, [Some("ada".to_owned()), Some("eve".to_owned())]);
+        Ok(())
+    });
+    read.await.expect("answers");
+    // Asked of whoever reads the row each is of.
+    let half = For::Caller(ability(|rules| {
+        rules.can(Read, Post).fields((Post::id, Post::author_id));
+        rules.can(Read, Author).fields(Author::org_id);
+    }));
+    let refused = unit(lab.pool(), half, async {
+        let posts = || Repo::<Post>::scoped(Read);
+        let said = |said| async { forbidden(posts().with(said).all().await) };
+        let name = Post::author.select(expression!("upper(name)" as String));
+        assert_eq!(said(name).await, ["name"]);
+        let title = Post::author.select(expression!("upper(title)" as String));
+        assert_eq!(said(title).await, ["title"]);
+        Ok(())
+    });
+    refused.await.expect("refusals");
+}

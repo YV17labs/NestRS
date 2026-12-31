@@ -28,6 +28,7 @@ mod ended;
 #[path = "../harness/lab.rs"]
 mod lab;
 mod migrations;
+mod relation;
 mod relay;
 mod repo_aggregate;
 mod repo_chunks;

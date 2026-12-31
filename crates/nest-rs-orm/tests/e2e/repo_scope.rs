@@ -344,6 +344,96 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             (4, POSTS),
         )
         .await,
+        read(
+            &lab,
+            "a value of a relation",
+            posts().with(Post::author.select(Author::name)),
+            (4, POSTS),
+        )
+        .await,
+        read(
+            &lab,
+            "how many a relation reaches",
+            authors().with(Author::posts.count()),
+            (4, &[1, 5]),
+        )
+        .await,
+        read(
+            &lab,
+            "what a page of a relation adds up to",
+            authors().with(
+                Author::posts
+                    .order_by(Post::id.desc())
+                    .limit(1)
+                    .aggregate(Post::id.sum()),
+            ),
+            (4, &[1, 5]),
+        )
+        .await,
+        read(
+            &lab,
+            "filtered by a value of a relation",
+            posts().filter(Post::author.select(Author::name).is_not_null()),
+            (4, &[110, 150]),
+        )
+        .await,
+        read(
+            &lab,
+            "ordered by a value of a relation",
+            posts()
+                .order_by(Post::author.select(Author::name).desc().nulls_last())
+                .limit(2),
+            (4, &[110, 150]),
+        )
+        .await,
+        read(
+            &lab,
+            "a value of a relation of a relation",
+            Repo::<Comment>::scoped(Read)
+                .filter(Comment::id.lte(1500) | Comment::id.eq(2100))
+                .with(Comment::post.select(Post::author.select(Author::name))),
+            (
+                6,
+                &[
+                    1000, 1010, 1100, 1110, 1200, 1210, 1300, 1310, 1400, 1410, 1500, 2100,
+                ],
+            ),
+        )
+        .await,
+        stated(
+            &lab,
+            "groups by a value of a relation",
+            || {
+                let groups = authors().group_by(Author::posts.count());
+                groups.with(Author::id.count()).statement()
+            },
+            (4, &[1]),
+        )
+        .await,
+        stated(
+            &lab,
+            "an aggregate of a value of a relation",
+            || authors().aggregate(Author::posts.count().sum()).statement(),
+            (4, &[2]),
+        )
+        .await,
+        read(
+            &lab,
+            "one of a select by a value of a relation",
+            posts().filter(
+                Post::author_id.is_in(
+                    authors()
+                        .filter(
+                            Author::posts
+                                .aggregate(Post::id.max())
+                                .is_in([110, 120, 130, 150]),
+                        )
+                        .select(Author::id),
+                ),
+            ),
+            (6, &[110, 150]),
+        )
+        .await,
         stated(&lab, "a count", || posts().count().statement(), (2, &[6])).await,
         stated(
             &lab,
@@ -552,6 +642,62 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             (6, &[1, 110, 150, 5]),
         )
         .await,
+        stated(
+            &lab,
+            "whether there is one, by a value of a relation",
+            || {
+                // One is deleted, one of org 2, one by `bob`, deleted, and one by `eve`, of org 2.
+                let asked = posts().filter(any_of([111, 210, 120, 130]));
+                let known = Post::author.select(Author::id).is_not_null();
+                asked.filter(known).exists().statement()
+            },
+            (4, &[]),
+        )
+        .await,
+        read(
+            &lab,
+            "of everyone's, one of a caller's select by a value of a relation",
+            every().filter(
+                Post::author_id.is_in(
+                    authors()
+                        .filter(
+                            Author::posts
+                                .aggregate(Post::id.max())
+                                .is_in([110, 120, 130, 150]),
+                        )
+                        .select(Author::id),
+                ),
+            ),
+            (5, &[]),
+        )
+        .await,
+        read(
+            &lab,
+            "of a caller's, one of everyone's select by a value of a relation",
+            posts().filter(
+                Post::author_id.is_in(
+                    Repo::<Author>::unscoped()
+                        .filter(
+                            Author::posts
+                                .aggregate(Post::id.max())
+                                .is_in([210, 220, 230, 250]),
+                        )
+                        .select(Author::id),
+                ),
+            ),
+            (4, POSTS_BY_LIVE),
+        )
+        .await,
+        loaded(
+            &lab,
+            "loaded, bounded, and a value of a relation there",
+            Author::posts
+                .order_by(Post::id.desc())
+                .limit(1)
+                .with(Post::comments.count()),
+            (4, POSTS_BY),
+        )
+        .await,
         read(&lab, "unscoped", every(), (1, &[])).await,
         read(
             &lab,
@@ -651,6 +797,25 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let mut update = update.await;
     update.push(format!("{MOVED_TO_BOB}{}", update[0]));
     let by = |id, author| change(id).set(Post::author_id, author);
+    let counted = || {
+        let count = Post::comments.count();
+        expression!("{count}::text" as String)
+    };
+    let update_counted = cases(&lab, || {
+        // `ada`'s, a deleted one, `bob`'s, `eve`'s and org 2's.
+        let found = [110, 111, 120, 130, 210].map(|id| {
+            let change = Repo::<Post>::update(id).set(Post::title, counted());
+            change.statement()
+        });
+        let org = expression!("{2_i64}" as i64);
+        let left = change(110)
+            .set(Post::title, counted())
+            .set(Post::org_id, org);
+        let sent: Result<Vec<_>, _> = found.into_iter().chain([left.statement()]).collect();
+        Ok(sent?.into_iter().flatten().collect())
+    });
+    let mut update_counted = update_counted.await;
+    update_counted.push(format!("{MOVED_TO_BOB}{}", update_counted[0]));
     let update_key = cases(&lab, || {
         // The key is `ada`'s, `bob`'s and `eve`'s, then hers for a post not found.
         let asked = [(110, 1), (110, 2), (110, 3), (111, 1), (120, 1), (210, 1)];
@@ -826,6 +991,7 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         path("update", update, 5),
         // The author it points to is asked for before.
         path("update, a key", update_key, 7),
+        path("update, a value of a relation", update_counted, 7),
         path("update many", vec![many_alone], 5),
         path("update many, a key", many_key, 7),
         path("update many, what points to them", many_said, 7),
@@ -1155,6 +1321,9 @@ async fn a_generated_column_fails_no_row_read_beside_another() {
             };
             let notes = || Repo::<Noted>::scoped(Read);
             let posts = || Repo::<Weighed>::scoped(Read);
+            // A value of each is asked by itself, by workers of its own under half of these plans.
+            let few = || notes().filter(Noted::id.lt(10_000));
+            let weight = || Noted::post.select(Weighed::weight);
             let ways: Vec<(&str, Asking)> = vec![
                 ("beside", all_of(notes().with(Noted::post))),
                 (
@@ -1164,6 +1333,44 @@ async fn a_generated_column_fails_no_row_read_beside_another() {
                 (
                     "beside a value",
                     all_of(notes().select(Noted::id).with(Noted::post)),
+                ),
+                (
+                    "a value of the one",
+                    all_of(few().with(Noted::post.select(Weighed::weight))),
+                ),
+                (
+                    "a value of the one of one beside",
+                    all_of(few().with(Noted::replied.with(weight()))),
+                ),
+                (
+                    "a value of the one beside",
+                    all_of(few().with(Noted::post).with(weight())),
+                ),
+                (
+                    "in an order by a value of the one",
+                    all_of(few().order_by(weight().desc().nulls_last()).limit(9)),
+                ),
+                (
+                    "filtered by a value of the one",
+                    all_of(few().filter(weight().gte(0) | weight().is_null())),
+                ),
+                (
+                    "groups by a value of the one",
+                    groups(few().group_by(weight())),
+                ),
+                (
+                    "the most of a value of the one",
+                    sent(few().aggregate(weight().max())),
+                ),
+                (
+                    "locked by a value of the one",
+                    sent(few().filter(weight().gte(0)).for_update().all()),
+                ),
+                (
+                    "a value of the one through a select",
+                    all_of(few().filter(
+                        Noted::post_id.is_in(few().select(Noted::post.select(Weighed::id))),
+                    )),
                 ),
                 (
                     "beside one locked",
@@ -1624,7 +1831,7 @@ fn all_of<E: Entity, R: Send + 'static>(select: RepoSelect<E, R>) -> Asking {
     Box::pin(async { select.all().await.map(drop) })
 }
 
-fn groups<R: Send + 'static>(groups: RepoGroupBy<Post, R>) -> Asking {
+fn groups<E: Entity, R: Send + 'static>(groups: RepoGroupBy<E, R>) -> Asking {
     Box::pin(async { groups.all().await.map(drop) })
 }
 
@@ -1746,6 +1953,88 @@ const WAYS: &[Way] = &[
         "a value beside a row of a relation",
         |every| all_of(rows::<Author>(every).with(Author::posts.with(upper()))),
         SLUG,
+    ),
+    (
+        "how many of some a relation reaches",
+        |every| all_of(rows::<Author>(every).with(Author::posts.filter(by_slug()).count())),
+        SLUG,
+    ),
+    (
+        "how many of the first of them",
+        |every| {
+            let first = Author::posts.order_by(Post::slug.asc()).limit(1);
+            all_of(rows::<Author>(every).with(first.count()))
+        },
+        SLUG,
+    ),
+    (
+        "what a relation adds up to",
+        |every| all_of(rows::<Author>(every).select(Author::posts.aggregate(Post::slug.max()))),
+        SLUG,
+    ),
+    (
+        "a text of a relation",
+        |every| {
+            let last = expression!("max(slug)" as Option<String>);
+            all_of(rows::<Author>(every).with(Author::posts.aggregate(last)))
+        },
+        SLUG,
+    ),
+    (
+        "a filter by a value of the one",
+        |every| all_of(rows(every).filter(Author::latest_post.select(Post::slug).eq("p1"))),
+        SLUG,
+    ),
+    (
+        "an order by a value of the one",
+        |every| {
+            let slug = Author::latest_post.select(Post::slug);
+            all_of(rows::<Author>(every).order_by(slug.asc().nulls_last()))
+        },
+        SLUG,
+    ),
+    (
+        "a value of the one of one beside",
+        |every| {
+            let slug = Author::latest_post.select(Post::slug);
+            all_of(rows::<Post>(every).with(Post::author.with(slug)))
+        },
+        SLUG,
+    ),
+    (
+        "a value of the one of a select",
+        |every| {
+            let slugs = rows::<Author>(every).select(Author::latest_post.select(Post::slug));
+            all_of(rows(every).filter(Post::title.is_in(slugs)))
+        },
+        SLUG,
+    ),
+    (
+        "the column a relation goes by",
+        |every| groups(rows::<Post>(every).group_by(Post::comments.count())),
+        &["post_id"],
+    ),
+    (
+        "what is added up of a relation",
+        |every| sent(rows::<Post>(every).aggregate(Post::comments.count().sum())),
+        &["post_id"],
+    ),
+    (
+        "what an update computes from a relation",
+        |every| {
+            let banned = Post::author.select(Author::banned);
+            let banned = expression!("coalesce({banned}::text, 'none')" as String);
+            asked!(every, Post, update(110).set(Post::title, banned))
+        },
+        &["banned"],
+    ),
+    (
+        "what an update of many finds by a relation",
+        |every| {
+            let few = Post::comments.count().lt(2);
+            asked!(every, Post, update_many(few).set(Post::title, "New"))
+        },
+        &["post_id"],
     ),
     (
         "the rows of a walk",
@@ -2210,6 +2499,43 @@ const ASKED_OF_LIVE_ROWS: &[Ask] = &[
     }),
     ("a relation beside", |every| {
         all_of(rows::<Author>(every).with(Author::posts.filter(before_the_last())))
+    }),
+    ("how many a relation reaches", |every| {
+        let light = || Author::posts.filter(before_the_last()).count();
+        let authors = rows::<Author>(every).filter(light().gte(0));
+        all_of(authors.order_by(light().desc()).with(light()))
+    }),
+    ("what a relation adds up to", |every| {
+        let most = || Author::posts.aggregate(past_the_last().max());
+        let authors = rows::<Author>(every).filter(most().is_null() | most().lt(0));
+        all_of(authors.order_by(most().asc().nulls_last()).select(most()))
+    }),
+    ("what a page of a relation adds up to", |every| {
+        let page = Author::posts.order_by(past_the_last().asc()).limit(2);
+        all_of(rows::<Author>(every).with(page.aggregate(past_the_last().sum())))
+    }),
+    ("a value of the one", |every| {
+        let last = || Author::latest_post.select(past_the_last());
+        let authors = rows::<Author>(every).filter(last().is_distinct_from(7));
+        all_of(authors.order_by(last().asc().nulls_last()).with(last()))
+    }),
+    ("groups by what a relation adds up to", |every| {
+        let most = Author::posts.aggregate(past_the_last().max());
+        groups(rows::<Author>(every).group_by(most))
+    }),
+    ("the most a relation adds up to", |every| {
+        let most = Author::posts.aggregate(past_the_last().max());
+        sent(rows::<Author>(every).aggregate(most.max()))
+    }),
+    ("an update by a relation", |every| {
+        let light = Author::posts.filter(before_the_last()).count();
+        let named = expression!("{light}::text" as String);
+        let light = Author::posts.filter(before_the_last()).count();
+        asked!(
+            every,
+            Author,
+            update_many(light.gte(0)).set(Author::name, named)
+        )
     }),
     ("a relation from a row", |every| {
         all_of(rows::<Post>(every).of(Author::posts.filter(before_the_last()), 5))

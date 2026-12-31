@@ -131,9 +131,9 @@ macro_rules! orders {
                 T::Scalar: Ordered,
             {
                 let held: Expr = self.into();
-                let values = match held {
-                    Expr::Caseless(_) => list(values).caseless(),
-                    _ => list(values),
+                let values = match held.is_caseless() {
+                    true => list(values).caseless(),
+                    false => list(values),
                 };
                 let place = Expr::Position(Box::new(values), Box::new(held));
                 OrderBy::new(place, false, " NULLS LAST")

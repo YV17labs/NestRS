@@ -8,6 +8,7 @@ use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::order::Nulls;
+use crate::relation::Related;
 use crate::sql::Sql;
 use crate::subquery::Subquery;
 use crate::table;
@@ -38,6 +39,8 @@ pub enum Expr {
     Given(ColumnName),
     /// The one value a select answers.
     Select(Box<Subquery>),
+    /// The one value asked of the rows a relation reaches from it.
+    Related(Box<Related>),
 }
 
 impl Expr {
@@ -66,6 +69,7 @@ impl Expr {
         match self {
             Self::Caseless(_) => true,
             Self::Select(select) => select.is_caseless(),
+            Self::Related(related) => related.asked.is_caseless(),
             _ => false,
         }
     }
@@ -92,6 +96,22 @@ impl Expr {
             Self::Sure(_, slots) => slots.iter().any(Self::can_fail),
             Self::Written(..) | Self::Virtual(_) => true,
             Self::Select(select) => select.can_fail(),
+            Self::Related(related) => related.can_fail(),
+        }
+    }
+
+    /// Whether it is computed from the rows a relation reaches; a select in it is told apart.
+    pub(crate) fn is_related(&self) -> bool {
+        match self {
+            Self::Related(_) => true,
+            Self::Caseless(held) | Self::Literal(held) => held.is_related(),
+            Self::Position(list, held) => list.is_related() || held.is_related(),
+            Self::Written(_, slots) | Self::Sure(_, slots) => slots.iter().any(Self::is_related),
+            Self::Value(_)
+            | Self::Column(_)
+            | Self::Virtual(_)
+            | Self::Given(_)
+            | Self::Select(_) => false,
         }
     }
 
@@ -103,7 +123,8 @@ impl Expr {
             | Self::Column(_)
             | Self::Virtual(_)
             | Self::Given(_)
-            | Self::Select(_) => false,
+            | Self::Select(_)
+            | Self::Related(_) => false,
             Self::Caseless(held) | Self::Literal(held) => held.is_window(),
             Self::Position(list, held) => list.is_window() || held.is_window(),
             Self::Written(texts, slots) | Self::Sure(texts, slots) => {
@@ -124,6 +145,7 @@ impl Expr {
             Self::Written(_, slots) | Self::Sure(_, slots) => {
                 slots.iter().for_each(|slot| slot.columns(columns));
             }
+            Self::Related(related) => columns.push(related.near),
             Self::Value(_) | Self::Given(_) | Self::Select(_) => {}
         }
     }
@@ -148,6 +170,7 @@ impl Expr {
                 slots.iter().for_each(|slot| slot.asks(entity, columns));
             }
             Self::Select(select) => select.asks(columns),
+            Self::Related(related) => related.asks(entity, columns),
             Self::Value(_) | Self::Given(_) => {}
         }
     }
@@ -179,6 +202,7 @@ impl Expr {
             }
             Self::Given(name) => sql.given(name),
             Self::Select(select) => table::scalar(*select, sql),
+            Self::Related(related) => table::valued(*related, sql),
             Self::Position(list, held) => {
                 sql.push("pg_catalog.array_position(");
                 list.write(sql);

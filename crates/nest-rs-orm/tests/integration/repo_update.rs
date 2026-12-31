@@ -265,7 +265,7 @@ fn refusals(statement: &Statement) -> Vec<&'static str> {
 #[tokio::test]
 async fn a_write_of_many_goes_by_no_filter_left_out() {
     type Asked = fn(Option<Condition<Author>>) -> Condition<Post>;
-    let ways: [(&str, Asked); 10] = [
+    let ways: [(&str, Asked); 15] = [
         ("one of", |named| {
             let authors = Repo::<Author>::scoped(Read).filter(named);
             Post::author_id.is_in(authors.select(Author::id))
@@ -301,6 +301,27 @@ async fn a_write_of_many_goes_by_no_filter_left_out() {
         ("a relation in a select", |named| {
             let posts = Repo::<Post>::scoped(Read).filter(Post::author.filter(named).exists());
             Post::id.is_in(posts.select(Post::id))
+        }),
+        ("a value of a relation", |named| {
+            Post::author.filter(named).select(Author::id).is_null()
+        }),
+        ("how many a relation reaches", |named| {
+            let posts = Author::posts.filter(Post::author.filter(named).exists());
+            Post::author.has(posts.count().eq(0))
+        }),
+        ("a value a relation chooses", |named| {
+            let posts = Author::posts.order_by(Post::id.asc()).limit(1);
+            let posts = posts.filter(Post::author.filter(named).exists());
+            Post::author.select(posts.count()).lt(1)
+        }),
+        ("a value of a relation in a slot", |named| {
+            let author = Post::author.filter(named).select(Author::id);
+            Post::id.gt(expression!("coalesce({author}, 0)" as i64))
+        }),
+        ("a value of a relation in a select", |named| {
+            let ids =
+                Repo::<Post>::scoped(Read).select(Post::author.filter(named).select(Author::id));
+            Post::author_id.is_in(ids)
         }),
     ];
     let own = || of_seven(|rules| rules.tenant(7).can(Manage, (Post, Author)));

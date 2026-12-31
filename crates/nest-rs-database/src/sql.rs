@@ -119,11 +119,13 @@ impl Sql {
     /// The statement on `collection`, the table of `entity`, that `head` starts, which
     /// `table.rs` alone writes. A row found by a write that changed while it was waited for is asked
     /// again beside the row it was joined to, and never the one it points to since: nothing is joined
-    /// to it (`.claude/decisions/the-orm-walks-and-locks.md`).
+    /// to it (`.claude/decisions/the-orm-walks-and-locks.md`). The rows a relation reaches from it are
+    /// held to `reaches`, wherever it says one, but in a select it holds and in a rule.
     pub(crate) fn starting(
         kind: Kind,
         entity: &'static EntityInfo,
         collection: &'static str,
+        reaches: Reaches,
         head: &'static str,
     ) -> Self {
         Self {
@@ -133,7 +135,7 @@ impl Sql {
             bound: Binding::of(entity),
             row: Row::Of(1),
             tables: 1,
-            reaches: live_alone,
+            reaches,
             voice: Voice::Asked,
             unsaid: None,
             locks: kind == Kind::Write,
@@ -221,18 +223,23 @@ impl Sql {
         self.write(format_args!("{}", Selected(row, column)));
     }
 
-    /// Say that each row it answers holds one more that a relation reaches, and what `beside` says is
-    /// read beside that one.
-    pub(crate) fn joined(&mut self, beside: impl FnOnce(&mut Self)) {
+    /// Say that each row it answers holds one more that a relation reaches, of `columns`, and what
+    /// `beside` says is read beside that one.
+    pub(crate) fn joined(&mut self, columns: usize, beside: impl FnOnce(&mut Self)) {
         let (place, from) = (self.bound.related.len(), self.width());
         self.bound.related.push(RelatedAt::Joined {
+            columns,
             values: 0,
             within: 0,
         });
         beside(self);
         let values = self.width() - from;
         let within = self.bound.related.len() - place - 1;
-        self.bound.related[place] = RelatedAt::Joined { values, within };
+        self.bound.related[place] = RelatedAt::Joined {
+            columns,
+            values,
+            within,
+        };
     }
 
     /// Say that a statement of its own reads what `related` reaches from the key each row it answers

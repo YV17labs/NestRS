@@ -10,8 +10,8 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34, 42, 43 and 48, part of step 3, one
-entry each of steps 14, 17, 38 and 41, two each of steps 19, 26, 29 and 45, and three each of
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34, 42, 43, 48 and 51, part of step 3,
+one entry each of steps 14, 17, 38 and 41, two each of steps 19, 26, 29 and 45, and three each of
 steps 35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
@@ -2513,6 +2513,63 @@ Cargo refuses to resolve a feature a crate no longer has, naming it. The umbrell
 
 **What to search for:** `nest-rs-redis`, `nest-rs-seaorm`, `nest-rs-storage` in a `Cargo.toml`
 
+## 51. Answer a change to who may read the row it leaves
+
+Each entry is for an app letting a caller create, update or delete rows it does not let them read.
+
+### Moving a row out of its caller's sight
+
+A reply holding a row its caller may not read is refused where a relation decides, as it already
+was where a column of the row does. A transfer or an archive made by a `PUT` of `#[crud]` answered
+the row it had moved; it answers `403` now and writes nothing. Give that change a route of its
+own, which answers no row, or grant the `Read` of what it becomes:
+
+```rust title="crates/features/src/papers/http/controller.rs"
+#[post("/{id}/transfer")]
+#[http_code(204)]
+#[authorize(Update, paper::Entity)]
+async fn transfer(&self, id: Path<Uuid>, body: Json<TransferDto>) -> Result<()> {
+    self.svc.transfer(id.0, body.into_inner()).await?;
+    Ok(())
+}
+```
+
+The copy read before the change is refused with the row, and so is a row a later write of yours
+made readable, until `Repo` reads it again: answer what `Repo::scoped(Action::Read)` finds. A row
+your code serializes for somewhere else, a webhook or a file, is refused alike: read it there under
+the ability of who receives it, or send its id
+([What a reply shows of a row](/authz/#what-a-grant-may-withhold--exposenullable)).
+
+### Adding a membership after the creation
+
+`#[crud]`'s create asks once your service returned. A membership added later, by a listener, an
+interceptor or a deferred trigger, comes too late: the creation answers `403`, `FORBIDDEN` on
+GraphQL, and writes nothing. Add the membership in `Creatable::create`, beside the row, or select
+the key alone, which GraphQL answers whoever wrote the row. A `create` answering a row it never
+stored is refused too: answer the one it stored.
+
+### Creating a row its caller may not read
+
+A refused reply kept the status its route set, a `Created`'s `201`, `#[http_code]`'s or a
+`(StatusCode, Json)`'s, and its write. It answers the refusal's `403` now, and undoes the write.
+Grant who creates a row its `Read`, or answer no row:
+
+```diff lang="rust" title="crates/features/src/reports/http/controller.rs"
+ #[post("/")]
+ #[authorize(Create, report::Entity)]
+-async fn create(&self, body: Json<CreateReport>) -> Result<Created<Json<Report>>> {
+-    let row = self.svc.file(body.into_inner()).await?;
+-    Ok(Created::at(row.id, Json(Report::from(&row))))
++#[http_code(204)]
++async fn create(&self, body: Json<CreateReport>) -> Result<()> {
++    self.svc.file(body.into_inner()).await?;
++    Ok(())
+ }
+```
+
+**What to search for:** a line `a reply's row is withheld from its caller`; `related` in a rule on
+`Action::Read`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2585,6 +2642,7 @@ Cargo refuses to resolve a feature a crate no longer has, naming it. The umbrell
 | A denial's line holds no `error` | [Step 49](#49-take-a-refusals-fields-as-a-value) |
 | The build finds no `IndicatorEntry` in `nest_rs::health` | [Step 50](#50-attach-a-resources-check-from-nest_rscore) |
 | Cargo finds no feature `health` in `nest-rs-redis`, `nest-rs-seaorm` or `nest-rs-storage` | [Step 50](#50-attach-a-resources-check-from-nest_rscore) |
+| A `PUT` or a `POST` answers `403` and writes nothing, `a reply's row is withheld from its caller` in the log | [Step 51](#51-answer-a-change-to-who-may-read-the-row-it-leaves) |
 
 ## Going further
 

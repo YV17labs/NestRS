@@ -11,8 +11,9 @@ use nest_rs_core::__private::{
     AnswerRefusal, Audience, RefusedAnswer, Site, WireRow, audience, refuse_answer,
 };
 use nest_rs_core::{Handler, ServedAddress};
+use nest_rs_database::__private::{AskedRow, withheld_rows};
 use nest_rs_database::{ExecutorScope, current_executor_scope};
-use sea_orm::{EntityTrait, IdenStatic};
+use sea_orm::{EntityTrait, IdenStatic, Iterable, ModelTrait, PrimaryKeyToColumn, Value};
 
 use crate::ability::{FieldSet, Provenance};
 use crate::predicate::nothing_invented;
@@ -69,9 +70,10 @@ impl Judgement {
 
 /// Judge `model`, a row of `E`, for the caller the running unit answers: by the
 /// ability installed there, at `Read`, as a row a read through `Repo` under it
-/// admitted — a rule the row cannot decide counts as SQL counted it. A job holding
-/// no ability is system work and reads every exposed column; anywhere else no
-/// ability judges, and the row answers no one.
+/// admitted — a rule the row cannot decide counts as SQL counted it, unless `Repo`
+/// reached the row by another action and SQL then said that the caller may not read
+/// it. A job holding no ability is system work and reads every exposed column;
+/// anywhere else no ability judges, and the row answers no one.
 pub fn judge<E: EntityTrait>(model: &E::Model) -> Judgement {
     match crate::context::installed() {
         Some(ability) => judged_by::<E>(&ability, model),
@@ -100,13 +102,48 @@ fn judged_by<E: EntityTrait>(ability: &Ability, model: &E::Model) -> Judgement {
         Provenance::Loaded
     };
     let verdict = ability.evaluate::<E>(Action::Read, model, provenance, &nothing_invented);
+    let withheld = verdict.undecided && is_withheld::<E>(ability, model);
     Judgement {
         fields: verdict.fields,
         judged: Judged {
             judge: Judge::Ability(ability.id()),
-            refused: !verdict.allowed,
+            refused: !verdict.allowed || withheld,
         },
     }
+}
+
+/// Whether the running unit asked the database for `model`, and was told that the caller of
+/// `ability` may not read it.
+fn is_withheld<E: EntityTrait>(ability: &Ability, model: &E::Model) -> bool {
+    withheld_rows().is_some_and(|rows| {
+        !rows.is_empty() && rows.holds(&asked_row::<E>(ability, key_of::<E>(model)))
+    })
+}
+
+/// The row of `E` holding `key`, as the caller of `ability` asks to read it.
+pub fn asked_row<E: EntityTrait>(
+    ability: &Ability,
+    key: impl IntoIterator<Item = Value>,
+) -> AskedRow {
+    AskedRow {
+        ability: ability.id(),
+        entity: TypeId::of::<E>(),
+        key: format!("{:?}", Vec::from_iter(key)),
+    }
+}
+
+/// The values of `model`'s primary key: none for an entity without one, on which sea-orm's
+/// `get_primary_key_value` panics.
+pub fn key_of<E: EntityTrait>(model: &E::Model) -> impl Iterator<Item = Value> {
+    E::PrimaryKey::iter().map(|key| model.get(key.into_column()))
+}
+
+/// Whether the database alone can say if the caller of `ability` may read `model`: a rule on a
+/// relation, or by a comparison only it makes, settles it.
+pub fn is_undecided<E: EntityTrait>(ability: &Ability, model: &E::Model) -> bool {
+    ability
+        .evaluate::<E>(Action::Read, model, Provenance::Held, &nothing_invented)
+        .undecided
 }
 
 /// Why a wire row refused to answer.
@@ -421,6 +458,23 @@ mod tests {
     use crate::AbilityBuilder;
     use crate::context::install_ability;
 
+    mod org {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "orgs")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            pub open: bool,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
     mod widget {
         use sea_orm::entity::prelude::*;
 
@@ -434,7 +488,14 @@ mod tests {
         }
 
         #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-        pub(super) enum Relation {}
+        pub(super) enum Relation {
+            #[sea_orm(
+                belongs_to = "super::org::Entity",
+                from = "Column::OrgId",
+                to = "super::org::Column::Id"
+            )]
+            Org,
+        }
 
         impl ActiveModelBehavior for ActiveModel {}
     }
@@ -459,6 +520,42 @@ mod tests {
         let mut ab = AbilityBuilder::new();
         build(&mut ab);
         Arc::new(ab.build().expect("a valid rule set"))
+    }
+
+    /// What the database said of a row counts where the row does not say it, of that row and for
+    /// that caller alone.
+    #[tokio::test]
+    async fn a_row_the_database_said_its_caller_may_not_read_is_withheld() {
+        let open = |ab: &mut AbilityBuilder| {
+            ab.can(Action::Read, widget::Entity).when(|p| {
+                p.related::<org::Entity, _>(widget::Relation::Org, |o| {
+                    o.eq(org::Column::Open, true)
+                })
+            });
+        };
+        let own = |ab: &mut AbilityBuilder| {
+            ab.can(Action::Read, widget::Entity)
+                .when(|p| p.eq(widget::Column::OrgId, 7));
+        };
+        for (ability, asked) in [(reading(open), true), (reading(own), false)] {
+            let another = reading(open);
+            let judged = install_ability(ability.clone(), async {
+                assert_eq!(is_undecided::<widget::Entity>(&ability, &row(7)), asked);
+                let rows = withheld_rows().expect("a unit runs here");
+                let said = |ability: &Ability, id: i32, readable| {
+                    rows.keep(asked_row::<widget::Entity>(ability, [id.into()]), readable);
+                    judge::<widget::Entity>(&row(7)).proof().refused
+                };
+                [
+                    said(&ability, 2, false),
+                    said(&another, 1, false),
+                    said(&ability, 1, false),
+                    said(&ability, 1, true),
+                ]
+            });
+            let judged = with_request_executor(Arc::new(Handle), judged).await;
+            assert_eq!(judged, [false, false, asked, false]);
+        }
     }
 
     #[tokio::test]

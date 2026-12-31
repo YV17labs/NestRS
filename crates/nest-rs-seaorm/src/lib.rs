@@ -71,6 +71,7 @@ mod module;
 mod page;
 mod pool;
 mod query_summary;
+mod readable;
 mod repo;
 pub mod retry;
 mod savepoint;

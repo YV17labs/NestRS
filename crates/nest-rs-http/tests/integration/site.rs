@@ -514,8 +514,8 @@ async fn a_header_a_layer_writes_over_a_refused_reply_goes_out_with_the_refusal(
     }
 }
 
-/// An `Err` carrying it is rendered by the first layer around the route to need a response: with
-/// no unit of work and no layer of the app, CORS.
+/// An `Err` carrying it crosses its site: with no unit of work and no layer, the edge replaces it,
+/// under CORS.
 #[tokio::test]
 async fn a_refused_reply_an_error_carries_is_answered_under_the_cors_policy() {
     const ORIGIN: &str = "https://app.example";

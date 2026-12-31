@@ -524,12 +524,10 @@ impl HttpError {
     /// a ready response it held taken. Whoever answers last files what the
     /// client was not told ([`withheld_behind`](Self::withheld_behind)).
     pub(crate) fn rendered_kept(mut self) -> (Response, HttpError) {
-        let mut response = match self.0.cause {
-            Cause::Response(_) => self.take_rendered(),
-            _ => self.rendered_ref(),
-        };
-        crate::site::replace_refused(&mut response);
-        (response, self)
+        match self.0.cause {
+            Cause::Response(_) => (self.take_rendered(), self),
+            _ => (self.rendered_ref(), self),
+        }
     }
 
     /// This error rendered now, for a request of `version`, as

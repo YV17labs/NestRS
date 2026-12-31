@@ -100,6 +100,9 @@ nest-rs-testing = { path = "../nest-rs-testing", features = ["graphql", "http", 
 # Self dev-dependency: the suite runs with the middleware and the policy's
 # instruments on.
 nest-rs-resilience = { path = ".", features = ["reqwest", "opentelemetry"] }
+# The port with its driver, as an app on the framework's ORM builds it, so what an
+# attempt's savepoint allocates is pinned alike alone and beside the workspace.
+nest-rs-database = { path = "../nest-rs-database", features = ["postgres"] }
 # A route answering a policy's refusal: `#[controller]` and `#[routes]` expand
 # into the guard and pipe chains each route runs.
 nest-rs-http = { path = "../nest-rs-http" }

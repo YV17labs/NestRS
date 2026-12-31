@@ -447,6 +447,10 @@ mod tests {
     async fn a_row_nothing_read_is_shown_by_the_rules_it_decides_alone() {
         let open = || Widget::shelf.has(Shelf::open.eq(true));
         let logs = LogCapture::install();
+        // Of another org, no read was missing for it.
+        let read = under(|rules| drop(rules.tenant(8).can(Read, Widget)));
+        assert_eq!(read.await, [[""; 0], [""; 0]]);
+        assert!(logs.events_at(tracing::Level::WARN).is_empty());
         let read = under(|rules| drop(rules.can(Read, Widget).when(open())));
         assert_eq!(read.await, [[""; 0], [""; 0]]);
         let read = under(|rules| {

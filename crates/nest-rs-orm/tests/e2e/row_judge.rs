@@ -3,13 +3,14 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Debug;
+use std::future::poll_fn;
 use std::sync::Arc;
 
 use nest_rs_authz::__private::{RowJudge, RowRules, install_ability};
 use nest_rs_authz::{Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_core::__private::as_pushed;
 use nest_rs_core::{Continuation, RequestContinuation};
-use nest_rs_database::__private::Entity;
+use nest_rs_database::__private::{DatabasePool, Entity, InstalledSavepoint};
 use nest_rs_database::atomic;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, Upsertion};
 use nest_rs_orm_macros::condition;
@@ -330,12 +331,111 @@ async fn what_the_database_said_last_of_a_row_is_what_counts() {
     }
 }
 
-/// A unit keeps 65,536 of them past the statement that read them, and each of those it just read.
+/// What can be undone inside a unit, and whether what is written in it is kept.
+const BLOCKS: &[(&str, bool)] = &[
+    ("a block undone", false),
+    ("a block kept", true),
+    ("a block over a refused statement", false),
+    ("a block kept in one undone", false),
+    ("an attempt undone", false),
+    ("an attempt kept", true),
+    ("an attempt over a refused statement", false),
+    ("a unit undone", false),
+    ("a unit kept", true),
+];
+
+/// Whether `work` is kept, run in that `block` of the unit running here.
+async fn kept_in(
+    block: &str,
+    pool: DatabasePool,
+    work: impl Future<Output = Result<(), RepoError>> + Send,
+) -> bool {
+    let undone = Err::<(), _>(RepoError::NotFound);
+    match block {
+        "a block undone" => atomic(async { work.await.and(undone) }).await.is_ok(),
+        "a block kept" => atomic(work).await.is_ok(),
+        "a block over a refused statement" => atomic(refused(work)).await.is_ok(),
+        "a block kept in one undone" => {
+            let around = atomic(async { atomic(work).await.and(undone) });
+            around.await.is_ok()
+        }
+        "an attempt undone" => attempted(work, false).await,
+        "an attempt kept" => attempted(work, true).await,
+        "an attempt over a refused statement" => attempted(refused(work), true).await,
+        "a unit undone" => {
+            let inside = unit(pool, For::Nobody, async { work.await.and(undone) });
+            inside.await.is_ok()
+        }
+        "a unit kept" => unit(pool, For::Nobody, work).await.is_ok(),
+        other => panic!("a block: {other}"),
+    }
+}
+
+/// `work`, then a statement the server refuses, which leaves nothing to keep.
+async fn refused(work: impl Future<Output = Result<(), RepoError>>) -> Result<(), RepoError> {
+    work.await?;
+    let taken = NewPost {
+        slug: "p110".into(),
+        title: "Taken".into(),
+    };
+    let taken = Repo::insert(taken).await;
+    taken.expect_err("a slug is one post's");
+    Ok(())
+}
+
+/// Whether `work` stands, run in an attempt a policy makes, which it would `keep`.
+async fn attempted(work: impl Future<Output = Result<(), RepoError>> + Send, keep: bool) -> bool {
+    let attempt = InstalledSavepoint::open().expect("a transaction");
+    let mut work = Box::pin(work);
+    let worked = poll_fn(|cx| attempt.enter(|| work.as_mut().poll(cx))).await;
+    drop(work);
+    let settled = attempt.settle(keep).await;
+    worked.and(settled.map_err(RepoError::from)).is_ok() && keep
+}
+
+/// Who is banned changes in it, and so who reads which.
+#[tokio::test]
+async fn a_block_undone_takes_back_the_row_it_opened_and_no_refusal() {
+    let mut lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    for &(block, kept) in BLOCKS {
+        // What a unit of its own wrote stands.
+        lab.execute("UPDATE author SET banned = (id = 5)").await;
+        let undone = unit(lab.pool(), For::Caller(ability(rules)), async {
+            let theirs = Repo::<Post>::scoped(Update).filter(Post::id.is_in([110, 130, 150]));
+            let read = theirs.order_by(Post::id.asc()).all().await?;
+            let says = || Vec::from_iter(read.iter().map(shown));
+            let mut goes_on = None;
+            let changed = async {
+                assert_eq!(says(), [true, true, false], "{block}: read around it");
+                for (author, banned) in [(1, true), (5, false)] {
+                    let author = Repo::<Author>::unscoped().update(author);
+                    author.set(Author::banned, banned).await?;
+                }
+                let again = Repo::<Post>::scoped(Update).filter(Post::id.is_in([110, 150]));
+                again.all().await?;
+                assert_eq!(says(), [false, true, true], "{block}: read again in it");
+                goes_on = RequestContinuation::capture(Continuation::Task);
+                Ok(())
+            };
+            assert_eq!(kept_in(block, lab.pool(), changed).await, kept, "{block}");
+            assert_eq!(says(), [false, true, kept], "{block}");
+            let goes_on = goes_on.expect("captured in it");
+            let said = goes_on.scope(async { says() }).await;
+            assert_eq!(said, [false, true, kept], "{block}: where it goes on");
+            Err::<(), _>(RepoError::NotFound)
+        });
+        undone.await.expect_err("nothing is kept");
+    }
+}
+
+/// A unit keeps 65,536 of them past the statement that read them, one of a block too, and each of those
+/// it just read.
 #[tokio::test]
 async fn a_unit_knows_every_row_of_its_last_statement() {
     let mut lab = Lab::holding(BLOG).await;
     let many = "INSERT INTO comment (id, org_id, post_id, body) \
-                SELECT id, 1, 110, 'said' FROM generate_series(100001, 165537) id";
+                SELECT id, 1, 110, 'said' FROM generate_series(100001, 165538) id";
     lab.execute(many).await;
     let rules: Rules = |rules| {
         rules.can(Read, Post);
@@ -343,14 +443,21 @@ async fn a_unit_knows_every_row_of_its_last_statement() {
     };
     let read = unit(lab.pool(), For::Caller(ability(rules)), async {
         let said = || Repo::<Comment>::scoped(Read).order_by(Comment::id.desc());
-        let every = said().limit(65_537).all().await?;
-        assert!(every.iter().all(shown));
-        let last = said().limit(1).all().await?;
-        assert!(shown(&last[0]));
-        assert!(
-            !every[1..].iter().any(shown),
-            "read again, each is known again"
-        );
+        for in_a_block in [false, true] {
+            let every = said().limit(65_538).all().await?;
+            let ends = [&every[1], &every[65_537]];
+            assert!(ends.into_iter().all(shown));
+            let last = said().limit(1);
+            let last = match in_a_block {
+                true => atomic(last.all()).await?,
+                false => last.all().await?,
+            };
+            assert!(shown(&last[0]));
+            assert!(
+                !ends.into_iter().any(shown),
+                "read again, each is known again"
+            );
+        }
         Ok(())
     });
     read.await.expect("the comments");

@@ -4,7 +4,7 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use nest_rs_core::{AmbientValue, Continuation};
 
@@ -18,8 +18,16 @@ use crate::value::Value;
 /// The rows a unit read, and what the database said of each. A row is what it holds in its key and in
 /// the columns the rules read, so one an app changed there, or built, is another, of which nothing is
 /// known.
+///
+/// A block that can be undone holds its own over those of what it opens in. A refusal is told to both
+/// as it is heard, since a row can leave a block that is undone, or cut; that a row may be read waits
+/// for the block to be kept.
 #[derive(Default)]
-pub(crate) struct ReadableRows(Mutex<HashMap<(u64, TypeId), Said>>);
+pub(crate) struct ReadableRows {
+    said: Mutex<HashMap<(u64, TypeId), Said>>,
+    /// Those of what the block they are of opens in.
+    around: OnceLock<Arc<Self>>,
+}
 
 /// What it said of the rows of one entity to one reader.
 struct Said {
@@ -59,6 +67,9 @@ pub fn readable<E: Entity>(reader: u64, row: &E) -> Option<bool> {
 impl ReadableRows {
     /// That the database said whether the one `row` was read `for_whom` may read it.
     pub(crate) fn keep<E: Entity>(&self, for_whom: &ReadFor, row: &E, readable: bool) {
+        if !readable && let Some(around) = self.around.get() {
+            around.keep(for_whom, row, readable);
+        }
         let Some(held) = Held::of(row, &for_whom.columns) else {
             return;
         };
@@ -71,16 +82,50 @@ impl ReadableRows {
         said.rows.insert(held, readable);
     }
 
+    /// These, held over those of the unit running here.
+    pub(crate) fn opened(self: &Arc<Self>) -> Arc<Self> {
+        if let Some(around) = running() {
+            self.around.get_or_init(|| around);
+        }
+        Arc::clone(self)
+    }
+
+    /// Hand them to those around them where their block is `kept`, or forget them: a row it opened is
+    /// closed again.
+    pub(crate) fn settle(&self, kept: bool) {
+        let mut said = self.said();
+        match self.around.get() {
+            _ if !kept => said.clear(),
+            None => {}
+            Some(around) => {
+                // Both are held: a task the block handed on finds each row in one of them.
+                let mut around = around.said();
+                for (whose, Said { columns, rows }) in said.drain() {
+                    let whose = around.entry(whose).or_insert_with(|| Said {
+                        columns,
+                        rows: HashMap::new(),
+                    });
+                    whose.rows.extend(rows);
+                }
+            }
+        }
+    }
+
     /// Whether it said that `reader` may read `row`: `None` where nothing asked it of a row holding the
     /// same.
     fn readable<E: Entity>(&self, reader: u64, row: &E) -> Option<bool> {
-        let said = self.said();
-        let said = said.get(&(reader, E::info().id))?;
-        said.rows.get(&Held::of(row, &said.columns)?).copied()
+        let said = self.said().get(&(reader, E::info().id)).and_then(|said| {
+            let held = Held::of(row, &said.columns)?;
+            said.rows.get(&held).copied()
+        });
+        said.or_else(|| self.around.get()?.readable(reader, row))
     }
 
-    /// Make room for the rows of one more statement.
+    /// Make room for the rows of one more statement, here and around, where a block's refusals go too.
     pub(crate) fn make_room(&self) {
+        if let Some(around) = self.around.get() {
+            around.make_room();
+        }
         let mut said = self.said();
         if said.values().map(|said| said.rows.len()).sum::<usize>() > KEPT {
             said.clear();
@@ -88,7 +133,7 @@ impl ReadableRows {
     }
 
     fn said(&self) -> MutexGuard<'_, HashMap<(u64, TypeId), Said>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

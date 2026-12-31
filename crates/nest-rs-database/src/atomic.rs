@@ -5,8 +5,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use crate::block_notes::BlockNotes;
 use crate::error::AtomicError;
-use crate::executor::{Executor, atomic_block, with_executor};
+use crate::executor::{Executor, atomic_block, with_block};
 
 /// Run `work` atomically: inside a savepoint of the ambient transaction, or in
 /// a transaction of its own when the ambient executor holds none. `Ok` keeps
@@ -101,11 +102,13 @@ enum Atomic<'a, F, T, E> {
     Running {
         work: Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>,
         block: Arc<dyn AtomicBlock>,
+        notes: BlockNotes,
     },
     /// The work ended; the block settles before its result is handed back.
     Settling {
         settle: Pin<Box<dyn Future<Output = Result<(), AtomicError>> + Send>>,
         ended: Ended<T, E>,
+        notes: BlockNotes,
     },
     Done,
 }
@@ -137,17 +140,23 @@ where
                         return Poll::Ready(Err(AtomicError::Unsupported.into()));
                     };
                     let installed: Arc<dyn Executor> = block.clone();
+                    let notes = BlockNotes::default();
                     *this = Atomic::Running {
-                        work: Box::pin(with_executor(installed, work)),
+                        work: Box::pin(with_block(installed, notes.clone(), work)),
                         block,
+                        notes,
                     };
                 }
-                Atomic::Running { mut work, block } => {
+                Atomic::Running {
+                    mut work,
+                    block,
+                    notes,
+                } => {
                     // Caught to settle the block, then resumed as it was: a
                     // unit around this one still contains and reports it.
                     let ended = match catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx))) {
                         Ok(Poll::Pending) => {
-                            *this = Atomic::Running { work, block };
+                            *this = Atomic::Running { work, block, notes };
                             return Poll::Pending;
                         }
                         Ok(Poll::Ready(result)) => Ended::Returned(result),
@@ -158,13 +167,23 @@ where
                     *this = Atomic::Settling {
                         settle: block.settle(ok),
                         ended,
+                        notes,
                     };
                 }
-                Atomic::Settling { mut settle, ended } => {
+                Atomic::Settling {
+                    mut settle,
+                    ended,
+                    notes,
+                } => {
                     let Poll::Ready(settled) = settle.as_mut().poll(cx) else {
-                        *this = Atomic::Settling { settle, ended };
+                        *this = Atomic::Settling {
+                            settle,
+                            ended,
+                            notes,
+                        };
                         return Poll::Pending;
                     };
+                    notes.settle(settled.is_ok() && matches!(ended, Ended::Returned(Ok(_))));
                     return match ended {
                         Ended::Panicked(payload) => resume_unwind(payload),
                         Ended::Returned(result) => Poll::Ready(match settled {

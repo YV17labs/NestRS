@@ -1367,10 +1367,10 @@ async fn inside_a_transaction_an_idempotent_calls_attempt_allocates_its_savepoin
         crate::allocations(|| with_request_executor(unit(), std::future::ready(())));
 
     // The double's savepoint and its settling, then the port's install (the
-    // executor as the unit carries it, and the unit's context), then the box
-    // the answer waits in.
+    // executor as the unit carries it, what the ORM is told of the rows it
+    // reads there, and the unit's context), then the box the answer waits in.
     const DRIVER: usize = 2;
-    const INSTALL: usize = 2;
+    const INSTALL: usize = 3;
     const SETTLING: usize = 1;
     for (shape, own, (answered, made)) in [
         (
@@ -1459,7 +1459,7 @@ async fn inside_a_transaction_an_attempt_polled_many_times_allocates_its_savepoi
 
     // As the test above counts them.
     const DRIVER: usize = 2;
-    const INSTALL: usize = 2;
+    const INSTALL: usize = 3;
     const SETTLING: usize = 1;
     for polls in [1, 2, 9] {
         let (once, without) = allocations_until_answered(|| {

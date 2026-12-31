@@ -41,10 +41,12 @@ impl Turns {
     }
 
     /// The place in the list of the one the row at `place` points to: the next one each time, and one
-    /// further each time the lists start again together, which would meet as they did.
+    /// further each time the lists start again together, which would meet as they did. One that comes
+    /// after others starts one further, so that a list chosen among twice starts with two rows.
     pub(super) fn at(self, place: usize) -> usize {
         let place = place % self.all;
-        (place + place / self.together) % self.of
+        let after = usize::from(self.all > self.of);
+        (place + place / self.together + after) % self.of
     }
 }
 

@@ -383,8 +383,9 @@ pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
 /// says with no null. A call that says neither is refused, since each run would add its rows again.
 ///
 /// A row deleted since fails the seeder. So does one that is not what its call is told: of another
-/// tenant, of another parent or unique column than `.set`, `.among` or `.each` says, or already the row
-/// of another call. Read the rows given to `.among` in a fixed order, `.order_by(User::id.asc())`.
+/// tenant, of another parent or unique column than `.set` or `.each` says, of a parent that is none of
+/// `.among`, or already the row of another call. The list of `.among` may grow, and a row there keeps
+/// its parent; read it in a fixed order, `.order_by(User::id.asc())`.
 #[proc_macro_attribute]
 pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(factory::factory(args.into(), input.into())).into()

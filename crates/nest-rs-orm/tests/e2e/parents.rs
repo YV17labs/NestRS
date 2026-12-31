@@ -143,16 +143,20 @@ async fn among_reaches_the_parents_of_the_parents_in_turn() {
         let org = OrgFactory::new().insert().await?;
         let staff = UserFactory::new().set(User::org_id, org.id);
         let staff = staff.insert_many(3).await?;
-        let turns = [0, 1, 2, 0, 1].map(|turn: usize| staff[turn].id);
+        let turns = |turns: [usize; 5]| turns.map(|turn| staff[turn].id);
 
         let comments = CommentFactory::new().among(&staff).insert_many(5).await?;
-        assert_eq!(comments.each_by(|comment| comment.by_id), turns);
+        // The author of a post is not who comments on it.
+        assert_eq!(
+            comments.each_by(|comment| comment.by_id),
+            turns([1, 2, 0, 2, 0])
+        );
         let mut posts = Vec::new();
         for comment in &comments {
             let post = Repo::<Post>::unscoped().find_by_id(comment.post_id);
             posts.push(post.await?.expect("its post"));
         }
-        assert_eq!(posts.each_by(|post| post.author_id), turns);
+        assert_eq!(posts.each_by(|post| post.author_id), turns([0, 1, 2, 0, 1]));
 
         let more = CommentFactory::new().among(&posts[..2]).among(&staff);
         let more = more.insert_many(3).await?;

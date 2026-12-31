@@ -2,7 +2,7 @@
 //! what all that is made up of one row comes from.
 
 use std::any::TypeId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -44,8 +44,9 @@ static OF_TESTS: Calls = Calls::new();
 pub(super) struct Seeding {
     name: &'static str,
     calls: Calls,
-    /// The keys of the rows its calls answered, in their order, but those a factory made up.
-    answered: Mutex<Vec<(TypeId, Vec<Value>)>>,
+    /// The keys of the rows of each entity its calls answered, in their order, but those a factory made
+    /// up.
+    answered: Mutex<HashMap<TypeId, Vec<Vec<Value>>>>,
 }
 
 impl AmbientValue for Seeding {}
@@ -83,12 +84,9 @@ impl Call {
         };
         let answered = seeding.answered.lock();
         let mut answered = answered.unwrap_or_else(PoisonError::into_inner);
-        let at = answered.binary_search_by(|(other, key)| {
-            let other = other.cmp(&entity);
-            other.then_with(|| Key(key).cmp(&Key(&held)))
-        });
-        at.map_err(|at| answered.insert(at, (entity, held)))
-            .is_err()
+        let answered = answered.entry(entity).or_default();
+        let at = answered.binary_search_by(|key| Key(key).cmp(&Key(&held)));
+        at.map_err(|at| answered.insert(at, held)).is_err()
     }
 
     /// Whether a seeder makes it, which runs again.

@@ -54,12 +54,14 @@ The rustdoc of `seed`, `Seeder`, `TestDatabase::seed`, `#[factory]` and `Fake` s
   first `unique` each says with no null. One named as a parent has no place to say `.or_existing(…)`.
   Where neither is said it is refused, since each run would add the rows once more. A row met is refused
   where it holds another tenant, parent or unique column than its call was told: a loop over users that
-  gained one would otherwise answer each the posts of the one before.
+  gained one would otherwise answer each the posts of the one before. Any parent of an `.among` will do,
+  since a user who signs up moves the turn of all.
 - **It is always unscoped**, and says so nowhere: it is no caller. What a role may create is proved
   through the service.
 - **Nothing made up reaches anyone.** `Fake` is ours over the crate `fake`, whose types appear nowhere,
   since it breaks yearly. Its telephones could be someone's, so ours are written here.
-- **No binary that serves carries a factory**, nor a made-up name: they are behind the feature `seed`.
+- **Factories are behind the feature `seed`**, which a serving binary built by itself does not turn on, and
+  which `cargo build --workspace` turns on for all. A factory called in a handler writes, no grant asked.
 
 **Refused:**
 
@@ -88,7 +90,10 @@ The rustdoc of `seed`, `Seeder`, `TestDatabase::seed`, `#[factory]` and `Fake` s
 - A factory's call added before another of the same table gives new keys to that one's rows: add it
   after, or start again with `migrate fresh`. Two calls at once are numbered as they are polled, and one
   in a task the test spawned counts from none, under the runtime's name.
-- A row whose code changed stays as a run before wrote it, and one deleted since fails the seeder.
+- A row whose code changed stays as a run before wrote it, and one deleted since fails the seeder. So
+  does one the app changed in a column its call sets, or whose parent an `on_delete = set_null` emptied.
+- Rows found by a pair, as a link is, may gain some once a list of `.among` grew.
+- A page of no org written by a user of one is not a factory's to make: `NewPage { … }` is.
 - A factory makes no children with their parent, nothing after a row, and no row it does not insert: the
   children take it by `.set(Post::author, &user)` or `.among`, and `NewPost { … }` is the last.
 - A new version of the crate `fake` may change a value, never a `Uuid` key; where the database counts the

@@ -33,8 +33,6 @@ pub struct Making<'g, E> {
     pub(super) call: Call,
     /// What its rows point to others by.
     pub(super) pointed: Vec<Pointed>,
-    /// How many rows it takes for the lists it chose among to meet in every way.
-    pub(super) turns: usize,
     /// What a row met again is to hold in the columns at these places, in a seeder: that of each row.
     pub(super) asked: Vec<Vec<(usize, Option<Value>)>>,
 }
@@ -47,6 +45,9 @@ pub(super) struct Pointed {
     turns: Turns,
     /// Whether the call was told of the rows it points to, and did not make them unasked.
     told: bool,
+    /// Whether they are those of an `.among`, any of which a row met again may point to: its tenant
+    /// is one alone.
+    among: bool,
 }
 
 impl Pointed {
@@ -150,8 +151,8 @@ impl<E: Entity> Making<'_, E> {
         let count = if one { self.count.min(1) } else { self.count };
         let among = given.is_none().then(|| self.graph.among(T::info().id));
         let among = among.flatten();
-        let told = given.is_some() || among.is_some();
-        let before = if told { self.turns } else { 1 };
+        let chosen = among.is_some();
+        let told = given.is_some() || chosen;
         let held = match (given, among) {
             (Some((_, given)), _) => self.had(given, count).await?,
             (None, Some(among)) => among,
@@ -161,11 +162,13 @@ impl<E: Entity> Making<'_, E> {
             let why = format_args!("is to choose a `{}` among none", T::info().name);
             return Err(self.told.refused(why));
         }
-        let turns = Turns::new(before, if one { 1 } else { held.columns.len() });
-        if told {
-            self.turns = turns.all;
+        let of = if one { 1 } else { held.columns.len() };
+        let mut turns = Turns::new(1, of);
+        if chosen {
+            turns = Turns::new(self.graph.turns.max(1), of);
+            self.graph.turns = turns.all;
         }
-        self.point(relation, &held, turns, told)?;
+        self.point(relation, &held, turns, told, chosen && !one)?;
         Ok(Parents::new(held.rows()?, turns))
     }
 
@@ -184,6 +187,7 @@ impl<E: Entity> Making<'_, E> {
         held: &Held,
         turns: Turns,
         told: bool,
+        among: bool,
     ) -> Result<(), RepoError> {
         if !agrees_by::<E>(relation, held, &mut self.graph.tenants) {
             return Err(self.told.points_elsewhere(relation));
@@ -197,6 +201,7 @@ impl<E: Entity> Making<'_, E> {
             keys,
             turns,
             told,
+            among,
         });
         Ok(())
     }
@@ -210,7 +215,7 @@ impl<E: Entity> Making<'_, E> {
         // Those by a relation the attribute leaves out.
         for (relation, given) in mem::take(&mut self.told.given) {
             let held = self.had(given, self.count.min(1)).await?;
-            self.point(relation, &held, Turns::new(1, 1), true)?;
+            self.point(relation, &held, Turns::new(1, 1), true, false)?;
         }
         let mut among = self.graph.among.drain(self.outside..);
         let unused = among.find(|(_, chosen)| !chosen && self.count > 0);
@@ -240,13 +245,21 @@ impl<E: Entity> Making<'_, E> {
     }
 
     /// `rows`, once each met again is what this call was told of it, no other call of its seeder makes
-    /// it, and none inserted is there, deleted, which its table lets a live one stand beside.
+    /// it, and none inserted is there, deleted, which a `key` that is a unique index alone lets a live
+    /// one stand beside.
     async fn met(
         &mut self,
         rows: Vec<Insertion<E>>,
         key: &[ColumnName],
     ) -> Result<Vec<E>, RepoError> {
         let entity = E::info();
+        let own = entity.key.iter().map(|at| entity.columns[*at].name);
+        let stands_beside = entity.deleted_at.is_some() && !own.eq(key.iter().copied());
+        let among = |at: usize, held: Option<&Value>| {
+            let mut lists = self.pointed.iter().filter(|by| by.among);
+            let list = lists.find(|by| by.relation.key == at);
+            list.is_some_and(|by| by.keys.iter().any(|key| same(Some(key), held)))
+        };
         let (mut answered, mut inserted) = (Vec::with_capacity(rows.len()), Vec::new());
         for (place, (row, asked)) in rows.into_iter().zip(&self.asked).enumerate() {
             let new = matches!(row, Insertion::New(_));
@@ -254,19 +267,22 @@ impl<E: Entity> Making<'_, E> {
             let held = columns(&row);
             let holds = |at: &usize| held.value(entity.columns[*at].name).cloned();
             let mut asked = asked.iter();
-            if let Some((at, _)) =
-                asked.find(|(at, asked)| !same(holds(at).as_ref(), asked.as_ref()))
-            {
+            if let Some((at, _)) = asked.find(|(at, asked)| {
+                let held = holds(at);
+                !same(held.as_ref(), asked.as_ref()) && !among(*at, held.as_ref())
+            }) {
                 return Err(self.told.refused(format_args!(
-                    "meets a row made before, of another `{}` than it is told: put a new call after \
-                     those there, or start again from an empty database by `migrate fresh`",
+                    "meets a row made before, of another `{}` than it is told, or it was changed \
+                     since: put a new call after those there, or start again from an empty database \
+                     by `migrate fresh`",
                     entity.columns[*at].field
                 )));
             }
             let id = entity.key.iter().filter_map(holds).collect();
             if !self.call.answers(entity.id, place, id) {
                 return Err(self.told.refused(format_args!(
-                    "makes one row in two calls of its seeder: say another {} in each",
+                    "makes one row in two calls of its seeder: say another {} in each, or make it \
+                     once and give it",
                     entity.fields(key)
                 )));
             }
@@ -274,7 +290,7 @@ impl<E: Entity> Making<'_, E> {
             let key: Vec<Value> = key.collect();
             // No list holds an array for each row, nor a document.
             let unlisted = |value: &Value| matches!(value, Value::List(..) | Value::Json(_));
-            if new && entity.deleted_at.is_some() && !key.iter().any(unlisted) {
+            if new && stands_beside && !key.iter().any(unlisted) {
                 inserted.push(key);
             }
             answered.push(row);

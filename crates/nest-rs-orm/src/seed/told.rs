@@ -131,7 +131,6 @@ impl<E: Entity> Told<E> {
             outside,
             call,
             pointed: Vec::new(),
-            turns: 1,
             asked: Vec::new(),
         })
     }

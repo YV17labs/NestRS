@@ -230,6 +230,32 @@ seeds!(letters, LettersSeeder, async {
     Ok(())
 });
 
+// Posts among the users of the same seeder, then two users more.
+seeds!(staffed, StaffSeeder, posted_by(3));
+seeds!(restaffed, StaffSeeder, posted_by(5));
+
+async fn posted_by(count: usize) -> anyhow::Result<()> {
+    let staff = UserFactory::new().set(User::org, OrgFactory::new());
+    let staff = staff.insert_many(count).await?;
+    PostFactory::new().among(&staff).insert_many(7).await?;
+    Ok(())
+}
+
+// The same among whoever is there.
+seeds!(gathered, GatheredSeeder, async {
+    let users = Repo::<User>::unscoped().order_by(User::id.asc());
+    let posts = PostFactory::new().among(&users.all().await?);
+    posts.insert_many(7).await?;
+    Ok(())
+});
+
+// Users of the first of two orgs.
+seeds!(housed, HousedSeeder, async {
+    let orgs = OrgFactory::new().insert_many(2).await?;
+    UserFactory::new().among(&orgs).insert_many(2).await?;
+    Ok(())
+});
+
 seeds!(joined, JoinedSeeder, async {
     let (posts, comments, post) = tokio::join!(
         PostFactory::new().insert_many(3),
@@ -515,11 +541,49 @@ async fn a_row_met_again_is_of_what_its_call_is_told() {
 }
 
 #[tokio::test]
+async fn a_row_met_again_is_of_any_of_those_it_is_chosen_among() {
+    let mut lab = Lab::holding(press()).await;
+    assert_eq!(lab.wrote::<staffed::Of>().await, 1 + 3 + 7);
+    assert_eq!(lab.wrote::<gathered::Of>().await, 7);
+    // The first of those there, which moves the turn of all.
+    lab.execute(
+        "INSERT INTO press.user SELECT '00000000-0000-7000-8000-000000000000', org_id, 'New',
+             'new@acme.example' FROM press.user LIMIT 1",
+    )
+    .await;
+    assert_eq!(lab.wrote::<gathered::Of>().await, 0);
+    assert_eq!(lab.wrote::<restaffed::Of>().await, 2);
+    assert_eq!(lab.wrote::<restaffed::Of>().await, 0);
+
+    lab.execute("UPDATE press.post SET author_id = '00000000-0000-7000-8000-000000000000'")
+        .await;
+    let refused = lab.unseeded::<restaffed::Of>().await;
+    let why = "`PostFactory` meets a row made before, of another `author_id` than it is told, or it \
+               was changed since: put a new call after those there, or start again";
+    assert!(refused.contains(why), "{refused}");
+}
+
+#[tokio::test]
+async fn a_row_met_again_keeps_to_one_tenant_of_those_it_is_chosen_among() {
+    let mut lab = Lab::holding(press()).await;
+    assert_eq!(lab.wrote::<housed::Of>().await, 2 + 2);
+    assert_eq!(lab.wrote::<housed::Of>().await, 0);
+    lab.execute(
+        "UPDATE press.user u SET org_id = o.id FROM press.org o
+         WHERE o.id <> u.org_id AND u.email LIKE '%.1@%'",
+    )
+    .await;
+    let refused = lab.unseeded::<housed::Of>().await;
+    let why = "`UserFactory` meets a row made before, of another `org_id` than it is told";
+    assert!(refused.contains(why), "{refused}");
+}
+
+#[tokio::test]
 async fn one_row_answers_one_call_of_a_seeder() {
     let mut lab = Lab::holding(press()).await;
     let refused = lab.unseeded::<twice::Of>().await;
-    let why =
-        "`LabelFactory` makes one row in two calls of its seeder: say another `Label.slug` in each";
+    let why = "`LabelFactory` makes one row in two calls of its seeder: say another `Label.slug` in \
+               each, or make it once and give it";
     assert!(refused.contains(why), "{refused}");
     assert!(lab.is("NOT EXISTS (SELECT FROM press.label)").await);
 }

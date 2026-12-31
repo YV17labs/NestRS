@@ -15,6 +15,8 @@ pub struct Graph {
     pub(super) among: Vec<(Held, bool)>,
     /// How many of them wait for the one that runs.
     pub(super) depth: usize,
+    /// How many rows it takes for the lists chosen among so far to meet in every way, 0 before one is.
+    pub(super) turns: usize,
 }
 
 impl Graph {

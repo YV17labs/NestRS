@@ -1313,6 +1313,7 @@ fn found(
 fn tally(sql: &mut Sql) {
     sql.push(") SELECT pg_catalog.count(*), pg_catalog.count(*) FILTER (WHERE NOT kept)");
     sql.push(" FROM nestrs_left");
+    sql.tallied();
     sql.answers(SqlType::BigInt);
     sql.answers(SqlType::BigInt);
 }

@@ -2,9 +2,10 @@
 //!
 //! A unit's canonical name is `<edge>.<unit>` for a framework edge's,
 //! `lifecycle.<unit>` for the kernel's, `testing.<unit>` for the test
-//! harness's and `<crate>.<unit>` for any other crate's, declared once as a
-//! [`Unit`] through [`unit!`](macro@crate::unit) by the crate it belongs to,
-//! and read by [`operation_span!`](crate::operation_span) and
+//! harness's, `orm.<unit>` for the ORM's and `<crate>.<unit>` for any other
+//! crate's, declared once as a [`Unit`] through [`unit!`](macro@crate::unit)
+//! by the crate it belongs to, and read by
+//! [`operation_span!`](crate::operation_span) and
 //! [`operation_line!`](crate::operation_line).
 //!
 //! Field names on a line are flat, never dotted: `tracing`'s grammar is
@@ -64,16 +65,17 @@ pub struct Unit {
 }
 
 impl Unit {
-    /// The canonical `<edge>.<unit>`, `lifecycle.<unit>`, `testing.<unit>` or
-    /// `<crate>.<unit>` name: the span's name, the line's `name:` and its
-    /// `message`.
+    /// The canonical `<edge>.<unit>`, `lifecycle.<unit>`, `testing.<unit>`,
+    /// `orm.<unit>` or `<crate>.<unit>` name: the span's name, the line's
+    /// `name:` and its `message`.
     pub const fn name(&self) -> &'static str {
         self.name
     }
 
     /// The span target: `nest_rs::<edge>` for an edge's unit,
     /// `nest_rs::lifecycle` for the kernel's, `nest_rs::testing` for the test
-    /// harness's, the declaring crate's own for any other.
+    /// harness's, `nest_rs::orm` for the ORM's, the declaring crate's own for
+    /// any other.
     pub const fn target(&self) -> &'static str {
         self.target
     }
@@ -103,19 +105,17 @@ const KERNEL: &str = "nest-rs-core";
 /// The first segment of every kernel unit, and the tail of its target.
 const KERNEL_WORD: &str = "lifecycle";
 
-/// The crate that declares the test harness's units: the unit of work a test
-/// runs a service in, which no edge dispatches.
-const HARNESS: &str = "nest-rs-testing";
-
-/// The first segment of every harness unit, and the tail of its target.
-const HARNESS_WORD: &str = "testing";
+/// The first segments of the units a framework crate declares and no edge
+/// dispatches: the one a test runs a service in, the one a seeder runs in.
+/// `nest-rs-<word>` declares each on `nest_rs::<word>`, as an edge's.
+const UNDISPATCHED: [&str; 2] = ["testing", "orm"];
 
 /// `operation_log` is public: its tier-2 items live here, reached only
 /// through the crate's `__private`.
 pub(crate) mod __private {
     use super::{
-        EVERY_UNIT, Edge, HARNESS, HARNESS_WORD, KERNEL, KERNEL_WORD, Kind, SPAN_RENAME,
-        SpanRename, UNIT_END, Unit, UnitEnd, eq_bytes, is_crate_root, is_edge_root, is_lib_name,
+        EVERY_UNIT, Edge, KERNEL, KERNEL_WORD, Kind, SPAN_RENAME, SpanRename, UNDISPATCHED,
+        UNIT_END, Unit, UnitEnd, eq_bytes, is_crate_root, is_edge_root, is_lib_name,
     };
 
     /// Whether `a` and `b` are the same string, where a `const` needs to know.
@@ -213,22 +213,6 @@ pub(crate) mod __private {
             };
         }
 
-        if is_edge_root(HARNESS_WORD, "", name) {
-            if !is_lib_name(owner, HARNESS, HARNESS.len()) {
-                panic!("the `testing` units are the test harness's, declared by `nest-rs-testing`");
-            }
-            if !is_edge_root(target, "nest_rs::", name) {
-                panic!("a harness unit is emitted on `nest_rs::testing`");
-            }
-            return Unit {
-                name,
-                target,
-                kind,
-                edge: None,
-                duration: None,
-            };
-        }
-
         let mut known = None;
         let mut e = 0;
         while e < Edge::ALL.len() {
@@ -239,18 +223,18 @@ pub(crate) mod __private {
             e += 1;
         }
         let framework = is_framework_crate(owner);
-        if known.is_some() {
+        if known.is_some() || is_undispatched(name) {
             if !framework {
                 panic!(
-                    "the edge vocabulary is the framework's: name the unit after your crate, \
-                     `<crate>.<unit>`"
+                    "the first word of that unit is the framework's: name the unit after your \
+                     crate, `<crate>.<unit>`"
                 );
             }
             if !is_edge_root(target, "nest_rs::", name) {
-                panic!("a unit is emitted on its edge's target, `nest_rs::<edge>`");
+                panic!("a unit is emitted on the target of its first word, `nest_rs::<word>`");
             }
             if !is_edge_root(owner, "nest-rs-", name) {
-                panic!("a unit is declared by the crate that owns its edge, `nest-rs-<edge>`");
+                panic!("a unit is declared by the crate of its first word, `nest-rs-<word>`");
             }
             return Unit {
                 name,
@@ -306,20 +290,29 @@ pub(crate) mod __private {
 
     /// Whether `krate`, the crate a reading macro expands in, declared `unit`.
     pub const fn unit_opened_by(unit: &Unit, krate: &str) -> bool {
-        if unit.edge.is_some() {
+        if unit.edge.is_some() || is_undispatched(unit.name) {
             return is_edge_root(krate, "nest-rs-", unit.name);
         }
         if is_edge_root(KERNEL_WORD, "", unit.name) {
             return is_lib_name(krate, KERNEL, KERNEL.len());
-        }
-        if is_edge_root(HARNESS_WORD, "", unit.name) {
-            return is_lib_name(krate, HARNESS, HARNESS.len());
         }
         let mut dot = 0;
         while unit.name.as_bytes()[dot] != b'.' {
             dot += 1;
         }
         is_lib_name(krate, unit.name, dot)
+    }
+
+    /// Whether the first word of `name` is one of [`UNDISPATCHED`].
+    const fn is_undispatched(name: &str) -> bool {
+        let mut word = 0;
+        while word < UNDISPATCHED.len() {
+            if is_edge_root(UNDISPATCHED[word], "", name) {
+                return true;
+            }
+            word += 1;
+        }
+        false
     }
 
     /// Whether `owner`, read as a library name (`-` as `_`), is the
@@ -730,15 +723,16 @@ impl<L: Line> Drop for FiledOnce<L> {
 /// - **the kernel**, `nest-rs-core`, declares `lifecycle.<unit>` on
 ///   `nest_rs::lifecycle`;
 /// - **the test harness**, `nest-rs-testing`, declares `testing.<unit>` on
-///   `nest_rs::testing`;
+///   `nest_rs::testing`, and **the ORM**, `nest-rs-orm`, `orm.<unit>` on
+///   `nest_rs::orm`;
 /// - **any other crate** declares `<its library name>.<unit>` on its own
 ///   target, the library name or a path under it: `nestrs-kafka` declares
 ///   `nestrs_kafka.message` on `nestrs_kafka` or `nestrs_kafka::consumer`.
 ///
 /// Refused at compile time, each with its own sentence: a name off the grammar
 /// (lowercase words, one dot, digits only in the crate's segment), a target
-/// outside the tier's, an edge word, `lifecycle` or `testing` from a crate
-/// that does not own it, a unit named after another crate, and a package
+/// outside the tier's, an edge word, `lifecycle`, `testing` or `orm` from a
+/// crate that does not own it, a unit named after another crate, and a package
 /// taking the framework's `nest-rs-` prefix, in either spelling, or its
 /// `nest-rs` name.
 #[macro_export]
@@ -985,13 +979,17 @@ mod tests {
     }
 
     #[test]
-    fn the_harness_declares_the_testing_units_on_its_own_target() {
-        let unit = declare("nest-rs-testing", "nest_rs::testing", "testing.unit")
-            .expect("the harness's unit");
-        assert_eq!(unit.target(), "nest_rs::testing");
-        assert_eq!(unit.edge(), None, "no edge dispatches a test's unit");
-        assert!(__private::unit_opened_by(&unit, "nest-rs-testing"));
-        assert!(!__private::unit_opened_by(&unit, "nest-rs-core"));
+    fn a_unit_no_edge_dispatches_is_declared_by_the_crate_of_its_word() {
+        for (owner, target, name) in [
+            ("nest-rs-testing", "nest_rs::testing", "testing.unit"),
+            ("nest-rs-orm", "nest_rs::orm", "orm.seeder"),
+        ] {
+            let unit = declare(owner, target, name).expect(name);
+            assert_eq!((unit.name(), unit.target()), (name, target));
+            assert_eq!(unit.edge(), None, "no edge dispatches {name}");
+            assert!(__private::unit_opened_by(&unit, owner));
+            assert!(!__private::unit_opened_by(&unit, "nest-rs-core"));
+        }
     }
 
     #[test]
@@ -1024,7 +1022,7 @@ mod tests {
                 "queue-tools",
                 "queue_tools",
                 "queue.job",
-                "the edge vocabulary is the framework's",
+                "the first word of that unit is the framework's",
             ),
             (
                 "nest-rs-grpc",
@@ -1066,13 +1064,19 @@ mod tests {
                 "nestrs-kafka",
                 "nestrs_kafka",
                 "testing.unit",
-                "the `testing` units are the test harness's",
+                "the first word of that unit is the framework's",
             ),
             (
                 "nest-rs-testing",
                 "nest_rs::harness",
                 "testing.unit",
-                "`nest_rs::testing`",
+                "the target of its first word",
+            ),
+            (
+                "nest-rs-orm-macros",
+                "nest_rs::orm",
+                "orm.seeder",
+                "the crate of its first word",
             ),
             (
                 "nest_rs_grpc",
@@ -1121,37 +1125,37 @@ mod tests {
                 "nest-rs-queue",
                 "nest_rs::queu",
                 "queue.job",
-                "`nest_rs::<edge>`",
+                "`nest_rs::<word>`",
             ),
             (
                 "nest-rs-queue",
                 "nest_rs::queues",
                 "queue.job",
-                "`nest_rs::<edge>`",
+                "`nest_rs::<word>`",
             ),
             (
                 "nest-rs-queue",
                 "nest_rs::http",
                 "queue.job",
-                "`nest_rs::<edge>`",
+                "`nest_rs::<word>`",
             ),
             (
                 "nest-rs-redis",
                 "nest_rs::queue",
                 "queue.job",
-                "`nest-rs-<edge>`",
+                "`nest-rs-<word>`",
             ),
             (
                 "nest-rs-queue-macros",
                 "nest_rs::queue",
                 "queue.job",
-                "`nest-rs-<edge>`",
+                "`nest-rs-<word>`",
             ),
             (
                 "nest-rs-http",
                 "nest_rs::ws",
                 "ws.message",
-                "`nest-rs-<edge>`",
+                "`nest-rs-<word>`",
             ),
         ] {
             let refused = declare(owner, target, name).expect_err(name);

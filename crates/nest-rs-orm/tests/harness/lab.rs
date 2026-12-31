@@ -148,6 +148,12 @@ impl Lab {
             .await;
     }
 
+    /// Hold the seed lock, as another run does.
+    pub(crate) async fn hold_the_seed_lock(&mut self) {
+        self.execute("SELECT pg_advisory_lock(x'6e65737473656564'::bigint)")
+            .await;
+    }
+
     /// Whether `condition` holds.
     pub(crate) async fn is(&mut self, condition: &str) -> bool {
         let held: Vec<(bool,)> = self.rows(&format!("SELECT ({condition}) IS TRUE")).await;

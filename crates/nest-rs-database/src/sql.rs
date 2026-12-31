@@ -165,6 +165,11 @@ impl Sql {
         });
     }
 
+    /// Say that it answers how many rows it wrote, before anything else.
+    pub(crate) fn tallied(&mut self) {
+        self.bound.tallied = true;
+    }
+
     /// How many values each row it answers holds so far.
     pub(crate) fn width(&self) -> usize {
         self.bound.answers().count()

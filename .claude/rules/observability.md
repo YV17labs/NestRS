@@ -259,11 +259,13 @@ with `unit!` in its `src/unit.rs`, from the closed edge vocabulary (`Edge`), and
 the unit keeps the edge it was declared under (`Unit::edge()`), so code that
 branches on the edge asks the unit, never parses its name. The kernel's are
 `lifecycle.<unit>` on `nest_rs::lifecycle`, declared by `nest-rs-core` alone,
-and the test harness's `testing.<unit>` on `nest_rs::testing`, declared by
-`nest-rs-testing` alone (`testing.unit`, the unit a suite runs a service in).
+the test harness's `testing.<unit>` on `nest_rs::testing`, declared by
+`nest-rs-testing` alone (`testing.unit`, the unit a suite runs a service in), and
+the ORM's `orm.<unit>` on `nest_rs::orm`, declared by `nest-rs-orm` alone
+(`orm.seeder`).
 Any other crate declares `<its library name>.<unit>` on its own target —
 `nestrs_kafka.message` on `nestrs_kafka` or `nestrs_kafka::consumer` — and its
-units have no edge; the edge words, `lifecycle` and `testing` are the
+units have no edge; the edge words, `lifecycle`, `testing` and `orm` are the
 framework's, and `unit!` refuses a unit named after another crate, and a
 package taking the `nest-rs-` prefix (`decisions/community-naming.md`). The span
 (`operation_span!`), the line's `name:` (exported as `event.name` by an OTLP log

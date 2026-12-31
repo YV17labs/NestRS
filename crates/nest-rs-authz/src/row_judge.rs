@@ -36,20 +36,21 @@ impl RowJudge {
     /// goes by what the database said, in the unit running here, of a row holding the same in its key
     /// and in the columns they read. Where nothing asked it, the row is withheld.
     pub fn judge<E: Entity>(&self, row: &E) -> RowJudgement {
-        let (allowed, columns) = match &self.0 {
+        let (allowed, asked, columns) = match &self.0 {
             Reader::Caller(ability, _) => {
                 let each = ability.sets().map(|set| Verdict::of(set, row));
                 let verdict = each.reduce(Verdict::and).unwrap_or_default();
-                let allowed = verdict.allowed && (!verdict.open || said_readable(ability, row));
-                (allowed, verdict.columns)
+                let asked = verdict.allowed && verdict.open;
+                let allowed = verdict.allowed && (!asked || said_readable(ability, row));
+                (allowed, asked, verdict.columns)
             }
-            Reader::System => (true, None),
-            Reader::Nobody => (false, None),
+            Reader::System => (true, false, None),
+            Reader::Nobody => (false, false, None),
         };
         RowJudgement {
             columns,
             allowed,
-            judged: self.0.proof(allowed),
+            judged: self.0.proof(allowed, asked),
         }
     }
 }
@@ -473,6 +474,25 @@ mod tests {
         assert_eq!(warned.level, "warn");
         for (field, named) in [("entity", "widget"), ("action", "read")] {
             assert_eq!(warned.field(field).as_deref(), Some(named), "{field}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_line_of_a_row_withheld_says_how_it_is_shown_where_a_read_would_show_it() {
+        let open = || Widget::shelf.has(Shelf::open.eq(true));
+        let by_its_shelf = ability(|rules| drop(rules.can(Read, Widget).when(open())));
+        let of_eight = ability(|rules| drop(rules.tenant(8).can(Read, Widget).when(open())));
+        for (ability, hints) in [(by_its_shelf, true), (of_eight, false)] {
+            let logs = LogCapture::install();
+            let refused = install_ability(ability, async {
+                judged_here(&row(7)).proof().serialize_check("widget")
+            });
+            assert_eq!(refused.await, Err(Refused::Withheld));
+            let said = "a reply's row is withheld from its caller";
+            let line = logs.expect_one(crate::TARGET, said);
+            assert_eq!(line.field("reason").as_deref(), Some("row_not_granted"));
+            let hint = line.field("hint").unwrap_or_default();
+            assert_eq!(hint.contains("`Repo::scoped(Read)`"), hints, "{hint}");
         }
     }
 

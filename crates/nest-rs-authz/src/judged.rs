@@ -54,8 +54,9 @@ impl Reader {
         }
     }
 
-    /// The proof a row it was judged for carries, `allowed` saying what its caller's grants do.
-    pub(crate) fn proof(&self, allowed: bool) -> Judged {
+    /// The proof a row it was judged for carries, `allowed` saying what its caller's grants do, and
+    /// `asked` whether that is the database's to say.
+    pub(crate) fn proof(&self, allowed: bool, asked: bool) -> Judged {
         let judge = match self {
             Self::Caller(ability, _) => Judge::Ability(ability.id()),
             Self::System => Judge::System,
@@ -64,6 +65,7 @@ impl Reader {
         Judged {
             judge,
             refused: !allowed,
+            asked,
         }
     }
 }
@@ -75,6 +77,7 @@ impl Reader {
 pub struct Judged {
     judge: Judge,
     refused: bool,
+    asked: bool,
 }
 
 impl fmt::Debug for Judged {
@@ -124,7 +127,7 @@ pub fn judge<E: EntityTrait>(model: &E::Model) -> Judgement {
     };
     Judgement {
         fields,
-        judged: reader.proof(allowed),
+        judged: reader.proof(allowed, false),
     }
 }
 
@@ -191,14 +194,27 @@ impl Judged {
     /// which files it once at the unit it names, since a serializer stops at it.
     pub fn serialize_check(&self, entity: &'static str) -> Result<(), Refused> {
         self.answers()
-            .inspect_err(|&refused| refuse_answer(refused_answer(entity, refused)))
+            .inspect_err(|&refused| refuse_answer(self.refused_answer(entity, refused)))
     }
 
     /// Why a row of the table `entity` refuses the caller it answers, every column at once,
     /// as a field resolving under it reads them; `None` when it answers.
     pub fn refusal(&self, entity: &'static str) -> Option<RefusedAnswer> {
         let refused = self.answers().err()?;
-        Some(refused_answer(entity, refused))
+        Some(self.refused_answer(entity, refused))
+    }
+
+    /// `refused`, of a row of the table `entity`, as the edge answering hands it on.
+    fn refused_answer(&self, entity: &'static str, refused: Refused) -> RefusedAnswer {
+        let refusal = match refused {
+            Refused::Withheld => AnswerRefusal::Withheld,
+            _ => AnswerRefusal::Unjudged,
+        };
+        let file = match self.asked {
+            true => file::<true>,
+            false => file::<false>,
+        };
+        RefusedAnswer::new(refusal, entity, refused.as_str(), file)
     }
 
     /// Whether the grants of the caller it was judged for refuse it.
@@ -212,23 +228,23 @@ impl Judged {
     }
 }
 
-/// `refused`, of a row of the table `entity`, as the edge answering hands it on.
-fn refused_answer(entity: &'static str, refused: Refused) -> RefusedAnswer {
-    RefusedAnswer::new(
-        match refused {
-            Refused::Withheld => AnswerRefusal::Withheld,
-            _ => AnswerRefusal::Unjudged,
-        },
-        entity,
-        refused.as_str(),
-        file,
-    )
-}
+/// How a row is shown to a caller whose rules it does not decide alone.
+const ASKED: &str = "the caller's rules ask more than the row holds, and the database did not say that \
+                     they may read it: read it by `Repo::scoped(Read)` where it is exposed, once what \
+                     makes it theirs is written";
 
 /// The line a refused row files, naming the unit as its `mounted` line does: a
 /// denial at `warn`, a row that reached a caller it was not judged for, a wiring
 /// defect, at `error`.
-fn file(refused: &RefusedAnswer, handler: Option<&Handler>, served: ServedAddress<'_>) {
+fn file<const IS_ASKED: bool>(
+    refused: &RefusedAnswer,
+    handler: Option<&Handler>,
+    served: ServedAddress<'_>,
+) {
+    let hint = match refused.refusal() {
+        AnswerRefusal::Withheld => IS_ASKED.then_some(ASKED),
+        _ => None,
+    };
     let host = handler.map(Handler::host_name);
     let method = handler.map(Handler::method);
     macro_rules! filed {
@@ -247,6 +263,7 @@ fn file(refused: &RefusedAnswer, handler: Option<&Handler>, served: ServedAddres
                 tool = served.tool,
                 prompt = served.prompt,
                 resource = served.resource,
+                hint,
                 $said,
             )
         };
@@ -296,7 +313,7 @@ pub fn judged_at<T>(
     };
     nest_rs_graphql::__private::file_below_root(
         ctx,
-        &refused_answer(entity, refused),
+        &judged.refused_answer(entity, refused),
         nest_rs_graphql::__private::root_site(ctx),
     );
     Err(match refused {
@@ -669,7 +686,8 @@ mod tests {
             "{:?}",
             Judged {
                 judge: Judge::Ability(3),
-                refused: false
+                refused: false,
+                asked: false,
             }
         );
         assert_eq!(printed, "Judged(caller)");

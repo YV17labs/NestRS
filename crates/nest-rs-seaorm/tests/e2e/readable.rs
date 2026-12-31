@@ -14,14 +14,15 @@ use nest_rs_authz::{
 };
 use nest_rs_core::{TaskContext, async_trait, code, injectable, module};
 use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, atomic, run_unit};
+use nest_rs_events::{EventBus, EventsModule, listeners};
 use nest_rs_graphql::{
     DataLoader, GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
 };
-use nest_rs_http::{EndpointGuards, controller};
+use nest_rs_http::{EndpointGuards, Json, Path, controller, routes};
 use nest_rs_seaorm::__private::written_for_replies;
 use nest_rs_seaorm::{
     Access, Creatable, CreateModel, CrudService, Repo, RepoError, SeaOrmConfig,
-    SeaOrmDatabaseModule, SeaOrmUnitOfWork, Updatable, UpdateModel, expose,
+    SeaOrmDatabaseModule, SeaOrmUnitOfWork, ServiceError, Updatable, UpdateModel, expose,
 };
 use nest_rs_testing::ws::{WsFrame, WsSocket};
 use nest_rs_testing::{EphemeralDatabase, TestApp};
@@ -862,12 +863,16 @@ impl PapersService {
 struct Moves {
     moved: Notify,
     read: Notify,
+    /// How many a listener found.
+    found: AtomicUsize,
 }
 
 #[resolver]
 struct MovesResolver {
     #[inject]
     moves: Arc<Moves>,
+    #[inject]
+    telling: Arc<TellingService>,
 }
 
 #[operations]
@@ -893,11 +898,98 @@ impl MovesResolver {
         }
         Ok(paper::Paper::from(&paper))
     }
+
+    #[mutation]
+    #[authorize(Update, paper::Entity)]
+    async fn move_paper_told(
+        &self,
+        id: Uuid,
+        folder_id: Uuid,
+        waits: bool,
+    ) -> Result<paper::Paper, RepoError> {
+        let paper = self.telling.moves(id, folder_id, waits).await?;
+        Ok(paper::Paper::from(&paper))
+    }
+}
+
+#[derive(Clone)]
+struct PaperMovedEvent {
+    id: Uuid,
+}
+
+#[injectable]
+struct PapersListener {
+    #[inject]
+    moves: Arc<Moves>,
+}
+
+#[listeners]
+impl PapersListener {
+    #[on_event]
+    async fn paper_moved(&self, event: PaperMovedEvent) -> Result<(), RepoError> {
+        let stood = Repo::<paper::Entity>::find_by_id(event.id).await?;
+        self.moves
+            .found
+            .fetch_add(usize::from(stood.is_some()), Ordering::Relaxed);
+        self.moves.read.notify_one();
+        Ok(())
+    }
+}
+
+/// Moves a paper, and tells of it on a task.
+#[injectable]
+struct TellingService {
+    #[inject]
+    bus: Arc<EventBus>,
+    #[inject]
+    moves: Arc<Moves>,
+}
+
+impl TellingService {
+    /// The paper as it was moved, once a listener read it, and once the task ended where it `waits`.
+    async fn moves(&self, id: Uuid, to: Uuid, waits: bool) -> Result<paper::Model, RepoError> {
+        let paper = paper::ActiveModel {
+            id: Set(id),
+            folder_id: Set(to),
+            ..Default::default()
+        };
+        let paper = Repo::<paper::Entity>::update(paper).await?;
+        let bus = Arc::clone(&self.bus);
+        let tells = async move { bus.emit(PaperMovedEvent { id }).await };
+        let told = tokio::spawn(TaskContext::current().carry(tells));
+        self.moves.read.notified().await;
+        if waits {
+            told.await.expect("the task");
+        }
+        Ok(paper)
+    }
+}
+
+#[controller(path = "/moves")]
+#[use_guards(AlwaysAuthenticated, AuthzGuard<PapersPolicy>)]
+struct MovesController {
+    #[inject]
+    svc: Arc<TellingService>,
+}
+
+#[routes]
+impl MovesController {
+    #[put("/{id}/{folder}/{waits}")]
+    #[authorize(Update, paper::Entity)]
+    async fn moves(
+        &self,
+        to: Path<(Uuid, Uuid, bool)>,
+    ) -> Result<Json<paper::Paper>, ServiceError> {
+        let Path((id, folder, waits)) = to;
+        let paper = self.svc.moves(id, folder, waits).await?;
+        Ok(Json(paper::Paper::from(&paper)))
+    }
 }
 
 #[module(
     imports = [
         SeaOrmDatabaseModule,
+        EventsModule,
         GraphqlModule::for_root(GraphqlConfig::default()),
     ],
     providers = [
@@ -910,6 +1002,9 @@ impl MovesResolver {
         PapersResolver,
         Moves,
         MovesResolver,
+        PapersListener,
+        TellingService,
+        MovesController,
     ],
 )]
 struct PapersModule;
@@ -1063,4 +1158,33 @@ async fn a_read_beside_a_mutation_shows_no_row_it_took_from_its_caller() {
         let stands = stands.expect("a read").expect("the paper");
         assert_eq!(stands.folder_id, open, "nothing is kept");
     }
+}
+
+/// Nor does a listener it tells on a task, whose unit reads the paper as it stood.
+#[tokio::test]
+async fn a_listener_told_on_a_task_shows_no_row_the_reply_took_from_its_caller() {
+    let app = TestApp::builder().module::<PapersModule>();
+    let app = app.ephemeral_database::<ProbeMigrator<Papers>>();
+    let app = app.build().await.expect("boots");
+    let conn = app.container().get::<DatabaseConnection>().expect("a pool");
+    let moves = app.container().get::<Moves>().expect("the moves");
+    let (closed, _) = seed(&conn, false, 0).await;
+    let (_, papers) = seed(&conn, true, 4).await;
+    let mut answers = Vec::new();
+    for (pair, waits) in papers.chunks(2).zip([true, false]) {
+        let query = format!(
+            r#"mutation {{ movePaperTold(id: "{}", folderId: "{closed}", waits: {waits}) {{ title }} }}"#,
+            pair[0]
+        );
+        let sent = app.http().post("/graphql");
+        let answer = sent.body_json(&json!({ "query": query })).send().await;
+        let body: Value = answer.json().await.value().deserialize();
+        answers.push(body["errors"][0]["extensions"]["code"].clone());
+        let told = format!("/moves/{}/{closed}/{waits}", pair[1]);
+        let answer = app.http().put(told).send().await;
+        let body: Value = answer.json().await.value().deserialize();
+        answers.push(body["code"].clone());
+    }
+    assert_eq!(answers, vec![code::FORBIDDEN.as_str(); 4]);
+    assert_eq!(moves.found.load(Ordering::Relaxed), 4, "each as it stood");
 }

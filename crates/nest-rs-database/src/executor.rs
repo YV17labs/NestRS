@@ -695,11 +695,16 @@ mod tests {
             self: Arc<Self>,
             ok: bool,
         ) -> Pin<Box<dyn Future<Output = Result<(), crate::AtomicError>> + Send>> {
+            let handles = Arc::strong_count(&self);
             self.0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((ok, Arc::strong_count(&self)));
-            Box::pin(std::future::ready(Ok(())))
+                .push((ok, handles));
+            let settled = match handles {
+                1 => Ok(()),
+                _ => Err(crate::AtomicError::Escaped),
+            };
+            Box::pin(std::future::ready(settled))
         }
     }
 
@@ -745,7 +750,7 @@ mod tests {
             key: key.to_owned(),
         };
         let learnt = || withheld_rows().expect("a unit runs here");
-        for kept in [true, false] {
+        for (keep, escaped) in [(true, false), (false, false), (true, true)] {
             let unit = Arc::new(InTransaction(Arc::default()));
             with_request_executor(unit, async {
                 learnt().keep(asked("opened"), false);
@@ -756,7 +761,11 @@ mod tests {
                     assert!(!learnt().holds(&asked("opened")));
                 });
                 assert!(learnt().holds(&asked("opened")) && learnt().holds(&asked("closed")));
-                assert!(savepoint.settle(kept).await.is_ok());
+                let handle = savepoint.enter(current_executor).filter(|_| escaped);
+                let settled = savepoint.settle(keep).await;
+                assert_eq!(settled.is_err(), escaped);
+                drop(handle);
+                let kept = keep && !escaped;
                 assert_eq!(learnt().holds(&asked("opened")), !kept);
                 assert!(learnt().holds(&asked("closed")));
             })

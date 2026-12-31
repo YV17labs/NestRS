@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
+use nest_rs_core::{FileDeclaration, ToProblem, Upload};
 use nest_rs_storage::{Put, StorageError};
 
 use crate::booted;
@@ -230,5 +231,52 @@ async fn presigning_answers_unsupported_naming_the_backend() {
             ),
             "{refused:?}"
         );
+    }
+}
+
+struct Cover;
+
+impl Upload for Cover {
+    const FILE: FileDeclaration = FileDeclaration::new("file", 16, &["image/png", "image/gif"]);
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1A\nrest";
+
+#[tokio::test]
+async fn confirm_reads_back_the_object_its_declaration_takes_and_none_where_nothing_was_sent() {
+    let (_app, storage) = booted().await;
+    let absent = storage.confirm::<Cover>("a").await.expect("confirm");
+    assert!(absent.is_none());
+
+    let put = Put::new("image/png");
+    storage.put_bytes("a", PNG, &put).await.expect("put");
+    let stored = storage.confirm::<Cover>("a").await.expect("confirm");
+    assert_eq!(stored.map(|stored| stored.byte_size), Some(12));
+}
+
+/// The size, then the bytes, then the type it is stored under, which is the one
+/// it is served under.
+#[tokio::test]
+async fn confirm_refuses_what_its_declaration_does_not_take_and_leaves_it_stored() {
+    let (_app, storage) = booted().await;
+    let page = b"<script>zzqx".as_slice();
+    let large = [PNG, &[0; 5]].concat();
+    for (bytes, content_type, status) in [
+        (&large[..], "image/png", 413),
+        (page, "image/png", 415),
+        (b"", "image/png", 415),
+        (PNG, "image/gif", 415),
+        (PNG, "text/html", 415),
+    ] {
+        let put = Put::new(content_type);
+        let bytes = bytes.to_vec();
+        storage.put_bytes("zzqx", bytes, &put).await.expect("put");
+        let refused = storage.confirm::<Cover>("zzqx").await;
+        let refused = refused.expect_err("the declaration takes none of these");
+        let printed = nest_rs_testing::printed(&refused);
+        assert!(!printed.contains("zzqx"), "{printed}");
+        let problem = refused.to_problem().expect("the client's own to read");
+        assert_eq!(problem.status(), status, "{content_type}: {printed}");
+        assert!(storage.head("zzqx").await.expect("head").is_some());
     }
 }

@@ -82,18 +82,20 @@ pub fn file_too_large(file: &FileDeclaration) -> Problem {
     ))
 }
 
-/// The type the file starting with `head` shows, or its refusal where `file` does not take it:
-/// `415`, saying nothing of what was sent.
+/// The type the file starting with `head` shows, or its refusal where `file` does not take it.
 pub fn file_type(file: &FileDeclaration, head: &[u8]) -> Result<&'static str, Problem> {
     content_type_of(head)
         .filter(|shown| file.accept.contains(shown))
-        .ok_or_else(|| {
-            Problem::new(415, code::UNSUPPORTED_MEDIA_TYPE).__saying(Sentence::new(
-                FILE_TYPE_REFUSED,
-                [
-                    ("part", file.part.into()),
-                    ("types", file.accept.join(", ").into()),
-                ],
-            ))
-        })
+        .ok_or_else(|| file_type_refused(file))
+}
+
+/// The refusal of a file of no type `file` takes: `415`, saying nothing of what was sent.
+pub fn file_type_refused(file: &FileDeclaration) -> Problem {
+    Problem::new(415, code::UNSUPPORTED_MEDIA_TYPE).__saying(Sentence::new(
+        FILE_TYPE_REFUSED,
+        [
+            ("part", file.part.into()),
+            ("types", file.accept.join(", ").into()),
+        ],
+    ))
 }

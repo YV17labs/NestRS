@@ -8,6 +8,7 @@ use std::time::Duration;
 use http::{Method, StatusCode};
 use nest_rs_config::__private::DialedBy;
 use nest_rs_config::{ClientTls, ConfigService, Namespaced as _};
+use nest_rs_core::{Problem, ToProblem};
 use object_store::client::{HttpError, HttpErrorKind};
 use thiserror::Error;
 
@@ -25,6 +26,8 @@ type Source = Box<dyn Error + Send + Sync>;
 /// the chain hold neither a key nor a request's URI, so printing one quotes
 /// nothing, whoever prints it. [`PutSource`](Self::PutSource) alone hands back an
 /// error that is not the store's: the caller's own stream's.
+///
+/// Answered by an edge, it is opaque, but for a [`Confirm`](Self::Confirm).
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum StorageError {
@@ -158,6 +161,11 @@ pub enum StorageError {
     /// error, so the upload was aborted with nothing written.
     #[error("the upload source stream failed")]
     PutSource(#[source] std::io::Error),
+    /// The object [`confirm`](crate::Storage::confirm) read is not what its
+    /// declaration takes: the `413` or the `415` its client is owed, which
+    /// [`ToProblem`] answers.
+    #[error("the object is not the file its declaration takes")]
+    Confirm(#[source] Problem),
     /// Deleting an object failed.
     #[error("failed to delete an object from the object store {store}")]
     Delete {
@@ -174,6 +182,15 @@ pub enum StorageError {
 impl From<StorageError> for std::io::Error {
     fn from(error: StorageError) -> Self {
         std::io::Error::other(error)
+    }
+}
+
+impl ToProblem for StorageError {
+    fn to_problem(&self) -> Option<Problem> {
+        match self {
+            Self::Confirm(problem) => Some(problem.clone()),
+            _ => None,
+        }
     }
 }
 

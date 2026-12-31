@@ -5,8 +5,8 @@ use std::future::ready;
 use futures_util::StreamExt;
 use nest_rs::authz::Manage;
 use nest_rs::http::{
-    Body, Header, HeaderValue, HttpError, Json, Opaque, Query, Response, Result, SseEvent,
-    SseStream, StatusCode, controller, routes,
+    Body, Header, HeaderValue, HttpError, Json, Query, Response, Result, SseEvent, SseStream,
+    StatusCode, controller, routes,
 };
 use nest_rs::throttler::{Throttle, ThrottlerGuard};
 
@@ -41,7 +41,7 @@ impl AudioController {
                        `Transcoding`)."
     )]
     async fn create_upload(&self) -> Result<Json<PresignedUrlDto>> {
-        Ok(Json(self.svc.presign_upload().await.opaque()?))
+        Ok(Json(self.svc.presign_upload().await?))
     }
 
     #[get("/results")]
@@ -56,7 +56,7 @@ impl AudioController {
     )]
     async fn result(&self, Query(query): Query<TranscodeDto>) -> Result<Json<PresignedUrlDto>> {
         let file = query.file;
-        match self.svc.presign_result(file).await.opaque()? {
+        match self.svc.presign_result(file).await? {
             Some(ticket) => Ok(Json(ticket)),
             None => Err(HttpError::from_status(StatusCode::NOT_FOUND)),
         }
@@ -76,7 +76,7 @@ impl AudioController {
                        capability."
     )]
     async fn upload_direct(&self, upload: DirectUploadDto) -> Result<Json<PresignedUrlDto>> {
-        Ok(Json(self.svc.store_upload(upload.file).await.opaque()?))
+        Ok(Json(self.svc.store_upload(upload.file).await?))
     }
 
     #[get("/download")]
@@ -95,7 +95,7 @@ impl AudioController {
     )]
     async fn download(&self, Query(query): Query<TranscodeDto>) -> Result<Response> {
         let file = query.file;
-        match self.svc.open_result(file).await.opaque()? {
+        match self.svc.open_result(file).await? {
             Some(stream) => Ok(Response::builder()
                 .content_type(HeaderValue::from_static("audio/mpeg"))
                 .body(Body::from_stream(stream))),
@@ -146,7 +146,8 @@ impl AudioController {
     #[meta(Throttle::per_minute(20))]
     #[api(
         summary = "Enqueue a transcode job for the worker to process",
-        description = "Accepts a TranscodeDto body and enqueues a TranscodeCommand onto the \
+        description = "Confirms the uploaded object is the audio its declaration takes, `404` when \
+                       nothing was uploaded, then enqueues a TranscodeCommand onto the \
                        shared `audio` queue, answering `202` once it is queued; the separate \
                        worker deployable consumes it over Redis (two apps exchanging, no RPC). \
                        Requires a bearer JWT granted the `audio:transcode` scope, is admin-only \
@@ -157,7 +158,7 @@ impl AudioController {
     )]
     #[http_code(202)]
     async fn transcode(&self, Json(body): Json<TranscodeDto>) -> Result<()> {
-        self.svc.enqueue_transcode(body.file).await.opaque()?;
+        self.svc.enqueue_transcode(body.file).await?;
         Ok(())
     }
 }

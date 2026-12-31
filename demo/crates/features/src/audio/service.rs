@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::commands::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
 use super::error::AudioError;
-use super::{PresignedUrlDto, TranscodeProgressDto, TranscodeState, Transcodes};
+use super::{DirectUploadDto, PresignedUrlDto, TranscodeProgressDto, TranscodeState, Transcodes};
 
 const PRESIGN_TTL: Duration = Duration::from_secs(15 * 60);
 
@@ -53,6 +53,10 @@ impl AudioService {
     }
 
     pub async fn enqueue_transcode(&self, file: Uuid) -> Result<(), AudioError> {
+        self.storage
+            .confirm::<DirectUploadDto>(&file.to_string())
+            .await?
+            .ok_or(AudioError::NotUploaded)?;
         self.jobs
             .push(AudioQueue, TranscodeCommand { file })
             .await?;
@@ -62,7 +66,7 @@ impl AudioService {
 
     pub async fn seed_and_enqueue(&self) -> Result<(), AudioError> {
         let file = Uuid::now_v7();
-        let bytes = format!("synthetic audio source for {file}").into_bytes();
+        let bytes = format!("ID3\u{4}synthetic audio source for {file}").into_bytes();
         self.storage
             .put_bytes(&file.to_string(), bytes, &Put::new(AUDIO_CONTENT_TYPE))
             .await?;

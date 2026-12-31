@@ -49,6 +49,35 @@ pub(crate) fn download(
     .fuse()
 }
 
+/// The bytes `range` of the object at `path`, of its version `e_tag` alone.
+pub(crate) async fn fenced(
+    store: &Store,
+    path: &Path,
+    range: Range<u64>,
+    e_tag: Option<String>,
+    operation_timeout: Duration,
+) -> object_store::Result<GetResult> {
+    let options = GetOptions {
+        if_match: e_tag.clone(),
+        range: Some(GetRange::Bounded(range)),
+        ..GetOptions::default()
+    };
+    let call = store.objects.get_opts(path, options);
+    let answer = bounded(operation_timeout, store.backend, call).await??;
+    // Checked here too, as object_store checks its own resumes: a store that
+    // ignores `If-Match` would hand over another version's bytes.
+    if answer.meta.e_tag != e_tag {
+        return Err(object_store::Error::Precondition {
+            path: path.to_string(),
+            source: Box::new(std::io::Error::other(
+                "the object changed while it was read, so another version's bytes are not taken \
+                 for its own",
+            )),
+        });
+    }
+    Ok(answer)
+}
+
 /// One download in flight.
 struct Transfer {
     store: Arc<Store>,
@@ -100,28 +129,14 @@ impl Transfer {
             error = %nest_rs_core::error_message(&stopped),
             "download resumed where its body stopped",
         );
-        let options = GetOptions {
-            if_match: Some(e_tag.clone()),
-            range: Some(GetRange::Bounded(self.owed.clone())),
-            ..GetOptions::default()
-        };
-        let answer = bounded(
+        let answer = fenced(
+            &self.store,
+            &self.path,
+            self.owed.clone(),
+            Some(e_tag),
             self.operation_timeout,
-            self.store.backend,
-            self.store.objects.get_opts(&self.path, options),
         )
-        .await??;
-        // Checked here too, as object_store checks its own resumes: a store
-        // that ignores `If-Match` would hand over another version's rest.
-        if answer.meta.e_tag.as_deref() != Some(e_tag.as_str()) {
-            return Err(object_store::Error::Precondition {
-                path: self.path.to_string(),
-                source: Box::new(std::io::Error::other(
-                    "the object changed while it was read, so the rest of another version is \
-                     not spliced onto what was read",
-                )),
-            });
-        }
+        .await?;
         self.body = answer.into_stream();
         self.resumable = false;
         Ok(())

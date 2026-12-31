@@ -1,3 +1,6 @@
+[audio]
+not_uploaded = "nothing was uploaded under this key"
+
 [posts]
 already_published = "Post %{id} is already published."
 author_only = "writing a post takes a token naming a user"

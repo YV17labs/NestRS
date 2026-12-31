@@ -404,7 +404,7 @@ pub mod __private {
     pub use crate::unit_context::{
         carries, new_unit_context, pending_of, take_pending, withhold_from_reads,
     };
-    pub use crate::upload::{file_too_large, file_type};
+    pub use crate::upload::{file_too_large, file_type, file_type_refused};
     pub use crate::uri::{is_uri_text, percent_decoded};
     pub use crate::way_down::{
         MainCrate, Received, StopSignal, flush_console, joined_stop_signal, main, stop_signal,

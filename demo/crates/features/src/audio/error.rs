@@ -1,14 +1,30 @@
+use nest_rs::core::{Problem, ToProblem, code};
+use nest_rs::i18n::t;
 use nest_rs::queue::QueueError;
 use nest_rs::storage::StorageError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
+    #[error("nothing was uploaded under that key")]
+    NotUploaded,
     #[error("audio storage operation failed")]
     Storage(#[from] StorageError),
     #[error("audio queue operation failed")]
     Queue(#[from] QueueError),
     #[error("audio transcode record operation failed")]
     Transcodes(#[from] redis::RedisError),
+}
+
+impl ToProblem for AudioError {
+    fn to_problem(&self) -> Option<Problem> {
+        match self {
+            AudioError::NotUploaded => {
+                Some(Problem::new(404, code::NOT_FOUND).with_detail(t!("audio.not_uploaded")))
+            }
+            AudioError::Storage(storage) => storage.to_problem(),
+            AudioError::Queue(_) | AudioError::Transcodes(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]

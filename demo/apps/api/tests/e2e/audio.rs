@@ -6,6 +6,7 @@ use nest_rs::http::{StatusCode, header};
 use nest_rs::queue::{OutboxRelay, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
+use nest_rs::storage::{Put, Storage};
 use nest_rs::testing::{HeadlessApp, LogCapture};
 use nest_rs::testing::{TestForm, TestFormField};
 use serde_json::{Value, json};
@@ -16,10 +17,54 @@ fn quoted_in_a_log(logs: &LogCapture, text: &str) -> bool {
     logs.events().iter().any(|event| event.quotes(text))
 }
 
+async fn stored(app: &TestApp, bytes: &'static [u8]) -> Uuid {
+    let file = Uuid::now_v7();
+    app.container()
+        .get::<Storage>()
+        .expect("the app opens the audio feature's store")
+        .put_bytes(&file.to_string(), bytes, &Put::new("audio/mpeg"))
+        .await
+        .expect("the object is stored");
+    file
+}
+
+const SONG: &[u8] = b"ID3\x04a song";
+
+#[tokio::test]
+async fn a_transcode_of_a_page_sent_as_audio_or_of_nothing_is_refused_and_queues_nothing() {
+    let app = boot().await;
+    let bearer = sign(&app, ORG_ID, Role::Admin);
+    let logs = LogCapture::install();
+    let page = stored(&app, b"<script>alert(1)</script>").await;
+
+    for (file, status, detail) in [
+        (page, StatusCode::UNSUPPORTED_MEDIA_TYPE, "audio/mpeg"),
+        (
+            Uuid::now_v7(),
+            StatusCode::NOT_FOUND,
+            "nothing was uploaded",
+        ),
+    ] {
+        let refused = app
+            .http()
+            .post("/audio/transcode")
+            .header(header::AUTHORIZATION, &bearer)
+            .body_json(&json!({ "file": file }))
+            .send()
+            .await;
+        refused.assert_status(status);
+        let body = refused.0.into_body().into_string().await.expect("a body");
+        assert!(body.contains(detail), "{body}");
+    }
+    logs.expect_none(features::audio::TARGET, "enqueued transcode job");
+    delete_transcode(app.container(), page).await;
+}
+
 #[tokio::test]
 async fn audio_transcode_endpoint_enqueues_a_job_for_the_worker() {
     let app = boot().await;
-    let file = Uuid::now_v7().to_string();
+    let uploaded = stored(&app, SONG).await;
+    let file = uploaded.to_string();
 
     app.http()
         .post("/audio/transcode")
@@ -52,6 +97,7 @@ async fn audio_transcode_endpoint_enqueues_a_job_for_the_worker() {
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST);
+    delete_transcode(app.container(), uploaded).await;
 }
 
 #[tokio::test]
@@ -84,7 +130,7 @@ async fn audio_transcode_rate_limit_answers_429_with_retry_after() {
     let app = boot().await;
     let bearer = sign(&app, ORG_ID, Role::Admin);
 
-    let file = Uuid::now_v7();
+    let file = stored(&app, SONG).await;
     for _ in 0..20 {
         app.http()
             .post("/audio/transcode")
@@ -103,12 +149,13 @@ async fn audio_transcode_rate_limit_answers_429_with_retry_after() {
         .await;
     denied.assert_status(StatusCode::TOO_MANY_REQUESTS);
     denied.assert_header_exist("retry-after");
+    delete_transcode(app.container(), file).await;
 }
 
 #[tokio::test]
 async fn an_anonymous_caller_stays_refused_and_spends_no_one_s_rate_limit() {
     let app = boot().await;
-    let file = Uuid::now_v7();
+    let file = stored(&app, SONG).await;
 
     for _ in 0..=20 {
         app.http()
@@ -127,6 +174,7 @@ async fn an_anonymous_caller_stays_refused_and_spends_no_one_s_rate_limit() {
         .send()
         .await
         .assert_status(StatusCode::ACCEPTED);
+    delete_transcode(app.container(), file).await;
 }
 
 #[module(

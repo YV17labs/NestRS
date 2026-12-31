@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, UNIX_EPOCH};
 
 use futures_util::StreamExt;
+use nest_rs_core::{FileDeclaration, ToProblem, Upload};
 use nest_rs_storage::__private::{MULTIPART_PART_SIZE, USER_METADATA_LIMIT};
 use nest_rs_storage::{PresignedRequest, Put, StorageConfig, StorageError, TARGET};
 use reqwest::StatusCode;
@@ -113,6 +114,47 @@ async fn presign_put_get_round_trip() {
     let rt = s.get_bytes(key2).await.expect("get_bytes key2");
     assert_eq!(rt.as_ref(), &[1, 2, 3, 4], "put_bytes round-trip mismatch");
     eprintln!("put_bytes/get  {} -> 4 bytes match", key2);
+}
+
+struct Song;
+
+impl Upload for Song {
+    const FILE: FileDeclaration = FileDeclaration::new("file", 4096, &["audio/mpeg"]);
+}
+
+/// Through the presigned URL a client is handed: objects of no byte, under what a
+/// type is read off, and past it.
+#[tokio::test]
+async fn confirm_judges_what_a_client_sent_through_its_presigned_url() {
+    let s = storage().await;
+    let http = reqwest::Client::new();
+    let song = |len: usize| [b"ID3\x04".as_slice(), &vec![0; len]].concat();
+    for (bytes, refused) in [
+        (song(8), None),
+        (song(4000), None),
+        (song(4093), Some(413)),
+        (b"<script>".to_vec(), Some(415)),
+        (Vec::new(), Some(415)),
+    ] {
+        let key = unique("confirmed.mp3");
+        let _deleting = deleting(&key);
+        assert!(s.confirm::<Song>(&key).await.expect("confirm").is_none());
+        let len = bytes.len();
+        let put = s
+            .presign_put(&key, &Put::new("audio/mpeg"), Duration::from_secs(60))
+            .await
+            .expect("presign");
+        let uploaded = sent(&http, &put).body(bytes).send().await;
+        assert_eq!(uploaded.expect("PUT").status(), StatusCode::OK);
+        match (s.confirm::<Song>(&key).await, refused) {
+            (Ok(Some(stored)), None) => assert_eq!(stored.byte_size, len as u64),
+            (Err(error), Some(status)) => {
+                let problem = error.to_problem().expect("the client's own to read");
+                assert_eq!(problem.status(), status, "{len}: {error}");
+            }
+            (confirmed, _) => panic!("{len}: {confirmed:?}"),
+        }
+    }
 }
 
 #[tokio::test]

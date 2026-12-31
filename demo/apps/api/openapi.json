@@ -865,7 +865,7 @@
     },
     "/audio/transcode": {
       "post": {
-        "description": "Accepts a TranscodeDto body and enqueues a TranscodeCommand onto the shared `audio` queue, answering `202` once it is queued; the separate worker deployable consumes it over Redis (two apps exchanging, no RPC). Requires a bearer JWT granted the `audio:transcode` scope, is admin-only (`Manage` on `Transcoding`, which `#[authorize]` gates with the scope) and rate-limited by `ThrottlerGuard`; its `file` is the key an upload returned, a UUID, so no client names a storage path.",
+        "description": "Confirms the uploaded object is the audio its declaration takes, `404` when nothing was uploaded, then enqueues a TranscodeCommand onto the shared `audio` queue, answering `202` once it is queued; the separate worker deployable consumes it over Redis (two apps exchanging, no RPC). Requires a bearer JWT granted the `audio:transcode` scope, is admin-only (`Manage` on `Transcoding`, which `#[authorize]` gates with the scope) and rate-limited by `ThrottlerGuard`; its `file` is the key an upload returned, a UUID, so no client names a storage path.",
         "operationId": "audio_transcode",
         "requestBody": {
           "content": {

@@ -1,7 +1,7 @@
 //! Covers `src/seed/parents.rs`: the rows that those a factory makes point to, and their one tenant.
 
 use nest_rs_database::__private::BelongsTo;
-use nest_rs_orm::__private::{Fake, Repo, RepoError, factory};
+use nest_rs_orm::__private::{Fake, Insertion, Repo, RepoError, factory};
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
 
@@ -10,6 +10,9 @@ use crate::lab::Lab;
 use crate::press::{
     Attachment, AttachmentFactory, Comment, CommentFactory, LabelFactory, NewAttachment, NewUser,
     Org, OrgFactory, Post, PostFactory, User, UserFactory, press,
+};
+use crate::projects::{
+    Membership, NewMembership, NewPerson, NewProject, PROJECTS, Person, Project,
 };
 
 /// A row of each table points to rows of its own org alone.
@@ -742,4 +745,55 @@ async fn a_tenant_may_be_of_a_tenant() {
     });
     made.await.expect("they are made");
     assert!(lab.is("(SELECT count(*) FROM press.org) = 2").await);
+}
+
+#[factory(Project)]
+struct ProjectFactory;
+
+impl ProjectFactory {
+    fn definition(_: &mut Fake) -> NewProject {
+        NewProject {}
+    }
+}
+
+#[factory(Person)]
+struct PersonFactory;
+
+impl PersonFactory {
+    fn definition(fake: &mut Fake) -> NewPerson {
+        NewPerson { name: fake.name() }
+    }
+}
+
+#[factory(Membership, project = ProjectFactory, person = PersonFactory)]
+struct MembershipFactory;
+
+impl MembershipFactory {
+    fn definition(_: &mut Fake, project: &Project, person: &Person) -> NewMembership {
+        NewMembership {
+            project_id: project.id,
+            person_id: person.id,
+            role: 2,
+        }
+    }
+}
+
+#[tokio::test]
+async fn rows_a_factory_links_are_linked_already_to_attach() {
+    let mut lab = Lab::new().await;
+    lab.execute(PROJECTS).await;
+    let made = lab.made(async {
+        let projects = Repo::<Project>::unscoped().all().await?;
+        let people = Repo::<Person>::unscoped().limit(3).all().await?;
+        let links = MembershipFactory::new().among(&projects).among(&people);
+        assert_eq!(links.insert_many(6).await?.len(), 6);
+        let everyone = Repo::<Project>::unscoped().attach(Project::guests, 1, 1..=4_i64);
+        everyone.await
+    });
+    let links = made.await.expect("each project has three guests");
+    let there = |link: &Insertion<_>| matches!(link, Insertion::Existing(_));
+    assert_eq!(
+        links.iter().map(there).collect::<Vec<_>>(),
+        [true, true, true, false]
+    );
 }

@@ -340,6 +340,43 @@ impl Interceptor for Replacing {
     }
 }
 
+/// Answers a refused row over the handler's failure.
+#[injectable]
+#[derive(Default, Layer)]
+struct Recovering;
+
+#[async_trait]
+impl ExceptionFilter for Recovering {
+    type Exception = dyn std::error::Error + Send + Sync;
+
+    async fn catch(&self, _: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught {
+        let created = Created::at(7, Json(Refusing)).into_response();
+        HttpView::of(cx).map_or(Caught::Declined, |view| {
+            Caught::Answered(view.respond(created))
+        })
+    }
+}
+
+/// Writes a header over whatever the rest of the unit answered, as a session writes its cookie.
+#[interceptor(stage = unit)]
+#[derive(Default, Layer)]
+struct Heading;
+
+#[async_trait]
+impl Interceptor for Heading {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let outcome = next.run(cx).await;
+        if let Some(reply) = HttpView::of(cx)?.response_mut() {
+            let value = reply.status().as_str().parse().expect("a header's value");
+            reply.headers_mut().insert(HEADED, value);
+        }
+        outcome
+    }
+}
+
+/// The header an interceptor around the reply writes, holding the status it read.
+const HEADED: &str = "x-headed";
+
 #[controller(path = "/refused")]
 struct RefusedController;
 
@@ -394,16 +431,32 @@ impl RefusedController {
     async fn replaced(&self) -> &'static str {
         "written"
     }
+
+    #[post("/recovered")]
+    #[public]
+    #[use_exception_filters(Recovering)]
+    async fn recovered(&self) -> Result<&'static str, HttpError> {
+        Err(HttpError::from_status(StatusCode::CONFLICT))
+    }
 }
 
-#[module(providers = [Auditing, Replacing, RefusedController, RecordedUnits])]
+#[module(providers = [Auditing, Recovering, Replacing, RefusedController, RecordedUnits])]
 struct RefusedModule;
+
+#[module(imports = [RefusedModule], providers = [Heading])]
+struct HeadedRefusedModule;
 
 #[tokio::test]
 async fn a_reply_whose_row_refused_answers_403_and_rolls_back_whatever_status_wraps_it() {
     let client = boot::<RefusedModule>().await;
     for shape in [
-        "created", "coded", "paired", "layered", "headed", "replaced",
+        "created",
+        "coded",
+        "paired",
+        "layered",
+        "headed",
+        "replaced",
+        "recovered",
     ] {
         let answer = client.post(format!("/refused/{shape}")).send().await;
 
@@ -414,6 +467,21 @@ async fn a_reply_whose_row_refused_answers_403_and_rolls_back_whatever_status_wr
         }
         // The edge's own: a refusal is kept by no cache.
         assert_eq!(heads[header::CACHE_CONTROL], "no-store", "{shape}");
+        assert_eq!(settled(), [false], "{shape}");
+    }
+}
+
+#[tokio::test]
+async fn a_header_a_layer_writes_over_a_refused_reply_goes_out_with_the_refusal() {
+    let client = boot::<HeadedRefusedModule>().await;
+    for shape in ["layered", "replaced", "recovered"] {
+        let answer = client.post(format!("/refused/{shape}")).send().await;
+
+        assert_eq!(answer.0.status(), StatusCode::FORBIDDEN, "{shape}");
+        let heads = answer.0.headers();
+        assert_eq!(heads.get(header::LOCATION), None, "{shape}");
+        // It read the refusal, and not the reply refused.
+        assert_eq!(heads.get(HEADED).expect(shape), "403", "{shape}");
         assert_eq!(settled(), [false], "{shape}");
     }
 }

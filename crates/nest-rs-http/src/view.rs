@@ -155,7 +155,8 @@ impl HttpView {
     /// here and returns its denial: the guard stage serves a `4xx` or `5xx` it
     /// finds, and renders the denial otherwise. What a guard that admits writes
     /// is never served.
-    pub fn respond(&mut self, response: Response) -> Settled {
+    pub fn respond(&mut self, mut response: Response) -> Settled {
+        crate::site::replace_refused(&mut response);
         self.response = Some(response);
         nest_rs_core::__private::settled()
     }

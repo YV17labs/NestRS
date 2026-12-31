@@ -93,15 +93,34 @@ pub(crate) fn take_refusal(response: &mut Response) -> Option<RefusedAnswer> {
     Some(refused)
 }
 
+/// A reply [`replace_refused`] answered in place of one refused: what it holds since is of the
+/// layers around it.
+#[derive(Clone, Copy)]
+struct Replaced;
+
 /// Answer the refusal of a reply whose wire row refused in place of the whole reply, whose
-/// headers may name the row or have it cached, and say whether it did. Its line is filed at
-/// the unit `handler` dispatches, served at `served`, by the first stage holding the answer
-/// that names the unit.
+/// headers may name the row or have it cached, still to be filed ([`refuse_reply`]). Done once:
+/// a layer around the one that answered writes its headers over the refusal.
+pub(crate) fn replace_refused(response: &mut Response) {
+    let extensions = response.extensions();
+    let Some(refused) = extensions.get::<RefusedAnswer>().copied() else {
+        return;
+    };
+    if extensions.get::<Replaced>().is_none() {
+        *response = problem_response(&refused.refusal().problem());
+        response.extensions_mut().insert(refused);
+        response.extensions_mut().insert(Replaced);
+    }
+}
+
+/// Answer the refusal of a reply whose wire row refused ([`replace_refused`]), and say whether
+/// it did. Its line is filed at the unit `handler` dispatches, served at `served`, by the first
+/// stage holding the answer that names the unit.
 fn refuse_reply(handler: &Handler, served: ServedAddress<'_>, response: &mut Response) -> bool {
+    replace_refused(response);
     let Some(refused) = response.extensions_mut().remove::<RefusedAnswer>() else {
         return false;
     };
-    *response = problem_response(&refused.refusal().problem());
     refused.file_at(Some(handler), served);
     true
 }

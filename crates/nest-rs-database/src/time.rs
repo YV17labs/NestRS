@@ -22,6 +22,13 @@ pub struct Time(pub(crate) Timestamp);
 
 const NO_TIME: TextError = TextError("time: one is written `21:15:00`, with no offset");
 
+impl Time {
+    /// The time it is in UTC at `instant`.
+    pub fn in_utc(instant: Timestamp) -> Self {
+        Self(instant.parted().1)
+    }
+}
+
 cut_from_an_instant!(
     Time,
     "1970-01-01T",

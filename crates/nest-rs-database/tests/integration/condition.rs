@@ -9,7 +9,6 @@ use nest_rs_orm::__private::{Repo, RepoAggregate, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::__private::{assert_linear, thread_cpu_time};
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Post {
     id: i64,
@@ -25,7 +24,6 @@ struct Post {
     score: i64,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Comment {
     id: i64,

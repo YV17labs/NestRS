@@ -11,6 +11,9 @@ use jiff1::fmt::temporal::Pieces;
 
 use crate::text::{TextError, in_text};
 
+/// The microseconds of a day.
+const DAY: i64 = 86_400_000_000;
+
 /// What an instant is counted from.
 const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
 
@@ -52,6 +55,16 @@ impl Timestamp {
         Self::clamped(jiff1::Timestamp::now().as_microsecond())
     }
 
+    /// The first instant of `year` in UTC, or the nearest there is.
+    pub fn of_year(year: i32) -> Self {
+        let first = |year| DateTime::new(year, 1, 1, 0, 0, 0, 0).ok();
+        match i16::try_from(year).ok().and_then(first) {
+            Some(first) => Self::from_civil(first),
+            None if year < 0 => Self::FIRST,
+            None => Self::LAST,
+        }
+    }
+
     /// The instant `micros` after 1970, or the nearest there is.
     pub(crate) fn clamped(micros: i64) -> Self {
         Self(micros).clamp(Self::FIRST, Self::LAST)
@@ -79,6 +92,12 @@ impl Timestamp {
 
     pub(crate) fn as_microsecond(self) -> i64 {
         self.0
+    }
+
+    /// The midnight its day begins by in UTC, and how far past it the instant is, from 1970.
+    pub(crate) fn parted(self) -> (Self, Self) {
+        let past = self.0.rem_euclid(DAY);
+        (Self(self.0 - past), Self(past))
     }
 
     /// The instant `since` 1970, cut to the microsecond before it, where there is one.
@@ -215,6 +234,9 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::*;
+    use crate::date::Date;
+    use crate::local_date_time::LocalDateTime;
+    use crate::time::Time;
 
     fn read(text: &str) -> Timestamp {
         text.parse().expect(text)
@@ -249,6 +271,29 @@ mod tests {
             UNIX_EPOCH - Duration::from_micros(62_167_219_200_000_001),
         ] {
             assert_eq!(Timestamp::try_from(outside), Err(NO_INSTANT));
+        }
+    }
+
+    #[test]
+    fn an_instant_is_parted_as_a_clock_in_utc_shows_it() {
+        for (text, date, time) in [
+            ("2026-12-22T21:15:00.25Z", "2026-12-22", "21:15:00.250"),
+            ("1969-12-31T23:59:59Z", "1969-12-31", "23:59:59"),
+            ("0000-01-01T00:00:00Z", "0000-01-01", "00:00:00"),
+        ] {
+            let instant = read(text);
+            assert_eq!(Date::in_utc(instant).to_string(), date);
+            assert_eq!(Time::in_utc(instant).to_string(), time);
+            let local = LocalDateTime::in_utc(instant).to_string();
+            assert_eq!(local, format!("{date}T{time}"));
+        }
+        for (year, first) in [
+            (2000, "2000-01-01T00:00:00Z"),
+            (-5, "0000-01-01T00:00:00Z"),
+            (10_000, "9999-12-31T23:59:59.999999Z"),
+            (i32::MAX, "9999-12-31T23:59:59.999999Z"),
+        ] {
+            assert_eq!(Timestamp::of_year(year), read(first), "{year}");
         }
     }
 

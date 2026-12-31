@@ -3,7 +3,6 @@
 use nest_rs_database::__private::linked_entities;
 
 mod sales {
-    #[expect(dead_code, reason = "what the struct declares is read, never a row")]
     #[nest_rs_orm_macros::entity(table = "sales.linked")]
     struct Linked {
         id: i64,
@@ -11,13 +10,11 @@ mod sales {
 }
 
 mod billing {
-    #[expect(dead_code, reason = "what the struct declares is read, never a row")]
     #[nest_rs_orm_macros::entity(table = "billing.linked")]
     struct Linked {
         id: i64,
     }
 
-    #[expect(dead_code, reason = "what the struct declares is read, never a row")]
     #[nest_rs_orm_macros::entity]
     struct Attached {
         id: i64,

@@ -18,7 +18,6 @@ enum Mood {
 }
 
 /// A text in each way a column holds one, then a list and an enum behind a domain.
-#[expect(dead_code, reason = "what it declares is read, never a row")]
 #[entity(table = "app.word")]
 struct Word {
     id: i64,
@@ -36,7 +35,6 @@ struct Word {
     unset: Option<String>,
 }
 
-#[expect(dead_code, reason = "what it declares is read, never a row")]
 #[entity(table = "app.pair", unique(c, d))]
 struct Pair {
     #[column(key)]
@@ -53,20 +51,17 @@ struct Pair {
 }
 
 /// A table in partitions, which its entity reads whole and a trigger fills.
-#[expect(dead_code, reason = "what it declares is read, never a row")]
 #[entity(table = "app.part")]
 struct Part {
     id: i64,
 }
 
-#[expect(dead_code, reason = "what it declares is read, never a row")]
 #[entity(table = "app.digest")]
 struct Digest {
     id: i64,
 }
 
 /// Its one foreign key holds no row to anything.
-#[expect(dead_code, reason = "what it declares is read, never a row")]
 #[entity(table = "app.rhyme")]
 struct Rhyme {
     id: i64,
@@ -75,7 +70,6 @@ struct Rhyme {
 }
 
 /// A column of each type that says a size, which its entity does not read.
-#[expect(dead_code, reason = "what it declares is read, never a row")]
 #[entity(table = "app.measure")]
 struct Measure {
     id: i64,

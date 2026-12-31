@@ -6,7 +6,6 @@ use nest_rs_orm_macros::entity;
 use crate::blog::{Failed, For};
 use crate::unserved;
 
-#[expect(dead_code, reason = "no row of it is read without a server")]
 #[entity]
 struct Badge {
     id: i64,

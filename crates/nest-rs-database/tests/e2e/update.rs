@@ -79,7 +79,6 @@ async fn an_update_answers_the_live_row_as_it_leaves_it() {
 }
 
 /// Another reading of `post`, whose votes are no text.
-#[expect(dead_code, reason = "it is refused, so no field of it is read")]
 #[entity(table = "post")]
 struct Worded {
     id: Uuid,
@@ -125,7 +124,6 @@ async fn a_write_its_field_would_not_read_back_changes_nothing_and_names_it() {
 }
 
 /// Another reading of `post`, whose organisation is no key of its table's.
-#[expect(dead_code, reason = "it is refused, so no field of it is read")]
 #[entity(table = "post")]
 struct Unkeyed {
     #[column(key)]
@@ -155,7 +153,6 @@ async fn an_update_by_a_key_two_rows_hold_changes_neither() {
 }
 
 /// A document whose shape is the test's, in the column of [`Post::preferences`].
-#[expect(dead_code, reason = "its document alone is read")]
 #[entity(table = "post")]
 struct Loose {
     id: Uuid,

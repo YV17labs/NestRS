@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use nest_rs_core::error_message;
-use nest_rs_database::__private::{EngineError, ErrorClass, said_above_doubt};
+use nest_rs_database::__private::{EngineError, ErrorClass, UnitTurn, said_above_doubt};
 use nest_rs_database::{AtomicError, UnhonouredError};
 
 /// What a caller of `Repo` branches on: the class of a failure, said by the server's code and
@@ -194,7 +194,7 @@ impl From<EngineError> for RepoError {
 }
 
 /// An atomic block whose body speaks `RepoError`: what the database met settling it by its
-/// class, anything else said as the block's failure.
+/// class, that no unit runs as a statement says it, anything else as the block's failure.
 impl From<AtomicError> for RepoError {
     fn from(met: AtomicError) -> Self {
         let met = match met {
@@ -202,6 +202,7 @@ impl From<AtomicError> for RepoError {
                 Ok(engine) => return Self::from(*engine),
                 Err(other) => AtomicError::Database(other),
             },
+            AtomicError::Unsupported => return Self::from(UnitTurn::in_no_unit()),
             other => other,
         };
         Self::unnamed(&met)
@@ -254,6 +255,7 @@ impl Error for Diagnostics {}
 #[cfg(test)]
 mod tests {
     use nest_rs_core::__private::{OpaqueCause, find_in_chain};
+    use nest_rs_database::atomic;
 
     use super::*;
 
@@ -291,5 +293,15 @@ mod tests {
             assert!(met.source().is_none(), "{met:?}");
             assert_eq!(error_message(&met), said);
         }
+    }
+
+    #[tokio::test]
+    async fn a_block_in_no_unit_says_what_a_statement_there_does() {
+        let block = atomic(async { Ok::<_, RepoError>(()) }).await;
+        let statement = UnitTurn::to_read().await.map(drop);
+        let statement = RepoError::from(statement.expect_err("no unit runs"));
+        assert!(statement.to_string().contains("App::system_unit"));
+        let block = block.expect_err("no unit runs");
+        assert_eq!(block.to_string(), statement.to_string());
     }
 }

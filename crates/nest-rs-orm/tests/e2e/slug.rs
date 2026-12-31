@@ -11,10 +11,6 @@ use nest_rs_testing::LogCapture;
 use crate::blog::{Failed, For, ability, unit};
 use crate::lab::Lab;
 
-#[expect(
-    dead_code,
-    reason = "a row is read whole, and no test looks at all of it"
-)]
 #[entity(unique(org_id, slug))]
 struct Page {
     id: i64,
@@ -25,10 +21,6 @@ struct Page {
 }
 
 /// A page whose slug is ten characters at most, the fewest one takes.
-#[expect(
-    dead_code,
-    reason = "a row is read whole, and no test looks at all of it"
-)]
 #[entity]
 struct Brief {
     id: i64,

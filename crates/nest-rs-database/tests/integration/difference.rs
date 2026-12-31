@@ -14,7 +14,6 @@ enum Status {
     Published,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct User {
     id: Uuid,
@@ -26,7 +25,6 @@ struct Address {
     floor: Option<i32>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(unique(org_id, slug), index(org_id, title))]
 struct Post {
     id: Uuid,
@@ -49,7 +47,6 @@ struct Post {
 }
 
 /// Its `id` and its `rank` are the database's to give.
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Part {
     id: i64,
@@ -61,21 +58,18 @@ struct Part {
     org_id: i64,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Seat {
     #[column(key)]
     number: i64,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "billing.invoice")]
 struct Invoice {
     id: Uuid,
 }
 
 /// It knows nothing of a row that is deleted.
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Badge {
     id: Uuid,
@@ -86,7 +80,6 @@ struct Badge {
 }
 
 /// It reads the rows of [`Post`], and leaves out what says that one is deleted, and whose it is.
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "post")]
 struct Card {
     id: Uuid,
@@ -94,7 +87,6 @@ struct Card {
 }
 
 /// It writes the rows of [`Post`] too, and says otherwise what becomes of one whose author goes.
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "post")]
 struct Draft {
     id: Uuid,
@@ -106,7 +98,6 @@ struct Draft {
 }
 
 /// What says a size, what says none, and what the database computes.
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Product {
     id: Uuid,
@@ -613,7 +604,6 @@ fn two_entities_of_a_table_say_one_thing_of_what_a_delete_does_to_it() {
     );
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Desk {
     id: Uuid,
@@ -626,7 +616,6 @@ struct Desk {
 }
 
 /// The table of `Desk`, whose rows are never deleted.
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "desk")]
 struct CodedDesk {
     id: Uuid,
@@ -635,7 +624,6 @@ struct CodedDesk {
     room: i64,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Lamp {
     id: Uuid,
@@ -686,7 +674,6 @@ struct Shop {
     others: HasOne<Receipt>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Receipt {
     id: i64,
@@ -736,13 +723,11 @@ struct Track {
     singers: BelongsToMany<Artist, Credit>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Playlist {
     id: i64,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Listing {
     #[column(key)]
@@ -756,14 +741,12 @@ struct Listing {
     rank: i64,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Artist {
     id: i64,
     voice: i64,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(unique(track_id, artist_id, voice))]
 struct Credit {
     id: i64,
@@ -817,7 +800,6 @@ struct Member {
     plays: HasMany<Play>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Play {
     id: i64,

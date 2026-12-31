@@ -250,7 +250,6 @@ async fn what_a_relation_adds_up_fails_where_a_row_of_it_does() {
     assert_eq!(shielded, expected);
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Line {
     #[column(key, generated)]

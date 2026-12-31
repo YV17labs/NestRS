@@ -6,7 +6,6 @@ use nest_rs_orm_macros::{entity, expression};
 
 use crate::harness::{OnLease as _, empty, execute, pool};
 
-#[expect(dead_code, reason = "its rows are told apart by their id")]
 #[entity]
 struct Account {
     id: i64,

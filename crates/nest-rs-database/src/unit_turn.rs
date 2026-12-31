@@ -63,8 +63,13 @@ impl UnitTurn {
         }
     }
 
+    /// That no unit of work runs here.
+    pub fn in_no_unit() -> EngineError {
+        no_unit(NO_UNIT)
+    }
+
     async fn taken(writing: bool) -> Result<Self, EngineError> {
-        let executor = current_executor().ok_or_else(|| no_unit(NO_UNIT))?;
+        let executor = current_executor().ok_or_else(Self::in_no_unit)?;
         let held = executor.holds();
         let on = if let Some(pool) = held.downcast_ref::<UnitPool>() {
             On::Pool {

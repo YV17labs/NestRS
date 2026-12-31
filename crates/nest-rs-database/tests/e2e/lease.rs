@@ -56,7 +56,6 @@ struct Note {
 }
 
 /// Another reading of `note`, with a column no field reads.
-#[expect(dead_code, reason = "it is refused, so no field of it is read")]
 #[entity(table = "note")]
 struct Tagged {
     id: i64,
@@ -66,7 +65,6 @@ struct Tagged {
 }
 
 /// A statement its session keeps prepared.
-#[expect(dead_code, reason = "its rows are counted")]
 #[entity(table = "pg_prepared_statements")]
 struct Prepared {
     #[column(key)]

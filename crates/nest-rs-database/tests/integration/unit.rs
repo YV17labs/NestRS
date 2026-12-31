@@ -300,14 +300,15 @@ async fn what_a_unit_learns_of_its_rows_is_known_wherever_it_continues_and_to_no
         .await;
         let carried = carried.expect("a capture");
         if !runs {
-            let job = async { current_executor_scope() == Some(ExecutorScope::Job) };
-            let opened = unit(&binding, ExecutorScope::Job, async {
-                job.await && known().await
-            });
-            assert!(
-                carried.scope(opened).await,
-                "a unit a task opens is in no other"
-            );
+            // What a task opens is in no other unit, and so is what its own body opens.
+            let opened = || {
+                unit(&binding, ExecutorScope::Job, async {
+                    current_executor_scope() == Some(ExecutorScope::Job) && known().await
+                })
+            };
+            assert!(carried.scope(opened()).await);
+            let body = async { captured(Continuation::Body).scope(opened()).await };
+            assert!(carried.scope(body).await);
         }
         let reentered = carried.scope(async {
             assert_eq!(current_executor_scope(), runs.then_some(request));

@@ -59,6 +59,8 @@ pub(crate) struct ResourceField {
     pub is_pk: bool,
     /// Re-emitted verbatim as `#[validate(...)]` on the input field.
     pub validate: Vec<TokenStream2>,
+    /// What `pipe(...)` lists, re-emitted as `#[pipe(...)]` on the input field.
+    pub pipe: Option<TokenStream2>,
     /// What says a rule's sentence in the reader's language, emitted once beside the inputs.
     pub messages: TokenStream2,
     /// Detected `HasOne<T>` / `HasMany<T>` association; `None` on a scalar column.
@@ -273,6 +275,7 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
         let mut in_create = false;
         let mut in_update = false;
         let mut validate = Vec::new();
+        let mut pipe: Option<TokenStream2> = None;
         let mut messages = TokenStream2::new();
         let mut complexity: Option<Expr> = None;
         let mut via: Option<LitStr> = None;
@@ -280,6 +283,7 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
         let mut nullable: Option<Ident> = None;
         let mut input_key: Option<Ident> = None;
         let mut validate_key: Option<Ident> = None;
+        let mut pipe_key: Option<Ident> = None;
         let mut is_pk = false;
         let mut is_belongs_to = false;
         let mut is_has_many = false;
@@ -389,33 +393,15 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
                     }
                 }
                 "validate" => {
-                    let input = arg.input();
-                    if !input.peek(syn::token::Paren) {
-                        return Err(syn::Error::new(
-                            arg.ident().span(),
-                            takes_value(
-                                "expose",
-                                Some("validate"),
-                                "a list of `validator` rules, e.g. `validate(length(min = 1))`",
-                            ),
-                        ));
-                    }
-                    let content;
-                    syn::parenthesized!(content in input);
-                    if content.is_empty() {
-                        return Err(syn::Error::new_spanned(
-                            arg.ident(),
-                            format!(
-                                "{} declares nothing — drop it, or list the `validator` rules \
-                                 you want",
-                                site("expose", Some("validate()")),
-                            ),
-                        ));
-                    }
+                    let content = declared(&arg, "`validator` rules", "length(min = 1)")?;
                     validate_key = Some(arg.ident().clone());
-                    let (rules, items) = worded_rules(content.parse()?)?;
+                    let (rules, items) = worded_rules(content)?;
                     validate.push(rules);
                     messages.extend(items);
+                }
+                "pipe" => {
+                    pipe = Some(declared(&arg, "pipes", "Trim")?);
+                    pipe_key = Some(arg.ident().clone());
                 }
                 // A literal int or an expression string async-graphql parses,
                 // re-emitted verbatim; only a `HasMany` has `first`/`after` to name.
@@ -593,25 +579,30 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
             }
         }
 
-        if let Some(validate) = &validate_key {
+        for (key, runs, instead) in [
+            (
+                &validate_key,
+                "a rule is checked",
+                "validate its foreign key column instead",
+            ),
+            (&pipe_key, "a pipe runs", "drop `pipe`"),
+        ] {
+            let Some(key) = key else { continue };
             let refused = if relation.is_some() {
-                Some("a relation is no column — validate its foreign key column instead")
+                format!("a relation is no column — {instead}")
             } else if in_create || in_update {
-                None
+                continue;
             } else if is_pk || ignored {
-                Some(
-                    "a rule is checked on an input, and no generated input carries this field — \
-                     drop `validate`",
+                format!(
+                    "{runs} on an input, and no generated input carries this field — drop `{key}`"
                 )
             } else {
-                Some(
-                    "a rule is checked on an input, and no input carries this column — drop \
-                     `validate`, or add the column to one with `input(...)`",
+                format!(
+                    "{runs} on an input, and no input carries this column — drop `{key}`, or add \
+                     the column to one with `input(...)`"
                 )
             };
-            if let Some(refused) = refused {
-                return Err(refusal(validate, "validate", refused));
-            }
+            return Err(refusal(key, &key.to_string(), &refused));
         }
 
         let column = if relation.is_some() || ignored {
@@ -628,6 +619,7 @@ pub(crate) fn parse(args: TokenStream2, item: &mut ItemStruct) -> syn::Result<Re
             in_update,
             is_pk,
             validate,
+            pipe,
             messages,
             relation,
             complexity,
@@ -739,6 +731,7 @@ const FIELD: Grammar = Grammar::new(
     "expose",
     &[
         "input",
+        "pipe",
         "validate",
         "complexity",
         "via",
@@ -762,6 +755,25 @@ fn listed(arg: &Arg<'_>, takes: &str) -> syn::Result<Vec<Expr>> {
         .parse_terminated(Expr::parse, Token![,])
         .map_err(|stopped| refused(stopped.span()))?;
     Ok(listed.into_iter().collect())
+}
+
+/// What a field's key lists, `validate(length(min = 1))`, as written, or the key refused naming
+/// `what` it lists, `e_g` one of them.
+fn declared(arg: &Arg<'_>, what: &str, e_g: &str) -> syn::Result<TokenStream2> {
+    let (input, key) = (arg.input(), arg.key());
+    if !input.peek(syn::token::Paren) {
+        let takes = format!("a list of {what}, e.g. `{key}({e_g})`");
+        let why = takes_value("expose", Some(key), &takes);
+        return Err(syn::Error::new(arg.ident().span(), why));
+    }
+    let content;
+    syn::parenthesized!(content in input);
+    if content.is_empty() {
+        let empty = site("expose", Some(&format!("{key}()")));
+        let why = format!("{empty} declares nothing — drop it, or list the {what} you want");
+        return Err(syn::Error::new_spanned(arg.ident(), why));
+    }
+    content.parse()
 }
 
 /// Whether `ty` names `Secret` anywhere: bare, or inside another type's
@@ -1047,6 +1059,26 @@ mod tests {
                 },
                 "#[expose] `validate`: a relation is no column — validate its foreign key column \
                  instead",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(pipe(Trim))] pub email: String, },
+                "#[expose] `pipe`: a pipe runs on an input, and no input carries this column — \
+                 drop `pipe`, or add the column to one with `input(...)`",
+            ),
+            (
+                quote!(name = "Thing", graphql, service = ThingsService),
+                quote! {
+                    #[sea_orm(belongs_to, from = "org_id", to = "id")]
+                    #[expose(pipe(Trim))]
+                    pub org: HasOne<crate::orgs::Entity>,
+                },
+                "#[expose] `pipe`: a relation is no column — drop `pipe`",
+            ),
+            (
+                quote!(name = "Thing"),
+                quote! { #[expose(input(create), pipe())] pub name: String, },
+                "#[expose] `pipe()` declares nothing — drop it, or list the pipes you want",
             ),
             (
                 quote!(name = "Thing"),

@@ -1,13 +1,13 @@
 //! Emit `Create<Name>` / `Update<Name>` from `#[expose(input(...))]`
 //! fields. `validate(...)` bodies are re-emitted as `#[validate(...)]`, each rule
 //! given its sentence, so every edge decoding one, and a service validating one it built, enforce
-//! the same rules. An id is carried as its wire row reads it, `WireId`,
-//! GraphQL's `ID`, a UUID of any version: it names another row, or a key another
-//! system drew (`.claude/decisions/a-column-reads-in-one-type.md`).
+//! the same rules, and `pipe(...)` as `#[pipe(...)]`. An id is carried as its wire row reads it,
+//! `WireId`, GraphQL's `ID`, a UUID of any version: it names another row, or a key another system
+//! drew (`.claude/decisions/a-column-reads-in-one-type.md`).
 
-use nest_rs_codegen::__private::{held_rules, nth_generic_type};
+use nest_rs_codegen::__private::{field_pipes, held_rules, nth_generic_type};
 use proc_macro2::TokenStream as TokenStream2;
-use quote::quote;
+use quote::{ToTokens, quote};
 use syn::{ItemStruct, parse_quote};
 
 use crate::attr::{
@@ -43,21 +43,18 @@ fn input_struct(
 
     let decls = fields.iter().map(|f| {
         let name = &f.ident;
+        let pipe = f.pipe.iter().map(|listed| quote! { #[pipe(#listed)] });
         let validate = f.validate.iter().map(|body| quote! { #[validate(#body)] });
-        if !carries_an_id(f) {
-            let ty = &f.ty;
-            return quote! {
-                #(#validate)*
-                pub #name: #ty
-            };
-        }
         let id = quote! { ::nest_rs_seaorm::__private::WireId };
-        let ty = if nth_generic_type(&f.ty, "Option", 0).is_some() {
+        let ty = if !carries_an_id(f) {
+            f.ty.to_token_stream()
+        } else if nth_generic_type(&f.ty, "Option", 0).is_some() {
             quote! { ::core::option::Option<#id> }
         } else {
             id
         };
         quote! {
+            #(#pipe)*
             #(#validate)*
             pub #name: #ty
         }
@@ -72,6 +69,8 @@ fn input_struct(
         }
     };
     let root = quote!(::nest_rs_seaorm::__private);
+    let pipes = field_pipes("expose", &root, &mut item, model.graphql)
+        .unwrap_or_else(syn::Error::into_compile_error);
     let validate =
         held_rules("expose", &root, &mut item).unwrap_or_else(syn::Error::into_compile_error);
 
@@ -89,6 +88,8 @@ fn input_struct(
         #[schemars(crate = "::nest_rs_seaorm::__private::schemars")]
         #graphql_crate
         #item
+
+        #pipes
 
         #validate
     }

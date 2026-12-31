@@ -9,6 +9,7 @@
     reason = "sea-orm's derives emit the entity's `Column` and `Relation`, as in a developer's crate"
 )]
 
+use nest_rs::pipes::Trim;
 use nest_rs::pipes::validator::ValidationError;
 use nest_rs::seaorm::{expose, sea_orm};
 use sea_orm::entity::prelude::*;
@@ -38,6 +39,7 @@ pub struct Model {
     pub id: Uuid,
     #[expose(
         input(create, update),
+        pipe(Trim),
         validate(length(min = 1), custom(function = "not_a_placeholder")),
         complexity = 5
     )]

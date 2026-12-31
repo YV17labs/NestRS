@@ -37,11 +37,14 @@ mod relations;
 /// **Exposure is opt-in.** A column crosses the wire only when it carries
 /// `#[expose]`; a field with no `#[expose]` is hidden from every transport
 /// (HTTP, GraphQL, WS). `#[expose(input(...))]` opts the field into the write
-/// DTOs *and* implies read.
+/// DTOs *and* implies read. `pipe(Trim)` on such a field normalizes it as each input is decoded,
+/// before its `validate(…)` rules, by a [`FieldPipe`].
+///
+/// [`FieldPipe`]: https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/trait.FieldPipe.html
 ///
 /// **A key nothing would read is refused**, naming what to add or drop:
 /// `service` and `complex` without `graphql`, `input` on the primary key or on a
-/// column `timestamps` stamps, `validate` on a column no input carries, and
+/// column `timestamps` stamps, `validate` or `pipe` on a column no input carries, and
 /// `input`, `default` or `nullable` on an `ignore`d field. A field's `complexity`
 /// weighs it wherever `graphql` is on and is accepted where it is not: an entity
 /// whose flag sits behind a Cargo feature writes its header twice, each under a

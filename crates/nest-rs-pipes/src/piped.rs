@@ -97,16 +97,7 @@ impl<P: PipeOver<S>, S> DerefMut for Piped<P, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct ToUpper;
-
-    impl Pipe for ToUpper {
-        type In = String;
-        type Out = String;
-        fn transform(input: String) -> Result<String, PipeError> {
-            Ok(input.to_ascii_uppercase())
-        }
-    }
+    use crate::Uppercase;
 
     struct AlwaysReject;
 
@@ -130,14 +121,14 @@ mod tests {
 
     #[test]
     fn apply_transforms_and_the_carrier_destructures_to_the_output() {
-        let Piped(shouted) = Piped::<ToUpper>::apply("hello".into()).expect("happy path");
+        let Piped(shouted) = Piped::<Uppercase>::apply("hello".into()).expect("happy path");
         assert_eq!(shouted, "HELLO");
     }
 
     #[test]
     fn a_source_names_where_the_input_was_read_and_changes_nothing_else() {
         let carried = Carried("world".into());
-        let piped = Piped::<ToUpper, Carried>::apply(carried.into_value()).expect("happy path");
+        let piped = Piped::<Uppercase, Carried>::apply(carried.into_value()).expect("happy path");
         assert_eq!(piped.len(), 5);
         assert_eq!(&*piped, "WORLD");
         assert_eq!(piped.into_inner(), "WORLD");

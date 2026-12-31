@@ -1,0 +1,19 @@
+error[E0277]: the pipe `Trim` does not normalize a `u8`
+ --> tests/integration/diagnostics/core/input_pipe_of_another_value.rs:8:12
+  |
+8 |     #[pipe(Trim)]
+  |            ^^^^ this pipe does not take what the field holds
+  |
+  = help: the trait `nest_rs::core::__private::Normalized<nest_rs_core::field_pipe::Itself, Trim>` is not implemented for `u8`
+  = note: a field's pipe implements `nest_rs::pipes::FieldPipe`, its `Value` the type of the field or of what the field holds
+  = note: one that refuses a value or changes its type is an argument's, bound by `Piped`: on a field, write a rule, or give the field the type it parses into
+
+error[E0277]: the pipe `nest_rs::pipes::Parse<i64>` does not normalize a `std::option::Option<std::string::String>`
+  --> tests/integration/diagnostics/core/input_pipe_of_another_value.rs:11:16
+   |
+11 |     pub floor: Option<String>,
+   |                ^^^^^^^^^^^^^^ this pipe does not take what the field holds
+   |
+   = help: the trait `nest_rs::core::__private::Normalized<_, nest_rs::pipes::Parse<i64>>` is not implemented for `std::option::Option<std::string::String>`
+   = note: a field's pipe implements `nest_rs::pipes::FieldPipe`, its `Value` the type of the field or of what the field holds
+   = note: one that refuses a value or changes its type is an argument's, bound by `Piped`: on a field, write a rule, or give the field the type it parses into

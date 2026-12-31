@@ -8,8 +8,8 @@ use nest_rs::guards::{Denial, Guard, GuardFor};
 use nest_rs::http::futures_util::stream;
 use nest_rs::http::{ClientIp, Header, HttpView, SseEvent, SseStream, controller, routes};
 use nest_rs::http::{Json, Multipart, Path};
-use nest_rs::pipes::GlobalPipe;
 use nest_rs::pipes::validator::ValidationError;
+use nest_rs::pipes::{GlobalPipe, Trim};
 
 /// A custom rule, naming `validator`'s error through the framework alone.
 fn not_blank(name: &str) -> Result<(), ValidationError> {
@@ -21,8 +21,11 @@ fn not_blank(name: &str) -> Result<(), ValidationError> {
 
 #[input]
 pub struct HygienePayload {
+    #[pipe(Trim)]
     #[validate(custom(function = "not_blank"))]
     pub name: String,
+    #[pipe(Trim)]
+    pub nickname: Option<String>,
 }
 
 #[input]

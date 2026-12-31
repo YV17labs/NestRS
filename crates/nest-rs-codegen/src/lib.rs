@@ -66,6 +66,7 @@ mod deprecation;
 mod dispatch;
 mod duration;
 mod entry;
+mod field_pipes;
 mod grammar;
 mod held_rules;
 mod host_runtime;
@@ -133,6 +134,7 @@ pub mod __private {
     pub use crate::deprecation::{deprecation_header, refuse_rust_deprecated};
     pub use crate::dispatch::DispatchKeys;
     pub use crate::entry::{ENTRY, entry_needs_an_async_fn, entry_takes_no_arguments};
+    pub use crate::field_pipes::field_pipes;
     pub use crate::grammar::{parse_each, repeating, resumes, skip_value};
     pub use crate::held_rules::held_rules;
     pub use crate::host_runtime::{HostMount, host_runtime_entry};

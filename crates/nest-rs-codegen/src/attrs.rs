@@ -335,6 +335,11 @@ pub fn take_path_list(attrs: &mut Vec<Attribute>, ident: &str) -> syn::Result<Ve
                 .map_or_default(|first| first.to_uppercase().chain(letters).collect::<String>())
         })
         .collect();
+    // A field's pipe is a bare word: its name says no role.
+    let example = match ident {
+        "pipe" => "Trim".to_owned(),
+        _ => format!("My{cased}"),
+    };
     let Some(pos) = attrs.iter().position(|a| a.path().is_ident(ident)) else {
         return Ok(Vec::new());
     };
@@ -353,7 +358,7 @@ pub fn take_path_list(attrs: &mut Vec<Attribute>, ident: &str) -> syn::Result<Ve
                 crate::args::takes_value(
                     ident,
                     None,
-                    &format!("a list of {spoken} types, e.g. `#[{ident}(My{cased})]`"),
+                    &format!("a list of {spoken} types, e.g. `#[{ident}({example})]`"),
                 ),
             )
         })?;
@@ -369,6 +374,7 @@ fn listed_noun(ident: &str) -> String {
         .unwrap_or(ident);
     match stem.strip_suffix('s') {
         Some(singular) if !singular.is_empty() => singular.to_owned(),
+        _ if stem == "pipe" => stem.to_owned(),
         _ => "entry".to_owned(),
     }
 }

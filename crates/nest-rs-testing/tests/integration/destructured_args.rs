@@ -10,7 +10,7 @@ use nest_rs_graphql::{GraphqlModule, operations, resolver};
 use nest_rs_http::StatusCode;
 use nest_rs_http::{HttpModule, controller, routes};
 use nest_rs_http::{Json, Path};
-use nest_rs_pipes::{Pipe, PipeError, Piped};
+use nest_rs_pipes::{Piped, Trim};
 use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
 use nest_rs_queue::{Capabilities, ProcessMethod, QueueBackend, QueueName, processor, queue};
 use nest_rs_testing::TestApp;
@@ -23,18 +23,6 @@ use validator::Validate;
 struct Note {
     #[validate(length(min = 1))]
     text: String,
-}
-
-/// A pipe with an observable effect, so a `Piped<Trim>` argument proves the
-/// pipe still ran alongside a destructured one.
-struct Trim;
-
-impl Pipe for Trim {
-    type In = String;
-    type Out = String;
-    fn transform(input: String) -> Result<String, PipeError> {
-        Ok(input.trim().to_owned())
-    }
 }
 
 #[controller(path = "/notes")]

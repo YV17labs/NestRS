@@ -49,6 +49,11 @@ impl<T> Secret<T> {
     pub const fn expose_secret(&self) -> &T {
         &self.0
     }
+
+    /// The value itself, for a pipe its own field names.
+    pub(crate) const fn expose_secret_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
 }
 
 impl<T> From<T> for Secret<T> {

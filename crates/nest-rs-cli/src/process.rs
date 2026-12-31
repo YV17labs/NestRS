@@ -8,13 +8,23 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
-use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::consts::signal;
 use signal_hook::flag;
 
 use crate::error::{CliError, CliResult};
 
 /// How long a command that ended, or a signal that came, waits to be seen.
 const TURN: Duration = Duration::from_millis(20);
+
+/// Each signal that asks for the end, and what a shell calls that end.
+const STOPS: &[(i32, i32)] = &[
+    #[cfg(unix)]
+    (signal::SIGHUP, 129),
+    (signal::SIGINT, 130),
+    #[cfg(unix)]
+    (signal::SIGQUIT, 131),
+    (signal::SIGTERM, 143),
+];
 
 /// The stop signals this process hears. Heard, and never ignored: a child would inherit that.
 struct Heard {
@@ -32,8 +42,7 @@ static HEARD: LazyLock<Heard> = LazyLock::new(|| {
         came: Arc::default(),
         first: OnceLock::new(),
     };
-    // What a shell calls the end by each.
-    for (signal, code) in [(SIGINT, 130), (SIGTERM, 143)] {
+    for &(signal, code) in STOPS {
         let ends = flag::register_conditional_shutdown(signal, code, Arc::clone(&heard.alone));
         let kept = ends.and_then(|_| {
             flag::register_usize(

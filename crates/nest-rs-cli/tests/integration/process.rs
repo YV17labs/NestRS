@@ -176,6 +176,22 @@ fn a_write_that_began_is_ended_and_said() {
     assert!(root.join("formatted").exists(), "{printed}");
 }
 
+/// The terminal closes, or the machine stops, while it formats the list.
+#[test]
+fn whatever_signal_comes_a_write_that_began_is_done_whole() {
+    for (signal, code) in [("HUP", 129), ("QUIT", 131), ("TERM", 143)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        migrations(root, "echo 'SELECT 1;' > \"$into/000000_a.sql\"");
+        program(root, "rustfmt", &format!("kill -{signal} $PPID"));
+        let nestrs = started(root, env!("CARGO_BIN_EXE_nestrs"), &["g", "migration", "a"]);
+        let output = nestrs.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(code), "{signal}: {said}");
+        assert!(said.contains("Wrote 1 file\n"), "{signal}: {said}");
+    }
+}
+
 /// `nestrs <words>` in `dir`, once what it runs says it is ready, by its own process id.
 fn ready(dir: &Path, words: &[&str]) -> (Child, String) {
     let mut nestrs = started(dir, env!("CARGO_BIN_EXE_nestrs"), words);
@@ -208,6 +224,8 @@ fn a_signal_to_the_cli_alone_reaches_what_it_waits_for() {
         ("g migration a --squash", "-TERM", 143),
         ("g migration 1_a --remove", "-TERM", 143),
         ("g migration a", "-INT", 130),
+        ("g migration a", "-HUP", 129),
+        ("g migration 1_a --remove", "-QUIT", 131),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -226,7 +244,7 @@ fn a_signal_to_the_cli_alone_reaches_what_it_waits_for() {
             assert_eq!(nestrs.try_wait().unwrap(), None, "{words:?}: it runs none");
             std::thread::sleep(TURN);
         };
-        // One that ends it at once, a terminal that closes or a `SIGQUIT`, leaves no more behind.
+        // One no process hears, a `SIGKILL`, leaves no more behind.
         assert_eq!(written(root), before, "{words:?}");
         // Ctrl-C is waited for once, and no more: it is pressed until it ends.
         let ended = (0..TURNS).find_map(|turn| {

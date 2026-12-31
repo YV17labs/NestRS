@@ -281,6 +281,10 @@ impl<E: EntityTrait> Repo<E> {
     /// The rows the caller may `action` ([`scope_for`]), for a custom query:
     /// chain the select's filters, orders and limits, then run it on the ambient
     /// executor.
+    ///
+    /// A reply shows a row found for another action only where the caller may
+    /// [`Read`](Action::Read) it: where its columns do not say, one statement more asks,
+    /// for each 500 rows, by their keys.
     pub fn scoped(action: Action) -> RepoSelect<E> {
         RepoSelect::new(E::find()).held_to(action, scope_for::<E>(action))
     }

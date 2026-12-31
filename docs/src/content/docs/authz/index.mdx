@@ -1026,11 +1026,19 @@ it. A reply reads `Read`'s grants whatever its posture's action, since `.fields`
 The judgement runs on the `Model` the service read, every column of it, so a
 condition on any column is decided in memory: with a grant of every column on the
 caller's own row and of `id` and `name` on the others, the caller's own email ships
-and the others' read `null`. A rule the row cannot decide — a relation, two value
-types only the database compares — counts as the `Repo` read that admitted the row
-counted it: a row out of `Repo::scoped(Read)` passed `(OR grants) AND NOT (OR
-denials)`, so when no decided grant matches, an undecided one did, and the row keeps
-the columns every such grant permits.
+and the others' read `null`.
+
+A rule the row cannot decide — a relation, two value types only the database
+compares — counts as the last statement of `Repo` that reached the row found it. One
+held to `Read` admitted it. After any other, `scoped(Update)`, `access` or
+`Repo::update`, `Repo` asks the database which of its rows the caller may read, in
+one statement of their keys, and the others are refused. When no decided grant
+matches, the row keeps the columns every undecided one permits.
+
+A row `Repo` did not ask about counts as admitted: one a create inserted, one of
+`Repo::unscoped`, one you built or kept, one read under another ability, one of an
+entity with no primary key. Where the caller may not read it and its `Read` rule goes
+by a relation, read it again with `Repo::find_by_id` before you answer it.
 
 A row the caller's grants refuse never ships as an empty object: in a GraphQL
 mutation's reply it answers its key alone, which names the row the write wrote, and
@@ -1147,7 +1155,12 @@ async fn post(&self, post: Authorized<Read, PostEntity>) -> Result<Json<Post>, S
 ```
 
 A body reading a column off a whole `Model` and answering it as its own value is
-that body's visible line, read in review, as is a body serializing a row by hand.
+that body's visible line, read in review, as is a body serializing a row by hand, or
+printing it with `{:?}`. So is a `#[ComplexObject]` you write on a wire type: it reads
+its parent's columns whoever asks, where a
+[`#[field_resolver]`](/graphql/#reading-the-parent-a-field-is-handed) refuses under a
+row its caller may not read. A list holding a refused row still answers `__typename`
+for it, which tells that it exists.
 
 ## Authorizing the other edges
 

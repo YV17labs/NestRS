@@ -11,6 +11,7 @@
 //! the [`Report`] of what *would* change.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::manifest::ManifestEdit;
@@ -338,14 +339,21 @@ impl PlannedWrite {
                         .map_err(CliError::file(FileAction::CreateDir, parent))?;
                     undo.extend(created.into_iter().rev().map(Undo::RemoveDir));
                 }
-                match fs::read(&path) {
-                    Ok(before) => undo.push(Undo::Restore(path.clone(), before)),
+                let written = match fs::read(&path) {
+                    Ok(before) => {
+                        let replaced = replace(&path, contents.as_bytes());
+                        if replaced.is_ok() {
+                            undo.push(Undo::Restore(path.clone(), before));
+                        }
+                        replaced
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                         undo.push(Undo::Delete(path.clone()));
+                        fs::write(&path, contents)
                     }
                     Err(e) => return Err(CliError::file(FileAction::Read, &path)(e)),
-                }
-                fs::write(&path, contents).map_err(CliError::file(FileAction::Write, &path))
+                };
+                written.map_err(CliError::file(FileAction::Write, &path))
             }
             Self::Remove { path } => {
                 let before = fs::read(&path).map_err(CliError::file(FileAction::Read, &path))?;
@@ -355,6 +363,21 @@ impl PlannedWrite {
             }
         }
     }
+}
+
+/// Have the file at `path` hold `contents`, or what it held: never a part of either.
+fn replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    // The file a link names is what changes, and the link stays.
+    let path = path.canonicalize()?;
+    // One the system lets no one write is not renamed over.
+    drop(fs::OpenOptions::new().write(true).open(&path)?);
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let mut new = tempfile::NamedTempFile::new_in(folder)?;
+    new.write_all(contents)?;
+    new.as_file()
+        .set_permissions(fs::metadata(&path)?.permissions())?;
+    new.persist(&path)?;
+    Ok(())
 }
 
 /// Reverse every committed step, last first, and hand back `refused`; a step
@@ -371,6 +394,7 @@ fn roll_back(undo: Vec<Undo>, refused: CliError) -> CliError {
                     _ => Err(e),
                 }),
             ),
+            Undo::Restore(path, bytes) if path.exists() => (path, replace(path, bytes)),
             Undo::Restore(path, bytes) => (path, fs::write(path, bytes)),
             Undo::RemoveDir(path) => (path, fs::remove_dir(path)),
         };
@@ -727,6 +751,37 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_modified_file_is_replaced_whole_and_keeps_its_link_and_its_permissions() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (file, link) = (dir.path().join("list.rs"), dir.path().join("lib.rs"));
+        fs::write(&file, "one\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink(&file, &link).unwrap();
+        let old = fs::File::open(&link).unwrap();
+
+        let mut s = Scaffold::new();
+        s.edit(&link, Box::new(|text| Ok(Some(format!("{text}two\n")))));
+        s.apply(false).unwrap();
+
+        // Never written over: whoever holds it still reads all of it.
+        assert_eq!(std::io::read_to_string(old).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\n");
+        assert!(link.is_symlink());
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o440)).unwrap();
+        let mut s = Scaffold::new();
+        s.edit(&link, Box::new(|text| Ok(Some(format!("{text}three\n")))));
+        s.apply(false).unwrap_err();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\n");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

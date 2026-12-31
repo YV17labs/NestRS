@@ -650,9 +650,10 @@ async fn import(&self, Json(input): Json<ImportPosts>) -> Result<Json<ImportTick
 ```
 
 `N` is a final status, `200..=999`, checked at compile time; an interim `1xx` built
-by hand answers the opaque `500`. It rewrites the success alone: an `Err` keeps its
-own status, and a `Result` is known by its type, an alias included. It cannot
-stack with `#[redirect]`.
+by hand answers the opaque `500`. A `204`, a `205` or a `304` is sent without a body,
+whatever the handler returned. It rewrites the success alone: an `Err` keeps its own
+status, and a `Result` is known by its type, an alias included. It cannot stack with
+`#[redirect]`.
 
 ### Answering a create
 

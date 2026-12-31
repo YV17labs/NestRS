@@ -57,6 +57,7 @@ error[E0277]: a `nest_rs::database::__private::BelongsTo<User>` is one row, neve
    |                               ^^^^^ the trait `nest_rs::database::__private::ToMany` is not implemented for `nest_rs::database::__private::BelongsTo<User>`
    |
    = note: `order_by`, `limit` and `offset` are a `HasMany`'s; the order of a `HasOne` is said where it is declared
+   = note: a value of the one row is `.select(Author::name)`, and whether there is one `.exists()`
 note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>::limit`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |
@@ -74,14 +75,15 @@ error[E0277]: a `nest_rs::database::__private::BelongsTo<User>` is one row, neve
    |                               ^^^^^^^^ the trait `nest_rs::database::__private::ToMany` is not implemented for `nest_rs::database::__private::BelongsTo<User>`
    |
    = note: `order_by`, `limit` and `offset` are a `HasMany`'s; the order of a `HasOne` is said where it is declared
+   = note: a value of the one row is `.select(Author::name)`, and whether there is one `.exists()`
 note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>::order_by`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |
    | impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
 ...
-   |     pub fn order_by<N: NullsSaid>(mut self, order: OrderBy<K::To, N>) -> Self
+   |     pub fn order_by<X, By, N: NullsSaid>(mut self, order: OrderBy<X, N>) -> Self
    |     where
-   |         K: ToMany,
+   |         K: ToMany + AskedBy<X, By>,
    |            ^^^^^^ required by this bound in `Relation::<E, K, R>::order_by`
 
 error[E0277]: this relation reaches rows of `User`, and the select reads `Post`

@@ -148,6 +148,8 @@ mod lease;
 #[cfg(feature = "postgres")]
 mod leftover;
 #[cfg(feature = "postgres")]
+mod link;
+#[cfg(feature = "postgres")]
 mod literal;
 #[cfg(feature = "postgres")]
 mod loadable;
@@ -173,12 +175,13 @@ mod outbox;
 mod pool;
 #[cfg(feature = "postgres")]
 mod read_as;
-#[cfg(feature = "postgres")]
 mod readable_rows;
 #[cfg(feature = "postgres")]
 mod reference;
 #[cfg(feature = "postgres")]
 mod relation;
+#[cfg(feature = "postgres")]
+mod relation_criteria;
 #[cfg(feature = "postgres")]
 mod relation_info;
 #[cfg(feature = "postgres")]
@@ -284,6 +287,7 @@ pub mod __private {
     pub use crate::held_work::giving_up;
     #[cfg(feature = "postgres")]
     pub use crate::readable_rows::readable;
+    pub use crate::readable_rows::{AskedRow, ReadableRows, readable_rows};
     pub use crate::truth::Truth;
     pub use crate::unit::{current_unit, run_unit_bounded};
     pub use crate::unseen_commit::{Unseen, unheard, watched};
@@ -334,6 +338,7 @@ pub mod __private {
         key::Key,
         lease::Lease,
         leftover::{Leftover, leftovers, needed},
+        link::{Link, LinksOf},
         literal::{Literal, Slot},
         loadable::{Loadable, RowOf},
         loading::Loading,
@@ -347,14 +352,18 @@ pub mod __private {
         read_as::ReadAs,
         reference::Reference,
         relation::{Finds, FoundBy, OfSelect, Relation, found, pointed, pointing, target},
-        relation_info::{InverseInfo, RelationInfo},
-        relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
+        relation_criteria::RelationCriteria,
+        relation_info::{InverseInfo, LinkInfo, RelationInfo},
+        relation_kind::{
+            AskedBy, BelongsTo, BelongsToMany, ByLink, ByRow, HasMany, HasOne, RelationKind,
+            ToMany, ToOne,
+        },
         row_condition::RowCondition,
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_lock::{IfHeld, RowLock},
         row_reader::RowReader,
-        row_with::{Adds, Lengthens, RowWith},
+        row_with::{Adds, Lengthens, LengthensRelated, RowWith},
         rows::{Extreme, Rows, Summed},
         selectable::{Aggregated, Answered, Groupable, Grouped, Selectable},
         settable::{Granted, InGroup, Inserting, Kept, OfRows, Settable, Whose},

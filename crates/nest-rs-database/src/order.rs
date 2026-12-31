@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 use crate::column::Column;
 use crate::comparison::{Given, list};
+use crate::condition::Condition;
 use crate::expression::{Expr, Expression};
 use crate::settable::{InGroup, OfRows};
 use crate::value::{ColumnType, Ordered, Ranked};
@@ -131,9 +132,9 @@ macro_rules! orders {
                 T::Scalar: Ordered,
             {
                 let held: Expr = self.into();
-                let values = match held {
-                    Expr::Caseless(_) => list(values).caseless(),
-                    _ => list(values),
+                let values = match held.is_caseless() {
+                    true => list(values).caseless(),
+                    false => list(values),
                 };
                 let place = Expr::Position(Box::new(values), Box::new(held));
                 OrderBy::new(place, false, " NULLS LAST")
@@ -143,3 +144,16 @@ macro_rules! orders {
 }
 
 orders!(Column, Expression);
+
+impl<E> Condition<E> {
+    /// The rows that do not meet it first, an unknown among them: `Author::posts.exists().asc()` puts
+    /// first those of no post.
+    pub fn asc(self) -> OrderBy<E, Said> {
+        OrderBy::new(self.met(), false, "")
+    }
+
+    /// The rows meeting it first.
+    pub fn desc(self) -> OrderBy<E, Said> {
+        OrderBy::new(self.met(), true, "")
+    }
+}

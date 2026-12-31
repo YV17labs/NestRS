@@ -7,7 +7,7 @@ use crate::engine_error::EngineError;
 use crate::entity::Entity;
 use crate::loaded_rows::Following;
 use crate::read_as::ReadAs;
-use crate::readable_rows;
+use crate::readable_rows::readable_rows;
 use crate::statement::{Binding, ReadFor, RelatedAt};
 use crate::value::{ColumnType, Value};
 
@@ -56,7 +56,7 @@ impl<'r> RowReader<'r> {
         };
         let row = E::columns(self)?;
         let readable = !read.asked || self.read()?;
-        if let Some(rows) = readable_rows::running() {
+        if let Some(rows) = readable_rows() {
             rows.keep(read, &row, readable);
         }
         Ok(row)
@@ -110,6 +110,7 @@ impl<'r> RowReader<'r> {
     pub(crate) fn one<R: 'static>(&mut self, read: &ReadAs<R>) -> Result<Option<R>, EngineError> {
         let bound = self.bound;
         let Some(RelatedAt::Joined {
+            by,
             values,
             within,
             read_for,
@@ -118,13 +119,33 @@ impl<'r> RowReader<'r> {
             return Ok(self.apart(read, true)?.pop());
         };
         self.related += 1;
-        // Its key is never null, which it was found by.
-        if self.passes_nulls(*values) {
+        // Null where no row is joined, while a value computed beside it may not be.
+        if matches!(self.held(*by), Some(Value::Null(_))) {
+            self.place += values;
             self.related += within;
             return Ok(None);
         }
         self.read_for = read_for.as_ref();
         read.read(self).map(Some)
+    }
+
+    /// The row that the next one, a link, points to, as `read` reads it.
+    pub(crate) fn linked<L: Entity, R: 'static>(
+        &mut self,
+        read: &ReadAs<R>,
+    ) -> Result<R, EngineError> {
+        self.place += L::info().columns.len();
+        let row = self.one(read)?;
+        row.ok_or_else(|| self.bound.unreadable(self.place, "nothing"))
+    }
+
+    /// The link its values begin with, which stay to be read.
+    pub(crate) fn link<L: Entity>(&mut self) -> Result<L, EngineError> {
+        let place = mem::take(&mut self.place);
+        let again = mem::replace(&mut self.again, true);
+        let link = L::read(self);
+        (self.place, self.again) = (place, again);
+        link
     }
 
     /// The rows the next relation reaches, each as `read` reads it.

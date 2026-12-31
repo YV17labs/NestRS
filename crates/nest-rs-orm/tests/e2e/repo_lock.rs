@@ -206,14 +206,20 @@ async fn a_row_changed_while_it_was_waited_for_is_answered_as_it_is() {
 /// is, and `mal` is.
 #[tokio::test]
 async fn a_row_moved_while_it_was_waited_for_is_asked_of_whom_it_is_by() {
-    let banned: [fn(bool) -> Condition<Post>; 2] = [
-        |is| Post::author.has(Author::banned.eq(is)),
-        |is| {
-            let these = Repo::<Author>::unscoped().filter(Author::banned.eq(is));
-            Post::author_id.is_in(these.select(Author::id))
-        },
+    type Banned = fn(bool) -> Condition<Post>;
+    let banned: [(Banned, bool); 3] = [
+        (|is| Post::author.has(Author::banned.eq(is)), true),
+        (
+            |is| {
+                let these = Repo::<Author>::unscoped().filter(Author::banned.eq(is));
+                Post::author_id.is_in(these.select(Author::id))
+            },
+            true,
+        ),
+        // No rule asks for a value of a relation.
+        (|is| Post::author.select(Author::banned).eq(is), false),
     ];
-    for banned in banned {
+    for (banned, ruled) in banned {
         let mut lab = Lab::holding(BLOG).await;
         lab.execute(
             "INSERT INTO author (id, org_id, name) VALUES (6, 1, 'zoe'), (7, 1, 'kim');
@@ -233,6 +239,9 @@ async fn a_row_moved_while_it_was_waited_for_is_asked_of_whom_it_is_by() {
         let read = changed_meanwhile(&mut lab, editor(), to_kim, unbanned);
         let read = posts_of(&read.await);
         assert!(read.contains(&140) && !read.contains(&110), "{read:?}");
+        if !ruled {
+            continue;
+        }
         // 140 is no more its caller's to change.
         let caller = For::Caller(ability(|rules| {
             let mut org = rules.tenant(1);

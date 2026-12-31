@@ -320,6 +320,8 @@ impl<E: Endpoint> EdgeEndpoint<E> {
                 crate::problem::normalize_error_response(answered).await
             }
         };
+        // Before the edge's own headers, which a refusal keeps.
+        crate::site::replace_refused(&mut resp);
         crate::site::refuse_interim(&mut resp, version);
         self.finish(resp)
     }
@@ -392,10 +394,7 @@ impl<E: Endpoint> Endpoint for EdgeEndpoint<E> {
             false => resp,
         };
         // A reply answered outside every site, whose row refused as it serialized.
-        if let Some(refused) = resp
-            .extensions_mut()
-            .remove::<nest_rs_core::__private::RefusedAnswer>()
-        {
+        if let Some(refused) = crate::site::take_refusal(&mut resp) {
             span.in_scope(|| {
                 continuation.enter(|| {
                     let path = matched.route();
@@ -419,7 +418,7 @@ impl<E: Endpoint> Endpoint for EdgeEndpoint<E> {
             span,
             log,
             outcome,
-            resp,
+            response_body::without_content(resp),
             &self.drain,
         ))
     }
@@ -998,6 +997,32 @@ mod tests {
             crate::unit::REQUEST.name(),
         );
         assert_eq!(line.field("status").as_deref(), Some("500"), "{line:#?}");
+    }
+
+    /// Answered by no site, as by a wrapper around them all.
+    #[tokio::test]
+    async fn a_refused_reply_no_site_answered_goes_out_as_the_refusal_under_the_edges_headers() {
+        use nest_rs_core::__private::{AnswerRefusal, RefusedAnswer};
+
+        let refusing = endpoint_fn(|_| async {
+            let mut reply = Response::builder().status(StatusCode::CREATED).finish();
+            let location = HeaderValue::from_static("/widgets/7");
+            reply.headers_mut().insert(header::LOCATION, location);
+            let refused = RefusedAnswer::new(
+                AnswerRefusal::Withheld,
+                "widgets",
+                "row_not_granted",
+                |_, _, _| tracing::warn!("refused"),
+            );
+            reply.extensions_mut().insert(refused);
+            Ok(reply)
+        });
+        let logs = nest_rs_testing::LogCapture::install();
+        let resp = answer(&edge(refusing, None, None, nosniff()), get()).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(resp.headers().get(header::LOCATION), None);
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(logs.events_at(tracing::Level::WARN).len(), 1);
     }
 
     #[tokio::test]

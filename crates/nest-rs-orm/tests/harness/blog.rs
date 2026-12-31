@@ -6,7 +6,7 @@ use nest_rs_authz::__private::{RowRules, install_ability};
 use nest_rs_authz::{Ability, AbilityBuilder};
 use nest_rs_core::operation_log::{Kind, Unit};
 use nest_rs_database::__private::{
-    BelongsTo, DatabasePool, DatabaseUnitOfWork, HasMany, HasOne, Timestamp,
+    BelongsTo, BelongsToMany, DatabasePool, DatabaseUnitOfWork, HasMany, HasOne, Timestamp,
 };
 use nest_rs_database::{
     ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, run_unit,
@@ -54,7 +54,51 @@ pub(crate) struct Post {
     pub(crate) deleted_at: Option<Timestamp>,
     pub(crate) comments: HasMany<Comment>,
     pub(crate) votes: HasMany<Vote>,
+    #[relation(order_by = PostTag::position.asc())]
+    pub(crate) tags: BelongsToMany<Tag, PostTag>,
+    #[relation(filter = PostTag::pinned.eq(true), order_by = Tag::name.asc())]
+    pub(crate) pinned_tags: BelongsToMany<Tag, PostTag>,
 }
+
+/// A word posts are filed under.
+#[entity]
+pub(crate) struct Tag {
+    pub(crate) id: i64,
+    #[column(tenant)]
+    pub(crate) org_id: i64,
+    pub(crate) name: String,
+    pub(crate) author_id: Option<i64>,
+    pub(crate) author: BelongsTo<Author>,
+    pub(crate) deleted_at: Option<Timestamp>,
+    pub(crate) posts: BelongsToMany<Post, PostTag>,
+}
+
+/// That a post is filed under a tag, and in what place.
+#[entity]
+pub(crate) struct PostTag {
+    #[column(key)]
+    pub(crate) post_id: i64,
+    #[relation(on_delete = cascade)]
+    pub(crate) post: BelongsTo<Post>,
+    #[column(key)]
+    pub(crate) tag_id: i64,
+    #[relation(on_delete = cascade)]
+    pub(crate) tag: BelongsTo<Tag>,
+    #[column(tenant)]
+    pub(crate) org_id: i64,
+    pub(crate) position: i64,
+    #[column(default)]
+    pub(crate) pinned: bool,
+    pub(crate) deleted_at: Option<Timestamp>,
+}
+
+/// What fills the two, for a test that reads them: 24 tags, every fifth deleted, every seventh of
+/// org 2, and on each post some of them, one link in nine deleted.
+pub(crate) const TAGS: &str = "\
+    INSERT INTO tag SELECT n, CASE WHEN n % 7 = 0 THEN 2 ELSE 1 END, chr(97 + (n * 11 % 24)), nullif(n % 6, 0), CASE WHEN n % 5 = 0 THEN now() END \
+        FROM generate_series(1, 24) n; \
+    INSERT INTO post_tag SELECT p.id, t.id, p.org_id, (p.id * 7 + t.id * 13) % 17, (p.id / 10 + t.id) % 3 = 0, \
+        CASE WHEN (p.id / 10 + t.id) % 9 = 0 THEN now() END FROM post p, tag t WHERE (p.id / 10 + t.id) % 4 <> 0;";
 
 #[entity]
 pub(crate) struct Comment {

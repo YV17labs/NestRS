@@ -168,7 +168,9 @@ pub(crate) struct ReadFor {
 pub(crate) enum RelatedAt {
     /// In the row itself.
     Joined {
-        /// How many values its columns take, and those of what is read beside it.
+        /// The place of its column it was found by, null where it is absent.
+        by: usize,
+        /// How many values they take, and those of what is read beside it.
         values: usize,
         /// How many of these after it are read beside it, or beside one that is.
         within: usize,
@@ -277,10 +279,7 @@ impl Statement {
         let written = |stands: &dyn Fn(&&Mark) -> bool| bound.written.iter().rfind(stands)?.place;
         match at {
             At::Value(at) => match written(&|mark| mark.values <= at) {
-                Some(place) => {
-                    let said = format!("`{}` is not written: {met}", bound.entity.field(place));
-                    EngineError::met(met.class(), said)
-                }
+                Some(place) => bound.entity.unwritten(place, &met),
                 None => met,
             },
             At::Table(at) => match inventory::standing_in(&self.text[self.byte(at)..]) {

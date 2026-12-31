@@ -1,6 +1,7 @@
 //! [`Criteria`] — what a caller asks of the rows a statement finds.
 
 use std::borrow::Cow;
+use std::mem;
 
 use crate::asked_columns::AskedColumns;
 use crate::changeset::Changeset;
@@ -70,8 +71,8 @@ pub(crate) const LEFT_OUT: &str = "a `None` left a filter out of what this write
                                    put `Condition::always()` in place of the `None` to find every \
                                    one";
 
-const NOT_ANSWERED: &str = "an order of a union goes by a value its first side answers: add it to its \
-                            `.select(…)`";
+pub(crate) const NOT_ANSWERED: &str = "an order of a union goes by a value its first side \
+                                       answers: add it to its `.select(…)`";
 
 const NOT_OF_THE_KEYS: &str = "an order of groups goes by one of their keys as `.group_by(…)` \
                                takes it, by what is computed of columns that are keys, or by what \
@@ -132,20 +133,59 @@ impl Criteria {
 
     /// The rows holding one of `keys` in `column` too.
     pub(crate) fn one_of(&mut self, column: &'static ColumnInfo, keys: Vec<Value>) {
-        let keys = Expr::Value(Value::List(&column.sql, keys));
-        let held = Node::compare(Expr::Column(column.name), Op::In, keys);
-        self.conditions.push(held);
+        self.conditions.push(Node::one_of(column, keys));
     }
 
     /// The rows in `order`, those it leaves equal in the orders after it, then by the key.
     pub fn order_by<E, N: NullsSaid>(&mut self, order: OrderBy<E, N>) {
-        self.orders.push(order.into());
+        self.ordered(order.into());
+    }
+
+    pub(crate) fn ordered(&mut self, order: Order) {
+        self.orders.push(order);
     }
 
     /// The rows that `relation` reaches from the one whose key is `parent` too, in the order it says
     /// them where no other is said.
     pub fn of<P: Entity, K: RelationKind>(&mut self, relation: Relation<P, K>, parent: P::Key) {
-        let mut related = relation.related();
+        let keyed = keyed::<P>(parent).node;
+        let (mut found, reached) = relation.halves();
+        let Some(mut reached) = reached else {
+            return self.reached_from(P::info, keyed, found);
+        };
+        if found.asked.counts_off() {
+            let stands = Node::Related(Box::new(reached.clone()));
+            found.asked.conditions.push(stands);
+        }
+        // The row read here is the one that a link of that row points to.
+        let (near, link) = (reached.far, (found.target, reached.near));
+        let mut links = Self::new();
+        links.reached_from(P::info, keyed, found);
+        for mut order in mem::take(&mut links.closing) {
+            order.by = match order.by {
+                Expr::Related(value) if value.goes_as(&reached) => value.asked.only(),
+                by => {
+                    let mut asked = links.clone();
+                    asked.one();
+                    Related::one(near, link, asked).value(by)
+                }
+            };
+            self.closing.push(order);
+        }
+        self.left_out |= links.left_out || reached.asked.left_out;
+        self.conditions.append(&mut reached.asked.conditions);
+        self.conditions
+            .push(Node::Related(Box::new(Related::one(near, link, links))));
+    }
+
+    /// The rows that `related` reaches from the one of `entity` that is `keyed` too, in the order it says
+    /// them where no other is said.
+    fn reached_from(
+        &mut self,
+        entity: fn() -> &'static EntityInfo,
+        keyed: Node,
+        mut related: Related,
+    ) {
         let asked = &mut related.asked;
         self.left_out |= asked.left_out;
         self.closing.extend(asked.orders.iter().cloned());
@@ -153,8 +193,8 @@ impl Criteria {
             self.conditions.append(&mut asked.conditions);
         }
         self.conditions.push(Node::ReachedFrom(Box::new(Origin {
-            entity: P::info,
-            keyed: keyed::<P>(parent).node,
+            entity,
+            keyed,
             related,
         })));
     }
@@ -177,7 +217,14 @@ impl Criteria {
     pub fn order_groups<E, G: Grouped<E>, N: NullsSaid>(&mut self, order: OrderBy<G, N>) {
         let mut order = Order::from(order);
         if G::ROW && !are_of(self.keys(), &order.by) {
-            order.by = Expr::Value(Value::Refused(SqlType::Int, NOT_OF_THE_KEYS));
+            let placed = |held: &Expr| self.keys().any(|key| key == held);
+            order.by = match order.by {
+                // Each row of a group holds its key, whose place is then the least of theirs.
+                Expr::Position(list, held) if placed(&held) => {
+                    Expr::Sure(&["pg_catalog.min(", ")"], vec![Expr::Position(list, held)])
+                }
+                _ => Expr::Value(Value::Refused(SqlType::Int, NOT_OF_THE_KEYS)),
+            };
         }
         self.orders.push(order);
     }
@@ -187,8 +234,13 @@ impl Criteria {
     pub fn order_union<G, N: NullsSaid>(&mut self, first: &Subquery, order: OrderBy<G, N>) {
         let mut order = Order::from(order);
         let answered = first.answered();
-        if let Some(place) = values(&answered).position(|by| *by == order.by) {
-            order.by = Expr::Column(names(&answered)[place]);
+        // What goes by the place of a value in a list goes by that value.
+        let by = match &mut order.by {
+            Expr::Position(_, held) => &mut **held,
+            by => by,
+        };
+        if let Some(place) = values(&answered).position(|value| value == by) {
+            *by = Expr::Column(names(&answered)[place]);
         } else if !are_of(values(&answered), &order.by) {
             order.by = Expr::Value(Value::Refused(SqlType::Int, NOT_ANSWERED));
         }
@@ -304,6 +356,17 @@ impl Criteria {
         Ok(())
     }
 
+    /// The rows of `entity`, taken by a write of them in the order of its key, as a lock takes them, but
+    /// where another is asked for.
+    pub(crate) fn taken_by_key(&mut self, entity: &'static EntityInfo) {
+        let key = entity.by_key().map(|by| Order {
+            by,
+            descending: false,
+            nulls: "",
+        });
+        self.closing = key.collect();
+    }
+
     /// Those that come after the one whose key is `last`, in the order of the key of `entity` that
     /// [`by_key`](Self::by_key) says: the ones an offset passes over come before it.
     pub fn after(&mut self, entity: &'static EntityInfo, last: Vec<Value>) {
@@ -368,6 +431,19 @@ impl Criteria {
         self.chosen = false;
     }
 
+    /// Whether it asks nothing of the rows but values.
+    pub(crate) fn is_bare(&self) -> bool {
+        self.conditions.is_empty() && !self.is_ordered()
+    }
+
+    /// The one value it answers.
+    pub(crate) fn only(mut self) -> Expr {
+        match self.members.pop() {
+            Some(Member::Value(by, _)) => by,
+            _ => Expr::Value(Value::Null(SqlType::Bool)),
+        }
+    }
+
     /// The same rows, whose order is asked where they are counted off alone.
     pub(crate) fn unordered(&mut self) {
         if !self.counts_off() {
@@ -397,7 +473,10 @@ impl Criteria {
     /// Whether it is of the rows one key finds, told from those of another: they are counted off, or
     /// a value beside each is computed, which may be one of them all.
     pub(crate) fn is_of_each_key(&self) -> bool {
-        let computed = |member: &Member| matches!(member, Member::Value(by, _) if by.can_fail());
+        let computed = |member: &Member| match member {
+            Member::Value(by, _) => by.can_fail(),
+            Member::Related(related) => related.needed && related.asked.is_of_each_key(),
+        };
         self.counts_off() || self.members.iter().any(computed)
     }
 
@@ -528,7 +607,7 @@ fn are_of<'e>(values: impl Iterator<Item = &'e Expr>, by: &Expr) -> bool {
 
 impl Member {
     /// The value it is, where it is one.
-    fn value(&self) -> Option<&Expr> {
+    pub(crate) fn value(&self) -> Option<&Expr> {
         match self {
             Self::Value(by, _) => Some(by),
             Self::Related(_) => None,

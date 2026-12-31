@@ -1036,6 +1036,10 @@ impl RuleSet {
                 (Truth::False, _) | (Truth::Unknown, false) => {}
             }
         }
+        // A decided grant met an undecided denial, or no grant was decided and an
+        // undecided one would have matched.
+        let undecided =
+            !denied && ((granted && undecided_denial) || (!granted && undecided_grants.is_some()));
         match provenance {
             // The row passed `(OR grants) AND NOT (OR denials)` in SQL, so when
             // no decided grant matched, an undecided one did, and no denial did.
@@ -1048,16 +1052,13 @@ impl RuleSet {
                 Verdict {
                     allowed,
                     fields,
-                    undecided: false,
+                    undecided,
                 }
             }
             Provenance::Held | Provenance::Pushed => Verdict {
                 allowed: granted && !denied && !undecided_denial,
                 fields,
-                // A decided grant met an undecided denial, or no grant was decided
-                // and an undecided one would have matched.
-                undecided: !denied
-                    && ((granted && undecided_denial) || (!granted && undecided_grants.is_some())),
+                undecided,
             },
         }
     }
@@ -1162,17 +1163,17 @@ fn same_column<C: IdenStatic>(a: &C, b: &C) -> bool {
 pub(crate) struct Verdict {
     pub(crate) allowed: bool,
     pub(crate) fields: FieldSet,
-    /// Refused by a rule the row cannot decide, and by nothing else.
-    undecided: bool,
+    /// Whether a rule the row cannot decide settles it, and nothing else does: refused by it,
+    /// but where a read is taken to have applied it.
+    pub(crate) undecided: bool,
 }
 
 impl Verdict {
     /// What two rule sets conclude together.
     fn and(self, other: Self) -> Self {
-        let allowed = self.allowed && other.allowed;
         Self {
-            allowed,
-            undecided: !allowed
+            allowed: self.allowed && other.allowed,
+            undecided: (self.undecided || other.undecided)
                 && (self.allowed || self.undecided)
                 && (other.allowed || other.undecided),
             fields: self.fields.narrowed(&other.fields),

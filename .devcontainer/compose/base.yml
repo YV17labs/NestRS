@@ -18,6 +18,10 @@ services:
     # own database (`demo/.env.test`).
     environment:
       NESTRS_SEAORM__URL: postgres://nestrs:nestrs@postgres:5432/nestrs
+      # In the container, not in the folder shared with the computer: Linux
+      # builds never mix with the host's, and leave with the container. A
+      # worktree sets its own (`.claude/rules/testing.md`).
+      CARGO_TARGET_DIR: /home/vscode/target
     depends_on:
       postgres:
         condition: service_healthy

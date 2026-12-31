@@ -5,7 +5,8 @@ them beside its own rows: `.with(Post::author)` answers a `(Post, Option<Author>
 decided what follows, then performance. No app is handed any of it yet.
 
 It stands on `the-orm-types-its-entities.md` and `the-orm-holds-every-row-to-its-caller.md`. The
-rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is written.
+rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is written. Rows that
+the rows of a third entity link are `the-orm-links-its-rows.md`'s.
 
 **What it guarantees** (`nest-rs-database/src/`: `relation.rs`, `row_reader.rs`,
 `loaded_rows.rs`, `table.rs`; `nest-rs-orm/src/repo_load.rs`):
@@ -52,7 +53,7 @@ rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is
   one. What a request may ask for is bounded by the edge.
 - **Loading as a field is read.** One statement for each row, and a row holding a connection.
 - **A `HasMany` with no `BelongsTo` that answers it.** The other side is what gives the key its
-  check, its index and its `on_delete`, so the boot refuses it.
+  check, its index and its `on_delete`, so the boot refuses it, as it does either end of a link.
 - **A second word for a required load, or for the latest row.** `exists` and `order_by` say both.
 - **A relation whose declaration asks for it again**, itself or through another. It has no end: the
   boot refuses it by the names of the ring, and the statement of an entity no app imports is never

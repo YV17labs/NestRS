@@ -106,6 +106,13 @@ mod seeder;
 /// - `filter = Comment::hidden.eq(false)` — those of them it is of.
 /// - `order_by = Comment::created_at.desc()` — the order they are read in.
 ///
+/// `BelongsToMany<Tag, PostTag>` reaches the rows of `Tag` that the rows of `PostTag` link to this
+/// one, by the `BelongsTo` that `PostTag` declares to either. Its `#[relation(…)]` takes `filter` and
+/// `order_by`, of a column of either entity, and:
+///
+/// - `key = (post_id, tag_id)` — the two columns of `PostTag`, the one that points here first; each
+///   entity's name and `_id` when unsaid.
+///
 /// # What goes out
 ///
 /// `Post` crosses no wire, a body, a schema and a queue among them: a field marked

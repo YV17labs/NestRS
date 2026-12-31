@@ -77,6 +77,20 @@ impl RepoScope {
         Ok(read_too(action, reached, entity, asked))
     }
 
+    /// Of `columns` of `entity`, those its caller may not read, of which no answer tells what a row holds.
+    pub(crate) fn withheld(
+        self,
+        entity: &'static EntityInfo,
+        columns: &[ColumnName],
+    ) -> Result<Vec<ColumnName>, RepoError> {
+        let ability = match self {
+            Self::Caller(_) => caller(entity)?,
+            Self::Everyone => None,
+        };
+        let withheld = |ability: Arc<Ability>| withheld_columns(&ability, entity, columns);
+        Ok(ability.map(withheld).unwrap_or_default())
+    }
+
     /// The rows the same caller reaches by `action`.
     pub(crate) fn by(self, action: Action) -> Self {
         match self {

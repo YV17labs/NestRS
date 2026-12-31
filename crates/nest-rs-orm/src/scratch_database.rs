@@ -148,16 +148,19 @@ async fn keep(
     // Where the channel refuses, the asker is gone: `done` says so too.
     match cloned {
         Err(met) => drop(lent.send(Err(met))),
-        Ok((mut session, database)) => {
-            drop(lent.send(Ok(database)));
+        Ok((mut session, clone)) => {
+            drop(lent.send(Ok(on(&server, &clone))));
             drop(done.await);
-            // The server gives a session five seconds to end. What stands is the next one's.
+            // The server gives a session five seconds to end, and ends a drop by a checkpoint, of half
+            // a minute under load: its own first, and what stands is the next one's.
+            let own = drop_database(&mut session, &clone);
+            drop(timeout(Duration::from_secs(120), own).await);
             drop(timeout(Duration::from_secs(30), sweep(&mut session)).await);
         }
     }
 }
 
-/// A database holding what `list` makes, and the session that holds its name.
+/// The name of a database holding what `list` makes, and the session that holds it.
 ///
 /// A template bears its name once it is whole, so a clone is asked for without looking. The
 /// session is on the database `server` names, or on `postgres` where there is none of that name.
@@ -165,7 +168,7 @@ async fn clone_template(
     server: &DatabaseConfig,
     list: &'static [Migration],
     made: Made,
-) -> Result<(PgConnection, DatabaseConfig), Ended> {
+) -> Result<(PgConnection, String), Ended> {
     let named = dialer(server.clone())?;
     let mut opened = named.open().await;
     if opened.as_ref().is_err_and(|met| {
@@ -187,7 +190,7 @@ async fn clone_template(
     let clone = format!("{template}_{number}");
     lock(&mut session, &clone).await?;
     if copy(&mut session, &template, &clone).await? {
-        return Ok((session, on(server, &clone)));
+        return Ok((session, clone));
     }
     if made == Made::Alone {
         build(&mut session, server, list, &clone).await?;
@@ -203,7 +206,7 @@ async fn clone_template(
         let unlock = format!("SELECT pg_advisory_unlock(hashtextextended('{template}', 0))");
         run(&mut session, unlock).await?;
     }
-    Ok((session, on(server, &clone)))
+    Ok((session, clone))
 }
 
 /// Make the whole `clone` the `template`, and say whether it is. One made meanwhile keeps the
@@ -286,7 +289,7 @@ fn has_code(met: &Ended, codes: &[&str]) -> bool {
     codes.iter().any(|one| code.starts_with(one))
 }
 
-/// Drop each of ours that no other session holds, this asker's among them, whatever one answers.
+/// Drop each of ours that no other session holds, whatever one answers.
 async fn sweep(session: &mut PgConnection) -> Result<(), Ended> {
     let left: Vec<String> = sqlx::query_scalar(LEFT)
         .fetch_all(&mut *session)

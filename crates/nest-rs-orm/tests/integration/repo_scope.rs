@@ -4,7 +4,7 @@
 use nest_rs_authz::__private::{AmbientAbility, RowRules};
 use nest_rs_authz::{Ability, AbilityBuilder, Delete, Manage, Read, Update};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{Condition, Value};
+use nest_rs_database::__private::{BelongsTo, Condition, Expression, HasMany, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
@@ -216,10 +216,49 @@ async fn a_virtual_column_can_fail_and_a_stored_one_cannot() {
     assert_eq!(both.matches(" OFFSET 0)").count(), 2, "{both}");
 }
 
+/// So can a value of a relation that asks for one, and a condition answered as a value.
+#[tokio::test]
+async fn what_a_relation_adds_up_fails_where_a_row_of_it_does() {
+    let asked = unserved(caller_of_lines(), async {
+        let lines = || Repo::<Line>::scoped(Read);
+        let of = |value: Expression<Line, Option<i64>>| lines().filter(value.gt(1)).statement();
+        Ok([
+            of(Line::within.aggregate(Line::each.max()))?,
+            of(Line::within
+                .filter(Line::each.gt(1))
+                .aggregate(Line::id.max()))?,
+            of(Line::parent.select(Line::each))?,
+            of(Line::within.aggregate(Line::id.max()))?,
+            of(Line::parent.select(Line::total))?,
+            lines().order_by(Line::each.gt(1).desc()).statement()?,
+            lines().order_by(Line::total.gt(1).desc()).statement()?,
+            // What integers add up to is cast, which fails past an `i64`.
+            of(Line::within.aggregate(Line::id.sum()))?,
+            of(Line::parent.select(Line::within.aggregate(Line::total.sum())))?,
+            lines()
+                .order_by(Line::within.aggregate(!Line::id.sum().gt(1)).desc())
+                .statement()?,
+        ])
+    });
+    let shielded = asked.await.expect("statements").map(|asked| {
+        let text = unqualified(asked.text());
+        text.contains(r#"CASE WHEN t1."org_id" = "#)
+    });
+    let expected = [
+        true, true, true, false, false, true, false, true, true, true,
+    ];
+    assert_eq!(shielded, expected);
+}
+
 #[entity]
 struct Line {
     #[column(key, generated)]
     id: i64,
+    within_id: Option<i64>,
+    #[relation(key = within_id)]
+    parent: BelongsTo<Line>,
+    #[relation(key = within_id)]
+    within: HasMany<Line>,
     #[column(tenant)]
     org_id: i64,
     #[column(generated = virtual)]

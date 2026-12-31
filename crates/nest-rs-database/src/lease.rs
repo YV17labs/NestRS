@@ -12,7 +12,6 @@ use nest_rs_core::client_operation::{
 };
 use nest_rs_core::error_message;
 use nest_rs_core::operation_log::duration_ms;
-use tokio::sync::OwnedSemaphorePermit;
 
 use crate::connection::{Connection, GivenUp};
 use crate::dialer::{Dialer, retried};
@@ -23,7 +22,7 @@ use crate::key::Key;
 use crate::loadable::Loadable;
 use crate::loaded_rows::{Follow, Following, LoadedRows};
 use crate::loading::Loading;
-use crate::pool::Shared;
+use crate::pool::{Place, Shared};
 use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
 use crate::statement::{Kind, Statement, incomputable};
@@ -45,7 +44,7 @@ pub struct Lease {
     /// Whether its connection came idle and nothing ran on it yet: it may have been
     /// lost since it last answered, without the pool knowing.
     untried: bool,
-    place: Option<OwnedSemaphorePermit>,
+    place: Option<Place>,
 }
 
 /// Where the lease's transaction stands, or the level of it open last.
@@ -108,7 +107,7 @@ impl Lease {
         pool: Arc<Shared>,
         connection: Connection,
         untried: bool,
-        place: OwnedSemaphorePermit,
+        place: Place,
     ) -> Self {
         Self {
             pool,

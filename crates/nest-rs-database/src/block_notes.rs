@@ -1,16 +1,13 @@
 use std::pin::Pin;
-#[cfg(feature = "postgres")]
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-#[cfg(feature = "postgres")]
-use crate::readable_rows::{ReadableRows, now, running};
+use crate::readable_rows::{ReadableRows, learning, now, readable_rows};
 
 /// A unit, or a block of one, that can be undone: but where it is kept, the rows that became readable
 /// since it opened are forgotten, as where it is dropped before it ends.
 pub(crate) struct BlockNotes {
     /// The rows of the answer it opened in, and when.
-    #[cfg(feature = "postgres")]
     opened: Option<(Arc<ReadableRows>, u64)>,
 }
 
@@ -18,19 +15,15 @@ impl BlockNotes {
     /// Those of what opens here.
     pub(crate) fn open() -> Self {
         Self {
-            #[cfg(feature = "postgres")]
-            opened: running().map(|rows| (rows, now())),
+            opened: readable_rows().map(|rows| (rows, now())),
         }
     }
 
     /// That it ended, and whether what it wrote is `kept`.
     pub(crate) fn settle(&mut self, kept: bool) {
-        #[cfg(feature = "postgres")]
         if let Some((rows, opened)) = self.opened.take().filter(|_| !kept) {
             rows.undo(opened);
         }
-        #[cfg(not(feature = "postgres"))]
-        let _ = kept;
     }
 }
 
@@ -43,10 +36,7 @@ impl Drop for BlockNotes {
 /// Run `unit` as one that can be undone, and answer its notes too. It learns with the answer it runs in,
 /// or for its own where it runs in none.
 pub(crate) fn noted<F: Future>(unit: F) -> impl Future<Output = (F::Output, BlockNotes)> {
-    let noted = Noted { unit, notes: None };
-    #[cfg(feature = "postgres")]
-    let noted = nest_rs_core::__private::with_ambient_from(|| running().unwrap_or_default(), noted);
-    noted
+    learning(Noted { unit, notes: None })
 }
 
 pin_project_lite::pin_project! {
@@ -89,8 +79,8 @@ mod tests {
         let running = with_ambient(Arc::clone(&rows), async {
             for (row, ended, known) in [
                 (0, Some(true), Some(true)),
-                (1, Some(false), None),
-                (2, None, None),
+                (1, Some(false), Some(false)),
+                (2, None, Some(false)),
             ] {
                 let ((), mut notes) = noted(async { rows.told(row, true) }).await;
                 assert_eq!(rows.known(row), Some(true));
@@ -105,14 +95,15 @@ mod tests {
             assert!(poll!(cut.as_mut()).is_pending());
             assert_eq!(rows.known(3), Some(true));
             drop(cut);
-            assert_eq!(rows.known(3), None);
+            assert_eq!(rows.known(3), Some(false));
         });
         running.await;
     }
 
     #[tokio::test]
     async fn a_unit_learns_with_the_answer_it_first_runs_in_or_for_its_own() {
-        let unit = || noted(async { running().expect("those of an answer") }).map(|(rows, _)| rows);
+        let unit =
+            || noted(async { readable_rows().expect("those of an answer") }).map(|(rows, _)| rows);
         let (one, made) = (unit().await, unit());
         assert!(!Arc::ptr_eq(&one, &unit().await));
         let answer = Arc::<ReadableRows>::default();

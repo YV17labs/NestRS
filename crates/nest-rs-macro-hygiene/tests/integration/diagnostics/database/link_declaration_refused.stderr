@@ -1,0 +1,153 @@
+error: relation `tags` names no entity that links the two — write `BelongsToMany<Tag, PostTag>`, whose rows each point to one of either
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:10:15
+   |
+10 |     pub tags: BelongsToMany<Tag>,
+   |               ^^^^^^^^^^^^^^^^^^
+
+error: relation `by_one` goes by the two columns of its link, the one that points here first — write `key = (post_id, tag_id)`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:11:22
+   |
+11 |     #[relation(key = post_id)]
+   |                      ^^^^^^^
+
+error: #[relation] `key` takes the two columns of a link, the one that points here first — write `key = (post_id, tag_id)`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:13:22
+   |
+13 |     #[relation(key = (post_id))]
+   |                      ^^^^^^^^^
+
+error: #[relation] `key` takes the two columns of a link, the one that points here first — write `key = (post_id, tag_id)`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:15:22
+   |
+15 |     #[relation(key = (post_id, post_id))]
+   |                      ^^^^^^^^^^^^^^^^^^
+
+error: #[relation] `key` takes the two columns of a link, the one that points here first — write `key = (post_id, tag_id)`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:17:22
+   |
+17 |     #[relation(key = (post_id, tag_id, id))]
+   |                      ^^^^^^^^^^^^^^^^^^^^^
+
+error: relation `found_by` finds both rows by their key — take `to` off
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:19:21
+   |
+19 |     #[relation(to = id)]
+   |                     ^^
+
+error: relation `erased` holds no key, so it says nothing of a delete — write `on_delete` on the relation of `PostTag` that points here
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:21:16
+   |
+21 |     #[relation(on_delete = cascade)]
+   |                ^^^^^^^^^
+
+error: relation `links` goes by one column — write `key = author_id`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:23:23
+   |
+23 |     #[relation(key = (post_id, tag_id))]
+   |                       ^^^^^^^
+
+error: relation `maybe` is written `BelongsToMany<Tag, PostTag>` — it answers an empty list where there is none
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:25:16
+   |
+25 |     pub maybe: Option<BelongsToMany<Tag, PostTag>>,
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no associated function or constant named `written_by` found for struct `Credit` in the current scope
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:47:23
+   |
+47 |     #[relation(key = (written_by, artist_id))]
+   |                       ^^^^^^^^^^ associated function or constant not found in `Credit`
+...
+76 | pub struct Credit {
+   | ----------------- associated function or constant `written_by` not found for this struct
+
+error[E0277]: this key holds a `std::string::String`, and the row it points to is found by a `i64`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:49:33
+   |
+49 |     #[relation(key = (track_id, played_by))]
+   |                                 ^^^^^^^^^ a key of another type
+   |
+   = help: the trait `nest_rs::database::__private::Finds<i64>` is not implemented for `std::string::String`
+   = note: a relation's key has the type of the column it points to, or is an `Option` of it
+   = note: it is one value, and neither a list nor a document is
+note: required by a bound in `nest_rs::database::__private::found`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | pub const fn found<K: RelationKind, N, F: ColumnType>(key: Column<K::Found, F>) -> ColumnName
+   | where
+   |     F::Scalar: Finds<N>,
+   |                ^^^^^^^^ required by this bound in `found`
+
+error[E0599]: no associated function or constant named `sung_by` found for struct `Credit` in the current scope
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:51:33
+   |
+51 |     #[relation(key = (track_id, sung_by))]
+   |                                 ^^^^^^^ associated function or constant not found in `Credit`
+...
+76 | pub struct Credit {
+   | ----------------- associated function or constant `sung_by` not found for this struct
+
+error[E0277]: a `nest_rs::database::__private::BelongsToMany<Artist, Credit>` is asked nothing of `Track`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:54:19
+   |
+54 |     pub filtered: BelongsToMany<Artist, Credit>,
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ of another entity
+   |
+   = help: the trait `nest_rs::database::__private::AskedBy<Track, _>` is not implemented for `nest_rs::database::__private::BelongsToMany<Artist, Credit>`
+   = note: what is asked of a relation goes by the entity it reaches, or by the link of a `BelongsToMany`
+help: `nest_rs::database::__private::BelongsToMany<T, L>` implements trait `nest_rs::database::__private::AskedBy<X, By>`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_kind.rs
+   |
+   | impl<T: Entity, L: Entity> AskedBy<T, ByRow> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<T, nest_rs::database::__private::ByRow>`
+...
+   | impl<T: Entity, L: Entity> AskedBy<L, ByLink> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<L, nest_rs::database::__private::ByLink>`
+note: required by a bound in `nest_rs::database::__private::RelationCriteria::filter`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_criteria.rs
+   |
+   | impl RelationCriteria {
+...
+   |     pub fn filter<K: AskedBy<X, By>, X, By>(&mut self, condition: Condition<X>) {
+   |                      ^^^^^^^^^^^^^^ required by this bound in `RelationCriteria::filter`
+
+error[E0277]: a `nest_rs::database::__private::BelongsToMany<Artist, Credit>` is asked nothing of `Track`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:56:18
+   |
+56 |     pub ordered: BelongsToMany<Artist, Credit>,
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ of another entity
+   |
+   = help: the trait `nest_rs::database::__private::AskedBy<Track, _>` is not implemented for `nest_rs::database::__private::BelongsToMany<Artist, Credit>`
+   = note: what is asked of a relation goes by the entity it reaches, or by the link of a `BelongsToMany`
+help: `nest_rs::database::__private::BelongsToMany<T, L>` implements trait `nest_rs::database::__private::AskedBy<X, By>`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_kind.rs
+   |
+   | impl<T: Entity, L: Entity> AskedBy<T, ByRow> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<T, nest_rs::database::__private::ByRow>`
+...
+   | impl<T: Entity, L: Entity> AskedBy<L, ByLink> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<L, nest_rs::database::__private::ByLink>`
+note: required by a bound in `nest_rs::database::__private::RelationCriteria::order_by`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_criteria.rs
+   |
+   | impl RelationCriteria {
+...
+   |     pub fn order_by<K: AskedBy<X, By>, X, By, N: NullsSaid>(&mut self, order: OrderBy<X, N>) {
+   |                        ^^^^^^^^^^^^^^ required by this bound in `RelationCriteria::order_by`
+
+error[E0277]: this key holds a `i64`, and the row it points to is found by a `(i64, i64)`
+  --> tests/integration/diagnostics/database/link_declaration_refused.rs:57:9
+   |
+57 |     pub places: BelongsToMany<Place, Credit>,
+   |         ^^^^^^ a key of another type
+   |
+   = help: the trait `nest_rs::database::__private::Finds<(i64, i64)>` is not implemented for `i64`
+   = note: a relation's key has the type of the column it points to, or is an `Option` of it
+   = note: it is one value, and neither a list nor a document is
+note: required by a bound in `nest_rs::database::__private::found`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | pub const fn found<K: RelationKind, N, F: ColumnType>(key: Column<K::Found, F>) -> ColumnName
+   | where
+   |     F::Scalar: Finds<N>,
+   |                ^^^^^^^^ required by this bound in `found`

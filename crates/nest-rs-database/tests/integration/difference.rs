@@ -2,8 +2,8 @@
 //! whether the app starts all the same.
 
 use nest_rs_database::__private::{
-    BelongsTo, ColumnShape, ColumnSize, Decimal, Difference, Entity, EntityInfo, ForeignKeyShape,
-    HasMany, HasOne, TableShape, Timestamp, differences,
+    BelongsTo, BelongsToMany, ColumnShape, ColumnSize, Decimal, Difference, Entity, EntityInfo,
+    ForeignKeyShape, HasMany, HasOne, TableShape, Timestamp, differences,
 };
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
@@ -703,6 +703,83 @@ fn what_points_to_an_entity_says_so_itself() {
     ];
     let said = said.map(|line| (line.to_owned(), true));
     assert_eq!(met(&[Shop::info()], &[Some(held)]), said);
+}
+
+#[entity]
+struct Track {
+    id: i64,
+    playlists: BelongsToMany<Playlist, Listing>,
+    #[relation(key = (track_id, label_id))]
+    labels: BelongsToMany<Playlist, Listing>,
+    #[relation(key = (rank, playlist_id))]
+    ranked: BelongsToMany<Playlist, Listing>,
+    artists: BelongsToMany<Artist, Credit>,
+    #[relation(filter = Credit::voice.eq(1))]
+    leads: BelongsToMany<Artist, Credit>,
+    #[relation(filter = Credit::voice.gt(1))]
+    others: BelongsToMany<Artist, Credit>,
+    // Said of the artist, and not of the link.
+    #[relation(filter = Artist::voice.eq(1))]
+    singers: BelongsToMany<Artist, Credit>,
+}
+
+#[entity]
+struct Playlist {
+    id: i64,
+}
+
+#[entity]
+struct Listing {
+    #[column(key)]
+    track_id: i64,
+    track: BelongsTo<Track>,
+    #[column(key)]
+    playlist_id: i64,
+    playlist: BelongsTo<Playlist>,
+    label_id: i64,
+    label: BelongsTo<Artist>,
+    rank: i64,
+}
+
+#[entity]
+struct Artist {
+    id: i64,
+    voice: i64,
+}
+
+#[entity(unique(track_id, artist_id, voice))]
+struct Credit {
+    id: i64,
+    track_id: i64,
+    track: BelongsTo<Track>,
+    artist_id: i64,
+    artist: BelongsTo<Artist>,
+    voice: i64,
+}
+
+/// One row reached by two links would stand twice in a list, and be counted twice.
+#[test]
+fn a_link_points_to_either_row_and_links_a_pair_once() {
+    let held = TableShape::from(Track::info());
+    let several = |name: &str| {
+        format!(
+            "Track.{name}: several rows of `Credit` may link one pair: key it by `track_id` and `artist_id`, or \
+             ask for the links themselves with a `HasMany<Credit>`"
+        )
+    };
+    let said = [
+        "Track.labels: no relation points to \"playlist\".\"id\" by \"listing\".\"label_id\": declare it in \
+         `Listing` with a `BelongsTo<Playlist>`"
+            .to_owned(),
+        "Track.ranked: no relation points to \"track\".\"id\" by \"listing\".\"rank\": declare it in `Listing` \
+         with a `BelongsTo<Track>`"
+            .to_owned(),
+        several("artists"),
+        several("others"),
+        several("singers"),
+    ];
+    let said = said.map(|line| (line, true));
+    assert_eq!(met(&[Track::info()], &[Some(held)]), said);
 }
 
 #[entity]

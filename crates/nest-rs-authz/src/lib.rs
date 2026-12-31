@@ -113,7 +113,7 @@ pub mod __private {
     pub use crate::context::{AmbientAbility, install_ability, visitors_read_unnamed};
     pub use crate::judged::{
         Judged, JudgedRow, Judgement, PushedItem, PushedItemFallback, PushedRows, Refused,
-        WireColumns, judge,
+        WireColumns, ability_id, asked_row, is_undecided, judge, key_of,
     };
     #[cfg(feature = "graphql")]
     pub use crate::judged::{judged_at, judged_field};

@@ -769,6 +769,89 @@ past the sixteenth type. A type of the app's says nothing of what it holds until
 written on it. A type declaring a lifetime of its own, `for<'a> fn(&'a T)`, cannot be named in
 the probe, so it is asked through the types it spells.
 
+## 2026-12-31 — a row reached by another action is asked who may read it
+
+Security. *Loaded* took a rule the row cannot decide as SQL had counted it, and the SQL of
+`scoped(Update)`, `scoped(Delete)`, `access` and `Repo::update` had applied their own action's
+rules. Since 2026-11-08 a reply reads `Read`'s grants whatever its posture's action, so under a
+relational `Read` rule `#[crud]`'s update, and every service answering a row it changed, showed the
+row to a caller a read refused it.
+
+**Decided: `Repo` asks.** Of the rows such a statement answered, those whose columns leave `Read`
+undecided are asked by their keys, in one statement for each 500, held to `Read`'s condition. The
+ones it does not answer are kept beside the unit's executor (`ReadableRows`), and `judge` refuses
+them. The last statement that reached a row is believed: a read held to `Read` shows it again.
+
+- **Only a "no" is kept.** A proof asked of every row would refuse `unscoped`, a cache and a row
+  built by hand, which apps answer today, and a patch breaks no app.
+- **Beside the executor, not in the ability.** A graphql-ws socket holds one ability for its whole
+  life, where a note would outlive its statement. What was learnt crosses to a body, a batch, a commit
+  and a task.
+- **A statement of its own.** A column more on the row's own statement would be the app's
+  `Model`'s. It answers whole rows, since only the model says what type its key reads back as, and a
+  text key is asked without its trailing spaces too, a `char(n)` equalling no text that holds them:
+  the keys answered are compared whole.
+- **Inside `Repo`**, by every way a row is reached: a check in `#[crud]`'s handler would leave each
+  service its own.
+- **One set of notes for both ORMs** (`readable_rows.rs`): what a block learns is known at once
+  wherever the unit goes on, and one that is undone takes back each "yes" said since it opened, and no
+  "no". A row read or written in a block can leave it, undone as a dry run is, dropped, or judged by a
+  task while it commits. The cost fails closed: a readable row that an undone block had hidden is
+  refused until read again.
+- **A "no" is the whole unit's**, whatever answers it holds: an event of a stream may show the row its
+  handler, or the event before, was refused.
+- **The last said counts, whoever said it**: a block that found the row readable, then kept, takes back
+  no "no" said after it by a write beside it that hid the row.
+- **A task takes the notes and no executor**: it opens a unit of its own, as before.
+- **`#[crud]`'s create and update ask once the service returned**, never at the `INSERT` alone: the
+  common shape creates a row and then adds the membership its reading goes by. One added later, by a
+  listener, an interceptor or a deferred trigger, comes too late, so 7.x judges a creation as
+  before. A row stored nowhere, or hidden from the connection, by row security for one, is found by
+  no read, and refused.
+- **A refused reply answers its refusal's status**, whatever a `Created`, `#[http_code]` or a status
+  paired with the body set over it, since that status decides whether the unit commits. No header
+  its route wrote is sent either: one names the row, or has it cached. It is replaced where a layer
+  hands it over (`HttpView::respond`), so what the layers around write stays, a session's cookie.
+  7.x keeps the wrapper's status, a patch changing none.
+- **A query is held to the rules it was built under**: `scoped(Read)` built outside `with_ability`
+  and run inside is asked as any other.
+
+**Refused:**
+
+- **`Read`'s rules added to `scoped(Update)`**: a caller who may write what he may not read would no
+  longer find it, though he is answered nothing.
+- **Asking where the reply is built**: `From<&Model>` waits for nothing.
+
+**Left, and told**
+
+- **A route of an app answering its own insert** is judged as before: `Repo` cannot tell the last
+  write of the unit. It reads the row again.
+- **A row a later write of the unit makes readable** is refused until `Repo` reads it again.
+- **A note names a row by its key, not by its version**: the copy read before an update that hid the
+  row is refused with it, and one read before an update that showed it is shown.
+- **What no statement of `Repo` asked about** counts as admitted: `unscoped` and `unscoped_by_id`,
+  `insert_unscoped`, `insert_unscoped_or_existing` and `upsert_unscoped`, a row built by hand or
+  kept, a job's, and one of an entity with no primary key, which no statement can name.
+- **A narrower ability is another**: a "no" heard under one is not known inside `with_ability`.
+  Narrowing only refuses more, so knowing it there would be right; it takes notes kept by rule set.
+- **A read begun before an update that hides the row, and ended after**, takes the "no" back. It
+  needs two statements at once, on the pool: a `join!`, a batch, a graphql-ws socket.
+- **The operations of one batch or one socket share their "no"s**, each refusing another's `unscoped`
+  row until `Repo` reads it again. It fails closed.
+- **A "yes" said in a block is known beside it as it runs**, though the block be undone after, and one
+  read on the pool beside an open transaction counts last. Each takes a `join!` of two branches in one
+  service, over one row refused before. Closing the first takes notes of its own for each block, put in
+  one order with its unit's as it settles; the second, an order the server does not give.
+- **A `Read` rule binding some 65,000 values** passes a read and fails once the keys are added,
+  PostgreSQL taking 65,535: the statement errors, and nothing is shown.
+- **A hand-written `#[ComplexObject]`, `Debug` and `__typename`** ask no judgement. Closing them
+  takes GraphQL impls of our own in place of async-graphql's derive.
+- **A unit's "no"s are not bounded**, one for each unreadable row the app itself reached: a bound
+  would show what it forgot. A graphql-ws socket whose ability is built for each operation keeps
+  each one's until it closes: a note names its ability by id, in a crate that knows no ability.
+- **A body that fails to serialize for another reason** still answers under its wrapper's status, a
+  `201` over an `INTERNAL` document: the app's own defect, filed at `error`.
+
 ## 2026-12-31 — main's own ORM believes no provenance
 
 Security. `Provenance` says of a row whether `Repo` read it, and a rule the row does not decide counts

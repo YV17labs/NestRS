@@ -10,6 +10,7 @@ use nest_rs_core::{AmbientValue, Continuation};
 use crate::atomic::AtomicBlock;
 use crate::block_notes::BlockNotes;
 use crate::outbox::{Outbox, OutboxKept};
+use crate::readable_rows::learning;
 use crate::unit::Bound;
 
 /// Work held until the ambient unit of work commits — what [`after_commit`]
@@ -525,7 +526,7 @@ fn install<F: Future>(
     scope: ExecutorScope,
     fut: F,
 ) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
+    let installed = nest_rs_core::__private::with_ambient_from(
         move || {
             let running = nest_rs_core::ambient::<AmbientExecutor>();
             Arc::new(AmbientExecutor {
@@ -535,7 +536,8 @@ fn install<F: Future>(
             })
         },
         fut,
-    )
+    );
+    learning(installed)
 }
 
 /// Install a unit's `executor` under `scope`, with the binding that opened it,

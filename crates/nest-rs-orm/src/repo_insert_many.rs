@@ -106,9 +106,13 @@ impl<E: Entity, W> RepoInsertMany<E, W> {
         scope: RepoScope,
         rows: impl IntoIterator<Item = N>,
     ) -> Self {
+        Self::given(scope, rows.into_iter().map(IntoNewRow::given).collect())
+    }
+
+    pub(crate) fn given(scope: RepoScope, rows: Vec<Changeset>) -> Self {
         Self {
             scope,
-            rows: rows.into_iter().map(IntoNewRow::given).collect(),
+            rows,
             said: Changeset::default(),
             of: PhantomData,
         }

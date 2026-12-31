@@ -9,8 +9,8 @@ use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    BelongsTo, Condition, DatabaseConfig, DatabasePool, Entity, Expression, HasMany, NewRow,
-    Relation, RelationKind, Statement, Timestamp, Value,
+    BelongsTo, BelongsToMany, Condition, DatabaseConfig, DatabasePool, Entity, Expression,
+    Loadable, NewRow, Relation, RelationKind, SoftDeletable, Statement, Timestamp, Value,
 };
 use nest_rs_orm::__private::{
     Insertion, Repo, RepoDeleteMany, RepoError, RepoGroupBy, RepoInsert, RepoSelect,
@@ -21,8 +21,8 @@ use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
 use crate::blog::{
-    Author, Comment, Failed, For, NewPost, Post, PostStatus, Vote, ability, forbidden, unit,
-    unknown,
+    Author, Comment, Failed, For, NewPost, Post, PostStatus, PostTag, TAGS, Tag, Vote, ability,
+    forbidden, unit, unknown,
 };
 use crate::lab::Lab;
 use crate::repo_aggregate::{PLANS, set};
@@ -31,7 +31,7 @@ use crate::repo_aggregate::{PLANS, set};
 /// theirs to write too.
 fn rules(rules: &mut RowRules<'_>, org: i64) {
     let mut org = rules.tenant(org);
-    org.can(Read, (Author, Post, Comment));
+    org.can(Read, (Author, Post, Comment, Tag, PostTag));
     org.can((Create, Update, Delete), Post)
         .when(Post::author.has(Author::banned.eq(false)));
 }
@@ -145,21 +145,24 @@ async fn of_each<K: RelationKind<To = Post>>(
     }
 }
 
-/// The posts `relation` reaches from each author, whoever may read them, and what it adds to these.
-async fn loaded<R: Send + 'static>(
+/// What `relation` reaches from every row, whoever may read them, and what it adds to these.
+async fn loaded<E: SoftDeletable, K: RelationKind, R: Send + 'static>(
     lab: &Lab,
     said: &'static str,
-    relation: Relation<Author, HasMany<Post>, R>,
+    relation: Relation<E, K, R>,
     (filters, answers): (usize, &'static [i64]),
-) -> Path {
-    let authors = unit(lab.pool(), For::Job, async {
-        Repo::<Author>::unscoped().with_tombstones().all().await
+) -> Path
+where
+    Vec<E>: Loadable<K::Added<R>, Of = E>,
+{
+    let rows = unit(lab.pool(), For::Job, async {
+        Repo::<E>::unscoped().with_tombstones().all().await
     });
-    let authors = authors.await.expect("every author");
+    let rows = rows.await.expect("every row");
     Path {
         said,
         cases: cases(lab, || {
-            let sent = Repo::<Author>::load(authors, relation).statement()?;
+            let sent = Repo::<E>::load(rows, relation).statement()?;
             Ok(sent.into_iter().collect())
         })
         .await,
@@ -220,6 +223,34 @@ fn any_of<const N: usize>(ids: [i64; N]) -> Condition<Post> {
     ids.reduce(|a, b| a | b).expect("a condition")
 }
 
+/// On 110 a link its reader sees, and on each other post one they do not: it is deleted, or of org 2, or its tag is;
+/// or it is the post.
+const LINKS: &str = "DELETE FROM post_tag; INSERT INTO post_tag VALUES \
+    (110, 1, 1, 0, true, NULL), (120, 2, 1, 0, true, now()), (130, 3, 2, 0, true, NULL), (140, 5, 1, 0, true, NULL), \
+    (150, 7, 1, 0, true, NULL), (111, 1, 1, 0, true, NULL), (210, 1, 1, 0, true, NULL)";
+
+/// The tags of each of those posts, 110 first.
+async fn tagged(
+    lab: &Lab,
+    said: &'static str,
+    relation: Relation<Post, BelongsToMany<Tag, PostTag>>,
+    filters: usize,
+) -> Path {
+    let sends = || {
+        let posts = [110, 111, 120, 130, 140, 150, 210].into_iter();
+        let tags = || Repo::<Tag>::scoped(Read).order_by(Tag::id.asc());
+        posts
+            .map(|post| tags().of(relation.clone(), post).statement())
+            .collect()
+    };
+    Path {
+        said,
+        cases: cases(lab, sends).await,
+        filters,
+        answers: &[1],
+    }
+}
+
 const POSTS: &[i64] = &[100, 110, 120, 130, 140, 150];
 
 /// Those of someone's.
@@ -231,6 +262,8 @@ const POSTS_BY_LIVE: &[i64] = &[110, 130, 150];
 #[tokio::test]
 async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
     let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute(LINKS).await;
     let (posts, every) = (
         || Repo::<Post>::scoped(Read),
         || Repo::<Post>::unscoped().limit(None),
@@ -342,6 +375,103 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
                 .with(Post::author)
                 .with(expression!("count(*) OVER ()" as i64)),
             (4, POSTS),
+        )
+        .await,
+        read(
+            &lab,
+            "a value of a relation",
+            posts().with(Post::author.select(Author::name)),
+            (4, POSTS),
+        )
+        .await,
+        read(
+            &lab,
+            "how many a relation reaches",
+            authors().with(Author::posts.count()),
+            (4, &[1, 5]),
+        )
+        .await,
+        read(
+            &lab,
+            "what a page of a relation adds up to",
+            authors().with(
+                Author::posts
+                    .order_by(Post::id.desc())
+                    .limit(1)
+                    .aggregate(Post::id.sum()),
+            ),
+            (4, &[1, 5]),
+        )
+        .await,
+        read(
+            &lab,
+            "filtered by a value of a relation",
+            posts().filter(Post::author.select(Author::name).is_not_null()),
+            (4, &[110, 150]),
+        )
+        .await,
+        read(
+            &lab,
+            "ordered by a value of a relation",
+            posts()
+                .order_by(Post::author.select(Author::name).desc().nulls_last())
+                .limit(2),
+            (4, &[110, 150]),
+        )
+        .await,
+        read(
+            &lab,
+            "a value of a relation of a relation",
+            Repo::<Comment>::scoped(Read)
+                .filter(Comment::id.lte(1500) | Comment::id.eq(2100))
+                .with(Comment::post.select(Post::author.select(Author::name))),
+            (
+                6,
+                &[
+                    1000, 1010, 1100, 1110, 1200, 1210, 1300, 1310, 1400, 1410, 1500, 2100,
+                ],
+            ),
+        )
+        .await,
+        read(
+            &lab,
+            "whether a relation reaches one",
+            authors().with(Author::posts.filter(any_of([110, 111, 151, 250])).exists()),
+            (4, &[1, 5]),
+        )
+        .await,
+        stated(
+            &lab,
+            "groups by a value of a relation",
+            || {
+                let groups = authors().group_by(Author::posts.count());
+                groups.with(Author::id.count()).statement()
+            },
+            (4, &[1]),
+        )
+        .await,
+        stated(
+            &lab,
+            "an aggregate of a value of a relation",
+            || authors().aggregate(Author::posts.count().sum()).statement(),
+            (4, &[2]),
+        )
+        .await,
+        read(
+            &lab,
+            "one of a select by a value of a relation",
+            posts().filter(
+                Post::author_id.is_in(
+                    authors()
+                        .filter(
+                            Author::posts
+                                .aggregate(Post::id.max())
+                                .is_in([110, 120, 130, 150]),
+                        )
+                        .select(Author::id),
+                ),
+            ),
+            (6, &[110, 150]),
         )
         .await,
         stated(&lab, "a count", || posts().count().statement(), (2, &[6])).await,
@@ -552,6 +682,85 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             (6, &[1, 110, 150, 5]),
         )
         .await,
+        stated(
+            &lab,
+            "whether there is one, by a value of a relation",
+            || {
+                // One is deleted, one of org 2, one by `bob`, deleted, and one by `eve`, of org 2.
+                let asked = posts().filter(any_of([111, 210, 120, 130]));
+                let known = Post::author.select(Author::id).is_not_null();
+                asked.filter(known).exists().statement()
+            },
+            (4, &[]),
+        )
+        .await,
+        read(
+            &lab,
+            "of everyone's, one of a caller's select by a value of a relation",
+            every().filter(
+                Post::author_id.is_in(
+                    authors()
+                        .filter(
+                            Author::posts
+                                .aggregate(Post::id.max())
+                                .is_in([110, 120, 130, 150]),
+                        )
+                        .select(Author::id),
+                ),
+            ),
+            (5, &[]),
+        )
+        .await,
+        read(
+            &lab,
+            "of a caller's, one of everyone's select by a value of a relation",
+            posts().filter(
+                Post::author_id.is_in(
+                    Repo::<Author>::unscoped()
+                        .filter(
+                            Author::posts
+                                .aggregate(Post::id.max())
+                                .is_in([210, 220, 230, 250]),
+                        )
+                        .select(Author::id),
+                ),
+            ),
+            (4, POSTS_BY_LIVE),
+        )
+        .await,
+        loaded(
+            &lab,
+            "loaded, bounded, and a value of a relation there",
+            Author::posts
+                .order_by(Post::id.desc())
+                .limit(1)
+                .with(Post::comments.count()),
+            (4, POSTS_BY),
+        )
+        .await,
+        loaded(&lab, "linked", Post::tags, (4, &[110, 111, 210])).await,
+        loaded(
+            &lab,
+            "linked, bounded",
+            Post::tags.limit(1),
+            (4, &[110, 111, 210]),
+        )
+        .await,
+        read(
+            &lab,
+            "what a link reaches",
+            posts().filter(Post::tags.exists()),
+            (6, &[110]),
+        )
+        .await,
+        read(
+            &lab,
+            "how many are linked",
+            posts().with(Post::tags.count()),
+            (6, POSTS),
+        )
+        .await,
+        tagged(&lab, "linked to one", Post::pinned_tags, 6).await,
         read(&lab, "unscoped", every(), (1, &[])).await,
         read(
             &lab,
@@ -651,6 +860,25 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let mut update = update.await;
     update.push(format!("{MOVED_TO_BOB}{}", update[0]));
     let by = |id, author| change(id).set(Post::author_id, author);
+    let counted = || {
+        let count = Post::comments.count();
+        expression!("{count}::text" as String)
+    };
+    let update_counted = cases(&lab, || {
+        // `ada`'s, a deleted one, `bob`'s, `eve`'s and org 2's.
+        let found = [110, 111, 120, 130, 210].map(|id| {
+            let change = Repo::<Post>::update(id).set(Post::title, counted());
+            change.statement()
+        });
+        let org = expression!("{2_i64}" as i64);
+        let left = change(110)
+            .set(Post::title, counted())
+            .set(Post::org_id, org);
+        let sent: Result<Vec<_>, _> = found.into_iter().chain([left.statement()]).collect();
+        Ok(sent?.into_iter().flatten().collect())
+    });
+    let mut update_counted = update_counted.await;
+    update_counted.push(format!("{MOVED_TO_BOB}{}", update_counted[0]));
     let update_key = cases(&lab, || {
         // The key is `ada`'s, `bob`'s and `eve`'s, then hers for a post not found.
         let asked = [(110, 1), (110, 2), (110, 3), (111, 1), (120, 1), (210, 1)];
@@ -826,6 +1054,7 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         path("update", update, 5),
         // The author it points to is asked for before.
         path("update, a key", update_key, 7),
+        path("update, a value of a relation", update_counted, 7),
         path("update many", vec![many_alone], 5),
         path("update many, a key", many_key, 7),
         path("update many, what points to them", many_said, 7),
@@ -987,7 +1216,9 @@ fn failing() -> Condition<Post> {
 
 #[tokio::test]
 async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
-    let lab = Lab::holding(BLOG).await;
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute(LINKS).await;
     let own = || For::Caller(ability(of_its_authors));
     let read = unit(lab.pool(), own(), async {
         let posts = Repo::<Post>::scoped(Read).filter(failing()).all().await?;
@@ -1009,6 +1240,69 @@ async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
         Ok(by.collect::<Vec<_>>())
     });
     assert_eq!(joined.await.expect("answers"), [1]);
+    // The tags 5 and 7 are out of reach, as are the links in the places 5 and 7.
+    lab.execute(
+        "INSERT INTO post_tag VALUES (110, 4, 1, 5, false, now()), (110, 6, 2, 7, false, NULL)",
+    )
+    .await;
+    let reader = For::Caller(ability(|rules| {
+        rules.tenant(1).can(Read, (Post, Tag, PostTag));
+    }));
+    let linked = unit(lab.pool(), reader, async {
+        let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.asc());
+        let tag =
+            || -> Condition<Tag> { condition!("1 / (({Tag::id} - 5) * ({Tag::id} - 7)) = 0") };
+        let link = || -> Condition<PostTag> {
+            condition!("1 / (({PostTag::position} - 5) * ({PostTag::position} - 7)) = 0")
+        };
+        let mut told = Vec::new();
+        for relation in [
+            Post::tags.filter(tag()),
+            Post::tags.filter(link()),
+            Post::tags.filter(tag()).limit(1),
+            Post::tags.filter(link()).limit(1),
+        ] {
+            let read = posts().with(relation.clone()).all().await?;
+            told.push(
+                read.iter()
+                    .filter(|(_, tags)| !tags.is_empty())
+                    .map(|(post, _)| post.id)
+                    .collect(),
+            );
+            told.push(
+                posts()
+                    .filter(relation.exists())
+                    .select(Post::id)
+                    .all()
+                    .await?,
+            );
+            assert_eq!(
+                Repo::<Tag>::scoped(Read)
+                    .of(relation, 110)
+                    .select(Tag::id)
+                    .all()
+                    .await?,
+                [1]
+            );
+        }
+        told.push(
+            posts()
+                .filter(Post::tags.has(tag()))
+                .select(Post::id)
+                .all()
+                .await?,
+        );
+        told.push(
+            posts()
+                .filter(Post::tags.has(link()))
+                .select(Post::id)
+                .all()
+                .await?,
+        );
+        Ok(told)
+    });
+    let linked: Vec<Vec<i64>> = linked.await.expect("answers");
+    assert!(linked.iter().all(|told| *told == [110]), "{linked:?}");
     let write = unit(lab.pool(), own(), async {
         let changed = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
         let first = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
@@ -1153,6 +1447,9 @@ async fn a_generated_column_fails_no_row_read_beside_another() {
             };
             let notes = || Repo::<Noted>::scoped(Read);
             let posts = || Repo::<Weighed>::scoped(Read);
+            // A value of each is asked by itself, by workers of its own under half of these plans.
+            let few = || notes().filter(Noted::id.lt(10_000));
+            let weight = || Noted::post.select(Weighed::weight);
             let ways: Vec<(&str, Asking)> = vec![
                 ("beside", all_of(notes().with(Noted::post))),
                 (
@@ -1162,6 +1459,52 @@ async fn a_generated_column_fails_no_row_read_beside_another() {
                 (
                     "beside a value",
                     all_of(notes().select(Noted::id).with(Noted::post)),
+                ),
+                (
+                    "a value of the one",
+                    all_of(few().with(Noted::post.select(Weighed::weight))),
+                ),
+                (
+                    "a value of the one of one beside",
+                    all_of(few().with(Noted::replied.with(weight()))),
+                ),
+                (
+                    "a value of the one beside",
+                    all_of(few().with(Noted::post).with(weight())),
+                ),
+                (
+                    "in an order by a value of the one",
+                    all_of(few().order_by(weight().desc().nulls_last()).limit(9)),
+                ),
+                (
+                    "filtered by a value of the one",
+                    all_of(few().filter(weight().gte(0) | weight().is_null())),
+                ),
+                (
+                    "groups by a value of the one",
+                    groups(few().group_by(weight())),
+                ),
+                (
+                    "the most of a value of the one",
+                    sent(few().aggregate(weight().max())),
+                ),
+                (
+                    "whether the one meets a condition",
+                    all_of(few().with(Noted::post.has(Weighed::weight.gte(0)))),
+                ),
+                (
+                    "in an order by a condition",
+                    all_of(posts().order_by(Weighed::weight.gte(0).desc())),
+                ),
+                (
+                    "locked by a value of the one",
+                    sent(few().filter(weight().gte(0)).for_update().all()),
+                ),
+                (
+                    "a value of the one through a select",
+                    all_of(few().filter(
+                        Noted::post_id.is_in(few().select(Noted::post.select(Weighed::id))),
+                    )),
                 ),
                 (
                     "beside one locked",
@@ -1199,6 +1542,134 @@ async fn a_generated_column_fails_no_row_read_beside_another() {
         match read.await {
             Ok(read) => assert!(read.iter().any(|(_, post)| post.is_some())),
             Err(why) => failed.push(format!("{plan}: everyone's: {why:?}")),
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Another reading of `post_tag`, of posts that weigh what the server computes.
+#[entity(table = "post_tag")]
+struct Filing {
+    #[column(key)]
+    post_id: i64,
+    #[relation(on_delete = cascade)]
+    post: BelongsTo<Weighed>,
+    #[column(key)]
+    tag_id: i64,
+    #[relation(on_delete = cascade)]
+    tag: BelongsTo<Theme>,
+    #[column(tenant)]
+    org_id: i64,
+    position: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+/// Another reading of `tag`, on those posts.
+#[entity(table = "tag")]
+struct Theme {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    #[relation(key = (tag_id, post_id))]
+    posts: BelongsToMany<Weighed, Filing>,
+    deleted_at: Option<Timestamp>,
+}
+
+/// The row a link points to is joined to it, and needed: a row out of reach is computed for none.
+#[tokio::test]
+async fn a_generated_column_fails_no_row_read_through_a_link() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute(
+        "ALTER TABLE post ADD weight bigint
+             GENERATED ALWAYS AS (coalesce(1 / ((id - 130) * (id - 131)), 0)) VIRTUAL;
+         INSERT INTO post (id, org_id, author_id, slug, title, created_at, updated_at)
+             SELECT id, 1, 1, id, 'One', now(), now() FROM generate_series(1000, 1099) AS id;
+         INSERT INTO post_tag SELECT id, 1 + id % 3, 1, id % 7 FROM generate_series(1000, 1099) AS id;
+         ANALYZE",
+    )
+    .await;
+    let by_relation = || Weighed::author.has(Author::org_id.eq(1));
+    let by_select = || {
+        let ours = Repo::<Author>::unscoped().filter(Author::org_id.eq(1));
+        Weighed::author_id.is_in(ours.select(Author::id))
+    };
+    let policies: [&dyn Fn() -> Condition<Weighed>; 2] = [&by_relation, &by_select];
+    let mut failed = Vec::new();
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for (asks, when) in policies.iter().enumerate() {
+            let own = || {
+                For::Caller(ability(|rules| {
+                    rules.can(Read, (Author, Theme, Filing));
+                    rules.can(Read, Weighed).when(when());
+                }))
+            };
+            let themes = || Repo::<Theme>::scoped(Read);
+            let light = || Weighed::weight.gte(0);
+            let heaviest = || Weighed::weight.desc();
+            let weight = || Filing::post.select(Weighed::weight);
+            let share =
+                || expression!("1 / (({Weighed::id} - 130) * ({Weighed::id} - 131))" as i64);
+            let ways: Vec<(&str, Asking)> = vec![
+                ("linked", all_of(themes().with(Theme::posts))),
+                (
+                    "linked, with the link and what is beside the row",
+                    all_of(themes().with(Theme::posts.with(Filing).with(Weighed::author))),
+                ),
+                (
+                    "linked, kept by it",
+                    all_of(themes().with(Theme::posts.filter(light()))),
+                ),
+                (
+                    "linked, in its order",
+                    all_of(themes().with(Theme::posts.order_by(heaviest()))),
+                ),
+                (
+                    "linked, bounded in its order",
+                    all_of(themes().with(Theme::posts.order_by(heaviest()).limit(2))),
+                ),
+                (
+                    "linked, with a value computed of it",
+                    all_of(themes().with(Theme::posts.with(share()))),
+                ),
+                (
+                    "linked, bounded, with a value computed of it",
+                    all_of(themes().with(Theme::posts.limit(2).with(share()))),
+                ),
+                (
+                    "a value of the links",
+                    all_of(themes().with(Theme::posts.aggregate(weight().max()))),
+                ),
+                (
+                    "whether one meets it",
+                    all_of(themes().filter(Theme::posts.has(light()))),
+                ),
+                (
+                    "whether one of the first meets it",
+                    all_of(themes().filter(Theme::posts.limit(2).has(light()))),
+                ),
+                (
+                    "of one",
+                    all_of(Repo::<Weighed>::scoped(Read).of(Theme::posts.filter(light()), 1)),
+                ),
+                (
+                    "of one, in its order",
+                    all_of(Repo::<Weighed>::scoped(Read).of(Theme::posts.order_by(heaviest()), 1)),
+                ),
+                (
+                    "for rows read",
+                    Box::pin(async move {
+                        let read = themes().all().await?;
+                        Repo::<Theme>::load(read, Theme::posts).await.map(drop)
+                    }),
+                ),
+            ];
+            for (said, way) in ways {
+                if let Err(why) = unit(lab.pool(), own(), way).await {
+                    failed.push(format!("{plan}: {asks}: {said}: {why:?}"));
+                }
+            }
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
@@ -1599,6 +2070,9 @@ fn half_told() -> Ability {
         org.can(Read, Post).when(Post::author_id.eq(1));
         org.can(Read, Author).fields((Author::id, Author::name));
         org.can(Read, Comment).fields((Comment::id, Comment::body));
+        org.can(Read, Tag).fields((Tag::id, Tag::author_id));
+        org.can(Read, PostTag)
+            .fields((PostTag::post_id, PostTag::tag_id));
         org.can(Read, Note).fields((Note::id, Note::post_id));
         org.can(Read, Sheet);
         org.can((Create, Update, Delete), Post)
@@ -1652,7 +2126,7 @@ fn all_of<E: Entity, R: Send + 'static>(select: RepoSelect<E, R>) -> Asking {
     Box::pin(async { select.all().await.map(drop) })
 }
 
-fn groups<R: Send + 'static>(groups: RepoGroupBy<Post, R>) -> Asking {
+fn groups<E: Entity, R: Send + 'static>(groups: RepoGroupBy<E, R>) -> Asking {
     Box::pin(async { groups.all().await.map(drop) })
 }
 
@@ -1774,6 +2248,108 @@ const WAYS: &[Way] = &[
         "a value beside a row of a relation",
         |every| all_of(rows::<Author>(every).with(Author::posts.with(upper()))),
         SLUG,
+    ),
+    (
+        "how many of some a relation reaches",
+        |every| all_of(rows::<Author>(every).with(Author::posts.filter(by_slug()).count())),
+        SLUG,
+    ),
+    (
+        "how many of the first of them",
+        |every| {
+            let first = Author::posts.order_by(Post::slug.asc()).limit(1);
+            all_of(rows::<Author>(every).with(first.count()))
+        },
+        SLUG,
+    ),
+    (
+        "what a relation adds up to",
+        |every| all_of(rows::<Author>(every).select(Author::posts.aggregate(Post::slug.max()))),
+        SLUG,
+    ),
+    (
+        "a text of a relation",
+        |every| {
+            let last = expression!("max(slug)" as Option<String>);
+            all_of(rows::<Author>(every).with(Author::posts.aggregate(last)))
+        },
+        SLUG,
+    ),
+    (
+        "a filter by a value of the one",
+        |every| all_of(rows(every).filter(Author::latest_post.select(Post::slug).eq("p1"))),
+        SLUG,
+    ),
+    (
+        "an order by a value of the one",
+        |every| {
+            let slug = Author::latest_post.select(Post::slug);
+            all_of(rows::<Author>(every).order_by(slug.asc().nulls_last()))
+        },
+        SLUG,
+    ),
+    (
+        "a value of the one of one beside",
+        |every| {
+            let slug = Author::latest_post.select(Post::slug);
+            all_of(rows::<Post>(every).with(Post::author.with(slug)))
+        },
+        SLUG,
+    ),
+    (
+        "whether each meets a condition",
+        |every| all_of(rows::<Post>(every).with(by_slug())),
+        SLUG,
+    ),
+    (
+        "an order by a condition",
+        |every| all_of(rows(every).order_by(by_slug().desc())),
+        SLUG,
+    ),
+    (
+        "groups by a condition",
+        |every| groups(rows::<Post>(every).group_by(by_slug())),
+        SLUG,
+    ),
+    (
+        "whether a relation reaches one of some",
+        |every| all_of(rows::<Author>(every).with(Author::posts.filter(by_slug()).exists())),
+        SLUG,
+    ),
+    (
+        "a value of the one of a select",
+        |every| {
+            let slugs = rows::<Author>(every).select(Author::latest_post.select(Post::slug));
+            all_of(rows(every).filter(Post::title.is_in(slugs)))
+        },
+        SLUG,
+    ),
+    (
+        "the column a relation goes by",
+        |every| groups(rows::<Post>(every).group_by(Post::comments.count())),
+        &["post_id"],
+    ),
+    (
+        "what is added up of a relation",
+        |every| sent(rows::<Post>(every).aggregate(Post::comments.count().sum())),
+        &["post_id"],
+    ),
+    (
+        "what an update computes from a relation",
+        |every| {
+            let banned = Post::author.select(Author::banned);
+            let banned = expression!("coalesce({banned}::text, 'none')" as String);
+            asked!(every, Post, update(110).set(Post::title, banned))
+        },
+        &["banned"],
+    ),
+    (
+        "what an update of many finds by a relation",
+        |every| {
+            let few = Post::comments.count().lt(2);
+            asked!(every, Post, update_many(few).set(Post::title, "New"))
+        },
+        &["post_id"],
     ),
     (
         "the rows of a walk",
@@ -1934,6 +2510,46 @@ const WAYS: &[Way] = &[
         "a relation's filter",
         |every| all_of(rows::<Author>(every).filter(Author::latest_post.has(by_slug()))),
         SLUG,
+    ),
+    (
+        "the order of what is linked",
+        |every| all_of(rows::<Post>(every).with(Post::tags)),
+        &["position"],
+    ),
+    (
+        "which links, and the order of the rows they reach",
+        |every| all_of(rows::<Post>(every).with(Post::pinned_tags)),
+        &["pinned", "name"],
+    ),
+    (
+        "what is linked to one",
+        |every| all_of(rows::<Tag>(every).of(Post::tags, 110)),
+        &["position"],
+    ),
+    (
+        "what a row linked holds",
+        |every| all_of(rows::<Post>(every).filter(Post::tags.has(Tag::name.eq("a")))),
+        &["name"],
+    ),
+    (
+        "what a link holds",
+        |every| all_of(rows::<Post>(every).filter(Post::tags.has(PostTag::pinned.eq(true)))),
+        &["pinned"],
+    ),
+    (
+        "what links add up to",
+        |every| all_of(rows::<Post>(every).with(Post::tags.aggregate(PostTag::position.max()))),
+        &["position"],
+    ),
+    (
+        "what the rows linked add up to",
+        |every| {
+            all_of(
+                rows::<Post>(every)
+                    .with(Post::tags.aggregate(PostTag::tag.select(Tag::name).max())),
+            )
+        },
+        &["name"],
     ),
     (
         "a relation there is",
@@ -2287,6 +2903,54 @@ const ASKED_OF_LIVE_ROWS: &[Ask] = &[
     ("a relation beside", |every| {
         all_of(rows::<Author>(every).with(Author::posts.filter(before_the_last())))
     }),
+    ("a condition as a value", |every| {
+        let rows = rows(every).order_by(before_the_last().desc());
+        all_of(rows.with(before_the_last()))
+    }),
+    ("groups by a condition", |every| {
+        groups(rows(every).group_by(before_the_last()))
+    }),
+    ("whether a relation reaches one", |every| {
+        let light = || Author::posts.has(before_the_last());
+        all_of(rows::<Author>(every).order_by(light().asc()).with(light()))
+    }),
+    ("how many a relation reaches", |every| {
+        let light = || Author::posts.filter(before_the_last()).count();
+        let authors = rows::<Author>(every).filter(light().gte(0));
+        all_of(authors.order_by(light().desc()).with(light()))
+    }),
+    ("what a relation adds up to", |every| {
+        let most = || Author::posts.aggregate(past_the_last().max());
+        let authors = rows::<Author>(every).filter(most().is_null() | most().lt(0));
+        all_of(authors.order_by(most().asc().nulls_last()).select(most()))
+    }),
+    ("what a page of a relation adds up to", |every| {
+        let page = Author::posts.order_by(past_the_last().asc()).limit(2);
+        all_of(rows::<Author>(every).with(page.aggregate(past_the_last().sum())))
+    }),
+    ("a value of the one", |every| {
+        let last = || Author::latest_post.select(past_the_last());
+        let authors = rows::<Author>(every).filter(last().is_distinct_from(7));
+        all_of(authors.order_by(last().asc().nulls_last()).with(last()))
+    }),
+    ("groups by what a relation adds up to", |every| {
+        let most = Author::posts.aggregate(past_the_last().max());
+        groups(rows::<Author>(every).group_by(most))
+    }),
+    ("the most a relation adds up to", |every| {
+        let most = Author::posts.aggregate(past_the_last().max());
+        sent(rows::<Author>(every).aggregate(most.max()))
+    }),
+    ("an update by a relation", |every| {
+        let light = Author::posts.filter(before_the_last()).count();
+        let named = expression!("{light}::text" as String);
+        let light = Author::posts.filter(before_the_last()).count();
+        asked!(
+            every,
+            Author,
+            update_many(light.gte(0)).set(Author::name, named)
+        )
+    }),
     ("a relation from a row", |every| {
         all_of(rows::<Post>(every).of(Author::posts.filter(before_the_last()), 5))
     }),
@@ -2410,7 +3074,8 @@ fn nowhere() -> DatabasePool {
 
 #[tokio::test]
 async fn a_column_a_grant_leaves_out_is_asked_for_by_no_statement() {
-    let lab = Lab::holding(BLOG).await;
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
     for (said, asks, withheld) in WAYS {
         let asked = unit(nowhere(), For::Caller(half_told()), asks(false)).await;
         let Err(Failed::Repo(refused)) = asked else {
@@ -2698,6 +3363,141 @@ async fn a_rule_asks_a_select_of_everyones_rows() {
                 "{place}, deleted, locked: {locked}"
             );
         }
+    }
+}
+
+/// The author of 150, found from it: `mal`, 5.
+fn its_author() -> RepoSelect<Author, i64> {
+    let of = Repo::<Author>::unscoped().of(Post::author, 150);
+    of.select(Author::id)
+}
+
+/// A rule asks what a relation reaches from one row by `.of(..)` as by `has`: deleting that row, or one
+/// it reaches, opens nothing and lifts nothing.
+#[tokio::test]
+async fn deleting_what_a_rule_reaches_from_one_row_opens_nothing_and_lifts_nothing() {
+    let policies: [Policy; 4] = [
+        (
+            || barred(Post::author_id.is_in(its_author())),
+            &[110, 120, 130, 140],
+            &[110, 120, 130, 140],
+        ),
+        (
+            || opened(Post::author_id.is_null() | Post::author_id.not_in(its_author())),
+            &[100, 110, 120, 130, 140],
+            &[100, 110, 120, 130, 140],
+        ),
+        (|| opened(Post::author_id.is_in(its_author())), &[150], &[]),
+        (
+            || {
+                let his = Repo::<Post>::unscoped().of(Author::posts, 5);
+                opened(Post::id.is_in(his.select(Post::id)))
+            },
+            &[150],
+            &[],
+        ),
+    ];
+    for (place, (policy, before, after)) in policies.into_iter().enumerate() {
+        let mut lab = Lab::holding(BLOG).await;
+        for (left, deletes) in [
+            (before, "UPDATE post SET deleted_at = now() WHERE id = 150"),
+            (after, "UPDATE author SET deleted_at = now()"),
+            (after, "SELECT 1"),
+        ] {
+            for locked in [false, true] {
+                let read = Repo::<Post>::with_tombstones(Read).order_by(Post::id.asc());
+                let read = read.filter(any_of([100, 110, 120, 130, 140, 150]));
+                let read = read.select(Post::id);
+                let read = unit(lab.pool(), For::Caller(policy()), async {
+                    match locked {
+                        true => read.for_update().all().await,
+                        false => read.all().await,
+                    }
+                });
+                let read = read.await.expect("answers");
+                assert_eq!(read, left, "{place}, locked: {locked}, then {deletes}");
+            }
+            lab.execute(deletes).await;
+        }
+    }
+    // The one chosen gives its place to the next once it is deleted.
+    let posts = Repo::<Post>::unscoped;
+    let latest = || posts().of(Author::latest_post, 1).select(Post::id);
+    let last = || {
+        let last = Author::posts.order_by(Post::id.desc()).limit(1);
+        posts().of(last, 1).select(Post::id)
+    };
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("UPDATE post SET deleted_at = NULL").await;
+    for chosen in [&latest as &dyn Fn() -> RepoSelect<Post, i64>, &last] {
+        for policy in [
+            opened(Post::id.is_in(chosen())),
+            opened(Post::id.not_in(chosen())),
+            barred(Post::id.is_in(chosen())),
+        ] {
+            let read = Repo::<Post>::scoped(Read).select(Post::id);
+            let read = unit(lab.pool(), For::Caller(policy), read.all()).await;
+            let refused = format!("{:?}", read.expect_err("a refusal"));
+            let why = "a rule asks no relation with an order or a bound";
+            assert!(refused.contains(why), "{refused}");
+        }
+    }
+}
+
+/// By the links of a row as by `has`: 110 and 120 are filed under the tag 1, 130 was.
+#[tokio::test]
+async fn deleting_a_tag_or_a_link_a_rule_goes_by_opens_nothing_and_lifts_nothing() {
+    let filed = || {
+        let posts = Repo::<Post>::unscoped().of(Tag::posts, 1);
+        posts.select(Post::id)
+    };
+    let has = || Post::tags.has(Tag::id.eq(1));
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute(
+        "DELETE FROM post_tag; INSERT INTO post_tag VALUES (110, 1, 1, 0, true, NULL), \
+         (120, 1, 1, 0, true, NULL), (130, 1, 1, 0, true, now())",
+    )
+    .await;
+    for (opens, deletes) in [
+        (&[110, 120][..], "UPDATE tag SET deleted_at = now()"),
+        (&[], "UPDATE post_tag SET deleted_at = now()"),
+        (&[], "SELECT 1"),
+    ] {
+        let all = [110, 120, 130, 140];
+        for (place, (policy, left)) in [
+            (barred(Post::id.is_in(filed())), &[140][..]),
+            (barred(has()), &[140]),
+            (opened(Post::id.not_in(filed())), &[140]),
+            (opened(!has()), &[140]),
+            (opened(Post::id.is_in(filed())), opens),
+            (opened(has()), opens),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let read = Repo::<Post>::scoped(Read).filter(any_of(all));
+            let read = read.order_by(Post::id.asc()).select(Post::id).all();
+            let read = unit(lab.pool(), For::Caller(policy), read).await;
+            let read = read.expect("answers");
+            assert_eq!(read, left, "{place}, then {deletes}");
+        }
+        lab.execute(deletes).await;
+    }
+    let first = || {
+        let posts = Repo::<Post>::unscoped().of(Tag::posts.limit(1), 1);
+        posts.select(Post::id)
+    };
+    for policy in [
+        opened(Post::id.is_in(first())),
+        opened(Post::id.not_in(first())),
+        barred(Post::id.is_in(first())),
+    ] {
+        let read = Repo::<Post>::scoped(Read).select(Post::id);
+        let read = unit(lab.pool(), For::Caller(policy), read.all()).await;
+        let refused = format!("{:?}", read.expect_err("a refusal"));
+        let why = "a rule asks no relation with an order or a bound";
+        assert!(refused.contains(why), "{refused}");
     }
 }
 

@@ -322,6 +322,71 @@ async fn a_request_the_transport_refuses_is_answered_without_what_it_carried() {
     }
 }
 
+/// A body that cannot be read is its client's failure, on a mount with a place
+/// left as on a full one, and its message served whole otherwise.
+#[tokio::test]
+async fn a_body_that_cannot_be_read_is_refused_alike_whether_or_not_the_mount_is_full() {
+    for full in [false, true] {
+        let app = listening_on(nest_rs_mcp::McpConfig {
+            max_concurrent_sessions: 1,
+            max_request_body_bytes: 1024,
+            ..nest_rs_mcp::McpConfig::default()
+        })
+        .await;
+        let session = match full {
+            true => Some(nest_rs_testing::mcp::open_session(app.http(), LISTENING, None).await),
+            false => None,
+        };
+        let logs = nest_rs_testing::LogCapture::install();
+        let post = || {
+            app.http()
+                .post(LISTENING)
+                .header("host", "localhost")
+                .header("accept", "application/json, text/event-stream")
+                .content_type("application/json")
+        };
+        let frames = |last| {
+            nest_rs_http::Body::from_stream(futures_util::stream::iter([
+                Ok(nest_rs_http::Bytes::from(vec![b' '; 1024])),
+                last,
+            ]))
+        };
+        for (body, status, detail) in [
+            (
+                frames(Err(std::io::Error::other("zzqx reset"))),
+                StatusCode::BAD_REQUEST,
+                "the body stream failed",
+            ),
+            (
+                frames(Ok("{".into())),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the body is larger than 1024 bytes",
+            ),
+        ] {
+            let refused = post().body(body).send().await;
+            refused.assert_status(status);
+            let said = refused.0.into_body().into_string().await.expect("a body");
+            let problem: serde_json::Value = serde_json::from_str(&said).expect("a problem");
+            assert_eq!(problem["detail"], detail, "full: {full}, {said}");
+        }
+        logs.expect_none(nest_rs_http::target::HTTP, "request failed");
+
+        let session = match session {
+            Some(session) => session,
+            None => nest_rs_testing::mcp::open_session(app.http(), LISTENING, None).await,
+        };
+        let served = nest_rs_testing::mcp::post_message(
+            app.http(),
+            LISTENING,
+            Some(&session),
+            None,
+            &request("tools/list", serde_json::json!({})),
+        )
+        .await;
+        served.assert_status(StatusCode::OK);
+    }
+}
+
 /// rmcp's transport refuses some requests in constant sentences, quoting
 /// nothing the request carried — a missing `Accept`, a body not typed JSON, a
 /// missing or unknown session, a body past the cap, the `_meta` keys the
@@ -439,7 +504,7 @@ async fn a_transport_refusal_quoting_nothing_keeps_its_sentence() {
     assert_eq!(
         detail(oversized).await,
         (
-            "Payload Too Large: request body exceeds 256 bytes".into(),
+            "the body is larger than 256 bytes".into(),
             "CONTENT_TOO_LARGE".into(),
         ),
     );

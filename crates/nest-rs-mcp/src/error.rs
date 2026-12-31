@@ -755,9 +755,6 @@ const TRANSPORT_SENTENCES: [&str; 14] = [
     "Method Not Allowed",
 ];
 
-/// rmcp's refusal of a body past the cap, the configured cap between the two.
-const TOO_LARGE: (&str, &str) = ("Payload Too Large: request body exceeds ", " bytes");
-
 /// rmcp 3.11's JSON-RPC refusals, word for word, that quote nothing the request
 /// carried.
 const TRANSPORT_MESSAGES: [&str; 8] = [
@@ -785,12 +782,7 @@ const REQUIRED_META_KEYS: [&str; 2] = [
 /// `text`, when it is one of rmcp's transport refusals quoting nothing the
 /// request carried.
 pub(crate) fn transport_sentence(text: &str) -> Option<&str> {
-    if TRANSPORT_SENTENCES.contains(&text) {
-        return Some(text);
-    }
-    let (opening, closing) = TOO_LARGE;
-    let cap = text.strip_prefix(opening)?.strip_suffix(closing)?;
-    (!cap.is_empty() && cap.bytes().all(|byte| byte.is_ascii_digit())).then_some(text)
+    TRANSPORT_SENTENCES.contains(&text).then_some(text)
 }
 
 /// Whether `message` is one of rmcp's JSON-RPC transport refusals quoting
@@ -939,11 +931,7 @@ mod tests {
         for kept in TRANSPORT_SENTENCES {
             assert_eq!(transport_sentence(kept), Some(kept));
         }
-        let too_large = "Payload Too Large: request body exceeds 4194304 bytes";
-        assert_eq!(transport_sentence(too_large), Some(too_large));
         for refused in [
-            "Payload Too Large: request body exceeds marked bytes",
-            "Payload Too Large: request body exceeds  bytes",
             "Bad Request: Unsupported MCP-Protocol-Version: marked",
             "Not Found: Session not found marked",
             "not found: session not found",

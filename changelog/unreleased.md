@@ -1971,6 +1971,9 @@ A developer runs it on their own machine, like every other provider
   `extract_with_limit` in an `anyhow` route. Also fixed on 7.x after 7.2.0, where a `500` stated
   by hand stands too.
   ([Keeping a failure from the client](https://nestrs.dev/main/http/#keeping-a-failure-from-the-client))
+- `/mcp` answers a request's body it cannot read `400`, `408` or `413`, whether or not its
+  sessions are all taken. It answered `500` to one cut on the way with a place left. The `detail`
+  of its `413` reads as every other route's. Also fixed on 7.x after 7.2.0.
 - A form's next part asked for while the one before is still held, two parts kept in a `Vec` for
   instance, answers `500` on every route, its line saying to read or drop the first. It answered
   the client `400` where the route returned the failure as it came. Also fixed on 7.x after 7.2.0.

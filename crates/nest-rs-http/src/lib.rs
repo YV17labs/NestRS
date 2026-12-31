@@ -301,7 +301,7 @@ pub mod __private {
     pub use crate::vary::vary_on;
     pub use crate::versioning::{VersionLocation, declared_versions, version_location};
     pub use crate::view::with_view;
-    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, PipeSpec, ValidateProbe};
+    pub use nest_rs_pipes::__private::{PipeError, PipeSpec, rules};
 
     pub use tracing;
 

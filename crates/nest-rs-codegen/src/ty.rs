@@ -229,7 +229,7 @@ pub fn last_segment_ident(path: &syn::Path) -> &Ident {
 
 /// Short label for a dependency type in diagnostics: the last path segment
 /// with its type arguments, each read the same way, or `dyn Trait` for a trait
-/// object, or the token rendering otherwise.
+/// object, a tuple read element by element, or the token rendering otherwise.
 pub fn type_label(ty: &Type) -> String {
     match ty {
         Type::Path(tp) => path_label(&tp.path),
@@ -242,6 +242,11 @@ pub fn type_label(ty: &Type) -> String {
                 Some(name) => format!("dyn {name}"),
                 None => quote!(#ty).to_string(),
             }
+        }
+        Type::Tuple(tuple) => {
+            let elements: Vec<_> = tuple.elems.iter().map(type_label).collect();
+            let one = if elements.len() == 1 { "," } else { "" };
+            format!("({}{one})", elements.join(", "))
         }
         _ => quote!(#ty).to_string(),
     }
@@ -696,6 +701,10 @@ mod tests {
             "Pair<Left, Vec<Right>>"
         );
         assert_eq!(type_label(&parse_quote!(app::Plain)), "Plain");
+        assert_eq!(
+            type_label(&parse_quote!(Vec<(a::Date, (b::City,))>)),
+            "Vec<(Date, (City,))>"
+        );
         assert_eq!(type_label(&parse_quote!(dyn app::Store<u8>)), "dyn Store");
     }
 

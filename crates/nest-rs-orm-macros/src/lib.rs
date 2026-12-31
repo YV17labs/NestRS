@@ -106,6 +106,13 @@ mod seeder;
 /// - `filter = Comment::hidden.eq(false)` — those of them it is of.
 /// - `order_by = Comment::created_at.desc()` — the order they are read in.
 ///
+/// `BelongsToMany<Tag, PostTag>` reaches the rows of `Tag` that the rows of `PostTag` link to this
+/// one, by the `BelongsTo` that `PostTag` declares to either. Its `#[relation(…)]` takes `filter` and
+/// `order_by`, of a column of either entity, and:
+///
+/// - `key = (post_id, tag_id)` — the two columns of `PostTag`, the one that points here first; each
+///   entity's name and `_id` when unsaid.
+///
 /// The entity gets `Clone` and `Debug`, as `NewPost` does, and one constant per column and per
 /// relation, under the field's name and visibility: a method of the entity cannot take a
 /// column's name. A condition asks something of the rows a relation finds,

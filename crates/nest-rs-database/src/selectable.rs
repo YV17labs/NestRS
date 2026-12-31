@@ -1,6 +1,7 @@
 //! [`Selectable`] — the values a select answers in the place of its rows.
 
 use crate::column::Column;
+use crate::condition::Condition;
 use crate::criteria::Criteria;
 use crate::entity::Entity;
 use crate::expression::Expression;
@@ -47,6 +48,15 @@ impl<E, T: ColumnType> Selectable<E> for Expression<E, T> {
     }
 }
 
+/// Whether each meets it, `false` where it is unknown, as `filter` takes it.
+impl<E> Selectable<E> for Condition<E> {
+    type Value = bool;
+
+    fn chosen(self, asked: &mut Criteria) -> ReadAs<Self::Value> {
+        asked.answer(self.met())
+    }
+}
+
 /// What `group_by` takes of the rows of `E`.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is no key of a group of `{E}`",
@@ -58,6 +68,8 @@ pub trait Groupable<E>: Selectable<E> {}
 impl<E, T: ColumnType<Scalar: Ordered>> Groupable<E> for Column<E, T> {}
 
 impl<E, T: ColumnType<Scalar: Ordered>> Groupable<E> for Expression<E, T> {}
+
+impl<E> Groupable<E> for Condition<E> {}
 
 /// What a group of rows of `E` answers beside its keys and what was added to them, an `R`.
 #[diagnostic::on_unimplemented(
@@ -82,6 +94,14 @@ where
 
     fn aggregated(self, read: ReadAs<R>, asked: &mut Criteria) -> ReadAs<Self::Row> {
         read.then(asked.answer(self.into()))
+    }
+}
+
+impl<E, R: RowWith<bool> + 'static> Aggregated<E, R> for Condition<Rows<E>> {
+    type Row = R::Row;
+
+    fn aggregated(self, read: ReadAs<R>, asked: &mut Criteria) -> ReadAs<Self::Row> {
+        read.then(asked.answer(self.met()))
     }
 }
 

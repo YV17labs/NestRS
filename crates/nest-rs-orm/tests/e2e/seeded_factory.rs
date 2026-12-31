@@ -236,7 +236,9 @@ seeds!(joined, JoinedSeeder, async {
         CommentFactory::new().insert_many(2),
         PostFactory::new().insert(),
     );
-    (posts?, comments?, post?);
+    posts?;
+    comments?;
+    post?;
     Ok(())
 });
 

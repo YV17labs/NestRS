@@ -144,6 +144,8 @@ mod lease;
 #[cfg(feature = "postgres")]
 mod leftover;
 #[cfg(feature = "postgres")]
+mod link;
+#[cfg(feature = "postgres")]
 mod literal;
 #[cfg(feature = "postgres")]
 mod loadable;
@@ -173,6 +175,8 @@ mod read_as;
 mod reference;
 #[cfg(feature = "postgres")]
 mod relation;
+#[cfg(feature = "postgres")]
+mod relation_criteria;
 #[cfg(feature = "postgres")]
 mod relation_info;
 #[cfg(feature = "postgres")]
@@ -238,6 +242,7 @@ mod unseen_commit;
 mod url;
 #[cfg(feature = "postgres")]
 mod value;
+mod withheld;
 #[cfg(feature = "postgres")]
 mod writable;
 
@@ -262,12 +267,13 @@ pub mod __private {
 
     pub use crate::error::{is_in_doubt, said_above_doubt};
     pub use crate::executor::{
-        InstalledSavepoint, installed_scope, with_executor, with_job_executor,
-        with_request_executor,
+        InstalledSavepoint, SettlingSavepoint, installed_scope, with_executor, with_job_executor,
+        with_request_executor, withheld_rows,
     };
     pub use crate::held_work::giving_up;
     pub use crate::unit::{current_unit, run_unit_bounded};
     pub use crate::unseen_commit::{Unseen, unheard, watched};
+    pub use crate::withheld::{AskedRow, WithheldRows};
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;
 
@@ -312,6 +318,7 @@ pub mod __private {
         key::Key,
         lease::Lease,
         leftover::{Leftover, leftovers, needed},
+        link::{Link, LinksOf},
         literal::{Literal, Slot},
         loadable::{Loadable, RowOf},
         loading::Loading,
@@ -325,14 +332,18 @@ pub mod __private {
         read_as::ReadAs,
         reference::Reference,
         relation::{Finds, FoundBy, OfSelect, Relation, found, pointed, pointing, target},
-        relation_info::{InverseInfo, RelationInfo},
-        relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
+        relation_criteria::RelationCriteria,
+        relation_info::{InverseInfo, LinkInfo, RelationInfo},
+        relation_kind::{
+            AskedBy, BelongsTo, BelongsToMany, ByLink, ByRow, HasMany, HasOne, RelationKind,
+            ToMany, ToOne,
+        },
         row_condition::RowCondition,
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_lock::{IfHeld, RowLock},
         row_reader::RowReader,
-        row_with::{Adds, Lengthens, RowWith},
+        row_with::{Adds, Lengthens, LengthensRelated, RowWith},
         rows::{Extreme, Rows, Summed},
         selectable::{Aggregated, Answered, Groupable, Grouped, Selectable},
         settable::{Granted, InGroup, Inserting, Kept, OfRows, Settable, Whose},

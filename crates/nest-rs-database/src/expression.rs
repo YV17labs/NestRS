@@ -6,12 +6,15 @@ use std::marker::PhantomData;
 use crate::asked_columns::{AskedColumns, words};
 use crate::column::Column;
 use crate::column_name::ColumnName;
+use crate::condition::Node;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::order::Nulls;
+use crate::relation::Related;
+use crate::rows::SUM_OF_INTEGERS;
 use crate::sql::Sql;
 use crate::subquery::Subquery;
 use crate::table;
-use crate::value::{ColumnType, Value};
+use crate::value::{ColumnType, SqlType, Value};
 
 /// A value of one row, as a statement writes it.
 #[derive(Clone, PartialEq)]
@@ -38,7 +41,14 @@ pub enum Expr {
     Given(ColumnName),
     /// The one value a select answers.
     Select(Box<Subquery>),
+    /// The one value asked of the rows a relation reaches from it.
+    Related(Box<Related>),
+    /// Whether it meets a condition, an unknown being a no.
+    Met(Box<Node>),
 }
+
+const MET_OF_A_RULE: &str = "a rule asks a condition by `filter` or by `has`, and never answers one as a \
+                             value: it is false once a row it looks for is deleted, which would open it";
 
 impl Expr {
     /// The value of `column`.
@@ -66,6 +76,7 @@ impl Expr {
         match self {
             Self::Caseless(_) => true,
             Self::Select(select) => select.is_caseless(),
+            Self::Related(related) => related.asked.is_caseless(),
             _ => false,
         }
     }
@@ -92,23 +103,41 @@ impl Expr {
             Self::Sure(_, slots) => slots.iter().any(Self::can_fail),
             Self::Written(..) | Self::Virtual(_) => true,
             Self::Select(select) => select.can_fail(),
+            Self::Related(related) => related.can_fail(),
+            Self::Met(node) => node.can_fail(),
         }
+    }
+
+    /// Whether it holds a sum of integers, whose cast fails past an `i64`: a relation is added up for each
+    /// row, before its reader is asked, while a select adds up those it reaches alone.
+    pub(crate) fn casts(&self) -> bool {
+        self.says(|texts| texts == SUM_OF_INTEGERS)
     }
 
     /// Whether it is computed from a window, which is over the rows a statement finds.
     pub(crate) fn is_window(&self) -> bool {
-        let over = |text: &&str| words(text).any(|word| word.eq_ignore_ascii_case("over"));
+        self.says(|texts| {
+            let mut words = texts.iter().flat_map(|text| words(text));
+            words.any(|word| word.eq_ignore_ascii_case("over"))
+        })
+    }
+
+    /// Whether the texts of a value it is computed from are `said`, those of a select and of a relation
+    /// aside.
+    pub(crate) fn says(&self, said: fn(&[&'static str]) -> bool) -> bool {
         match self {
             Self::Value(_)
             | Self::Column(_)
             | Self::Virtual(_)
             | Self::Given(_)
-            | Self::Select(_) => false,
-            Self::Caseless(held) | Self::Literal(held) => held.is_window(),
-            Self::Position(list, held) => list.is_window() || held.is_window(),
+            | Self::Select(_)
+            | Self::Related(_) => false,
+            Self::Caseless(held) | Self::Literal(held) => held.says(said),
+            Self::Position(list, held) => list.says(said) || held.says(said),
             Self::Written(texts, slots) | Self::Sure(texts, slots) => {
-                texts.iter().any(over) || slots.iter().any(Self::is_window)
+                said(texts) || slots.iter().any(|slot| slot.says(said))
             }
+            Self::Met(node) => node.says(said),
         }
     }
 
@@ -124,6 +153,8 @@ impl Expr {
             Self::Written(_, slots) | Self::Sure(_, slots) => {
                 slots.iter().for_each(|slot| slot.columns(columns));
             }
+            Self::Related(related) => columns.push(related.near),
+            Self::Met(node) => node.columns(columns),
             Self::Value(_) | Self::Given(_) | Self::Select(_) => {}
         }
     }
@@ -148,6 +179,8 @@ impl Expr {
                 slots.iter().for_each(|slot| slot.asks(entity, columns));
             }
             Self::Select(select) => select.asks(columns),
+            Self::Related(related) => related.asks(entity, columns),
+            Self::Met(node) => node.asks(entity, columns),
             Self::Value(_) | Self::Given(_) => {}
         }
     }
@@ -157,6 +190,16 @@ impl Expr {
         match self {
             Self::Column(name) | Self::Virtual(name) => Some(*name),
             _ => None,
+        }
+    }
+
+    /// Whether it is a column its table keeps, or the same in lower case: null of a row that is not
+    /// there, and computed of any without fail.
+    pub(crate) fn is_kept(&self) -> bool {
+        match self {
+            Self::Column(_) => true,
+            Self::Caseless(held) => held.is_kept(),
+            _ => false,
         }
     }
 
@@ -179,6 +222,16 @@ impl Expr {
             }
             Self::Given(name) => sql.given(name),
             Self::Select(select) => table::scalar(*select, sql),
+            Self::Related(related) => table::valued(*related, sql),
+            Self::Met(_) if sql.is_ruled() => {
+                sql.bind(Value::Refused(SqlType::Bool, MET_OF_A_RULE));
+            }
+            Self::Met(node) => {
+                // `IS` binds less than an operator does: bare, it would be asked of a whole comparison.
+                sql.push("((");
+                node.write(sql);
+                sql.push(") IS TRUE)");
+            }
             Self::Position(list, held) => {
                 sql.push("pg_catalog.array_position(");
                 list.write(sql);

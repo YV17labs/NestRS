@@ -38,7 +38,7 @@ error[E0277]: this key holds a `std::string::String`, and the row it points to i
 note: required by a bound in `nest_rs::database::__private::found`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |
-   | pub const fn found<K: RelationKind, N, F: ColumnType>(key: Column<K::To, F>) -> ColumnName
+   | pub const fn found<K: RelationKind, N, F: ColumnType>(key: Column<K::Found, F>) -> ColumnName
    | where
    |     F::Scalar: Finds<N>,
    |                ^^^^^^^^ required by this bound in `found`
@@ -55,9 +55,9 @@ error[E0308]: mismatched types
    = note: expected struct `Condition<Post>`
               found struct `Condition<Author>`
 note: method defined here
-  --> $WORKSPACE/crates/nest-rs-database/src/criteria.rs
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_criteria.rs
    |
-   |     pub fn filter<E>(&mut self, condition: Condition<E>) {
+   |     pub fn filter<K: AskedBy<X, By>, X, By>(&mut self, condition: Condition<X>) {
    |            ^^^^^^
 
 error[E0308]: mismatched types
@@ -72,9 +72,9 @@ error[E0308]: mismatched types
    = note: expected struct `OrderBy<Post, _>`
               found struct `OrderBy<Author, nest_rs::database::__private::Said>`
 note: method defined here
-  --> $WORKSPACE/crates/nest-rs-database/src/criteria.rs
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_criteria.rs
    |
-   |     pub fn order_by<E, N: NullsSaid>(&mut self, order: OrderBy<E, N>) {
+   |     pub fn order_by<K: AskedBy<X, By>, X, By, N: NullsSaid>(&mut self, order: OrderBy<X, N>) {
    |            ^^^^^^^^
 
 error[E0277]: the column may be null — say `.nulls_first()` or `.nulls_last()`
@@ -87,13 +87,13 @@ error[E0277]: the column may be null — say `.nulls_first()` or `.nulls_last()`
    |                           ^^^^ nothing says where its nulls go
    |
    = help: the trait `nest_rs::database::__private::NullsSaid` is not implemented for `nest_rs::database::__private::Unsaid`
-note: required by a bound in `nest_rs::database::__private::Criteria::order_by`
-  --> $WORKSPACE/crates/nest-rs-database/src/criteria.rs
+note: required by a bound in `nest_rs::database::__private::RelationCriteria::order_by`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_criteria.rs
    |
-   | impl Criteria {
+   | impl RelationCriteria {
 ...
-   |     pub fn order_by<E, N: NullsSaid>(&mut self, order: OrderBy<E, N>) {
-   |                           ^^^^^^^^^ required by this bound in `Criteria::order_by`
+   |     pub fn order_by<K: AskedBy<X, By>, X, By, N: NullsSaid>(&mut self, order: OrderBy<X, N>) {
+   |                                                  ^^^^^^^^^ required by this bound in `RelationCriteria::order_by`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: this key holds a `i64`, and the row it points to is found by a `(i64, std::string::String)`
@@ -108,7 +108,7 @@ error[E0277]: this key holds a `i64`, and the row it points to is found by a `(i
 note: required by a bound in `nest_rs::database::__private::found`
   --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
    |
-   | pub const fn found<K: RelationKind, N, F: ColumnType>(key: Column<K::To, F>) -> ColumnName
+   | pub const fn found<K: RelationKind, N, F: ColumnType>(key: Column<K::Found, F>) -> ColumnName
    | where
    |     F::Scalar: Finds<N>,
    |                ^^^^^^^^ required by this bound in `found`

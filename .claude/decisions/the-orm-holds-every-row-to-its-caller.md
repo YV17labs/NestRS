@@ -34,24 +34,27 @@ of its builders and of `RowRules` says how each is written.
   accident.
 - A rule's relation finds live rows alone where finding one opens, and deleted ones too where
   finding one bars: in a `cannot`, or under a `!`, two of which undo each other, through every
-  relation nested in it. Read alike in both, a denial was lifted by a soft delete of the row it
-  names, which the one it bars may be allowed to do.
+  relation nested in it, whether `has` asks it or `.of(..)` in a select. Read alike in both, a denial was
+  lifted by a soft delete of the row it names, which the one it bars may be allowed to do.
 - A select inside a statement reads the rows its own word says, `scoped`, `with_tombstones` or
   `unscoped()`, in the unit of the statement around, whose word says nothing for it, nor its own for that
   one. The same holds of each side of a union.
 - A rule asks a select of everyone's rows alone, for the reason a relation of its is of everyone's: one
   of a caller's is refused, at any depth. Where it bars, it reads the deleted rows too.
 - A rule asks no select that has a bound, groups or an aggregate, and no relation with an order or a bound,
-  whichever way it stands. `strikes.count().lt(1)` and the latest post being a draft open where few are
+  by `has` or by `.of(..)`, whichever way it stands. `strikes.count().lt(1)` and the latest post being a draft open where few are
   found, or where one is not: deleting a row would open what it closes. What is left, `is_in` of a plain
-  select, `has` and `exists`, opens fewer rows once one is deleted.
+  select, `has` and `exists`, opens fewer rows once one is deleted. So a rule asks a relation by the
+  last two alone: never by a value of it, null or one less once a row is deleted, nor by a condition
+  answered as a value, `false` then.
 - A row out of reach fails nothing its caller asks. The server asks the conditions of a `WHERE` in
   the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition
   and in an order; what cannot is a closed list, `Node::can_fail`, whose `match` a new kind of
   condition must enter. A virtual column can, since PostgreSQL 18 computes it as it reads it, and one
   its table stores cannot: the entity says which, `#[column(generated = virtual)]` or
-  `#[column(generated)]`, and the boot holds it to the table. What a group computes is fenced in its
+  `#[column(generated)]`, and the boot holds it to the table. So can what a relation adds up of integers,
+  which is cast to an `i64`. What a group computes is fenced in its
   place, and so is what a select inside a statement answers (`the-orm-selects-values.md`).
 - A deleted row fails nothing either, whoever asks, an unscoped statement as one whose grant asks
   nothing: a filter's `CASE` holds that the row is live. An index of the live rows on what the filter

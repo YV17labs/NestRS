@@ -208,7 +208,12 @@ impl<E: Entity, W> RepoInsert<E, W> {
                 return self.kept(new).map(Insertion::New);
             }
             let met = Statement::rows(entity, reached.clone(), held.clone());
-            if let Some(met) = lease.one(met, entity, E::read).await? {
+            let mut met = lease.answered(met, E::read).await?;
+            // One alone holds a unique key: beside it, a snapshot shows the one erased since.
+            if met.len() > 1 {
+                return Err(lease.lost(LOST).into());
+            }
+            if let Some(met) = met.pop() {
                 return Ok(Insertion::Existing(met));
             }
             unwritten(lease, self.scope, entity, asked, None).await?;

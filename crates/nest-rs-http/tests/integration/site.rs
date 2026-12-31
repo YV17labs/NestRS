@@ -1,5 +1,6 @@
 //! What a site makes of an answer no client is sent: an interim status is its
-//! unit's failure, answered `500` and rolled back, whoever wrote it.
+//! unit's failure, answered `500` and rolled back, whoever wrote it; and of a reply
+//! whose row refused, answered with the refusal's status whatever its wrapper set.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -7,10 +8,13 @@ use nest_rs_core::{
     Caught, ExceptionFilter, Interceptor, Layer, Next, Outcome, UnitContext, async_trait,
 };
 use nest_rs_core::{injectable, interceptor, module};
-use nest_rs_http::{HttpError, HttpView, Response, StatusCode, controller, routes};
+use nest_rs_http::{
+    Created, HttpConfig, HttpCors, HttpError, HttpView, IntoResponse, Json, Response, StatusCode,
+    controller, header, routes,
+};
 use nest_rs_testing::LogCapture;
 
-use crate::boot;
+use crate::{boot, boot_on};
 
 /// The line a refused interim answer files.
 const REFUSED: &str = "a response carried an interim status; answered 500";
@@ -301,5 +305,239 @@ async fn the_chain_behind_an_errors_interim_status_is_filed_naming_its_route() {
                 ]
             );
         }
+    }
+}
+
+/// A wire row the caller's grants refuse, as one refuses while it is written.
+#[derive(schemars::JsonSchema)]
+struct Refusing;
+
+impl serde::Serialize for Refusing {
+    fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+        use nest_rs_core::__private::{AnswerRefusal, RefusedAnswer, refuse_answer};
+
+        refuse_answer(RefusedAnswer::new(
+            AnswerRefusal::Withheld,
+            "widgets",
+            "row_not_granted",
+            |_, _, _| {},
+        ));
+        Err(serde::ser::Error::custom("refused"))
+    }
+}
+
+/// Answers a refused row in place of the handler.
+#[injectable]
+#[derive(Default, Layer)]
+struct Replacing;
+
+#[async_trait]
+impl Interceptor for Replacing {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let _replaced = next.run(cx).await?;
+        let created = Created::at(7, Json(Refusing)).into_response();
+        Ok(HttpView::of(cx)?.respond(created))
+    }
+}
+
+/// Answers a refused row over the handler's failure.
+#[injectable]
+#[derive(Default, Layer)]
+struct Recovering;
+
+#[async_trait]
+impl ExceptionFilter for Recovering {
+    type Exception = dyn std::error::Error + Send + Sync;
+
+    async fn catch(&self, _: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught {
+        let created = Created::at(7, Json(Refusing)).into_response();
+        HttpView::of(cx).map_or(Caught::Declined, |view| {
+            Caught::Answered(view.respond(created))
+        })
+    }
+}
+
+/// Writes a header over whatever the rest of the unit answered, as a session writes its cookie,
+/// and a status over a success.
+#[interceptor(stage = unit)]
+#[derive(Default, Layer)]
+struct Heading;
+
+#[async_trait]
+impl Interceptor for Heading {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let outcome = next.run(cx).await;
+        if let Some(reply) = HttpView::of(cx)?.response_mut() {
+            let value = reply.status().as_str().parse().expect("a header's value");
+            reply.headers_mut().insert(HEADED, value);
+            if outcome.is_ok() {
+                reply.set_status(StatusCode::ACCEPTED);
+            }
+        }
+        outcome
+    }
+}
+
+/// The header an interceptor around the reply writes, holding the status it read.
+const HEADED: &str = "x-headed";
+
+/// A refused reply whose route wrote headers naming the row, and had it cached.
+fn headed_reply() -> Response {
+    let mut reply = Json(Refusing).into_response();
+    reply.set_status(StatusCode::SEE_OTHER);
+    for (name, value) in [
+        (header::LOCATION, "/widgets/7"),
+        (header::ETAG, "\"7\""),
+        (header::CACHE_CONTROL, "public, max-age=60"),
+        (header::SET_COOKIE, "last=7"),
+    ] {
+        let value = value.parse().expect("a header's value");
+        reply.headers_mut().insert(name, value);
+    }
+    reply
+}
+
+#[controller(path = "/refused")]
+struct RefusedController;
+
+#[routes]
+impl RefusedController {
+    #[post("/created")]
+    #[public]
+    async fn created(&self) -> Created<Json<Refusing>> {
+        Created::at(7, Json(Refusing))
+    }
+
+    #[post("/coded")]
+    #[public]
+    #[http_code(202)]
+    async fn coded(&self) -> Json<Refusing> {
+        Json(Refusing)
+    }
+
+    #[post("/paired")]
+    #[public]
+    async fn paired(&self) -> (StatusCode, Json<Refusing>) {
+        (StatusCode::ACCEPTED, Json(Refusing))
+    }
+
+    #[post("/layered")]
+    #[public]
+    #[use_interceptors(Auditing)]
+    async fn layered(&self) -> Created<Json<Refusing>> {
+        Created::at(7, Json(Refusing))
+    }
+
+    #[post("/headed")]
+    #[public]
+    async fn headed(&self) -> Response {
+        headed_reply()
+    }
+
+    #[post("/failed")]
+    #[public]
+    async fn failed(&self) -> Result<&'static str, HttpError> {
+        Err(HttpError::from_response(headed_reply()))
+    }
+
+    #[post("/failed-layered")]
+    #[public]
+    #[use_interceptors(Auditing)]
+    async fn failed_layered(&self) -> Result<&'static str, HttpError> {
+        Err(HttpError::from_response(headed_reply()))
+    }
+
+    #[post("/replaced")]
+    #[public]
+    #[use_interceptors(Replacing)]
+    async fn replaced(&self) -> &'static str {
+        "written"
+    }
+
+    #[post("/recovered")]
+    #[public]
+    #[use_exception_filters(Recovering)]
+    async fn recovered(&self) -> Result<&'static str, HttpError> {
+        Err(HttpError::from_status(StatusCode::CONFLICT))
+    }
+}
+
+#[module(providers = [Auditing, Recovering, Replacing, RefusedController, RecordedUnits])]
+struct RefusedModule;
+
+/// No unit of work.
+#[module(providers = [Auditing, Recovering, Replacing, RefusedController])]
+struct BareRefusedModule;
+
+#[module(imports = [RefusedModule], providers = [Heading])]
+struct HeadedRefusedModule;
+
+#[tokio::test]
+async fn a_reply_whose_row_refused_answers_403_and_rolls_back_whatever_status_wraps_it() {
+    let client = boot::<RefusedModule>().await;
+    for shape in [
+        "created",
+        "coded",
+        "paired",
+        "layered",
+        "headed",
+        "failed",
+        "failed-layered",
+        "replaced",
+        "recovered",
+    ] {
+        let answer = client.post(format!("/refused/{shape}")).send().await;
+
+        assert_eq!(answer.0.status(), StatusCode::FORBIDDEN, "{shape}");
+        let heads = answer.0.headers();
+        for name in [header::LOCATION, header::ETAG, header::SET_COOKIE] {
+            assert_eq!(heads.get(&name), None, "{shape}: {name}");
+        }
+        // The edge's own: a refusal is kept by no cache.
+        assert_eq!(heads[header::CACHE_CONTROL], "no-store", "{shape}");
+        assert_eq!(settled(), [false], "{shape}");
+    }
+}
+
+#[tokio::test]
+async fn a_header_a_layer_writes_over_a_refused_reply_goes_out_with_the_refusal() {
+    let client = boot::<HeadedRefusedModule>().await;
+    for shape in ["layered", "replaced", "recovered"] {
+        let answer = client.post(format!("/refused/{shape}")).send().await;
+
+        assert_eq!(answer.0.status(), StatusCode::FORBIDDEN, "{shape}");
+        let heads = answer.0.headers();
+        assert_eq!(heads.get(header::LOCATION), None, "{shape}");
+        // It read the refusal, and not the reply refused.
+        assert_eq!(heads.get(HEADED).expect(shape), "403", "{shape}");
+        assert_eq!(settled(), [false], "{shape}");
+    }
+}
+
+/// An `Err` carrying it crosses its site: with no unit of work and no layer, the edge replaces it,
+/// under CORS.
+#[tokio::test]
+async fn a_refused_reply_an_error_carries_is_answered_under_the_cors_policy() {
+    const ORIGIN: &str = "https://app.example";
+    let cors = HttpCors {
+        origins: vec![ORIGIN.into()],
+        ..HttpCors::default()
+    };
+    let config = HttpConfig {
+        cors: Some(cors),
+        ..HttpConfig::default()
+    };
+    let client = boot_on::<BareRefusedModule>(config).await;
+    let asked = client
+        .post("/refused/failed")
+        .header(header::ORIGIN, ORIGIN);
+    let answer = asked.send().await;
+
+    assert_eq!(answer.0.status(), StatusCode::FORBIDDEN);
+    let heads = answer.0.headers();
+    assert_eq!(heads[header::ACCESS_CONTROL_ALLOW_ORIGIN], ORIGIN);
+    assert_eq!(heads[header::CACHE_CONTROL], "no-store");
+    for name in [header::LOCATION, header::ETAG, header::SET_COOKIE] {
+        assert_eq!(heads.get(&name), None, "{name}");
     }
 }

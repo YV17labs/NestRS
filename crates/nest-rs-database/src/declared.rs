@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::ptr;
 
 use crate::condition::Node;
-use crate::criteria::Criteria;
 use crate::expression::Expr;
+use crate::relation_criteria::RelationCriteria;
 use crate::value::{SqlType, Value};
 
 /// What a relation asks of the rows it reaches, whoever asks for them.
@@ -14,7 +14,7 @@ pub struct Declared {
     /// The relation that does, after its entity: `Author.posts`.
     pub name: &'static str,
     /// What it asks.
-    pub asks: fn(&mut Criteria),
+    pub asks: fn(&mut RelationCriteria),
 }
 
 const ENDLESS: &str = "what this relation declares asks for it again, and never ends: ask its \
@@ -44,10 +44,10 @@ impl Drop for Asked {
 impl Declared {
     /// Ask it of `of`. One whose filter asks for it again would overflow the stack, which ends the
     /// process: that is refused where its statement is sent.
-    pub(crate) fn ask(&'static self, of: &mut Criteria) {
+    pub(crate) fn ask(&'static self, of: &mut RelationCriteria) {
         let Some(_asked) = self.asked() else {
             let refused = Expr::Value(Value::Refused(SqlType::Bool, ENDLESS));
-            return of.conditions.push(Node::Holds(refused));
+            return of.found.conditions.push(Node::Holds(refused));
         };
         (self.asks)(of);
     }
@@ -71,7 +71,7 @@ impl Declared {
     /// `Room.doors asks Room.doors`.
     pub(crate) fn endless(&'static self) -> Option<String> {
         ASKING.with_borrow_mut(|asking| asking.endless = None);
-        self.ask(&mut Criteria::new());
+        self.ask(&mut RelationCriteria::new(None));
         ASKING.with_borrow_mut(|asking| asking.endless.take())
     }
 }

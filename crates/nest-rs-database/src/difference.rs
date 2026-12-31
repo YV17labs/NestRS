@@ -4,10 +4,12 @@ use std::fmt;
 
 use nest_rs_core::__private::LineSafe;
 
+use crate::column_name::ColumnName;
 use crate::column_size::ColumnSize;
 use crate::declared::Declared;
 use crate::entity::EntityInfo;
 use crate::on_delete::OnDelete;
+use crate::relation_criteria::RelationCriteria;
 use crate::relation_info::{InverseInfo, RelationInfo};
 use crate::sql::quoted;
 use crate::table;
@@ -84,6 +86,9 @@ pub enum Differing {
     /// Several rows of its entity may point to one by this column, after its table, and the relation
     /// of this name says neither that there is one nor which.
     SeveralRows(&'static str, String),
+    /// Several rows of the entity that links them may link one pair by the relation of this name: it, and the
+    /// two fields it goes by.
+    SeveralLinks(&'static str, &'static str, [&'static str; 2]),
     /// What the relation of this name declares never ends, these asking for one another.
     Endless(&'static str, String),
     /// No foreign key does what this one says.
@@ -107,7 +112,9 @@ pub struct BackShape {
     from: &'static str,
     /// The column they would point by, after its table.
     by: String,
-    /// The one they would point to.
+    /// The entity one of whose rows they would point to.
+    entity: &'static str,
+    /// The column of that one, after its table.
     to: String,
     /// The field they do point to instead, where they do.
     instead: Option<&'static str>,
@@ -208,30 +215,60 @@ fn not_a_key(relation: &RelationInfo) -> Option<(Option<usize>, Differing)> {
     ))
 }
 
+/// That no relation of the entity whose rows `inverse` finds says its column `by` points to the one `entity`
+/// has at `to`.
+fn unsaid(
+    inverse: &InverseInfo,
+    by: ColumnName,
+    (entity, to): (&'static EntityInfo, usize),
+) -> Option<Differing> {
+    let (from, to) = ((inverse.target)(), entity.columns[to].name);
+    let mut keys = table::keys(from).iter();
+    let by_it = keys.find(|(place, _)| from.columns[*place].name == by);
+    let said = by_it.map(|(_, (_, relation))| relation);
+    let here = said.filter(|said| (said.target)().table == entity.table);
+    let found = here.map(|here| here.found_by().name);
+    if found == Some(to) {
+        return None;
+    }
+    Some(Differing::NoRelationBack(BackShape {
+        name: inverse.name,
+        from: from.name,
+        by: from.column(by),
+        entity: entity.name,
+        to: entity.column(to),
+        // The relation of a link takes no `to`.
+        instead: found.filter(|_| inverse.link.is_none()).and_then(|found| {
+            let mut columns = entity.columns.iter();
+            Some(columns.find(|column| column.name == found)?.field)
+        }),
+    }))
+}
+
 /// What `inverse` says of the rows that point to one of `entity`'s, and that their own entity does
-/// not: that they do, by a relation of theirs, and that one alone does where it is written as one.
+/// not: that they do, by a relation of theirs, that one alone does where it is written as one, and that one
+/// alone links a pair.
 fn ill_pointed(
     entity: &'static EntityInfo,
     inverse: &'static InverseInfo,
 ) -> Vec<(Option<usize>, Differing)> {
-    let (target, to) = ((inverse.target)(), entity.columns[inverse.to].name);
-    let by = table::keys(target).iter();
-    let mut by = by.filter(|(place, _)| target.columns[*place].name == inverse.key);
-    let by = by.next().map(|(_, (_, relation))| relation);
-    let here = by.filter(|by| (by.target)().table == entity.table);
-    let found = here.map(|here| here.found_by().name);
+    let target = (inverse.target)();
     let mut met = Vec::new();
-    if found != Some(to) {
-        met.push(Differing::NoRelationBack(BackShape {
-            name: inverse.name,
-            from: target.name,
-            by: target.column(inverse.key),
-            to: entity.column(to),
-            instead: found.and_then(|found| {
-                let mut columns = entity.columns.iter();
-                Some(columns.find(|column| column.name == found)?.field)
-            }),
-        }));
+    met.extend(unsaid(inverse, inverse.key, (entity, inverse.to)));
+    if let Some(link) = &inverse.link {
+        let there = (link.target)();
+        met.extend(unsaid(inverse, link.key, (there, there.key[0])));
+        let mut asked = RelationCriteria::new(Some(link.key));
+        if let Some(declared) = (inverse.declared)() {
+            declared.ask(&mut asked);
+        }
+        let pair = [inverse.key, link.key];
+        let pinned = asked.pinned().0.into_iter().map(|(column, _)| column);
+        let held: Vec<_> = pair.into_iter().chain(pinned).collect();
+        if met.is_empty() && !target.tells_apart(&held) {
+            let pair = pair.map(|by| target.columns[target.place(by)].field);
+            met.push(Differing::SeveralLinks(inverse.name, target.name, pair));
+        }
     }
     if inverse.one && !target.is_unique(&[inverse.key]) {
         let by = target.column(inverse.key);
@@ -486,6 +523,7 @@ impl fmt::Display for Difference {
         let at = at.unwrap_or_else(|| match &self.what {
             Differing::NoRelationBack(BackShape { name, .. })
             | Differing::SeveralRows(name, _)
+            | Differing::SeveralLinks(name, ..)
             | Differing::Endless(name, _) => format!("{}.{name}", entity.name),
             _ => entity.name.to_owned(),
         });
@@ -579,14 +617,14 @@ impl fmt::Display for Difference {
             Differing::NoRelationBack(BackShape {
                 from,
                 by,
+                entity,
                 to,
                 instead: None,
                 ..
             }) => write!(
                 f,
                 "no relation points to {to} by {by}: declare it in `{from}` with a \
-                 `BelongsTo<{}>`",
-                entity.name
+                 `BelongsTo<{entity}>`"
             ),
             Differing::NoRelationBack(BackShape {
                 from,
@@ -600,6 +638,11 @@ impl fmt::Display for Difference {
             Differing::SeveralRows(_, by) => write!(
                 f,
                 "{by} is not unique: mark it so, or say which row with `order_by`"
+            ),
+            Differing::SeveralLinks(_, link, [near, far]) => write!(
+                f,
+                "several rows of `{link}` may link one pair: key it by `{near}` and `{far}`, or ask for the \
+                 links themselves with a `HasMany<{link}>`"
             ),
             Differing::Endless(_, ring) => write!(
                 f,

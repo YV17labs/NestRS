@@ -28,6 +28,7 @@ mod ended;
 mod factory;
 #[path = "../harness/lab.rs"]
 mod lab;
+mod link;
 mod migrations;
 mod parents;
 #[path = "../harness/press.rs"]
@@ -36,6 +37,14 @@ mod parents;
     reason = "a row is read whole, and no test looks at all of it"
 )]
 mod press;
+#[path = "../harness/projects.rs"]
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+mod projects;
+mod relation;
+mod relation_criteria;
 mod relay;
 mod repo_aggregate;
 mod repo_chunks;
@@ -49,6 +58,7 @@ mod repo_load;
 mod repo_lock;
 mod repo_scope;
 mod repo_select;
+mod repo_sync;
 mod repo_union;
 mod repo_update;
 mod retry;

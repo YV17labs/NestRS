@@ -34,6 +34,7 @@ mod mutual_tls;
 mod out_of_scope_write;
 mod public_visitor;
 mod queue;
+mod readable;
 mod relational_authz;
 mod repo;
 mod resilience;

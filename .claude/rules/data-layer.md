@@ -359,7 +359,7 @@ another overlaps it, and refuses at the derive what it can read there.
 **A wire row is judged once, on its whole `Model`, where `From<&Model>` builds
 it** (`nest-rs-authz`'s `judged.rs`): the ability installed there decides at
 `Read` which rows the caller may read and which columns, a rule the row cannot
-decide counting as the `Repo` read that admitted it counted it, and as nothing on
+decide counting as the last statement of `Repo` that reached it found it, and as nothing on
 a subscription's push. A column its grants withhold is no value in the row — an
 `Option` column, or one `#[expose(nullable)]` declares, reads `None` — so no shape
 a body puts the row in ships it; a grant on `Read` or `Manage` withholding any
@@ -618,9 +618,12 @@ What a statement asks of its rows goes to `RepoScope` as its `Criteria`, held to
 may read: a new field of one does not compile until `asks` answers for it. A group is written by
 `by_group` alone, and a select inside a statement by `inner` alone, each of which fences what a row can
 fail (`.claude/decisions/the-orm-selects-values.md`); a new place for a select answers `asks` for it, and
-ends its `EXISTS` by `closed`.
+ends its `EXISTS` by `closed`. Whose rows a relation reaches is said by the statement that starts,
+`Sql::starting`, or by the select inside it, `inner`, and by nothing in between.
 What a delete takes with it is `RepoDeletion`'s alone. The types hold the filter; review holds that
-a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`. Outside `Repo` and the
+a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`. What links two rows is an entity
+of its own, whose rule is asked beside those of its two ends, and a write through a relation finds its
+links by `LinksOf` alone (`.claude/decisions/the-orm-links-its-rows.md`). Outside `Repo` and the
 migrations, `nest-rs-orm` sends three things alone, and none answers a row of an entity: an advisory
 lock; what `seed` asks before it boots, its lock and whose the database is; and what moves its counted
 columns past the keys a seeder gave (`.claude/decisions/the-orm-seeds-its-database.md`).

@@ -165,3 +165,12 @@ holds one on both sides. It was refused at first, for want of a word to correct 
 **Known limits:** not read are the size of a list's items and the precision of a time, so a number
 rounded in a list is rounded unsaid. A `numeric` whose scale is
 under zero, or past its precision, refuses the boot and has no word: its column is altered.
+
+## 2026-12-31 — what a link goes by
+
+A `BelongsToMany` names two columns of a third entity, and two more refuse the boot. Each of the two is
+pointed to the key of its row by a `BelongsTo` that entity declares, in the sentence of a `HasMany` that
+nothing answers. And a key or a unique index tells one pair from another, by the two columns and those
+the relation's filter holds to one value, or a row would be answered as many times as it is linked
+(`the-orm-links-its-rows.md`). The draft of a migration writes nothing for either: the entity is what is
+corrected.

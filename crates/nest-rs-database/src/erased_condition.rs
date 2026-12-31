@@ -140,7 +140,7 @@ impl Node {
         }
     }
 
-    fn columns(&self, columns: &mut Vec<ColumnName>) {
+    pub(crate) fn columns(&self, columns: &mut Vec<ColumnName>) {
         match self {
             Self::Compare(left, _, right) | Self::Distinct(left, right) => {
                 left.columns(columns);
@@ -161,23 +161,35 @@ impl Node {
         }
     }
 
-    fn pins(&self, pinned: &mut Vec<(ColumnName, Value)>, other: &mut Vec<ColumnName>) {
+    /// Whether all it asks is what [`pins`](Self::pins) says it holds.
+    pub(crate) fn pins_alone(&self) -> bool {
+        match self {
+            Self::Compare(Expr::Column(_), Op::Eq, Expr::Value(_)) => true,
+            Self::All(nodes) => nodes
+                .iter()
+                .all(|node| node.is_said_by(nodes) || node.pins_alone()),
+            _ => false,
+        }
+    }
+
+    /// Whether it is what a group's equality, one of `nodes`, adds: a value is no null.
+    fn is_said_by(&self, nodes: &[Self]) -> bool {
+        let Self::Null(Expr::Column(held), false) = self else {
+            return false;
+        };
+        nodes.iter().any(|node| {
+            matches!(node, Self::Compare(Expr::Column(column), Op::Eq, Expr::Value(_)) if column == held)
+        })
+    }
+
+    pub(crate) fn pins(&self, pinned: &mut Vec<(ColumnName, Value)>, other: &mut Vec<ColumnName>) {
         match self {
             Self::Compare(Expr::Column(column), Op::Eq, Expr::Value(value)) => {
                 pinned.push((*column, value.clone()));
             }
             Self::All(nodes) => {
-                let pins = |held: &ColumnName| {
-                    nodes.iter().any(|node| {
-                        matches!(node, Self::Compare(Expr::Column(column), Op::Eq, Expr::Value(_))
-                            if column == held)
-                    })
-                };
-                for node in nodes {
-                    // What a group's equality adds: a value is no null.
-                    if !matches!(node, Self::Null(Expr::Column(column), false) if pins(column)) {
-                        node.pins(pinned, other);
-                    }
+                for node in nodes.iter().filter(|node| !node.is_said_by(nodes)) {
+                    node.pins(pinned, other);
                 }
             }
             // The row its key points to is asked of, and not the key.

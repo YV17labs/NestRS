@@ -12,6 +12,7 @@ use crate::reference::Reference;
 use crate::relation::Related;
 use crate::row_filter::{Reaches, live_alone};
 use crate::statement::{Binding, Kind, Mark, ReadApart, Reading, RelatedAt, Statement};
+use crate::table::Join;
 use crate::value::{Named, SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
@@ -106,6 +107,8 @@ pub(crate) struct Sql {
     voice: Voice,
     /// Where an insert gives what `.given()` reads, the columns that may be null it leaves unsaid.
     unsaid: Option<Vec<&'static ColumnInfo>>,
+    /// The rows joined to those it reads, which what is written next may read.
+    joined: Vec<Join>,
     /// Whether the rows it finds are locked, as a write's are.
     locks: bool,
     /// The row whose groups are asked for.
@@ -116,26 +119,28 @@ const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives 
                          write has none";
 
 impl Sql {
-    /// The statement on `collection`, the table of `entity`, that `head` starts, which
-    /// `table.rs` alone writes. A row found by a write that changed while it was waited for is asked
-    /// again beside the row it was joined to, and never the one it points to since: nothing is joined
-    /// to it (`.claude/decisions/the-orm-walks-and-locks.md`).
+    /// The statement on the table of `entity` that `head` starts, which `table.rs` alone writes. A row
+    /// found by a write that changed while it was waited for is asked again beside the row it was
+    /// joined to, and never the one it points to since: nothing is joined to it
+    /// (`.claude/decisions/the-orm-walks-and-locks.md`). The rows a relation reaches from it are held to
+    /// `reaches`, except inside a select it holds, or a rule, which say their own.
     pub(crate) fn starting(
         kind: Kind,
         entity: &'static EntityInfo,
-        collection: &'static str,
+        reaches: Reaches,
         head: &'static str,
     ) -> Self {
         Self {
             kind,
-            collection,
+            collection: entity.table.name(),
             text: head.to_owned(),
             bound: Binding::of(entity),
             row: Row::Of(1),
             tables: 1,
-            reaches: live_alone,
+            reaches,
             voice: Voice::Asked,
             unsaid: None,
+            joined: Vec::new(),
             locks: kind == Kind::Write,
             grouped: None,
         }
@@ -226,18 +231,19 @@ impl Sql {
         self.write(format_args!("{}", Selected(row, column)));
     }
 
-    /// Say that each row it answers holds one more that a relation reaches, and what `beside` says is
-    /// read beside that one.
-    pub(crate) fn joined(&mut self, beside: impl FnOnce(&mut Self)) {
+    /// Say that each row it answers holds one more that a relation reaches, found by its column at `by`,
+    /// and what `beside` says is read beside that one.
+    pub(crate) fn joined(&mut self, by: usize, beside: impl FnOnce(&mut Self)) {
         let (place, from) = (self.bound.related.len(), self.width());
         self.bound.related.push(RelatedAt::Joined {
+            by,
             values: 0,
             within: 0,
         });
         beside(self);
         let values = self.width() - from;
         let within = self.bound.related.len() - place - 1;
-        self.bound.related[place] = RelatedAt::Joined { values, within };
+        self.bound.related[place] = RelatedAt::Joined { by, values, within };
     }
 
     /// Say that a statement of its own reads what `related` reaches from the key each row it answers
@@ -356,6 +362,27 @@ impl Sql {
         let around = mem::replace(&mut self.row, row);
         write(self);
         self.row = around;
+    }
+
+    /// Say that `joins` are joined to the rows it reads, each written already.
+    pub(crate) fn joins(&mut self, joins: Vec<Join>) {
+        self.joined.extend(joins);
+    }
+
+    /// The row that `related` reaches from the one read here, where it is joined to it.
+    pub(crate) fn joining(&self, related: &Related) -> Option<Row> {
+        // One that is needed meets what is asked of it: a value of it asks no more.
+        let same = |by: &Related| by == related || by.needed && related.goes_as(by);
+        let same = |join: &&Join| join.near == self.row && same(&join.related);
+        self.joined.iter().find(same).map(|join| join.row)
+    }
+
+    /// What `write` writes, which a row can fail and so reads none of those joined: the server may
+    /// compute it of one before what holds that one to its reader.
+    pub(crate) fn without_joined(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = mem::take(&mut self.joined);
+        write(self);
+        self.joined = around;
     }
 
     /// What `write` writes, what is asked of the row read here being asked of its groups.

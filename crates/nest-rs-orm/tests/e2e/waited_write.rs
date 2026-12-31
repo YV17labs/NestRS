@@ -185,6 +185,23 @@ const BANNED: [Banned; 2] = [
     },
 ];
 
+/// The same, by its author's own value, which no rule asks.
+const ASKED: [Banned; 5] = [
+    BANNED[0],
+    BANNED[1],
+    |is| Post::author.select(Author::banned).eq(is),
+    |is| Post::author.select(Author::banned.eq(is)).eq(true),
+    |is| {
+        let alike = Author::id.eq(Author::id) & Author::banned.eq(true);
+        let banned = Post::author.filter(alike).select(Author::id);
+        if is {
+            banned.is_not_null()
+        } else {
+            banned.is_null()
+        }
+    },
+];
+
 /// One who may do all to the posts of org 1.
 fn of_org_one() -> For {
     caller(|rules| {
@@ -269,7 +286,7 @@ async fn a_grant_reaches_the_row_that_moved_within_it() {
 
 #[tokio::test]
 async fn what_its_caller_asks_is_asked_of_the_row_as_it_is() {
-    for banned in BANNED {
+    for banned in ASKED {
         held(given_meanwhile(TO_KIM, by_condition(), of_org_one, || !banned(true)).await);
         reached(given_meanwhile(TO_ZOE, by_condition(), of_org_one, || banned(false)).await);
     }

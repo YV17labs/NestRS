@@ -63,7 +63,7 @@ where
 
     fn loading(self) -> Result<Loading<L, K::Added<R>>, RepoError> {
         let asked = self.scope.asked().through(&self.relation);
-        let filter = self.scope.reaching(<K::To as Entity>::info(), &asked)?;
+        let filter = self.scope.reaching(<K::Found as Entity>::info(), &asked)?;
         Ok(Loading::new(self.rows, self.relation, filter))
     }
 

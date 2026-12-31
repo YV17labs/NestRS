@@ -6,13 +6,10 @@
 
 use std::sync::Arc;
 
-use nest_rs_authz::__private::install_ability;
-use nest_rs_authz::{Ability, AbilityBuilder, AbilityFactory, Action, AuthzGuard};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard};
 use nest_rs_core::{code, injectable, module};
-use nest_rs_database::__private::with_request_executor;
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
 use nest_rs_http::{EndpointGuards, StatusCode, controller};
-use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{
     Creatable, CrudService, RepoError, SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmModule, Updatable,
     expose,
@@ -25,6 +22,7 @@ use sea_orm::{
 use serde_json::{Value, json};
 
 use crate::always_authenticated::AlwaysAuthenticated;
+use crate::harness::{granting, under};
 
 /// `work_status` is of two words and the table calls it otherwise, so each of a client's
 /// spellings differs from the column a refusal starts from.
@@ -345,21 +343,6 @@ async fn a_mutation_selecting_what_its_write_grant_leaves_out_answers_what_its_c
         "{body}"
     );
     assert_eq!(stored(&conn, row.id).await.title, "second");
-}
-
-/// `work`, in a request unit on the pool under `ability`.
-async fn under<T>(conn: &DatabaseConnection, ability: Ability, work: impl Future<Output = T>) -> T {
-    with_request_executor(
-        SeaOrmExecutor::Pool(conn.clone()).into(),
-        install_ability(Arc::new(ability), work),
-    )
-    .await
-}
-
-fn granting(grants: impl FnOnce(&mut AbilityBuilder)) -> Ability {
-    let mut b = AbilityBuilder::new();
-    grants(&mut b);
-    b.build().expect("valid test ability")
 }
 
 /// What a replacement carries back is no write: it stays out of the statement, and so

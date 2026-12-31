@@ -4,6 +4,7 @@
 use std::mem;
 
 use crate::engine_error::EngineError;
+use crate::entity::Entity;
 use crate::loaded_rows::Following;
 use crate::read_as::ReadAs;
 use crate::statement::{Binding, RelatedAt};
@@ -89,17 +90,37 @@ impl<'r> RowReader<'r> {
 
     /// The row the next relation reaches, as `read` reads it, where there is one.
     pub(crate) fn one<R: 'static>(&mut self, read: &ReadAs<R>) -> Result<Option<R>, EngineError> {
-        let Some(RelatedAt::Joined { values, within }) = self.bound.related.get(self.related)
-        else {
+        let related = self.bound.related.get(self.related);
+        let Some(&RelatedAt::Joined { by, values, within }) = related else {
             return Ok(self.apart(read, true)?.pop());
         };
         self.related += 1;
-        // Its key is never null, which it was found by.
-        if self.passes_nulls(*values) {
+        // Null where no row is joined, while a value computed beside it may not be.
+        if matches!(self.held(by), Some(Value::Null(_))) {
+            self.place += values;
             self.related += within;
             return Ok(None);
         }
         read.read(self).map(Some)
+    }
+
+    /// The row that the next one, a link, points to, as `read` reads it.
+    pub(crate) fn linked<L: Entity, R: 'static>(
+        &mut self,
+        read: &ReadAs<R>,
+    ) -> Result<R, EngineError> {
+        self.place += L::info().columns.len();
+        let row = self.one(read)?;
+        row.ok_or_else(|| self.bound.unreadable(self.place, "nothing"))
+    }
+
+    /// The link its values begin with, which stay to be read.
+    pub(crate) fn link<L: Entity>(&mut self) -> Result<L, EngineError> {
+        let place = mem::take(&mut self.place);
+        let again = mem::replace(&mut self.again, true);
+        let link = L::read(self);
+        (self.place, self.again) = (place, again);
+        link
     }
 
     /// The rows the next relation reaches, each as `read` reads it.

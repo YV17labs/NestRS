@@ -1,4 +1,5 @@
 use nest_rs_authz::__private::Uncontained;
+use nest_rs_authz::Action;
 use sea_orm::sea_query::{Condition, IntoCondition, NullOrdering, Order};
 use sea_orm::{
     DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -7,6 +8,7 @@ use sea_orm::{
 
 use crate::contained::{contained, contained_order, refused};
 use crate::error::RepoError;
+use crate::readable::{Reached, kept_for_replies};
 use crate::repo::Repo;
 
 /// A query [`Repo`] built — [`scoped`](Repo::scoped), an escape such as
@@ -124,6 +126,8 @@ use crate::repo::Repo;
 pub struct RepoSelect<E: EntityTrait> {
     select: Select<E>,
     refused: Option<Uncontained>,
+    /// What it says of who may read its rows, and none for an escape, whose rows nobody asks of.
+    reached: Option<Reached>,
 }
 
 impl<E: EntityTrait> RepoSelect<E> {
@@ -132,6 +136,15 @@ impl<E: EntityTrait> RepoSelect<E> {
         Self {
             select,
             refused: None,
+            reached: None,
+        }
+    }
+
+    /// The query, its rows held to what the caller may `action` by `scope`.
+    pub(crate) fn held_to(self, action: Action, scope: Condition) -> Self {
+        Self {
+            reached: Some(Reached::to(action)),
+            ..self.within(scope)
         }
     }
 
@@ -158,6 +171,7 @@ impl<E: EntityTrait> RepoSelect<E> {
         Self {
             select: self.select.filter(Condition::any()),
             refused: self.refused.or(why),
+            ..self
         }
     }
 
@@ -269,12 +283,22 @@ impl<E: EntityTrait> RepoSelect<E> {
 
     /// Every row the query matches.
     pub async fn all(self) -> Result<Vec<E::Model>, RepoError> {
-        Ok(self.runnable()?.all(&Repo::<E>::conn()?).await?)
+        let reached = self.reached;
+        let rows = self.runnable()?.all(&Repo::<E>::conn()?).await?;
+        if let Some(reached) = reached {
+            kept_for_replies::<E>(reached, &rows).await?;
+        }
+        Ok(rows)
     }
 
     /// The first row the query matches, or `None`.
     pub async fn one(self) -> Result<Option<E::Model>, RepoError> {
-        Ok(self.runnable()?.one(&Repo::<E>::conn()?).await?)
+        let reached = self.reached;
+        let row = self.runnable()?.one(&Repo::<E>::conn()?).await?;
+        if let Some(reached) = reached {
+            kept_for_replies::<E>(reached, row.as_slice()).await?;
+        }
+        Ok(row)
     }
 
     /// How many rows the query matches.

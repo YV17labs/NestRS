@@ -337,9 +337,9 @@ fn a_relation_whose_declaration_asks_itself_is_refused_unsent() {
     let endless = "what this relation declares asks for it again, and never ends: ask its rows' \
                    columns alone";
     // As often as it is asked: none is left behind.
-    for _ in 0..2 {
+    for ask in [Room::doors.exists(), Room::doors.count().gt(1)] {
         let mut asked = Criteria::new();
-        asked.filter(Room::doors.exists());
+        asked.filter(ask);
         let rooms = Statement::rows(Room::info(), RowFilter::unscoped(), asked);
         assert_eq!(refused(&rooms), Some(endless));
     }
@@ -363,10 +363,13 @@ struct Till {
 /// the read of an entity no app imports.
 #[test]
 fn a_row_is_joined_by_a_column_one_row_alone_holds() {
-    assert_eq!(
-        refused(&beside::<Till>(RowFilter::unscoped(), Till::shop)),
-        Some("a relation to one row goes by a column that several may hold: mark it unique")
-    );
+    let several = "a relation to one row goes by a column that several may hold: mark it unique";
+    let joined = beside::<Till>(RowFilter::unscoped(), Till::shop);
+    assert_eq!(refused(&joined), Some(several));
+    let mut asked = Criteria::new();
+    asked.order_by(Till::shop.select(Shop::id).asc().nulls_last());
+    let ordered = Statement::rows(Till::info(), RowFilter::unscoped(), asked);
+    assert_eq!(refused(&ordered), Some(several));
     let bid = beside::<Bid>(RowFilter::unscoped(), Bid::offer.with(Offer::seller));
     assert_eq!(refused(&bid), None);
 }

@@ -1890,7 +1890,7 @@ A developer runs it on their own machine, like every other provider
   mutation undoes it where the `null` reaches the root field, and keeps it where the client
   selected the key, or nullable columns, alone
   ([one unit per operation](https://nestrs.dev/main/database/#graphql-one-unit-per-operation)).
-  Also fixed on 7.x after 7.2.0, but for a creation's reply.
+  Also fixed in 7.2.1, but for a creation's reply.
   ([What a reply shows of a row](https://nestrs.dev/main/authz/#what-a-grant-may-withhold--exposenullable))
   Exposed: since 7.0.0, an app whose `AbilityFactory` lets a caller `Create`, `Update` or
   `Delete` rows it does not let them `Read`, and that answers such a row, where the `Read` grant
@@ -1950,18 +1950,18 @@ A developer runs it on their own machine, like every other provider
   ([What counts as a failure](https://nestrs.dev/main/resilience/#what-counts-as-a-failure))
 - A commit in doubt is seen beneath what hides a failure's cause from a client: a
   `ServiceError::internal_because`, an `.opaque()` on HTTP or WebSocket, a `ReqwestError`. A job
-  answering one was run again, and wrote twice. Also fixed on 7.x after 7.2.0, but for
+  answering one was run again, and wrote twice. Also fixed in 7.2.1, but for
   `ReqwestError`, which 7.x has not.
 - An `atomic` block on the pool whose `COMMIT` was answered answers it as its caller's time ends,
   while what it held runs on: a `transactional = false` job that ends on it succeeds, where a slow
   listener had it dead-lettered in doubt, and a safe request answers in place of a `503`. One that
   goes on past its block, or runs a call beside it, is in doubt there: dead-lettered, or a `500`. A
-  block that sent no statement and held no work leaves nothing in doubt. Also fixed on 7.x after 7.2.0. **Breaking** for a database driver of your own: `run_unit` reads no
+  block that sent no statement and held no work leaves nothing in doubt. Also fixed in 7.2.1. **Breaking** for a database driver of your own: `run_unit` reads no
   `UnhonouredError::IN_DOUBT` off a failed unit's settle, but an `UnseenCommit` its driver held
   (upgrading, step 5).
 - A commit in doubt inside a unit on the pool files one `error` line, where the unit repeated
   the commit's own. A dead-lettered job's says `its commit was not confirmed`, where `did not
-  answer in time` was untrue of a connection lost at once. Also fixed on 7.x after 7.2.0.
+  answer in time` was untrue of a connection lost at once. Also fixed in 7.2.1.
 - Under timeouts shorter than a dial, the pool of our own ORM fills: a dial goes on for the pool
   one second after its caller is cut, where each caller dialled again and left nothing. What
   refuses a dial nobody waits for is said at `warn`. SeaORM's pool is sqlx's, and is as it was.
@@ -1990,7 +1990,7 @@ A developer runs it on their own machine, like every other provider
   more than 64 KiB, and the frame reaching them, past what the store took, and so is a part the
   app skips. With `compression` on, a body that compresses well was held in memory, decoded,
   ahead of a slow store, up to `max_body_bytes` a request; one sent plain was held back by its
-  connection. Also fixed on 7.x after 7.2.0.
+  connection. Also fixed in 7.2.1.
   ([Streaming the file into storage](https://nestrs.dev/main/http/#streaming-the-file-into-storage))
 - A request's own body that is cut, does not decompress or ends inside a form's part answers
   `400`, as an extractor does, and files no line, where the route read it and handed the failure
@@ -2001,22 +2001,22 @@ A developer runs it on their own machine, like every other provider
   `500` is nobody's choice, as over a `Denial`. The `500` of a body read from another service
   stays, with its line, and so does that of a text that is not UTF-8 under
   `into_string().opaque()`, or of a body past the route's own `into_bytes_limit(n)` or
-  `extract_with_limit` in an `anyhow` route. Also fixed on 7.x after 7.2.0, where a `500` stated
+  `extract_with_limit` in an `anyhow` route. Also fixed in 7.2.1, where a `500` stated
   by hand stands too.
   ([Keeping a failure from the client](https://nestrs.dev/main/http/#keeping-a-failure-from-the-client))
 - `/mcp` answers a request's body it cannot read `400`, `408` or `413`, whether or not its
   sessions are all taken. It answered `500` to one cut on the way with a place left. The `detail`
-  of its `413` reads as every other route's. Also fixed on 7.x after 7.2.0.
+  of its `413` reads as every other route's. Also fixed in 7.2.1.
 - A form's next part asked for while the one before is still held, two parts kept in a `Vec` for
   instance, answers `500` on every route, its line saying to read or drop the first. It answered
-  the client `400` where the route returned the failure as it came. Also fixed on 7.x after 7.2.0.
+  the client `400` where the route returned the failure as it came. Also fixed in 7.2.1.
 - A route takes `Result<T>` of any extractor (`body: Result<Json<CreatePost>>`), to answer the
   refusal itself. `FromRequest` said so, and no `#[routes]` compiled one.
 - The global pipe the docs print refuses U+0000 at any depth and alters nothing. The one before
   it trimmed every text at the top of a JSON body, a password too: an app that copied
   `TrimStringsPipe` replaces it, and trims a value with `#[pipe(Trim)]` on its field.
   Whoever registered with a space at either end of their password then signs in without it, or
-  resets it. Also fixed on 7.x after 7.2.0.
+  resets it. Also fixed in 7.2.1.
   ([Running a pipe on every route](https://nestrs.dev/main/pipes/#running-a-pipe-on-every-route))
 - A pass of the outbox's relay, and a call of `push_many`, hold 16 MiB of jobs at most, where
   a hundred large ones took their whole size in memory several times over.
@@ -2059,7 +2059,7 @@ A developer runs it on their own machine, like every other provider
 - A `204`, a `205` and a `304` hold no body, whatever their route wrote. Over HTTP/2 the body went
   out with its `Content-Length`: a client such as curl refused the stream of a `#[http_code(204)]`
   route returning a value, though its unit of work had committed. HTTP/1 sent the body of a `205`.
-  The access line counts `0` for each. Also fixed on 7.x after 7.2.0.
+  The access line counts `0` for each. Also fixed in 7.2.1.
   ([Fixing the status on the route](https://nestrs.dev/main/http/#fixing-the-status-on-the-route))
 - A text redacted against the chain it was built from no longer says a
   driver's sentence twice: where a `SafeLink`'s sentence goes on from its
@@ -2169,6 +2169,7 @@ A developer runs it on their own machine, like every other provider
 - Ctrl-C on `nestrs run` leaves the shell's prompt to the command it runs, and a signal sent to
   `nestrs` alone reaches it: on Unix the command takes the place of `nestrs`, its code included.
 - `nestrs info | head -3`, and any other command whose reader leaves, is done whole: it panicked.
+  Also fixed in 7.2.1.
 - A generator refuses to join a `mod` or an import a test build alone reads, under
   `#[cfg(test)]` or `#[cfg(all(test, …))]`, where it took it for one every build reads.
 - The architecture rules a scaffold writes say that the process's variables, never a
@@ -2231,9 +2232,11 @@ A developer runs it on their own machine, like every other provider
   longer there.
 - `EphemeralDatabase` never drops a database whose test still runs, where a test past five
   minutes lost its own to the next one that opened; what a killed run left still goes then.
+  Also fixed in 7.2.1.
   ([Booting on a throwaway database](https://nestrs.dev/main/testing/#booting-on-a-throwaway-database))
 - A `#[config]` its `schema(function = "…")` refuses names its namespace,
-  `<PREFIX>_HTTP__*`, where the boot error named a variable `__ALL__` nothing reads.
+  `<PREFIX>_HTTP__*`, where the boot error named a variable `__ALL__` nothing reads. Also fixed in
+  7.2.1.
 - A refused GraphQL argument is spelled along its own type: an input's key takes that input's
   spelling, and one under a JSON scalar, a `Json<T>` or a map, stays as its rules name it, where it
   took the spelling of any other input serving that word. **Breaking** for a client reading such a
@@ -2243,4 +2246,4 @@ A developer runs it on their own machine, like every other provider
 - `nestrs g` writes a file it changes beside it, then puts it in its place, so a full disk or an
   error half way leaves what was there, where it left the file cut. It is still written in place
   where no other can take its place: mounted alone, of several hard links, or of an owner the
-  sandbox does not map. Also fixed on 7.x after 7.2.0.
+  sandbox does not map. Also fixed in 7.2.1.

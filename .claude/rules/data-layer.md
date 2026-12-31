@@ -423,10 +423,12 @@ it is of a row, `Undecidable` where the row alone does not tell, and enters `nes
 `truth.rs`; `hold`, by which a condition reads a row, is written by `#[entity]` alone; what a column
 is on every wire is its type's `WireType`, never a branch of a macro; and each field a GraphQL object
 gains asks whom its row was judged for. What the row does not tell, the database says: a row is read by
-`Entity::read` alone, and a statement answering whole rows writes them by `reading`; what is not known
-is withheld; an answer that outlives its request's own learns apart, by `answered_apart` or
-`AnswersApart`; a unit, a block and an attempt each open `BlockNotes`, which forget the rows they
-opened unless they are settled as kept, once the server answered; and a `Node` is told only where `decide` always decides it, which `truth.rs` holds.
+`Entity::read` alone, and a statement answering whole rows writes them by `reading`, by `answered_to`
+where it locks, whose null says that the row changed while it was waited for: `Lease::read` asks
+again before anything reads it; what is not known is withheld; an answer that outlives its request's
+own learns apart, by `answered_apart` or `AnswersApart`; a unit, a block and an attempt each open
+`BlockNotes`, which forget the rows they opened unless they are settled as kept, once the server
+answered; and a `Node` is told only where `decide` always decides it, which `truth.rs` holds.
 
 **A dispatched method answers no `Model`**, `#[expose]`d or not, held by rustc: every
 type its return type spells is asked of `nest_rs_core::__private::RowProbe`, a

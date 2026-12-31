@@ -36,7 +36,11 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   a `LIKE`, the order of two texts. There, `Repo` asks the database in the statement it sends already,
   one boolean beside the columns: of every row it answers its caller, whatever the action, and of the
   row a write leaves, not of the one it found. A select that reaches only what its caller may read
-  asks nothing more, and neither does any statement where the row tells the rules.
+  asks nothing more, unless it locks, and neither does any statement where the row tells the rules.
+- A write or a lock may have waited for its row, and answers it as another transaction left it beside
+  the other tables as they were (`the-orm-walks-and-locks.md`, *A row that was waited for*). It says so,
+  a null in the place of the boolean, and one statement asks again, by their keys, of those rows alone,
+  which it holds until the transaction ends.
 - What the database said is kept beside the unit (`readable_rows.rs`), under the row's key and the
   columns the rules read: a new title changes nothing of it, a new author makes another row. What it
   said last counts. A row it was not asked of, by `unscoped()`, in a job, off a bus or built by hand,
@@ -69,6 +73,10 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   came from, and each way that showed one had forgotten to ask. The next that forgets fails closed.
 - **The database is asked in the statement that reads or writes the row.** Performance: no round
   trip. Correctness: what it says is then of the row it answers.
+- **A row that was waited for is asked of again, and no other.** Security: judged on what stood before,
+  a caller who insists read what another wrote as it closed the row to them. Performance: a row says by
+  its key and its place in its table, `ctid`, whether it changed since the statement began, which that
+  statement alone can tell, so what met nobody sends what it sent.
 - **What it said is kept beside the unit, under what the row holds, and not in the row.** Elegance:
   `Post` is what the developer wrote, and one assigned or built is another without anyone marking it.
 - **A condition says by its shape alone whether every row tells it** (`is_told`). Performance: asked
@@ -79,7 +87,8 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   said of what it undid would show a row no committed state opens, while a refusal may come of another's
   commit. Elegance: one set of notes and one moment, where a block that learnt in notes of its own, over
   its unit's, needed the two put in one order as it settled. It withholds a row it need not have, and
-  shows none.
+  shows one beside a block alone (*Known limits*). SeaORM's refusals are kept there too
+  (`mask-provenance.md`).
 - **The GraphQL object is a private struct lent the row, and the row asks whom it answers before
   it.** Correctness: async-graphql's derive answers `__typename` and an app's own fields with no
   guard, and an `ObjectType` written by hand drifts at each of its versions.
@@ -115,7 +124,7 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   it is another type in every signature.
 - **An `expose()` that waits, or answers a `Result`.** One query for each row, or a line in every
   service.
-- **A second select by the keys read.** A round trip on the most used service.
+- **A second select by the keys read, whatever was read.** A round trip on the most used service.
 - **`Read` asked of every statement of another action.** Who may write what they may not read would no
   longer find it.
 - **The key alone as the proof, a hash of it, one spent at the first `.expose()`, or one that ages.**
@@ -145,6 +154,16 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 - A row refused in a block that is undone stays refused until it is read again, though the block's own
   write may be what refused it: the database does not say which it was. One first read beside a block,
   as it runs, is withheld too once that block is undone.
+- What a block opened is known beside it as it runs: a row that another branch of the same service
+  exposes meanwhile, in a `join!`, is shown though the block is then undone. Closing it: notes of its
+  own for each block.
+- A row said readable in this answer, then read again by `unscoped()`, is shown as it stands then,
+  whoever closed it since. Closing it would refuse a row read for its caller because a helper looked at
+  it.
+- A linked row embedded in one read by `unscoped()` is judged by its own rules, and its link by none:
+  that read asks nothing of the link, and a list of rows does not hold it. Closing it: the links read
+  beside, `.with(Post::tags.with(PostTag))`, and judged with them.
+- A value `.select(…)` chose of a row it locks is not a row, and is not asked again.
 - What is read on the pool beside an open transaction is of before it, and counts last: a row the
   transaction closed to its reader is shown by it. Closing it takes an order the server does not give.
 - A refused row leaves its place in what a service answered: a list says at which index, and so how many
@@ -176,8 +195,11 @@ best of 2,000 runs.
 
 Where the row does not tell the rules, a grant by a relation, those 100 rows take 14 us more to be
 shown and 14 us more to be read than while they were believed, a key and a verdict kept for each;
-under a tenant's, nothing more, and a write shows no difference beside its round trip.
+under a tenant's, nothing more.
 
-An entity of forty columns takes 35 ms more to build in debug where it exposes nothing, 55 where it
-exposes them all and 310 where it is a GraphQL object, a resolver for each column, on a machine that
-built other things beside.
+There, telling whether it waited costs an update some 11 us, and 3.6 us a row where it writes many; a
+row that was waited for costs one statement.
+
+An entity of forty columns takes the processor 120 ms to build in debug where it exposes nothing, 160
+where it exposes them all and 630 where it is a GraphQL object, a resolver for each column, on a machine
+that built other things beside.

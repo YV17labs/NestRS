@@ -105,10 +105,12 @@ impl<T: Exposes> Exposes for Option<T> {
 /// Where the row does not tell those rules, a relation being asked, an SQL text or the order of two
 /// texts, it is shown only if the database said, for the answer being given, that its caller may read
 /// it. `Repo` asks that beside the columns of each row it finds or writes for them, whatever the
-/// action. It asks nothing of a row `unscoped()` reads, of one a job reads, of one received from a
-/// bus or built by hand, and a row changed in its key or in a column those rules read is another one:
-/// each is withheld, but where the same row was said readable already in the answer being given, in an
-/// earlier version too. So read a row by `Repo::scoped(Read)` where you expose it.
+/// action, and again of a row it waited for. What a service writes after a row is not known of it:
+/// write first what makes the row theirs. It asks nothing of a row `unscoped()` reads, of one a job
+/// reads, of one received from a bus or built by hand, and a row changed in its key or in a column
+/// those rules read is another one: each is withheld, but where the same row was said readable already
+/// in the answer being given, in an earlier version too. So read a row by `Repo::scoped(Read)` where
+/// you expose it.
 ///
 /// Each event of an `#[sse]` stream, and each item of a `#[subscription]`, is an answer of its own. One
 /// that reads ahead of them exposes a page where it reads it, `page.expose()`: read once and exposed

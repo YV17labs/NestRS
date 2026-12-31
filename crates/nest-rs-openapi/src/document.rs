@@ -527,15 +527,18 @@ fn operation_object(
             // A bare `Multipart`: the media type is known, the parts are not.
             None => json!({ "type": "object", "additionalProperties": true }),
         };
-        let mut content = media_content(body.media_type(), schema);
+        let content = media_content(body.media_type(), schema);
+        let mut request_body = json!({ "required": !raw, "content": content });
         if let RequestBodyMeta::Upload(_, file) = body {
-            content[body.media_type()]["encoding"] =
+            request_body["content"][body.media_type()]["encoding"] =
                 json!({ file.part(): { "contentType": file.accept().join(", ") } });
+            // A schema's properties are listed by name, and a client sends them so.
+            request_body["description"] = json!(format!(
+                "`{}` is sent last, after every other field.",
+                file.part()
+            ));
         }
-        op.insert(
-            "requestBody".into(),
-            json!({ "required": !raw, "content": content }),
-        );
+        op.insert("requestBody".into(), request_body);
     }
 
     let challenged = challenges(denials);

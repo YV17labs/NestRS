@@ -15,7 +15,7 @@ use validator::Validate;
 
 use crate::body::Collected;
 use crate::capped::RAISE;
-use crate::error::{BodyError, HttpError, MultipartError, Result};
+use crate::error::{BodyError, FormError, HttpError, MultipartError, Result};
 use crate::form::decoded;
 use crate::multipart::{Multipart, PartStream, READ_AHEAD, unreadable};
 use crate::opaque::Opaque;
@@ -186,7 +186,18 @@ pub async fn read_upload<T: DeserializeOwned + Validate>(
             let text = form_urlencoded::Serializer::new(String::new())
                 .extend_pairs(&texts)
                 .finish();
-            let fields: T = decoded(text.as_bytes())?;
+            let fields: T = decoded(text.as_bytes()).map_err(|text| match &text {
+                FormError::Malformed(report)
+                    if sent.is_some() && report.to_string() == "missing" =>
+                {
+                    MultipartError::FileFirst {
+                        text,
+                        part: file.part(),
+                    }
+                    .into()
+                }
+                _ => HttpError::from(text),
+            })?;
             fields
                 .validate()
                 .map_err(|refused| pipe_error(&PipeError::from(refused)))?;

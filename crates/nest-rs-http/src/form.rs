@@ -75,7 +75,7 @@ impl<'a, T: DeserializeOwned> FromRequest<'a> for Form<T> {
     async fn from_request(req: &'a Request, body: &mut RequestBody) -> Result<Self> {
         if req.method() == Method::GET {
             let query = req.uri().query().unwrap_or_default();
-            return decoded(query.as_bytes()).map(Form);
+            return Ok(Form(decoded(query.as_bytes())?));
         }
         let is_form = req
             .content_type()
@@ -88,14 +88,14 @@ impl<'a, T: DeserializeOwned> FromRequest<'a> for Form<T> {
             .take()?
             .into_bytes_limit(crate::current_body_limit())
             .await?;
-        decoded(&bytes).map(Form)
+        Ok(Form(decoded(&bytes)?))
     }
 }
 
 /// The form `fields` spell, percent-encoded.
-pub(crate) fn decoded<T: DeserializeOwned>(fields: &[u8]) -> Result<T> {
+pub(crate) fn decoded<T: DeserializeOwned>(fields: &[u8]) -> Result<T, FormError> {
     serde_urlencoded::from_bytes(fields)
-        .map_err(|refused| FormError::Malformed(urlencoded_refusal::<T>(&refused, fields)).into())
+        .map_err(|refused| FormError::Malformed(urlencoded_refusal::<T>(&refused, fields)))
 }
 
 #[cfg(test)]

@@ -888,6 +888,10 @@ async fn an_upload_documents_its_files_size_and_types() {
     };
 
     assert_eq!(
+        doc["paths"]["/widgets/covers"]["post"]["requestBody"]["description"],
+        "`file` is sent last, after every other field.",
+    );
+    assert_eq!(
         form("/widgets/covers"),
         json!({
             "schema": { "$ref": "#/components/schemas/CoverDto" },

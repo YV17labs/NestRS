@@ -343,6 +343,10 @@ async fn what_precedes_a_file_never_spends_its_size() {
 #[tokio::test]
 async fn a_part_after_the_file_is_400() {
     let client = covers().await;
+    let first = TestForm::new().bytes("file", PNG).text("title", "Ada");
+    let request = client.post("/covers").multipart(first);
+    let detail = "form field `title`: missing before the file `file`, which is sent last";
+    refuses(request, StatusCode::BAD_REQUEST, detail).await;
     for form in [cover(PNG).text("stars", "5"), cover(PNG).bytes("file", PNG)] {
         let request = client.post("/covers").multipart(form);
         let detail = "a part follows the file, which is the form's last";

@@ -2099,3 +2099,5 @@ A developer runs it on their own machine, like every other provider
 - `EphemeralDatabase` never drops a database whose test still runs, where a test past five
   minutes lost its own to the next one that opened; what a killed run left still goes then.
   ([Booting on a throwaway database](https://nestrs.dev/main/testing/#booting-on-a-throwaway-database))
+- A `#[config]` its `schema(function = "…")` refuses names its namespace,
+  `<PREFIX>_HTTP__*`, where the boot error named a variable `__ALL__` nothing reads.

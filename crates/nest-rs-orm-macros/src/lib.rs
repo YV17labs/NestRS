@@ -68,7 +68,8 @@ mod relation;
 /// - `generated` — the database computes the column: it is read, never written, so it is
 ///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`). Its table
 ///   stores it, unless `generated = virtual`, which computes it as it is read: that may fail, on a
-///   row the statement would leave out too, so what asks of it finds no row by an index.
+///   row the statement would leave out too, so what asks of it finds no row by an index, and it is
+///   neither `unique`, `index` nor the key of anything.
 /// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
 /// - `length = 200` — the column is a `varchar(200)`, where the field is kept as a text: a
 ///   `String`, a `Secret<String>`, a `#[column_type(String)]`, an enum kept as one. It counts

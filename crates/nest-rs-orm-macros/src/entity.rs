@@ -748,6 +748,21 @@ impl Column {
         ));
     }
 
+    /// Refuse at `at` that `by` looks for a row by this column, where its table does not keep it.
+    pub(crate) fn found_by(&self, by: &str, at: Span, refusals: &mut Refusals) {
+        if self.stored {
+            return;
+        }
+        refusals.push(syn::Error::new(
+            at,
+            format!(
+                "{by}: `{}` is computed each time it is read, and the database indexes no such \
+                 column — have its table keep it, `#[column(generated)]`",
+                self.ident.unraw()
+            ),
+        ));
+    }
+
     /// Its type, and where what is asked of it is said.
     pub(crate) fn ty(&self) -> (&Type, Span) {
         (&self.ty, Span::call_site().located_at(self.ty.span()))
@@ -885,6 +900,11 @@ fn key(entity: &Ident, columns: &[Column], refusals: &mut Refusals) -> Vec<usize
             entity.span(),
             format!("`{entity_name}` has no key — name a field `id`, or mark one `#[column(key)]`"),
         ));
+    }
+    for place in &key {
+        let column = &columns[*place];
+        let by = format!("the key of `{entity_name}`");
+        column.found_by(&by, column.ident.span(), refusals);
     }
     if let Some(past) = key.get(MOST_KEYS) {
         refusals.push(syn::Error::new(

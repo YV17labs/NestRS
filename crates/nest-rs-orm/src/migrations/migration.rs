@@ -8,6 +8,9 @@ use nest_rs_core::__private::hex;
 pub struct Migration {
     /// Its file's name, without `.sql`: what the database records it under.
     pub name: &'static str,
+    /// Its file still has a line to write: a binary that lists one answers `status`, and does nothing
+    /// else.
+    pub unfinished: bool,
     /// Neither part runs in a transaction, and each is one statement at most.
     pub outside: bool,
     /// Each migration it stands for: a database that holds them all records it, and runs nothing.
@@ -19,6 +22,24 @@ pub struct Migration {
 }
 
 impl Migration {
+    /// The one named `name`, whose file still has a line to write.
+    pub const fn unfinished(name: &'static str) -> Self {
+        Self {
+            name,
+            unfinished: true,
+            outside: false,
+            replaces: &[],
+            up: Part {
+                sql: "",
+                line: 1,
+                statements: &[],
+            },
+            down: Down::Never {
+                why: "a line is left to write",
+            },
+        }
+    }
+
     /// The SHA-256 of what applies it: a corrected `down` says nothing.
     pub(crate) fn checksum(&self) -> String {
         let of = digest(&SHA256, self.up.sql.trim().as_bytes());

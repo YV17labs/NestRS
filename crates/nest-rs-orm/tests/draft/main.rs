@@ -17,3 +17,4 @@ mod child;
 mod lab;
 mod run;
 mod squash;
+mod terminal;

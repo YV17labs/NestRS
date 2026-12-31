@@ -47,8 +47,11 @@ pub(super) struct StandingColumn {
     /// Its type whole: its length, its collation.
     pub(super) sql: String,
     pub(super) domain: bool,
+    /// Whether that domain, or one it is made of, refuses a value.
+    pub(super) domain_checked: bool,
     /// Whether an index with a condition or an expression, or a check, reads it: each is held to every
-    /// row again where the type changes, even one that changes no value.
+    /// row again where the type changes, even one that changes no value. A check no row standing was
+    /// held to is not then either.
     pub(super) checked: bool,
     /// Whether its values are in the table, and none is computed where it is read.
     pub(super) stored: bool,
@@ -251,7 +254,14 @@ THEN json_build_object(
                         OR EXISTS (
                             SELECT FROM pg_constraint
                             WHERE conrelid = c.oid AND contype = 'c' AND conenforced
-                                AND a.attnum = ANY (conkey)),
+                                AND convalidated AND a.attnum = ANY (conkey)),
+                    'domain_checked', EXISTS (
+                        WITH RECURSIVE of (id) AS (
+                            SELECT a.atttypid
+                            UNION ALL
+                            SELECT typbasetype FROM pg_type JOIN of ON oid = id
+                            WHERE typtype = 'd')
+                        SELECT FROM pg_constraint JOIN of ON contypid = id),
                     'stored', a.attgenerated <> 'v',
                     'default', CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, c.oid) END,
                     'filled', a.attidentity <> '' OR a.attgenerated <> ''

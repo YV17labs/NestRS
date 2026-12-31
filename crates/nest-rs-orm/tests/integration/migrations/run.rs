@@ -32,6 +32,33 @@ fn what_it_does_not_take_is_refused_before_anything_is_dialled() {
     assert!(listener.accept().is_err(), "it dialled");
 }
 
+/// Whoever left the variable set that lists it: no statement runs over a list with a hole in it.
+#[test]
+fn a_list_with_a_line_left_to_write_answers_status_alone() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    listener.set_nonblocking(true).expect("it accepts at once");
+    let folder = Folder::new(&[
+        ("1_post", "SELECT 1;\n\n-- down\n"),
+        ("2_rank", "-- to write: the rank\n\n-- down\n"),
+    ]);
+    let migrate = folder.on(&url(&listener));
+    for words in [
+        "up",
+        "up --to 1_post",
+        "up --dry-run",
+        "down",
+        "down --dry-run",
+        "fresh",
+        "refresh",
+        "reset",
+    ] {
+        let printed = migrate.run(words, 1);
+        let why = "ERROR nothing was run\n      why        migration `2_rank` still has a line to write\n";
+        assert!(printed.ends_with(why), "{words}: {printed}");
+    }
+    assert!(listener.accept().is_err(), "it dialled");
+}
+
 #[test]
 fn an_undeclared_environment_is_said_by_what_changes_the_database_alone() {
     let folder = Folder::new(&[]);

@@ -13,6 +13,8 @@ categories = ["database"]
 publish = false
 
 [features]
+# `seed` and `#[seeder]` (`src/seed/`): no binary that serves carries what they write.
+seed = ["dep:anyhow"]
 # The database of a test's own (`src/testing.rs`), for another crate's suite.
 test-support = ["dep:anyhow", "dep:nest-rs-testing"]
 
@@ -39,7 +41,7 @@ serde.workspace = true
 serde_json.workspace = true
 # The checksum of what a migration applied.
 aws-lc-rs.workspace = true
-# Behind `test-support`: the boot a test's database is made in.
+# What a seeder answers, and behind `test-support` the boot a test's database is made in.
 anyhow = { workspace = true, optional = true }
 nest-rs-testing = { workspace = true, optional = true }
 
@@ -48,8 +50,8 @@ nest-rs-testing = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["termios"] }
 
 [dev-dependencies]
-# Its own suite is the first to use `src/testing.rs`.
-nest-rs-orm = { path = ".", features = ["test-support"] }
+# Its own suite is the first to use `src/testing.rs` and `src/seed/`.
+nest-rs-orm = { path = ".", features = ["seed", "test-support"] }
 # The reader the compiled list is held to.
 nest-rs-codegen = { path = "../nest-rs-codegen" }
 # What a last line filed, and the double between a run and its server.

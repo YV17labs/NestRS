@@ -33,7 +33,7 @@ pub(crate) const SEEDING: RunLock = RunLock {
     held: "another run holds the seed lock: nothing was run",
 };
 
-const ASK_EVERY: Duration = Duration::from_millis(100);
+pub(crate) const ASK_EVERY: Duration = Duration::from_millis(100);
 
 /// Who holds it, where the server shows it to this role.
 const HOLDER: &str = "\

@@ -10,11 +10,15 @@ The rustdoc of `seed`, of `Seeder` and of `TestDatabase::seed` says what each do
 **What it guarantees** (`nest-rs-orm/src/seed/`):
 
 - **Whose the database is comes first**, by the reading `migrate fresh` makes
-  (`migrations-go-up-and-down.md`), a record in another schema included: a process that says development
-  over production's URL is stopped, and nothing has booted.
+  (`migrations-go-up-and-down.md`): a process that says development over production's URL is stopped, and
+  nothing has booted. The highest environment the records of every schema say; one another role made is
+  not read, and leaves a doubt. It is asked again before the first seeder: production's first migration
+  shows its record as it ends, which the boot waits for.
 - **One run at a time**, by the code that holds `migrate`'s lock (`migrations/lock.rs`), on a session
   that does nothing else: two pods starting at once each counted no customer, and wrote them twice. The
-  number is another than `migrate`'s, which an app that boots reads as a migration running.
+  number is another than `migrate`'s, which an app that boots reads as a migration running. Where the
+  server ends that session alone, another run may begin, so each seeder's transaction holds a lock of
+  its own: two never run at once, whatever run they are of.
 - **A module's imports come first**, as NestJS builds them: a feature's rows point to those of the
   features it imports. Within a module, its `providers` say the order.
 - **A run that stops leaves whole seeders.** Each is one unit of system work: what came before the one
@@ -30,7 +34,9 @@ The rustdoc of `seed`, of `Seeder` and of `TestDatabase::seed` says what each do
   so one restarted by hand, widened, locked or out of reach stands as it is. It runs before the commit:
   after it, a run killed between the two would leave the next insert to fail. It counts by `nextval`,
   which takes back nothing from a session counting beside it. Past 100,000 of them it uses `setval`,
-  which could: only where the others counted those 100,000 between its read and its set.
+  which could: only where the others counted those 100,000 between its read and its set. A role given
+  `USAGE, SELECT`, the usual grant, may count and not set: it counts as far as a million, half a second,
+  and past it a `warn` names the table, whose counter meets the key after as many rows.
 
 **Refused:**
 
@@ -53,7 +59,6 @@ The rustdoc of `seed`, of `Seeder` and of `TestDatabase::seed` says what each do
   on by default, and autovacuum needs it.
 - A sequence no column owns, and one two tables count by: `Seeder` lists what is left alone, and giving
   no key of such a table by hand closes it.
-- The lock is its session's: where the server ends that one alone, the run goes on without it.
 - MariaDB's counter goes on by itself (`ROADMAP.md`, item 12), so the statement is PostgreSQL's alone.
 - Made-up rows are the factories', which come next, and the CLI's `db seed` and `g seeder` come with
   the first app handed the ORM (`ROADMAP.md`, item 11).

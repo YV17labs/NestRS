@@ -19,7 +19,7 @@ mod wipe;
 pub(crate) use environment::FoundEnvironment;
 pub(crate) use failure::lost;
 #[cfg(feature = "seed")]
-pub(crate) use lock::SEEDING;
+pub(crate) use lock::{ASK_EVERY, SEEDING};
 pub use migration::{Down, Migration, Part};
 pub(crate) use record::{CREATE, SEAORM_OWNER, SEAORM_READ, another_role, seaorm_names};
 pub(crate) use run::apply_all;

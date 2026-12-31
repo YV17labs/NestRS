@@ -27,7 +27,8 @@ use nest_rs_database::__private::target::ORM;
 ///   keys of its owner alone are looked at;
 /// - one that counts down or starts over, or whose maximum the key passes;
 /// - a column no unique index begins with;
-/// - what the role may not read, and a sequence it may not set.
+/// - what the role may not read, and a sequence it may not count by. One it may count by and not set,
+///   which `GRANT USAGE, SELECT` leaves it, goes on as far as a million, and past it a line says so.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no seeder yet",
     label = "it says no row to write",

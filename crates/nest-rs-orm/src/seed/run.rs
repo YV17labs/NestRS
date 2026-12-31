@@ -11,18 +11,19 @@ use nest_rs_core::operation_log::{Unit, duration_ms};
 use nest_rs_core::{App, Container, Module, contained_panic, error_message, panic};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    DatabaseConfig, DatabaseModule, DatabasePool, DatabaseUnitOfWork, DirectDialer, UnitTurn,
-    current_unit,
+    DatabaseConfig, DatabaseModule, DatabasePool, DatabaseUnitOfWork, DirectDialer, EngineError,
+    UnitTurn, current_unit,
 };
-use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, run_unit};
-use tokio::time::timeout;
+use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, atomic, run_unit};
+use tokio::time::{sleep, timeout};
 
 use super::command::Command;
-use super::identities::IDENTITIES;
+use super::identities::{FAR_BEHIND, IDENTITIES};
 use super::seeder::{LinkedSeeder, asked, reached};
+use crate::advisory_lock::try_advisory_lock;
 use crate::ended::Ended;
 use crate::error::RepoError;
-use crate::migrations::{FoundEnvironment, Halt, SEEDING, Session, Waits};
+use crate::migrations::{ASK_EVERY, FoundEnvironment, Halt, SEEDING, Session, Waits};
 use crate::process;
 
 /// What a signal ends, as a run's last line says it.
@@ -89,8 +90,9 @@ pub(crate) fn seeds() -> bool {
 ///
 /// `--in <environment>` names what there is to lose: the highest environment, staging or production,
 /// that the process runs in or the database holds migrations of. Rows no migration made are
-/// production's, and so are those beside a record another role made or another schema holds.
-/// Development and test ask nothing. It is asked before anything boots.
+/// production's, and so are those beside a record another role made. Development and test ask nothing.
+/// It is asked before anything boots, and once more before the first seeder: the boot waits for a
+/// migration that runs.
 ///
 /// Each seeder says `seeded` and the rows it `wrote`: those it inserted, changed or erased, and keeps.
 /// One an `.or_existing` met is none, so a second run that writes nothing says 0.
@@ -130,8 +132,11 @@ async fn ran<M: Module>(words: &[String], waits: Waits, signal: StopSignal) -> R
     let ran = async {
         let locked = session.lock(&SEEDING, &waits).await;
         locked.map_err(|halt| halted(&halt))??;
-        allowed(&mut session, config.statement_timeout, &command).await?;
-        seeded::<M>(config, command.until.as_deref()).await
+        let within = config.statement_timeout;
+        allowed(&mut session, within, &command).await?;
+        // Its boot waited for a migration that ran, which says whose the database is as it ends.
+        let still = async || allowed(&mut session, within, &command).await;
+        seeded::<M>(config, command.until.as_deref(), still).await
     };
     let ran = ran.await;
     session.close().await;
@@ -158,11 +163,12 @@ async fn allowed(session: &mut Session, wait: Duration, command: &Command) -> Re
     )
 }
 
-/// Run the seeders `M` lists on the database of `config`, `until` the one named, and answer how many
-/// rows they wrote.
+/// Run the seeders `M` lists on the database of `config`, `until` the one named, where it `may` be
+/// written once their app has booted, and answer how many rows they wrote.
 pub(crate) async fn seeded<M: Module>(
     config: DatabaseConfig,
     until: Option<&str>,
+    may: impl AsyncFnOnce() -> Result<(), Ended>,
 ) -> Result<u64, Ended> {
     let began = Instant::now();
     let app = App::builder()
@@ -175,6 +181,7 @@ pub(crate) async fn seeded<M: Module>(
         let listed = reached(app.container()).map_err(unbooted)?;
         let seeders = asked(listed, until, &short_type_name::<M>()).map_err(Ended::refused)?;
         app.init().await.map_err(unbooted)?;
+        may().await?;
         each(&seeders, app.container()).await
     };
     let ran = ran.await;
@@ -242,14 +249,12 @@ async fn one(
     signal: &StopSignal,
 ) -> Result<u64, Undone> {
     let work = async {
+        alone().await?;
         seeder.run(container).await?;
-        let mut turn = UnitTurn::to_write().await?;
-        let wrote = turn.written();
+        let wrote = UnitTurn::to_read().await?.written();
         if wrote > 0 {
-            let counted = turn.lease().await?.run(&IDENTITIES).await;
-            counted.context("its tables' own counters did not go past the keys it gave")?;
+            counted_on(seeder).await?;
         }
-        turn.keep();
         Ok(wrote)
     };
     let body = async {
@@ -273,6 +278,44 @@ async fn one(
     })
 }
 
+/// Wait until no other seeder runs on the database. The run's own lock says so already, unless the
+/// server ended the session that holds it.
+async fn alone() -> anyhow::Result<()> {
+    let taken = async {
+        while !try_advisory_lock("nestrs:seed").await? {
+            sleep(ASK_EVERY).await;
+        }
+        Ok(())
+    };
+    let taken = timeout(Waits::default().lock, taken).await;
+    taken.context("another run's seeder did not end")?
+}
+
+/// Count each column of the tables `seeder` inserted into past the keys it gave.
+async fn counted_on(seeder: &LinkedSeeder) -> anyhow::Result<()> {
+    let counted = atomic(async {
+        let mut turn = UnitTurn::to_write().await?;
+        turn.lease().await?.run(&IDENTITIES).await?;
+        turn.keep();
+        anyhow::Ok(())
+    });
+    let Err(met) = counted.await else {
+        return Ok(());
+    };
+    match met.downcast_ref::<EngineError>() {
+        Some(far) if far.code() == Some(FAR_BEHIND) => {
+            tracing::warn!(
+                target: ORM,
+                seeder = seeder.name(),
+                table = far.table(),
+                "a counter is far behind a key given by hand, and its role may not set it",
+            );
+            Ok(())
+        }
+        _ => Err(met.context("its tables' own counters did not go past the keys it gave")),
+    }
+}
+
 /// That `seeder` failed with `met`.
 fn failed(seeder: &LinkedSeeder, met: &anyhow::Error) -> Ended {
     let taken = matches!(
@@ -282,7 +325,7 @@ fn failed(seeder: &LinkedSeeder, met: &anyhow::Error) -> Ended {
     let remedy = taken.then_some(
         "a run before wrote it, or it is there, deleted: insert it with `.or_existing(…)`, or start \
          again from an empty database by `migrate fresh`; or a key given by hand met one the \
-         database counted: give the table's every key, or give them in a seeder of their own",
+         database counted: give every key of that table by hand, or in a seeder of their own",
     );
     Ended::failed("seeder failed")
         .with("seeder", seeder.name())

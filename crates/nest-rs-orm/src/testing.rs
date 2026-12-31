@@ -74,7 +74,7 @@ impl TestDatabase {
     /// ```
     #[cfg(feature = "seed")]
     pub async fn seed<M: nest_rs_core::Module>(&self) -> Result<u64> {
-        Ok(crate::seed::seeded::<M>(self.0.config().clone(), None).await?)
+        Ok(crate::seed::seeded::<M>(self.0.config().clone(), None, async || Ok(())).await?)
     }
 
     /// Its URL, the server's password included.

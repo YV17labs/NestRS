@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::blog::ability;
 use crate::child::{Folder, MARKER, Migrate, Running, compiled, given_waits, given_words};
-use crate::countries::{Country, Customer, NewCountry, NewCustomer};
+use crate::countries::{CountriesModule, Country, Customer, NewCountry, NewCustomer};
 use crate::lab::{Lab, Role, events, last_event, run};
 
 fn country(code: &str, name: &str) -> NewCountry {
@@ -71,7 +71,7 @@ impl Seeder for FranceSeeder {
 #[module(providers = [ItalySeeder])]
 struct ItalyModule;
 
-#[module(imports = [ItalyModule], providers = [FranceSeeder, CustomersSeeder])]
+#[module(imports = [CountriesModule, ItalyModule], providers = [FranceSeeder, CustomersSeeder])]
 pub(crate) struct ShopModule;
 
 /// Writes, then finds the country the one before it wrote.
@@ -472,7 +472,7 @@ async fn a_seeder_that_fails_is_undone_alone_and_the_last() {
     let error = end["error"].as_str().expect("why");
     assert!(error.contains("`Country.code`"), "{error}");
     let remedy = end["remedy"].as_str().expect("a remedy");
-    for told in [".or_existing(", "given by hand"] {
+    for told in [".or_existing(", "give every key of that table by hand"] {
         assert!(remedy.contains(told), "{remedy}");
     }
     // Its app opened and closed, once, and before that line.
@@ -557,7 +557,24 @@ async fn a_database_with_something_to_lose_is_named_before_anything_boots() {
     .await;
     let of_none = "no record says whose its tables are, and this process is in development";
     refused(&seed, "shop", of_none, to_go_on);
+    // One that says as much is no doubt, one that says more is what there is to lose.
+    lab.execute(
+        "DROP TABLE other.nestrs_migrations; \
+         CREATE TABLE other.nestrs_migrations AS SELECT environment FROM nestrs_migrations",
+    )
+    .await;
+    seed.run("shop", 0);
+    lab.execute("UPDATE other.nestrs_migrations SET environment = 'production'")
+        .await;
+    refused(&seed, "shop", applied, to_go_on);
     let role = Role::new(&mut lab, "").await;
+    lab.execute(&format!(
+        "UPDATE other.nestrs_migrations SET environment = 'development'; \
+         ALTER TABLE other.nestrs_migrations OWNER TO \"{}\"",
+        role.name
+    ))
+    .await;
+    refused(&seed, "shop", of_none, to_go_on);
     lab.execute(&format!(
         "DROP SCHEMA other CASCADE; ALTER TABLE nestrs_migrations OWNER TO \"{}\"",
         role.name
@@ -632,6 +649,60 @@ async fn one_run_at_a_time_fills_a_database() {
     }
     // Each of the two found no customer, or one waited for the other.
     assert!(lab.is("(SELECT count(*) FROM customer) = 2").await);
+}
+
+#[tokio::test]
+async fn a_run_whose_lock_the_server_ended_still_seeds_alone() {
+    let mut lab = Lab::holding(shop()).await;
+    let mut holder = lab.session().await;
+    // Read by both, and written by neither until it is let go of.
+    run(&mut holder, "BEGIN; LOCK TABLE customer IN SHARE MODE").await;
+    let seed = Seed::on(&lab);
+    let first = seed.start("shop");
+    let writes =
+        "EXISTS (SELECT FROM pg_locks WHERE relation = 'customer'::regclass AND NOT granted)";
+    lab.until_true(writes).await;
+    lab.execute(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE datname = current_database() AND application_name = 'nestrs seed'",
+    )
+    .await;
+    let second = seed.start("shop");
+    let asks = "EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() \
+                AND query LIKE 'SELECT 1 WHERE pg_catalog.pg_try_advisory_xact_lock%')";
+    lab.until_true(asks).await;
+    run(&mut holder, "ROLLBACK").await;
+    let printed = first.exits(0);
+    assert!(!printed.contains("at line"), "{printed}");
+    let unclosed = events(&printed, "connection closed without a goodbye");
+    assert_eq!(unclosed[0]["error"], "57P01 admin_shutdown", "{printed}");
+    second.exits(0);
+    assert!(lab.is("(SELECT count(*) FROM customer) = 2").await);
+}
+
+#[tokio::test]
+async fn a_migration_that_ends_as_the_app_boots_says_whose_the_database_is() {
+    let mut lab = Lab::new().await;
+    // Asked for again and again: a wait on a lock is given up on.
+    let held = "DO $$ BEGIN WHILE NOT pg_try_advisory_xact_lock(1) LOOP \
+                PERFORM pg_sleep(0.05); END LOOP; END $$;\n\n-- down";
+    let held = SHOP.replace("-- down", held);
+    let folder = Folder::new(&[("1_shop", &held)]);
+    lab.execute("SELECT pg_advisory_lock(1)").await;
+    let migrating = folder.on(lab.url()).within("production").start("up");
+    lab.until(1, "wait_event = 'PgSleep'").await;
+    // Its app connects once it read a database that holds nothing.
+    let seeding = Seed::on(&lab).start("shop");
+    let boots = "EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() \
+                 AND application_name NOT LIKE 'nestrs%')";
+    lab.until_true(boots).await;
+    lab.execute("SELECT pg_advisory_unlock(1)").await;
+    migrating.exits(0);
+    let printed = seeding.exits(1);
+    let end = last_event(&printed);
+    assert_eq!(end["message"], "nothing was run", "{printed}");
+    assert_eq!(end["to_go_on"], "seed --in production", "{printed}");
+    assert!(lab.codes().await.is_empty());
 }
 
 #[tokio::test]
@@ -775,7 +846,7 @@ async fn an_identity_goes_on_past_a_key_given_by_hand() {
     for unit in [units.next(), units.next()] {
         let unit = unit.expect("one of each seeder");
         assert!(
-            unit.ends_with(&["DO".to_owned(), "COMMIT".to_owned()]),
+            unit.ends_with(&["SAVEPOINT", "DO", "RELEASE", "COMMIT"].map(str::to_owned)),
             "{unit:?}"
         );
     }
@@ -796,14 +867,17 @@ const COUNTED: &[(&str, i64)] = &[
     ("The \"Odd\" One", 8),
     ("parted", 8),
     ("hollow", 1),
+    ("unset", 200_001),
+    ("wide", 9_000_000_000_000_000_001),
     // Left alone, though it wrote them.
     ("down", 49),
     ("bare", 1),
     ("second", 1),
     ("worded", 1),
     ("unread", 1),
-    ("unset", 1),
+    ("uncounted", 1),
     ("unseen", 1),
+    ("vast", 1),
     ("hidden", 1),
     ("widened", 1),
     ("stepped", 1),
@@ -843,7 +917,11 @@ CREATE TABLE worded (id text DEFAULT 'W' || nextval('words') PRIMARY KEY);
 ALTER SEQUENCE words OWNED BY worded.id;
 CREATE TABLE unread (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY);
 CREATE TABLE unset (id serial PRIMARY KEY);
+CREATE TABLE uncounted (id serial PRIMARY KEY);
 CREATE TABLE unseen (id serial PRIMARY KEY);
+CREATE TABLE vast (id bigserial PRIMARY KEY);
+CREATE TABLE wide (id bigint GENERATED BY DEFAULT AS IDENTITY
+    (MINVALUE -9000000000000000000 START -9000000000000000000) PRIMARY KEY);
 CREATE SCHEMA closed;
 CREATE TABLE closed.hidden (id serial PRIMARY KEY);
 CREATE TABLE widened (id serial PRIMARY KEY);
@@ -870,8 +948,11 @@ CREATE FUNCTION fill() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ B
     INSERT INTO second VALUES (7, 'a');
     INSERT INTO worded VALUES ('W7');
     INSERT INTO unread VALUES (7);
-    INSERT INTO unset VALUES (7);
+    INSERT INTO unset VALUES (200000);
+    INSERT INTO uncounted VALUES (7);
     INSERT INTO unseen VALUES (7);
+    INSERT INTO vast VALUES (3000000000);
+    INSERT INTO wide VALUES (9000000000000000000);
     INSERT INTO closed.hidden VALUES (7);
     INSERT INTO widened VALUES (3000000000);
     INSERT INTO stepped VALUES (95);
@@ -899,7 +980,9 @@ async fn each_column_counted_in_a_table_it_wrote_goes_on_past_its_highest_and_ne
         "GRANT ALL ON ALL TABLES IN SCHEMA public TO \"{name}\"; \
          GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO \"{name}\"; \
          GRANT ALL ON closed.hidden, closed.hidden_id_seq TO \"{name}\"; \
-         REVOKE SELECT ON unread FROM \"{name}\"; REVOKE UPDATE ON unset_id_seq FROM \"{name}\"; \
+         REVOKE SELECT ON unread FROM \"{name}\"; \
+         REVOKE UPDATE ON unset_id_seq, vast_id_seq FROM \"{name}\"; \
+         REVOKE USAGE, UPDATE ON uncounted_id_seq FROM \"{name}\"; \
          REVOKE SELECT, USAGE ON unseen_id_seq FROM \"{name}\""
     ))
     .await;
@@ -911,8 +994,14 @@ async fn each_column_counted_in_a_table_it_wrote_goes_on_past_its_highest_and_ne
     let mut holder = lab.session().await;
     run(&mut holder, "BEGIN; LOCK TABLE busy").await;
     // Every table is another role's, its record too.
-    theirs.run("updated --in production", 0);
+    let printed = theirs.run("updated --in production", 0);
     run(&mut holder, "ROLLBACK").await;
+    let behind = events(
+        &printed,
+        "a counter is far behind a key given by hand, and its role may not set it",
+    );
+    assert_eq!(behind.len(), 1, "{printed}");
+    assert_eq!(behind[0]["table"], "vast");
 
     let next = "SELECT t.relname::text, nextval(s.oid) FROM pg_class s \
                 JOIN pg_depend d ON d.objid = s.oid AND d.deptype IN ('a', 'i') \

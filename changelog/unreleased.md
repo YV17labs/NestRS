@@ -1977,6 +1977,12 @@ A developer runs it on their own machine, like every other provider
 - A form's next part asked for while the one before is still held, two parts kept in a `Vec` for
   instance, answers `500` on every route, its line saying to read or drop the first. It answered
   the client `400` where the route returned the failure as it came. Also fixed on 7.x after 7.2.0.
+- The global pipe the docs print refuses U+0000 at any depth and alters nothing. The one before
+  it trimmed every text at the top of a JSON body, a password too: an app that copied
+  `TrimStringsPipe` replaces it, and trims a value with a pipe on the argument that wants it.
+  Whoever registered with a space at either end of their password then signs in without it, or
+  resets it. Also fixed on 7.x after 7.2.0.
+  ([Running a pipe on every route](https://nestrs.dev/main/pipes/#running-a-pipe-on-every-route))
 - A pass of the outbox's relay, and a call of `push_many`, hold 16 MiB of jobs at most, where
   a hundred large ones took their whole size in memory several times over.
 - Static files answer `.ics`, `.vcf`, `.docx`, `.xlsx`, `.epub`, `.heic` and eleven other

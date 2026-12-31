@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::pin::Pin;
 
+use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{
     ColumnType, Condition, Entity, Expression, Nulls, OrderBy, Said, Selectable,
@@ -694,4 +695,181 @@ async fn a_condition_answers_whether_each_row_meets_it() {
         });
         held.await.expect("answers");
     }
+}
+
+/// What posts are kept by and put in order by, and whether their author, read beside them, says it.
+type Asked = (fn() -> Condition<Post>, fn() -> OrderBy<Post, Said>, bool);
+
+const ASKED: [Asked; 11] = [
+    (every, || writer().desc().nulls_last(), true),
+    (every, || writer().asc().nulls_first(), true),
+    (every, || writer().in_order_of(["mal", "ada"]), true),
+    (every, || named_any_case().in_order_of(["MAL", "ADA"]), true),
+    (|| writer().eq("ada"), first, true),
+    (|| !writer().eq("ada"), first, true),
+    (|| writer().is_null() | Post::id.gt(140), first, true),
+    // Computed of one that is not there, it would not be null.
+    (
+        every,
+        || {
+            Post::author
+                .select(Author::banned.eq(true))
+                .desc()
+                .nulls_last()
+        },
+        false,
+    ),
+    (
+        every,
+        || {
+            Post::author
+                .select(Author::posts.count())
+                .asc()
+                .nulls_first()
+        },
+        false,
+    ),
+    // By its own names, and one of the post around.
+    (
+        every,
+        || {
+            Post::author
+                .select(expression!("name || title" as String))
+                .asc()
+                .nulls_first()
+        },
+        false,
+    ),
+    // Of other rows than those beside.
+    (
+        every,
+        || {
+            let some = Post::author.filter(Author::banned.eq(false));
+            some.select(Author::name).asc().nulls_first()
+        },
+        false,
+    ),
+];
+
+fn every() -> Condition<Post> {
+    Condition::always()
+}
+
+fn first() -> OrderBy<Post, Said> {
+    Post::id.asc()
+}
+
+fn writer() -> Expression<Post, Option<String>> {
+    Post::author.select(Author::name)
+}
+
+fn named_any_case() -> Expression<Post, Option<String>> {
+    Post::author.select(Author::name.ignore_case())
+}
+
+/// It answers as the select that joins nothing does, and names their table no more than the join.
+#[tokio::test]
+async fn a_value_of_a_row_joined_beside_is_read_off_it() {
+    let lab = Lab::holding(BLOG).await;
+    for caller in CALLERS {
+        let words: &[Word] = match caller() {
+            For::Caller(_) => &[Word::Scoped, Word::Tombstones, Word::Unscoped],
+            _ => &[Word::Unscoped],
+        };
+        let read = unit(lab.pool(), caller(), async {
+            for word in words {
+                let named = |asked: &RepoSelect<Post, (Post, Option<Author>)>| {
+                    let sent = asked.clone().statement()?;
+                    Ok::<_, RepoError>(sent.text().matches("\"author\" AS").count())
+                };
+                let joined = named(&posts(*word).with(Post::author))?;
+                for (place, (kept, order, off)) in ASKED.into_iter().enumerate() {
+                    let asked = || posts(*word).filter(kept()).order_by(order());
+                    let beside = asked().order_by(Post::id.asc()).with(Post::author);
+                    assert_eq!(named(&beside)? == joined, off, "{place}, {word:?}");
+                    let beside = beside.all().await?.into_iter();
+                    let beside: Vec<_> = beside.map(|(post, _)| post.id).collect();
+                    let alone = asked().order_by(Post::id.asc()).select(Post::id);
+                    assert_eq!(beside, alone.all().await?, "{place}, {word:?}");
+                }
+            }
+            Ok(())
+        });
+        read.await.expect("rows");
+    }
+}
+
+/// The server may make an inner join of the one a value reads, and then compute what reads it of a row
+/// before what holds that row to its reader, which costs more here.
+#[tokio::test]
+async fn a_row_joined_beside_fails_nothing_its_caller_may_not_reach() {
+    let lab = Lab::holding(BLOG).await;
+    let by_mal = || Author::posts.has(Post::author_id.eq(5));
+    let readers: [fn(&mut RowRules<'_>); 2] = [
+        |rules| rules.can(Read, (Post, Comment)),
+        |rules| rules.tenant(1).can(Read, (Post, Comment)),
+    ];
+    for reader in readers {
+        // `mal`, 5, is out of reach, and would fail it.
+        let caller = For::Caller(ability(|rules| {
+            reader(rules);
+            rules.can(Read, Author).when(!by_mal());
+        }));
+        let read = unit(lab.pool(), caller, async {
+            let id = Post::author.select(Author::id);
+            let of_slot = expression!("10 / ({id} - 5)" as Option<i64>);
+            let of_one = Post::author.select(expression!("10 / ({Author::id} - 5)" as i64));
+            for each in [of_slot, of_one] {
+                let posts = || Repo::<Post>::scoped(Read).order_by(Post::id.asc());
+                let kept = posts().filter(each.clone().lt(0)).with(Post::author);
+                let kept = kept.all().await?;
+                assert!(!kept.is_empty());
+                assert!(kept.iter().all(|(_, author)| author.is_some()));
+                let ordered = Repo::<Post>::scoped(Read).order_by(each.asc().nulls_last());
+                let ordered = ordered.with(Post::author).all().await?;
+                assert_eq!(ordered.len(), posts().all().await?.len());
+            }
+            Ok(())
+        });
+        read.await.expect("none fails");
+    }
+}
+
+/// A row is joined to one, and to that one alone: another is asked of its own.
+#[tokio::test]
+async fn a_value_is_read_off_the_row_joined_to_its_own() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(REPLIES).await;
+    let everyone = For::Caller(ability(|rules| {
+        rules.can(Read, (Author, Post, Comment));
+    }));
+    let read = unit(lab.pool(), everyone, async {
+        // A reply is pinned by nobody, and what it answers by some.
+        let pinner = || Comment::pinner.select(Author::id);
+        let comments = || {
+            let comments = Repo::<Comment>::scoped(Read);
+            comments
+                .order_by(pinner().asc().nulls_first())
+                .order_by(Comment::id.asc())
+        };
+        let alone = comments().select(Comment::id).all().await?;
+        let beside = comments().with(Comment::replied.with(Comment::pinner));
+        let beside = beside.all().await?.into_iter();
+        let beside: Vec<_> = beside.map(|(comment, _)| comment.id).collect();
+        assert_eq!(beside, alone);
+        // What is asked of a joined row reads none that is joined after it.
+        let on = |post: Condition<Post>| {
+            let post = Comment::post.filter(post).with(Post::author);
+            let comments = Repo::<Comment>::scoped(Read).order_by(Comment::id.asc());
+            comments.with(post).all()
+        };
+        let read = on(writer().eq("ada")).await?;
+        let read: Vec<_> = read.iter().map(|(_, post)| post.is_some()).collect();
+        let model = on(Post::author.has(Author::name.eq("ada"))).await?;
+        let model: Vec<_> = model.iter().map(|(_, post)| post.is_some()).collect();
+        assert!(read.contains(&true));
+        assert_eq!(read, model);
+        Ok(())
+    });
+    read.await.expect("rows");
 }

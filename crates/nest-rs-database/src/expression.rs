@@ -194,6 +194,16 @@ impl Expr {
         }
     }
 
+    /// Whether it is a column its table keeps, or the same in lower case: null of a row that is not
+    /// there, and computed of any without fail.
+    pub(crate) fn is_kept(&self) -> bool {
+        match self {
+            Self::Column(_) => true,
+            Self::Caseless(held) => held.is_kept(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn write(self, sql: &mut Sql) {
         match self {
             Self::Value(value) => sql.bind(value),

@@ -527,7 +527,7 @@ fn are_of<'e>(values: impl Iterator<Item = &'e Expr>, by: &Expr) -> bool {
 
 impl Member {
     /// The value it is, where it is one.
-    fn value(&self) -> Option<&Expr> {
+    pub(crate) fn value(&self) -> Option<&Expr> {
         match self {
             Self::Value(by, _) => Some(by),
             Self::Related(_) => None,

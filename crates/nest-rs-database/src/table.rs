@@ -646,9 +646,11 @@ fn finding(
     mut asked: Criteria,
     sql: &mut Sql,
 ) {
-    for join in joins {
+    for join in &joins {
         join.write(sql);
     }
+    // The `ON` of one reads no row joined after it.
+    sql.joins(joins);
     let mut joint = " WHERE ";
     if let Some(far) = far {
         sql.push(joint);
@@ -662,14 +664,14 @@ fn finding(
 }
 
 /// A row of another entity read beside the one it is related to.
-struct Join {
-    related: Related,
+pub(crate) struct Join {
+    pub(crate) related: Related,
     /// What the row it is related to is called.
-    near: Row,
+    pub(crate) near: Row,
     /// The key of that row, where it is a joined one, which may be absent.
     beneath: Option<ColumnName>,
     /// What it is called.
-    row: Row,
+    pub(crate) row: Row,
 }
 
 const SEVERAL: &str =
@@ -678,19 +680,19 @@ const SEVERAL: &str =
 impl Join {
     /// Bring in the row it is related to, where there is one its reader may read: asked of anywhere
     /// but here, what holds it to them would take the row it is added to away.
-    fn write(self, sql: &mut Sql) {
+    fn write(&self, sql: &mut Sql) {
         let Related {
             near: held,
             far,
             target,
             asked,
             ..
-        } = self.related;
+        } = &self.related;
         let entity = target();
         sql.push(" LEFT JOIN ");
         sql.called(&texts(entity).table, self.row);
         sql.push(" ON ");
-        if !entity.is_unique(&[far]) {
+        if !entity.is_unique(&[*far]) {
             sql.bind(Value::Refused(SqlType::Bool, SEVERAL));
             sql.push(" AND ");
         }
@@ -700,10 +702,11 @@ impl Join {
             sql.off(self.near, |sql| sql.column(key));
             sql.push(" IS NOT NULL AND ");
         }
-        let holds = |sql: &mut Sql| sql.off(self.near, |sql| sql.column(held));
+        let holds = |sql: &mut Sql| sql.off(self.near, |sql| sql.column(*held));
         let filter = reachable(entity, sql);
+        let conditions = asked.conditions.clone();
         sql.off(self.row, |sql| {
-            holding(entity, &filter, (far, holds), asked.conditions, sql);
+            holding(entity, &filter, (*far, holds), conditions, sql);
         });
     }
 }
@@ -827,10 +830,10 @@ fn shielded(
     write: impl FnOnce(&mut Sql),
 ) {
     if !reached(entity, filter, "CASE WHEN ", sql) {
-        return write(sql);
+        return sql.without_joined(write);
     }
     sql.push(" THEN ");
-    write(sql);
+    sql.without_joined(write);
     sql.push(" END");
 }
 
@@ -838,10 +841,10 @@ fn shielded(
 fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql: &mut Sql) {
     asked.write_order(entity.by_key(), sql, |by, sql| {
         // A row is found live before it is put in an order, which an index of it may be read in.
-        if by.can_fail() && !filter.own.is_always() {
-            shielded(entity, filter, sql, |sql| by.write(sql));
-        } else {
-            by.write(sql);
+        match (by.can_fail(), filter.own.is_always()) {
+            (true, false) => shielded(entity, filter, sql, |sql| by.write(sql)),
+            (true, true) => sql.without_joined(|sql| by.write(sql)),
+            (false, _) => by.write(sql),
         }
     });
 }
@@ -892,7 +895,10 @@ const OF_A_RULE: &str = "a rule asks a relation by `has` or by `exists`: a value
 
 /// Write the value `related` asks of the rows it reaches: what the one there holds, null where there is
 /// none, or what the many add up to.
-pub(crate) fn valued(related: Related, sql: &mut Sql) {
+pub(crate) fn valued(mut related: Related, sql: &mut Sql) {
+    let members = mem::take(&mut related.asked.members);
+    let kept = |member: &Member| member.value().is_some_and(Expr::is_kept);
+    let joined = sql.joining(&related).filter(|_| members.iter().all(kept));
     let Related {
         near,
         far,
@@ -911,8 +917,11 @@ pub(crate) fn valued(related: Related, sql: &mut Sql) {
     if let Some((_, why)) = refused.into_iter().find(|(refused, _)| *refused) {
         return sql.bind(Value::Refused(SqlType::Bool, why));
     }
+    // It is the row read beside this one, held to its reader already.
+    if let Some(row) = joined {
+        return sql.off(row, |sql| values(members, sql));
+    }
     let (filter, row) = (reachable(entity, sql), sql.another());
-    let members = mem::take(&mut asked.members);
     let conditions = mem::take(&mut asked.conditions);
     let holds = |sql: &mut Sql| sql.off(points, |sql| sql.column(near));
     let meeting = |sql: &mut Sql| {

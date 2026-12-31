@@ -12,6 +12,7 @@ use crate::reference::Reference;
 use crate::relation::Related;
 use crate::row_filter::{Reaches, live_alone};
 use crate::statement::{Binding, Kind, Mark, ReadApart, Reading, RelatedAt, Statement};
+use crate::table::Join;
 use crate::value::{Named, SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
@@ -106,6 +107,8 @@ pub(crate) struct Sql {
     voice: Voice,
     /// Where an insert gives what `.given()` reads, the columns that may be null it leaves unsaid.
     unsaid: Option<Vec<&'static ColumnInfo>>,
+    /// The rows joined to those it reads, which what is written next may read.
+    joined: Vec<Join>,
     /// Whether the rows it finds are locked, as a write's are.
     locks: bool,
     /// The row whose groups are asked for.
@@ -138,6 +141,7 @@ impl Sql {
             reaches,
             voice: Voice::Asked,
             unsaid: None,
+            joined: Vec::new(),
             locks: kind == Kind::Write,
             grouped: None,
         }
@@ -358,6 +362,25 @@ impl Sql {
         let around = mem::replace(&mut self.row, row);
         write(self);
         self.row = around;
+    }
+
+    /// Say that `joins` are joined to the rows it reads, each written already.
+    pub(crate) fn joins(&mut self, joins: Vec<Join>) {
+        self.joined.extend(joins);
+    }
+
+    /// The row that `related` reaches from the one read here, where it is joined to it.
+    pub(crate) fn joining(&self, related: &Related) -> Option<Row> {
+        let same = |join: &&Join| join.near == self.row && join.related == *related;
+        self.joined.iter().find(same).map(|join| join.row)
+    }
+
+    /// What `write` writes, which a row can fail and so reads none of those joined: the server may
+    /// compute it of one before what holds that one to its reader.
+    pub(crate) fn without_joined(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = mem::take(&mut self.joined);
+        write(self);
+        self.joined = around;
     }
 
     /// Say that what is asked of the row read here is asked of its groups from now on.

@@ -122,7 +122,9 @@ pub mod __private {
         action::Actions,
         judged::ExposedColumns,
         row_judge::{RowJudge, RowJudgement},
-        row_rule::{pinned_columns, read_by_each, row_condition, withheld_columns, written_rows},
+        row_rule::{
+            pinned_columns, read_by_each, reader, row_condition, withheld_columns, written_rows,
+        },
         row_rules::{Everyone, OfTenant, Opening, RowRuleSpec, RowRules, Subjects},
     };
     pub use inventory;

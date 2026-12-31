@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
+use crate::column_name::ColumnName;
 use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::inventory;
@@ -55,6 +56,8 @@ pub(crate) struct Binding {
     pub(crate) written: Vec<Mark>,
     /// What each row it answers holds, one after the other.
     pub(crate) readings: Vec<Reading>,
+    /// For whom each row of `entity` it answers is read, where the row does not say that they may.
+    pub(crate) read_for: Option<ReadFor>,
     /// Where what a relation reaches is, each before what is read beside it.
     pub(crate) related: Vec<RelatedAt>,
     /// What is read in a statement of its own for the rows it answers, in the order they say.
@@ -75,6 +78,7 @@ impl Binding {
             values: Vec::new(),
             written: Vec::new(),
             readings: Vec::new(),
+            read_for: None,
             related: Vec::new(),
             apart: Vec::new(),
             calls: false,
@@ -141,8 +145,19 @@ impl Reading {
     }
 }
 
+/// For whom a row is read, where it does not say alone that they may read it.
+#[derive(Clone, Debug)]
+pub(crate) struct ReadFor {
+    /// The id of their ability.
+    pub(crate) reader: u64,
+    /// The columns of the row that say, with what is not in it, whether they may.
+    pub(crate) columns: Vec<ColumnName>,
+    /// Whether the row says after its columns whether they may, its statement reaching others too.
+    pub(crate) asked: bool,
+}
+
 /// Where what a relation reaches from a row is.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum RelatedAt {
     /// In the row itself.
     Joined {
@@ -150,6 +165,7 @@ pub(crate) enum RelatedAt {
         values: usize,
         /// How many of these after it are read beside it, or beside one that is.
         within: usize,
+        read_for: Option<ReadFor>,
     },
     /// In the statement [`ReadApart`] at `place`.
     Apart {

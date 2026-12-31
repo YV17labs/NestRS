@@ -3,11 +3,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
-use nest_rs_core::__private::ExtendedContext;
+use nest_rs_core::__private::{ExtendedContext, Pending, install_pending_from};
 use nest_rs_core::{AmbientValue, Continuation};
 
 use crate::atomic::AtomicBlock;
 use crate::outbox::{Outbox, OutboxKept};
+#[cfg(feature = "postgres")]
+use crate::readable_rows::ReadableRows;
 use crate::unit::Bound;
 
 /// Work held until the ambient unit of work commits — what [`after_commit`]
@@ -396,14 +398,33 @@ pub fn with_executor<F: Future>(
     executor: Arc<dyn Executor>,
     fut: F,
 ) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
+    under(
+        move |running| AmbientExecutor {
+            executor: Handle::Installed(executor),
+            scope: running.and_then(|ambient| ambient.scope),
+            bound: running.and_then(|ambient| ambient.bound.clone()),
+        },
+        fut,
+    )
+}
+
+/// Run `fut` under what `installed` makes of the executor running where `fut` first runs, and where
+/// what the database says of a row is known: as the unit around it knows it, or, outside one, for
+/// this one.
+fn under<F: Future>(
+    installed: impl FnOnce(Option<&AmbientExecutor>) -> AmbientExecutor,
+    fut: F,
+) -> impl Future<Output = F::Output> {
+    install_pending_from(
         move || {
             let running = nest_rs_core::ambient::<AmbientExecutor>();
-            Arc::new(AmbientExecutor {
-                executor: Handle::Installed(executor),
-                scope: running.as_ref().and_then(|ambient| ambient.scope),
-                bound: running.and_then(|ambient| ambient.bound.clone()),
-            })
+            let mut added = Pending::default();
+            added.attach(Arc::new(installed(running.as_deref())));
+            #[cfg(feature = "postgres")]
+            if nest_rs_core::ambient::<ReadableRows>().is_none() {
+                added.attach(Arc::<ReadableRows>::default());
+            }
+            added
         },
         fut,
     )
@@ -500,14 +521,11 @@ fn install<F: Future>(
     scope: ExecutorScope,
     fut: F,
 ) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
-        move || {
-            let running = nest_rs_core::ambient::<AmbientExecutor>();
-            Arc::new(AmbientExecutor {
-                executor: Handle::Installed(executor),
-                scope: Some(within(running.as_deref(), scope)),
-                bound: running.and_then(|ambient| ambient.bound.clone()),
-            })
+    under(
+        move |running| AmbientExecutor {
+            executor: Handle::Installed(executor),
+            scope: Some(within(running, scope)),
+            bound: running.and_then(|ambient| ambient.bound.clone()),
         },
         fut,
     )
@@ -521,14 +539,11 @@ pub(crate) fn install_unit<F: Future>(
     bound: Bound,
     fut: F,
 ) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
-        move || {
-            let running = nest_rs_core::ambient::<AmbientExecutor>();
-            Arc::new(AmbientExecutor {
-                executor: Handle::Installed(executor),
-                scope: Some(within(running.as_deref(), scope)),
-                bound: Some(bound),
-            })
+    under(
+        move |running| AmbientExecutor {
+            executor: Handle::Installed(executor),
+            scope: Some(within(running, scope)),
+            bound: Some(bound),
         },
         fut,
     )

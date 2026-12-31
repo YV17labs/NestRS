@@ -2,8 +2,8 @@
 //! and what each policy of its caller asks.
 
 use nest_rs_database::__private::{
-    BelongsTo, Changeset, Criteria, Entity as _, EntityInfo, ErasedCondition, RowFilter, Statement,
-    Timestamp, UniqueKey as _, Value,
+    BelongsTo, Changeset, Criteria, Entity as _, EntityInfo, ErasedCondition, Reaches, RowFilter,
+    Statement, Timestamp, UniqueKey as _, Value,
 };
 use nest_rs_orm_macros::{column_enum, column_group, entity, expression};
 
@@ -78,7 +78,11 @@ fn by_each(entity: &'static EntityInfo) -> Vec<ErasedCondition> {
 }
 
 fn caller(left: Vec<ErasedCondition>) -> RowFilter {
-    let any = RowFilter::scoped(ErasedCondition::always(), readable);
+    let reaches = Reaches {
+        reader: None,
+        rows: readable,
+    };
+    let any = RowFilter::scoped(ErasedCondition::always(), reaches);
     any.leaving(left).by_each(by_each)
 }
 

@@ -171,6 +171,8 @@ mod pool;
 #[cfg(feature = "postgres")]
 mod read_as;
 #[cfg(feature = "postgres")]
+mod readable_rows;
+#[cfg(feature = "postgres")]
 mod reference;
 #[cfg(feature = "postgres")]
 mod relation;
@@ -269,6 +271,8 @@ pub mod __private {
         InstalledSavepoint, installed_scope, with_executor, with_job_executor,
         with_request_executor,
     };
+    #[cfg(feature = "postgres")]
+    pub use crate::readable_rows::readable;
     pub use crate::truth::Truth;
     pub use crate::unit::run_unit_bounded;
     pub use crate::unseen_commits::UnseenCommits;

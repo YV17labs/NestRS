@@ -276,8 +276,8 @@ pub mod __private {
     };
     pub use crate::access::ModuleFolders;
     pub use crate::ambient::{
-        Pending, ReadsWithheld, attached, deadline, install_pending, with_ambient_from,
-        with_deadline,
+        Pending, ReadsWithheld, attached, deadline, install_pending, install_pending_from,
+        with_ambient_from, with_deadline,
     };
     pub use crate::answer::{Answer, AnswerFallback, ResultAnswer, ValueAnswer};
     pub use crate::app::__private::{

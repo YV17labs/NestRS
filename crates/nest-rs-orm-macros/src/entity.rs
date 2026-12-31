@@ -208,7 +208,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 &INFO
             }
 
-            fn read(
+            fn columns(
                 row: &mut ::nest_rs_database::__private::RowReader<'_>,
             ) -> ::core::result::Result<Self, ::nest_rs_database::__private::EngineError> {
                 ::core::result::Result::Ok(Self {

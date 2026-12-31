@@ -266,7 +266,7 @@ mod tests {
     use std::sync::Arc;
 
     use nest_rs_database::__private::{
-        BelongsTo, Changeset, Criteria, RowFilter, Statement, Value,
+        BelongsTo, Changeset, Criteria, Reaches, RowFilter, Statement, Value,
     };
     use nest_rs_orm_macros::entity;
     use nest_rs_testing::LogCapture;
@@ -323,11 +323,17 @@ mod tests {
         said.replace("pg_catalog.", "")
     }
 
+    /// Of every entity, each row, and nothing asked of one.
+    const EVERY: Reaches = Reaches {
+        reader: None,
+        rows: |_| ErasedCondition::always(),
+    };
+
     /// What a row of `E` meets for `action` to reach it, as SQL says it: none where no grant
     /// opens it.
     fn asked_of<E: Entity>(ability: &Ability, action: Action) -> Option<String> {
         let rows = row_condition(ability, action, E::info())?;
-        let filter = RowFilter::scoped(rows, |_| ErasedCondition::always());
+        let filter = RowFilter::scoped(rows, EVERY);
         let statement = Statement::rows(E::info(), filter, Criteria::default());
         let asked = statement.text().split_once(" AS t1").expect("a table").1;
         let mut asked = said(asked);
@@ -353,9 +359,7 @@ mod tests {
     fn written(ability: &Ability, columns: impl ColumnList<Widget>) -> Result<String, String> {
         let (entity, mut set) = (Widget::info(), Vec::new());
         columns.name(&mut set);
-        let rows = written_rows(ability, Action::Update, entity, &set, |_| {
-            ErasedCondition::always()
-        });
+        let rows = written_rows(ability, Action::Update, entity, &set, EVERY);
         let rows = rows.map_err(|refused| {
             let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
             refused.join(", ")
@@ -796,8 +800,7 @@ mod tests {
         let theirs = ability(|rules| drop(rules.can(Read, Widget)));
         for (one, other) in [(&mine, &theirs), (&theirs, &mine)] {
             let (both, entity) = (one.narrowed_to(other), Widget::info());
-            let reaches = |_| ErasedCondition::always();
-            let rows = written_rows(&both, Action::Update, entity, &[], reaches);
+            let rows = written_rows(&both, Action::Update, entity, &[], EVERY);
             assert!(matches!(rows, Ok(None)));
         }
     }

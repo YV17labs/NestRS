@@ -1,11 +1,14 @@
 //! [`RowJudge`] — what a reply says of a row of the framework's own ORM, read off the rules of the
 //! caller it answers and the row itself.
 
+use std::any::TypeId;
 use std::cell::RefCell;
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
-use nest_rs_database::__private::{Changeset, ColumnName, Entity, EntityInfo, Truth};
+use nest_rs_database::__private::{Changeset, ColumnName, Entity, EntityInfo, Truth, readable};
 
-use crate::ability::{Provenance, RuleSet, warn_undecidable_on_push};
+use crate::ability::{Ability, RuleSet};
 use crate::action::Action;
 use crate::judged::{Judged, Reader};
 
@@ -27,21 +30,18 @@ impl RowJudge {
         Self(Reader::installed())
     }
 
-    /// What it says of `row`, by the rules for `Read` whatever action found it.
+    /// What it says of `row`, by the rules for `Read` whatever found it.
     ///
-    /// The row was read by `Repo` under them, but on a push: a rule it does not decide alone counts
-    /// as the statement counted it, and on a push grants nothing and denies.
+    /// Where the row does not decide them alone, a relation being asked or a text put in an order, it
+    /// goes by what the database said, in the unit running here, of a row holding the same in its key
+    /// and in the columns they read. Where nothing asked it, the row is withheld.
     pub fn judge<E: Entity>(&self, row: &E) -> RowJudgement {
         let (allowed, columns) = match &self.0 {
-            Reader::Caller(ability, provenance) => {
-                let entity = E::info();
-                let each = ability.sets();
-                let each = each.map(|set| Verdict::of(set, row, *provenance));
+            Reader::Caller(ability, _) => {
+                let each = ability.sets().map(|set| Verdict::of(set, row));
                 let verdict = each.reduce(Verdict::and).unwrap_or_default();
-                if verdict.undecided {
-                    warn_undecidable_on_push(entity.id, entity.table.name(), Action::Read);
-                }
-                (verdict.allowed, verdict.columns)
+                let allowed = verdict.allowed && (!verdict.open || said_readable(ability, row));
+                (allowed, verdict.columns)
             }
             Reader::System => (true, None),
             Reader::Nobody => (false, None),
@@ -72,18 +72,50 @@ impl RowJudgement {
     }
 }
 
+/// Whether the database said that the caller of `ability` may read `row`.
+fn said_readable<E: Entity>(ability: &Ability, row: &E) -> bool {
+    readable(ability.id(), row).unwrap_or_else(|| {
+        warn_unasked(E::info());
+        false
+    })
+}
+
+/// The entities the line below names already.
+static UNASKED: LazyLock<Mutex<HashSet<TypeId>>> = LazyLock::new(Mutex::default);
+
+/// Say that a row of `entity` is withheld for want of having been read for its caller, the first time
+/// in this process: a push may withhold many, and its subscriber sees nothing.
+fn warn_unasked(entity: &EntityInfo) {
+    let mut named = UNASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if named.insert(entity.id) {
+        tracing::warn!(
+            target: crate::TARGET,
+            entity = entity.table.name(),
+            action = Action::Read.as_str(),
+            hint = "`Repo` asks the database as it reads or writes a row for its caller. \
+                    `unscoped()`, a push, a job, a row built by hand or changed in a column a rule \
+                    reads ask it nothing, and an item of a stream knows none read before it: read \
+                    it by `Repo::scoped(Read)` where it is exposed, once what makes it theirs is \
+                    written",
+            "access denied — a row not read for its caller, whose rules ask more than it holds",
+        );
+    }
+}
+
 /// What the rules of one set say of a row.
 #[derive(Default)]
 struct Verdict {
+    /// Whether they let their caller read it, those it does not decide alone being taken as they
+    /// would have to be.
     allowed: bool,
+    /// Whether one of these may say otherwise.
+    open: bool,
     columns: Option<Vec<ColumnName>>,
-    /// Refused on a push by a rule the row does not decide, and by nothing else.
-    undecided: bool,
 }
 
 impl Verdict {
     /// What `set` says of `row`, whose columns are read as its rules ask for them.
-    fn of<E: Entity>(set: &RuleSet, row: &E, provenance: Provenance) -> Self {
+    fn of<E: Entity>(set: &RuleSet, row: &E) -> Self {
         let read = RefCell::new(Changeset::default());
         let held = |name: ColumnName| {
             let mut read = read.borrow_mut();
@@ -119,30 +151,19 @@ impl Verdict {
                 (Truth::False, _) | (Truth::Unknown, false) => {}
             }
         }
-        let granted = met.is_some();
-        match provenance {
-            // The statement kept it, so where it meets no grant surely it meets one left open.
-            Provenance::Loaded => Self {
-                allowed: !denied && (granted || open.is_some()),
-                columns: met.or(open).flatten(),
-                undecided: false,
-            },
-            Provenance::Held | Provenance::Pushed => Self {
-                allowed: granted && !denied && !open_denial,
-                undecided: !denied && if granted { open_denial } else { open.is_some() },
-                columns: met.flatten(),
-            },
+        Self {
+            allowed: !denied && (met.is_some() || open.is_some()),
+            open: open_denial || met.is_none(),
+            // Where it meets no grant surely, one of those left open is the one it meets.
+            columns: met.or(open).flatten(),
         }
     }
 
     /// What two sets say together: each is a policy the row is held to.
     fn and(self, other: Self) -> Self {
-        let allowed = self.allowed && other.allowed;
         Self {
-            allowed,
-            undecided: !allowed
-                && (self.allowed || self.undecided)
-                && (other.allowed || other.undecided),
+            allowed: self.allowed && other.allowed,
+            open: self.open || other.open,
             columns: both(self.columns, &other.columns),
         }
     }
@@ -167,7 +188,7 @@ mod tests {
 
     use nest_rs_core::__private::{as_pushed, for_others};
     use nest_rs_database::__private::{BelongsTo, with_job_executor, with_request_executor};
-    use nest_rs_orm_macros::{column_group, condition, entity};
+    use nest_rs_orm_macros::{column_group, entity};
     use nest_rs_testing::LogCapture;
 
     use super::*;
@@ -420,23 +441,20 @@ mod tests {
         );
     }
 
-    /// The row says nothing of its shelf: the statement that read it did, and nothing did of a push.
+    /// It says nothing of its shelf, and nothing here asked the database of it. What it is where one
+    /// did is the ORM's own suite's to hold.
     #[tokio::test]
-    async fn a_rule_the_row_does_not_decide_counts_as_the_read_did_and_never_on_a_push() {
+    async fn a_row_nothing_read_is_shown_by_the_rules_it_decides_alone() {
         let open = || Widget::shelf.has(Shelf::open.eq(true));
         let logs = LogCapture::install();
-        // Alone, it is what the read met; beside another left open, what they agree on.
         let read = under(|rules| drop(rules.can(Read, Widget).when(open())));
-        assert_eq!(read.await, [EVERY.to_vec(), vec![]]);
+        assert_eq!(read.await, [[""; 0], [""; 0]]);
         let read = under(|rules| {
-            let mine = (Widget::note, Widget::size, Widget::price);
-            drop(rules.can(Read, Widget).when(open()).fields(mine));
-            let theirs = condition!("{Widget::note} <> ''");
-            let columns = (Widget::note, Widget::size);
-            drop(rules.can(Read, Widget).when(theirs).fields(columns));
+            rules.can(Read, Widget);
+            rules.cannot(Read, Widget).when(open());
         });
-        assert_eq!(read.await, [vec!["id", "note", "size"], vec![]]);
-        // Beside one met, it adds nothing it is not sure of.
+        assert_eq!(read.await, [[""; 0], [""; 0]]);
+        // Beside one met, another it does not decide adds nothing it is not sure of.
         let read = under(|rules| {
             let columns = (Widget::note, Widget::size);
             drop(rules.tenant(7).can(Read, Widget).fields(columns));
@@ -444,17 +462,14 @@ mod tests {
         });
         let sure = ["id", "note", "size"];
         assert_eq!(read.await, [sure, sure]);
-        // A denial the read passed, and that a push may not have.
-        let read = under(|rules| {
-            rules.can(Read, Widget);
-            rules.cannot(Read, Widget).when(open());
-        });
-        assert_eq!(read.await, [EVERY.to_vec(), vec![]]);
 
-        let said = "an ability rule cannot be decided on a pushed value";
+        let said =
+            "access denied — a row not read for its caller, whose rules ask more than it holds";
         let warned = logs.expect_one(crate::TARGET, said);
         assert_eq!(warned.level, "warn");
-        assert_eq!(warned.field("entity").as_deref(), Some("widget"));
+        for (field, named) in [("entity", "widget"), ("action", "read")] {
+            assert_eq!(warned.field(field).as_deref(), Some(named), "{field}");
+        }
     }
 
     #[test]

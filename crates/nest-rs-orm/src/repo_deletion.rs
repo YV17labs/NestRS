@@ -94,7 +94,7 @@ impl RepoDeletion {
                 (Self::Stamp, 0) => reached.deleted_alone(),
                 (Self::Restore, 0) => reached,
                 // Its caller reached it deleted, and their grant may ask that it is.
-                (Self::Restore, 1) => RowFilter::unscoped(),
+                (Self::Restore, 1) => scope.any(),
                 _ => {
                     let name = entity.name;
                     let said = format!("several rows of `{name}` hold the key it is found by");

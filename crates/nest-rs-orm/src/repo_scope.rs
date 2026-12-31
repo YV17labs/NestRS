@@ -5,13 +5,13 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nest_rs_authz::__private::{
-    pinned_columns, read_by_each, row_condition, visitors_read_unnamed, withheld_columns,
+    pinned_columns, read_by_each, reader, row_condition, visitors_read_unnamed, withheld_columns,
     written_rows,
 };
 use nest_rs_authz::{Ability, Action, current_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    AskedColumns, Changeset, ColumnName, Criteria, EntityInfo, ErasedCondition, Reference,
+    AskedColumns, Changeset, ColumnName, Criteria, EntityInfo, ErasedCondition, Reaches, Reference,
     RowFilter, Value,
 };
 use nest_rs_database::{ExecutorScope, current_executor_scope};
@@ -57,7 +57,7 @@ impl RepoScope {
             return Ok(RowFilter::unscoped());
         };
         refuse_withheld(asked)?;
-        let reached = RowFilter::scoped(reached(action, entity)?, readable);
+        let reached = RowFilter::scoped(reached(action, entity)?, readable());
         Ok(read_too(action, reached, entity, asked))
     }
 
@@ -71,7 +71,15 @@ impl RepoScope {
 
     /// Those nobody reaches.
     pub(crate) fn nothing() -> RowFilter {
-        RowFilter::scoped(ErasedCondition::never(), readable)
+        RowFilter::scoped(ErasedCondition::never(), readable())
+    }
+
+    /// The live rows whoever they are, of which its caller is told those they may read.
+    pub(crate) fn any(self) -> RowFilter {
+        match self {
+            Self::Caller(_) => RowFilter::scoped(ErasedCondition::always(), readable()),
+            Self::Everyone => RowFilter::unscoped(),
+        }
     }
 
     /// The live rows of `entity` a write of `columns` reaches in the unit running here, and what
@@ -86,7 +94,7 @@ impl RepoScope {
             return Ok(Some(RowFilter::unscoped()));
         };
         let reached = match caller(entity)? {
-            Some(ability) => written_rows(&ability, action, entity, columns, readable),
+            Some(ability) => written_rows(&ability, action, entity, columns, readable()),
             None => Ok(None),
         };
         let reached = reached
@@ -295,10 +303,14 @@ fn read_too(
     entity: &'static EntityInfo,
     asked: &AskedColumns,
 ) -> RowFilter {
-    if action == Action::Read || reached.is_never() || !asked.past_key(entity) {
+    // What the wildcard asks of a row is what each action does.
+    if matches!(action, Action::Read | Action::Manage) {
+        return reached.readable();
+    }
+    if reached.is_never() || !asked.past_key(entity) {
         return reached;
     }
-    reached.also(readable(entity))
+    reached.also(readable_rows(entity)).readable()
 }
 
 /// Say that a grant of the caller's withholds `columns` of `entity` from `action`, and name them.
@@ -315,7 +327,14 @@ fn withholding(action: Action, entity: &'static EntityInfo, columns: &[ColumnNam
 }
 
 /// What a row of an entity a relation reaches is held to: what its caller may read.
-fn readable(entity: &'static EntityInfo) -> ErasedCondition {
+fn readable() -> Reaches {
+    Reaches {
+        reader: current_ability().map(|ability| reader(&ability)),
+        rows: readable_rows,
+    }
+}
+
+fn readable_rows(entity: &'static EntityInfo) -> ErasedCondition {
     reached(Action::Read, entity).unwrap_or_else(|_| ErasedCondition::never())
 }
 

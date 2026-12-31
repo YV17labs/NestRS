@@ -4,9 +4,11 @@
 use std::mem;
 
 use crate::engine_error::EngineError;
+use crate::entity::Entity;
 use crate::loaded_rows::Following;
 use crate::read_as::ReadAs;
-use crate::statement::{Binding, RelatedAt};
+use crate::readable_rows;
+use crate::statement::{Binding, ReadFor, RelatedAt};
 use crate::value::{ColumnType, Value};
 
 /// The values of one row left to read.
@@ -23,6 +25,8 @@ pub struct RowReader<'r> {
     apart: &'r mut [Following],
     /// Whether another row reads it too.
     again: bool,
+    /// For whom the next row of an entity is read, where it does not say that they may.
+    read_for: Option<&'r ReadFor>,
 }
 
 impl<'r> RowReader<'r> {
@@ -40,7 +44,22 @@ impl<'r> RowReader<'r> {
             row,
             apart,
             again,
+            read_for: bound.read_for.as_ref(),
         }
+    }
+
+    /// The next row of `E`, what the database says of who may read it being kept for the unit running
+    /// here.
+    pub(crate) fn entity<E: Entity>(&mut self) -> Result<E, EngineError> {
+        let Some(read) = self.read_for.take() else {
+            return E::columns(self);
+        };
+        let row = E::columns(self)?;
+        let readable = !read.asked || self.read()?;
+        if let Some(rows) = readable_rows::running() {
+            rows.keep(read, &row, readable);
+        }
+        Ok(row)
     }
 
     /// The next one, where it holds what a field of type `T` reads.
@@ -89,7 +108,12 @@ impl<'r> RowReader<'r> {
 
     /// The row the next relation reaches, as `read` reads it, where there is one.
     pub(crate) fn one<R: 'static>(&mut self, read: &ReadAs<R>) -> Result<Option<R>, EngineError> {
-        let Some(RelatedAt::Joined { values, within }) = self.bound.related.get(self.related)
+        let bound = self.bound;
+        let Some(RelatedAt::Joined {
+            values,
+            within,
+            read_for,
+        }) = bound.related.get(self.related)
         else {
             return Ok(self.apart(read, true)?.pop());
         };
@@ -99,6 +123,7 @@ impl<'r> RowReader<'r> {
             self.related += within;
             return Ok(None);
         }
+        self.read_for = read_for.as_ref();
         read.read(self).map(Some)
     }
 

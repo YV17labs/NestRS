@@ -377,7 +377,7 @@ impl Lease {
             for read in &bound.apart {
                 let held = values.iter().skip(read.near).step_by(statement.width());
                 let target = (read.related.target)();
-                let filter = RowFilter::scoped((read.reaches)(target), read.reaches);
+                let filter = RowFilter::reached(target, read.reaches);
                 let follow = Follow::new(read.related.clone(), filter, held);
                 apart.push(self.following(follow).await?);
             }

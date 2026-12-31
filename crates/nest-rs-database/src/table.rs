@@ -19,7 +19,7 @@ use crate::relation::{Origin, Related};
 use crate::relation_info::RelationInfo;
 use crate::row_filter::RowFilter;
 use crate::sql::{ROW, Row, Selected, Sql, operator, quoted};
-use crate::statement::{Kind, Statement};
+use crate::statement::{Kind, ReadFor, Statement};
 use crate::timestamp::Timestamp;
 use crate::value::{SqlType, Value};
 
@@ -296,8 +296,7 @@ fn selecting(
 ) -> Vec<Join> {
     let from = (!asked.chosen).then_some(0);
     if from.is_some() {
-        sql.reads(entity);
-        sql.push(&texts(entity).columns);
+        reading(entity, filter.read_by(entity), sql);
     }
     let (mut joins, members) = (Vec::new(), mem::take(&mut asked.members));
     sql.reaching(filter.reaches, |sql| {
@@ -358,7 +357,7 @@ fn beside(
             beneath: (from.unwrap_or(0) > 0).then(|| entity.columns[entity.key[0]].name),
             row,
         });
-        sql.joined(|sql| {
+        sql.joined(target, |sql| {
             let from = Some(sql.width());
             sql.off(row, |sql| {
                 (0..target.columns.len()).for_each(|place| sql.reads_column(target, place));
@@ -466,7 +465,23 @@ impl Join {
 
 /// The rows of `entity` that a relation written here reaches.
 fn reachable(entity: &'static EntityInfo, sql: &Sql) -> RowFilter {
-    RowFilter::scoped(sql.reaches()(entity), sql.reaches())
+    RowFilter::reached(entity, sql.reaches())
+}
+
+/// Write the columns of a row of `entity`, then, where its statement does not hold it to that and it
+/// does not say it alone, whether the one it is read `by` may read it.
+fn reading(entity: &'static EntityInfo, by: Option<(ReadFor, ErasedCondition)>, sql: &mut Sql) {
+    sql.reads(entity);
+    sql.push(&texts(entity).columns);
+    let Some((read, readable)) = by else {
+        return;
+    };
+    if read.asked {
+        sql.answers(SqlType::Bool);
+        sql.push(", ");
+        judged(readable, sql);
+    }
+    sql.read_for(read);
 }
 
 /// Keep to the live rows of `entity` whose key is one of `keys`, a value for each of its columns.
@@ -889,7 +904,7 @@ impl Statement {
     pub fn insert(entity: &'static EntityInfo, filter: RowFilter, row: Changeset) -> Self {
         let references = Reference::all(entity, &filter, &row, None);
         let sql = inserting(entity, row, &[], references);
-        answering(entity, "", filter.split().1, "INSERT", sql)
+        answering(entity, "", filter, "INSERT", sql)
     }
 
     /// The one inserting `rows`, each plain and setting the same columns, where every key they give
@@ -925,7 +940,7 @@ impl Statement {
             given_by_lists(entity, columns, &mut sql);
             sql.push(")");
         }
-        answering(entity, ", nestrs_new.place", filter.split().1, "MERGE", sql)
+        answering(entity, ", nestrs_new.place", filter, "MERGE", sql)
     }
 
     /// The same, and nothing where a live row holds what it gives `key`.
@@ -938,7 +953,7 @@ impl Statement {
         let references = Reference::all(entity, &filter, &row, None);
         let mut sql = inserting(entity, row, key, references);
         sql.push(" DO NOTHING");
-        answering(entity, "", filter.split().1, "INSERT", sql)
+        answering(entity, "", filter, "INSERT", sql)
     }
 
     /// The same, a live row holding what it gives `key` becoming what `changes` says, which is
@@ -975,7 +990,7 @@ impl Statement {
         let references = Reference::alike(references(entity, &filter, rows));
         let mut sql = inserting_many(entity, rows, key, references);
         sql.push(" DO NOTHING");
-        answering(entity, "", filter.split().1, "INSERT", sql)
+        answering(entity, "", filter, "INSERT", sql)
     }
 
     /// The same, their caller saying the same columns of each, a live row holding what one gives `key`
@@ -1006,8 +1021,7 @@ impl Statement {
     ) -> Self {
         let texts = texts(entity);
         let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, "SELECT ");
-        sql.reads(entity);
-        sql.push(&texts.columns);
+        reading(entity, filter.read_by(entity), &mut sql);
         sql.answers(SqlType::BigInt);
         sql.push(", nestrs_met.place FROM ");
         let places = Some(places(rows.len()));
@@ -1053,11 +1067,10 @@ impl Statement {
             &texts(entity).update,
         );
         sets(entity, changes, &mut sql);
-        let (filter, left) = filter.split();
         let joint = asking(&references, " WHERE ", &mut sql);
         held(entity, &filter, asked.conditions, joint, &mut sql);
         sql.points(references);
-        answering(entity, "", left, "UPDATE", sql)
+        answering(entity, "", filter, "UPDATE", sql)
     }
 
     /// The same, answering no row: how many it changed, and, where something is asked of what it
@@ -1329,18 +1342,19 @@ fn judged(left: ErasedCondition, sql: &mut Sql) {
     sql.push(") IS TRUE");
 }
 
-/// The write `sql` is, answering each row it wrote as the database keeps it, then its `place` where
-/// that is written, then whether it meets `left`, where that asks something of it.
+/// The write `sql` is, held to `filter`, answering each row it wrote as the database keeps it, then its
+/// `place` where that is written, then whether its caller may leave it so, where that asks something
+/// of it.
 fn answering(
     entity: &'static EntityInfo,
     place: &'static str,
-    left: ErasedCondition,
+    filter: RowFilter,
     operation: &'static str,
     mut sql: Sql,
 ) -> Statement {
     sql.push(" RETURNING ");
-    sql.reads(entity);
-    sql.push(&texts(entity).columns);
+    reading(entity, filter.answered_to(entity), &mut sql);
+    let left = filter.split().1;
     if !place.is_empty() {
         sql.answers(SqlType::BigInt);
         sql.push(place);
@@ -1498,8 +1512,7 @@ fn updating(
     let (met, updated) = met.split();
     held(entity, &met, Vec::new(), " WHERE ", &mut sql);
     sql.push(" RETURNING ");
-    sql.reads(entity);
-    sql.push(&texts.columns);
+    reading(entity, filter.answered_to(entity), &mut sql);
     sql.push(", ");
     sql.answers(SqlType::Bool);
     sql.push(&texts.inserted);

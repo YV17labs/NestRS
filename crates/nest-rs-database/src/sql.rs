@@ -10,8 +10,8 @@ use crate::entity::{ColumnInfo, EntityInfo};
 use crate::expression::Expr;
 use crate::reference::Reference;
 use crate::relation::Related;
-use crate::row_filter::{Reaches, live_alone};
-use crate::statement::{Binding, Kind, Mark, ReadApart, Reading, RelatedAt, Statement};
+use crate::row_filter::{LIVE_ALONE, Reaches};
+use crate::statement::{Binding, Kind, Mark, ReadApart, ReadFor, Reading, RelatedAt, Statement};
 use crate::value::{Named, SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
@@ -129,7 +129,7 @@ impl Sql {
             bound: Binding::of(entity),
             row: Row::Of(1),
             tables: 1,
-            reaches: live_alone,
+            reaches: LIVE_ALONE,
             voice: Voice::Asked,
             unsaid: None,
             locks: kind == Kind::Write,
@@ -163,6 +163,11 @@ impl Sql {
             row: self.row,
             at: self.text.len(),
         });
+    }
+
+    /// Say for whom each of these is read.
+    pub(crate) fn read_for(&mut self, read: ReadFor) {
+        self.bound.read_for = Some(read);
     }
 
     /// How many values each row it answers holds so far.
@@ -211,18 +216,21 @@ impl Sql {
         self.write(format_args!("{}", Selected(row, column)));
     }
 
-    /// Say that each row it answers holds one more that a relation reaches, and what `beside` says is
-    /// read beside that one.
-    pub(crate) fn joined(&mut self, beside: impl FnOnce(&mut Self)) {
+    /// Say that each row it answers holds one more, of `target`, that a relation reaches, and what
+    /// `beside` says is read beside that one.
+    pub(crate) fn joined(&mut self, target: &'static EntityInfo, beside: impl FnOnce(&mut Self)) {
         let (place, from) = (self.bound.related.len(), self.width());
         self.bound.related.push(RelatedAt::Joined {
             values: 0,
             within: 0,
+            read_for: None,
         });
         beside(self);
-        let values = self.width() - from;
-        let within = self.bound.related.len() - place - 1;
-        self.bound.related[place] = RelatedAt::Joined { values, within };
+        self.bound.related[place] = RelatedAt::Joined {
+            values: self.width() - from,
+            within: self.bound.related.len() - place - 1,
+            read_for: self.reaches.asks(target, false).map(|(read, _)| read),
+        };
     }
 
     /// Say that a statement of its own reads what `related` reaches from the key each row it answers
@@ -359,7 +367,7 @@ impl Sql {
     /// what it reaches narrows.
     pub(crate) fn ruled(&mut self, write: impl FnOnce(&mut Self)) {
         let around = mem::replace(&mut self.voice, Voice::Opens);
-        self.reaching(live_alone, write);
+        self.reaching(LIVE_ALONE, write);
         self.voice = around;
     }
 

@@ -25,7 +25,7 @@ static UNDECIDED_ON_PUSH: LazyLock<Mutex<HashSet<(TypeId, Action)>>> =
 
 /// The first time an undecidable rule refuses a pushed row of `entity` for `action`
 /// in this process, say so: the subscriber sees nothing, and nothing else would.
-pub(crate) fn warn_undecidable_on_push(class: TypeId, entity: &'static str, action: Action) {
+fn warn_undecidable_on_push(class: TypeId, entity: &'static str, action: Action) {
     let first = UNDECIDED_ON_PUSH
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

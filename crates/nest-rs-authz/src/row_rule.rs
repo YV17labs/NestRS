@@ -148,6 +148,11 @@ pub fn row_condition(
     each.collect::<Option<_>>().map(ErasedCondition::all)
 }
 
+/// What tells the caller of `ability` from any other, in what a unit knows of the rows it read.
+pub fn reader(ability: &Ability) -> u64 {
+    ability.id()
+}
+
 /// The grants of `action` on `entity`, whichever rule set of `ability` they are of.
 fn grants<'a>(
     ability: &'a Ability,

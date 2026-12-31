@@ -7,6 +7,7 @@ use crate::column_name::ColumnName;
 use crate::condition::Node;
 use crate::entity::EntityInfo;
 use crate::erased_condition::ErasedCondition;
+use crate::statement::ReadFor;
 use crate::value::Value;
 
 /// Which rows of a table a statement reaches, and what those a write leaves meet: what every
@@ -21,12 +22,41 @@ pub struct RowFilter {
     each: Option<ReachesByEach>,
     /// Whether it asks nothing of who writes.
     everyones: bool,
+    /// Whether `own` holds them to what `reaches` says of them too.
+    readable: bool,
     pub(crate) deleted: Deleted,
     pub(crate) reaches: Reaches,
 }
 
-/// What its caller may read of a table a relation reaches, beside being live.
-pub type Reaches = fn(&'static EntityInfo) -> ErasedCondition;
+/// What a caller may read of a table, beside being live: what a relation reaches of it is held to it.
+#[derive(Clone, Copy, Debug)]
+pub struct Reaches {
+    /// Whose rules say it, by the id of their ability: none where rows are read whoever asks.
+    pub reader: Option<u64>,
+    /// What a row of it meets.
+    pub rows: fn(&'static EntityInfo) -> ErasedCondition,
+}
+
+impl Reaches {
+    /// For whom a row of `entity` is read, and what it meets for them to read it, where it does not
+    /// say alone that they may.
+    pub(crate) fn asks(
+        self,
+        entity: &'static EntityInfo,
+        asked: bool,
+    ) -> Option<(ReadFor, ErasedCondition)> {
+        let (reader, readable) = (self.reader?, (self.rows)(entity));
+        if readable.is_told() {
+            return None;
+        }
+        let read = ReadFor {
+            reader,
+            columns: readable.columns(),
+            asked,
+        };
+        Some((read, readable))
+    }
+}
 
 /// The same, by each of their policies.
 pub type ReachesByEach = fn(&'static EntityInfo) -> Vec<ErasedCondition>;
@@ -60,9 +90,40 @@ impl RowFilter {
             left: None,
             each: None,
             everyones: false,
+            readable: false,
             deleted: Deleted::Hidden,
             reaches,
         }
+    }
+
+    /// The same rows, `own` holding them to what their caller may read too: no statement asks it of
+    /// each again.
+    pub fn readable(self) -> Self {
+        Self {
+            readable: true,
+            ..self
+        }
+    }
+
+    /// Those of `entity` a relation written here reaches.
+    pub(crate) fn reached(entity: &'static EntityInfo, reaches: Reaches) -> Self {
+        Self::scoped((reaches.rows)(entity), reaches).readable()
+    }
+
+    /// For whom the rows of `entity` it reaches are read, as [`Reaches::asks`] says.
+    pub(crate) fn read_by(
+        &self,
+        entity: &'static EntityInfo,
+    ) -> Option<(ReadFor, ErasedCondition)> {
+        self.reaches.asks(entity, !self.readable)
+    }
+
+    /// The same of the ones a write held to it leaves: whatever it was, a row changed is another.
+    pub(crate) fn answered_to(
+        &self,
+        entity: &'static EntityInfo,
+    ) -> Option<(ReadFor, ErasedCondition)> {
+        self.reaches.asks(entity, true)
     }
 
     /// The same rows, those a write leaves meeting each of `left`, one a policy, and not what they
@@ -100,7 +161,7 @@ impl RowFilter {
     pub fn unscoped() -> Self {
         Self {
             everyones: true,
-            ..Self::scoped(ErasedCondition::always(), live_alone)
+            ..Self::scoped(ErasedCondition::always(), LIVE_ALONE)
         }
     }
 
@@ -157,7 +218,7 @@ impl RowFilter {
         let left = self.leaves();
         let mut readings = match self.each {
             Some(each) => each(target),
-            None => vec![(self.reaches)(target)],
+            None => vec![(self.reaches.rows)(target)],
         };
         // Told apart by their places alone, so none is excused where one is missing.
         if readings.len() == left.len() {
@@ -181,6 +242,7 @@ impl RowFilter {
 
 /// Nothing beside being live: what a relation of an unscoped statement reaches, and one of a
 /// grant's own condition, which no grant on what it reaches narrows.
-pub(crate) fn live_alone(_: &'static EntityInfo) -> ErasedCondition {
-    ErasedCondition::always()
-}
+pub(crate) const LIVE_ALONE: Reaches = Reaches {
+    reader: None,
+    rows: |_| ErasedCondition::always(),
+};

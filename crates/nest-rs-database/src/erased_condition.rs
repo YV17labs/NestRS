@@ -62,6 +62,12 @@ impl ErasedCondition {
         self.0.is_never()
     }
 
+    /// Whether its shape alone says that every row decides it, as [`decide`](Self::decide) does: it
+    /// sets a column beside a value Rust compares as the database, and nothing else.
+    pub fn is_told(&self) -> bool {
+        self.0.is_told()
+    }
+
     /// The columns of its row it reads, but in `old`, each once.
     pub fn columns(&self) -> Vec<ColumnName> {
         let (mut read, mut each) = (Vec::new(), Vec::new());
@@ -116,6 +122,17 @@ impl Expr {
 }
 
 impl Op {
+    /// Whether it is decided of any value of the type of `value` beside it.
+    fn is_told(self, value: &Value) -> bool {
+        let equal = |value: &Value| value.equals(value).is_some();
+        match (self, value) {
+            (Self::Eq | Self::Ne, _) => equal(value),
+            (Self::Lt | Self::Lte | Self::Gt | Self::Gte, _) => value.ranks(value).is_some(),
+            (Self::In | Self::NotIn, Value::List(_, items)) => items.iter().all(equal),
+            _ => false,
+        }
+    }
+
     /// What it is of the values at its two sides.
     fn decide(self, left: &Value, right: &Value) -> Truth {
         let equal = |right: &Value| match (left, right) {
@@ -164,6 +181,17 @@ impl Node {
             Self::Any(nodes) => nodes.iter().all(Self::is_never),
             Self::Not(node) => node.is_always(),
             Self::OfOld(node) => node.is_never(),
+            _ => false,
+        }
+    }
+
+    fn is_told(&self) -> bool {
+        let plain = |held: &Expr| matches!(held, Expr::Column(_) | Expr::Generated(_));
+        match self {
+            Self::Compare(held, op, Expr::Value(value)) => plain(held) && op.is_told(value),
+            Self::Null(held, _) | Self::Holds(held) => plain(held),
+            Self::All(nodes) | Self::Any(nodes) => nodes.iter().all(Self::is_told),
+            Self::Not(node) => node.is_told(),
             _ => false,
         }
     }
@@ -390,6 +418,36 @@ mod tests {
         ] {
             assert_eq!(decided(asked(Op::Eq), &row), is, "{row:?}");
             assert_eq!(decided(asked(Op::Ne), &row), !is, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn a_condition_is_told_where_it_sets_a_column_beside_a_value_and_nothing_else() {
+        let beside = |op, value| Node::Compare(LEFT, op, Expr::Value(value));
+        let (one, text) = (|| Value::BigInt(1), || Value::Text("a".into()));
+        let told = || beside(Op::Eq, one());
+        let open = || beside(Op::Lt, text());
+        for (place, (node, is)) in [
+            (told(), true),
+            (beside(Op::Gte, one()), true),
+            (beside(Op::In, list([1, 2])), true),
+            (beside(Op::Ne, text()), true),
+            (Node::Null(RIGHT, true), true),
+            (Node::Holds(LEFT), true),
+            (Node::Any(vec![told(), Node::All(vec![told()])]), true),
+            (Node::Not(Box::new(told())), true),
+            (open(), false),
+            (beside(Op::Like, text()), false),
+            (beside(Op::Eq, Value::Null(SqlType::BigInt)), false),
+            (asked(Op::Eq), false),
+            (Node::Any(vec![told(), Node::All(vec![open()])]), false),
+            (Node::Not(Box::new(open())), false),
+            (Node::OfOld(Box::new(told())), false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(ErasedCondition(node).is_told(), is, "{place}");
         }
     }
 

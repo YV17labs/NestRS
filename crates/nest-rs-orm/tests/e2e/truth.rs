@@ -474,7 +474,8 @@ async fn a_condition_is_in_memory_what_the_database_finds() {
     );
 }
 
-/// How many of `rows` say nothing alone of `condition`; what each other says is the server's.
+/// How many of `rows` say nothing alone of `condition`, which its shape then does not tell; what each
+/// other says is the server's.
 async fn judge(rows: &[Sample], condition: &Asked) -> Result<usize, RepoError> {
     let met = async |condition: Asked| -> Result<BTreeSet<i64>, RepoError> {
         let met = Repo::<Sample>::unscoped().filter(condition);
@@ -497,6 +498,7 @@ async fn judge(rows: &[Sample], condition: &Asked) -> Result<usize, RepoError> {
             (true, true) => panic!("a condition and its opposite are met by one row"),
         };
         if truth == Truth::Undecidable {
+            assert!(!held.is_told(), "of the row {row:?}: {}", text(condition));
             undecidable += 1;
             continue;
         }

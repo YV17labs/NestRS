@@ -358,6 +358,58 @@ async fn what_is_asked_under_another_action_is_asked_of_the_rows_its_caller_read
     );
 }
 
+/// It says so after its columns, for its reply to go by, and nothing more is asked where the row or
+/// what its statement asks of it tells.
+#[tokio::test]
+async fn a_row_says_whether_its_caller_reads_it_where_nothing_else_does() {
+    let caller = |read: fn() -> Condition<Post>| {
+        For::Caller(ability(|rules| {
+            rules.can(Update, Post);
+            rules.can(Read, Post).when(read());
+        }))
+    };
+    let by_relation = || Post::author.has(Author::banned.eq(false));
+    let to_change = || Repo::<Post>::scoped(Update);
+    let said = |place: u8| {
+        format!(
+            r#", (EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = t1."author_id" AND t2."deleted_at" IS NULL AND t2."banned" = ${place}::bool)"#
+        )
+    };
+    let told = format!("{}) IS TRUE", said(1));
+    let told = told.as_str();
+    for (of, select, expected) in [
+        (caller(by_relation), to_change(), told),
+        (caller(by_relation), Repo::scoped(Read), ""),
+        // It asks of the row more than its key, so of those they read alone.
+        (
+            caller(by_relation),
+            to_change().filter(Post::slug.eq("a")),
+            "",
+        ),
+        (caller(by_relation), Repo::unscoped().limit(None), ""),
+        (caller(|| Post::author_id.eq(3)), to_change(), ""),
+    ] {
+        let written = unserved(of, async { select.statement() }).await;
+        let written = unqualified(written.expect("a statement").text());
+        let (columns, _) = written
+            .split_once(r#" FROM "post" AS t1"#)
+            .expect("a table");
+        let (_, past) = columns
+            .split_once(r#"t1."deleted_at""#)
+            .expect("its last column");
+        assert_eq!(past, expected, "{written}");
+    }
+    let update = unserved(caller(by_relation), async {
+        Repo::<Post>::update(1).set(Post::title, "New").statement()
+    });
+    let update = update.await.expect("a statement").expect("a change");
+    let update = unqualified(update.text());
+    let (_, past) = update
+        .rsplit_once(r#"t1."deleted_at""#)
+        .expect("its last column");
+    assert_eq!(past, format!("{} IS TRUE) IS TRUE", said(4)), "{update}");
+}
+
 #[tokio::test]
 async fn a_request_nobody_is_known_in_answers_no_row_and_a_job_is_refused() {
     let logs = LogCapture::install();

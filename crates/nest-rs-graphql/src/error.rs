@@ -32,12 +32,13 @@
 use std::error::Error as StdError;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use async_graphql::{Error, ErrorExtensions, PathSegment, ServerError};
-use nest_rs_core::__private::{Withheld, caught_problem, unfiled};
+use async_graphql::{Error, ErrorExtensions, InputType, PathSegment, ServerError};
+use nest_rs_core::__private::{Withheld, caught_problem, is_same_failure, kept, unfiled};
 use nest_rs_core::{Failure, Problem, ServedAddress, ToProblem, code};
 use nest_rs_guards::{Denial, Scope};
 use nest_rs_pipes::PipeError;
 
+use crate::field_spellings::RefusedArgument;
 use crate::redact::unheld_data;
 
 /// The extension member carrying field-level validation errors — the name
@@ -289,6 +290,13 @@ pub(crate) struct Reply {
 }
 
 impl Reply {
+    /// Whether this says `failure` as the edge's one rule would, for an argument whose
+    /// type that rule cannot name: it stands while no layer answers or replaces it.
+    pub(crate) fn refuses_argument(&self, failure: &Failure) -> bool {
+        RefusedArgument::of(&self.error)
+            .is_some_and(|argument| is_same_failure(&argument.refused, failure))
+    }
+
     /// `problem` as the answer to `error`, keeping what a `5xx` answer
     /// withholds: the chain the failure kept of its own (`kept`, `.opaque()`'s)
     /// at that `5xx`'s level, else `error`'s.
@@ -369,6 +377,28 @@ impl From<Error> for FieldFailure {
     }
 }
 
+/// What `#[operations]` maps the check of `_argument` through: its refusal as the field's
+/// failure, answered as a pipe's, with the type the schema gives the argument.
+pub fn refused_argument<T: InputType>(
+    _argument: &T,
+) -> impl FnOnce(PipeError) -> FieldFailure + use<T> {
+    |refused| {
+        let mut error = pipe_error(&refused);
+        let failure = Failure::from(refused);
+        error.source = Some(Arc::new(RefusedArgument {
+            ty: T::type_name(),
+            refused: kept(&failure),
+        }));
+        FieldFailure {
+            failure,
+            reply: Some(Box::new(Reply {
+                error,
+                withheld: None,
+            })),
+        }
+    }
+}
+
 /// A per-argument pipe's refusal, answered as one.
 impl From<PipeError> for FieldFailure {
     fn from(refused: PipeError) -> Self {
@@ -439,7 +469,7 @@ pub(crate) fn answer(failure: &Failure, reply: Option<Box<Reply>>) -> Reply {
         return Reply::problem(problem, failure.error(), kept);
     }
     match reply {
-        Some(reply) if failure.is_answered() => *reply,
+        Some(reply) if failure.is_answered() || reply.refuses_argument(failure) => *reply,
         _ => unanswered(failure),
     }
 }
@@ -605,6 +635,24 @@ mod tests {
             "INVALID_ARGUMENT",
             "the class HTTP's 400 names, beside the field map",
         );
+    }
+
+    /// What an app's layer reads of a refused argument is the pipe's own, unanswered; one it
+    /// puts in its place is answered as itself.
+    #[test]
+    fn a_refused_argument_is_answered_as_its_pipe_while_no_layer_replaces_it() {
+        let refused = PipeError::with_details("validation failed", serde_json::json!({}));
+        let FieldFailure { failure, reply } = refused_argument(&vec![1_i32])(refused.clone());
+        assert!(failure.error().is::<PipeError>() && !failure.is_answered());
+
+        let error = answer(&failure, reply).error;
+        assert_eq!(error, pipe_error(&refused));
+        let argument = RefusedArgument::of(&error).expect("it names its type");
+        assert_eq!(argument.ty, "[Int!]");
+
+        let reply = refused_argument(&1_i32)(refused).reply;
+        let replaced = Failure::from(PipeError::new("another"));
+        assert_eq!(answer(&replaced, reply).error.message, "another");
     }
 
     #[test]

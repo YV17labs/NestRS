@@ -2169,3 +2169,9 @@ A developer runs it on their own machine, like every other provider
   ([Booting on a throwaway database](https://nestrs.dev/main/testing/#booting-on-a-throwaway-database))
 - A `#[config]` its `schema(function = "…")` refuses names its namespace,
   `<PREFIX>_HTTP__*`, where the boot error named a variable `__ALL__` nothing reads.
+- A refused GraphQL argument is spelled along its own type: an input's key takes that input's
+  spelling, and one under a JSON scalar, a `Json<T>` or a map, stays as its rules name it, where it
+  took the spelling of any other input serving that word. **Breaking** for a client reading such a
+  key: `displayName`, right by chance under a `T` serde renames, is now the Rust field's
+  `display_name` (upgrading, step 51).
+  ([Reading the field errors](https://nestrs.dev/main/graphql/#reading-the-field-errors))

@@ -96,7 +96,9 @@ pub mod __private {
     pub use crate::ambient::ambient_parameter;
     pub use crate::carried::Carried;
     pub use crate::context::{ENDPOINT, connection_data};
-    pub use crate::error::{ErrorReport, ErrorReportChain, ErrorReportDeliberate, FieldFailure};
+    pub use crate::error::{
+        ErrorReport, ErrorReportChain, ErrorReportDeliberate, FieldFailure, refused_argument,
+    };
     pub use crate::field_answer::{
         AliasedAnswer, AliasedAnswerFallback, AliasedAnswers, AliasedError, AnsweredStream,
         FieldAnswer, FieldAnswers, LentItem,

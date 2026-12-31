@@ -262,7 +262,6 @@ mod tests {
     use crate::action::{Create, Delete, Manage, Read, Update};
     use crate::row_rule::{pinned_columns, row_condition, written_rows};
 
-    #[expect(dead_code, reason = "its rules are read, never a row")]
     #[entity]
     struct Widget {
         id: i64,
@@ -273,7 +272,6 @@ mod tests {
         sold: bool,
     }
 
-    #[expect(dead_code, reason = "its rules are read, never a row")]
     #[entity]
     struct Gadget {
         id: i64,
@@ -281,7 +279,6 @@ mod tests {
         org_id: i64,
     }
 
-    #[expect(dead_code, reason = "its rules are read, never a row")]
     #[entity]
     struct Gauge {
         id: i64,

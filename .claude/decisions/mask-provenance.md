@@ -763,11 +763,12 @@ them. The last statement that reached a row is believed: a read held to `Read` s
   the keys answered are compared whole.
 - **Inside `Repo`**, by every way a row is reached: a check in `#[crud]`'s handler would leave each
   service its own.
-- **A block keeps its own notes over its unit's**, an atomic block and a unit inside another alike.
-  Undone, what it wrote of a row is forgotten and what the unit knew stands; a "no" its reads met
-  outlives it, since the row read may leave the block.
-- **`#[crud]`'s create asks once the service returned**, never at the `INSERT`: the common shape
-  creates a row and then adds the membership its reading goes by.
+- **A "no" is told to every level at once, a "yes" waits for its block to be kept**, an atomic block
+  and a unit inside another alike. A row read or written in a block can leave it, undone as a dry
+  run is, dropped, or judged by a task while it commits; a "no" kept in the block alone was lost by
+  each. It is told again at the commit, since a read beside the block may have taken it back. The
+  cost fails closed: a readable row that an undone block had hidden is refused until read again.
+- **A task takes the notes and no executor**: it opens a unit of its own, as before.
 - **A query is held to the rules it was built under**: `scoped(Read)` built outside `with_ability`
   and run inside is asked as any other.
 
@@ -779,8 +780,11 @@ them. The last statement that reached a row is believed: a read held to `Read` s
 
 **Left, and told**
 
-- **A route of an app answering its own insert** is judged as before: `Repo` cannot tell the last
-  write of the unit. It reads the row again.
+- **A creation's reply**, `#[crud]`'s included, is judged as before. Asked at the `INSERT`, it would
+  refuse the common shape that creates a row and then adds the membership its reading goes by;
+  asked once the service returned, the correct app whose listener, `after_commit`, interceptor or
+  deferred trigger adds it: more than a patch takes, for a reply telling a caller the row he just
+  made. `Creatable::create`, overridden, answers what a read finds.
 - **A row a later write of the unit makes readable** is refused until `Repo` reads it again.
 - **A note names a row by its key, not by its version**: the copy read before an update that hid the
   row is refused with it, and one read before an update that showed it is shown.
@@ -799,5 +803,5 @@ them. The last statement that reached a row is believed: a read held to `Read` s
   takes GraphQL impls of our own in place of async-graphql's derive.
 - **A unit's notes are not bounded**, one for each unreadable row the app itself reached: a bound
   would show what it forgot.
-- **A route that sets its own status keeps it** on a refused reply, `#[crud]`'s create among them,
-  and commits: a change of status is more than a patch takes.
+- **A route that sets its own status keeps it** on a refused reply, and commits: a change of status
+  is more than a patch takes.

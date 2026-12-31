@@ -6,6 +6,7 @@ use crate::criteria::Criteria;
 use crate::order::{NullsSaid, Order, OrderBy};
 use crate::relation::Related;
 use crate::relation_kind::AskedBy;
+use crate::value::Value;
 
 /// What is asked of the rows a relation finds, those it reaches or the links to them, and where they are
 /// links, of the row each points to.
@@ -57,6 +58,25 @@ impl RelationCriteria {
         let mut reached = Related::linked::<K::To>(link, Criteria::new());
         reached.asked.filter(condition);
         Node::Related(Box::new(reached))
+    }
+
+    /// The columns it holds the links it finds to one value each in, and whether it asks nothing more, of them
+    /// nor of the rows they point to: an order asks nothing.
+    pub(crate) fn pinned(&self) -> (Vec<(ColumnName, Value)>, bool) {
+        let (found, reached) = (&self.found, &self.reached);
+        let conditions = found.conditions.iter();
+        let mut alone = conditions.clone().all(Node::pins_alone)
+            && reached.conditions.is_empty()
+            && !(found.counts_off() || found.left_out || reached.left_out);
+        let (mut said, mut pinned) = (Vec::new(), Vec::<(ColumnName, Value)>::new());
+        conditions.for_each(|condition| condition.pins(&mut said, &mut Vec::new()));
+        for (column, value) in said {
+            match pinned.iter().find(|(held, _)| *held == column) {
+                None => pinned.push((column, value)),
+                Some((_, held)) => alone &= *held == value,
+            }
+        }
+        (pinned, alone)
     }
 
     /// What is asked of the rows it reaches.

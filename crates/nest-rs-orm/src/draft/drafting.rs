@@ -518,6 +518,7 @@ impl Drafting {
             | Differing::NotAKey(..)
             | Differing::NoRelationBack(_)
             | Differing::SeveralRows(..)
+            | Differing::SeveralLinks(..)
             | Differing::Endless(..) => return Err(refused(&met)),
         };
         Ok(Step {
@@ -608,6 +609,7 @@ impl Drafting {
             | Differing::NotAKey(..)
             | Differing::NoRelationBack(_)
             | Differing::SeveralRows(..)
+            | Differing::SeveralLinks(..)
             | Differing::Endless(..) => Stage::Never,
             // A scratch database is its role's own, and a label is added type by type.
             Differing::Unreadable

@@ -231,12 +231,20 @@ impl EntityInfo {
 
     /// Whether no two live rows hold the columns `names` alike, as the key or an index says.
     pub(crate) fn is_unique(&self, names: &[ColumnName]) -> bool {
+        self.unique_among(names).any(|key| key.len() == names.len())
+    }
+
+    /// The same, as a key or an index of some of them may say too.
+    pub(crate) fn tells_apart(&self, names: &[ColumnName]) -> bool {
+        self.unique_among(names).next().is_some()
+    }
+
+    /// The columns of each of its keys and unique indexes, where they all are among `names`.
+    fn unique_among(&self, names: &[ColumnName]) -> impl Iterator<Item = &'static [usize]> {
         let unique = self.indexes.iter().filter(|index| index.unique);
-        let mut keys = unique.map(|index| index.columns).chain([self.key]);
-        keys.any(|key| {
-            let named = |place: &usize| names.contains(&self.columns[*place].name);
-            key.len() == names.len() && key.iter().all(named)
-        })
+        let keys = unique.map(|index| index.columns).chain([self.key]);
+        let named = |place: &usize| names.contains(&self.columns[*place].name);
+        keys.filter(move |key| key.iter().all(named))
     }
 }
 

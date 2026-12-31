@@ -3797,6 +3797,8 @@ dependencies = [
  "nest-rs-core",
  "nest-rs-database",
  "nest-rs-graphql",
+ "nest-rs-guards",
+ "nest-rs-http",
  "nest-rs-orm",
  "nest-rs-orm-macros",
  "nest-rs-testing",

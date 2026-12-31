@@ -464,6 +464,10 @@ impl Pending {
         self.0.holds_type(id)
     }
 
+    pub(crate) fn into_entries(self) -> Entries {
+        self.0
+    }
+
     /// Record everything `later` recorded, each replacing a value of its type
     /// recorded here: a later stage of the same unit attaching on top.
     pub fn merge(&mut self, later: Pending) {

@@ -60,10 +60,13 @@ nest-rs-orm = { path = ".", features = ["graphql", "test-support"] }
 # The reader the compiled list is held to.
 nest-rs-codegen = { path = "../nest-rs-codegen" }
 # What a last line filed, and the double between a run and its server.
-nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
+nest-rs-testing = { path = "../nest-rs-testing", features = ["tls", "ws"] }
 tempfile.workspace = true
 # The schema a row is an object of, and the enum and the document it holds there.
 nest-rs-graphql = { path = "../nest-rs-graphql" }
+# The guard its resolver answers behind.
+nest-rs-guards = { path = "../nest-rs-guards" }
+nest-rs-http = { path = "../nest-rs-http" }
 async-graphql.workspace = true
 
 [lints]

@@ -29,6 +29,7 @@ mod exposure;
 #[path = "../harness/lab.rs"]
 mod lab;
 mod migrations;
+mod readable_rows;
 mod relay;
 mod repo_aggregate;
 mod repo_chunks;

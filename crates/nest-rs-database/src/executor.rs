@@ -2,6 +2,7 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
+use std::task::Poll;
 
 use nest_rs_core::__private::{ExtendedContext, Pending, install_pending_from};
 use nest_rs_core::{AmbientValue, Continuation};
@@ -428,6 +429,46 @@ fn under<F: Future>(
         },
         fut,
     )
+}
+
+/// Run `fut`, an answer of its own inside a unit that lives on, knowing of its rows what the
+/// database said for it alone.
+pub fn answered_apart<F: Future>(fut: F) -> impl Future<Output = F::Output> {
+    install_pending_from(knowing_nothing, fut)
+}
+
+/// What the unit running here carries, as [`answered_apart`] runs its future, held to be entered
+/// around each poll of a stream.
+pub fn answering_apart() -> ExtendedContext {
+    ExtendedContext::holding(knowing_nothing())
+}
+
+/// The items of a stream a unit answers with, each an answer of its own as [`answered_apart`] says it:
+/// what the next one is made under, from its first poll.
+#[derive(Default)]
+pub struct AnswersApart(Option<ExtendedContext>);
+
+impl AnswersApart {
+    /// `poll`, which polls for the next one.
+    pub fn poll<T>(&mut self, poll: impl FnOnce() -> Poll<T>) -> Poll<T> {
+        let polled = self.0.get_or_insert_with(answering_apart).enter(poll);
+        if polled.is_ready() {
+            self.0 = None;
+        }
+        polled
+    }
+}
+
+/// What an answer apart holds of its own.
+fn knowing_nothing() -> Pending {
+    #[cfg_attr(
+        not(feature = "postgres"),
+        expect(unused_mut, reason = "nothing is said of a row without a driver")
+    )]
+    let mut own = Pending::default();
+    #[cfg(feature = "postgres")]
+    own.attach(Arc::<ReadableRows>::default());
+    own
 }
 
 /// A savepoint of the transaction the ambient executor holds, installed as the

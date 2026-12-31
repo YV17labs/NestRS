@@ -53,6 +53,8 @@ enum Transaction {
         /// Whether a statement of it was never sent, or was one that may write whose answer no
         /// field reads or its caller gave up on.
         missing: bool,
+        /// How many rows it inserted, changed or erased, those of a level undone left out.
+        rows: u64,
     },
     /// Something undid it, and it can only roll back.
     Aborted {
@@ -70,6 +72,13 @@ enum Transaction {
 const WRITE: &str = "write";
 
 impl Transaction {
+    /// Nothing sent yet.
+    const OPENED: Self = Self::Open {
+        writes: false,
+        missing: false,
+        rows: 0,
+    };
+
     /// Why a `COMMIT` of it is a `ROLLBACK`: it would keep nothing, or what it wrote without
     /// the rest.
     fn undone(self) -> Option<&'static str> {
@@ -80,6 +89,7 @@ impl Transaction {
             Self::Open {
                 writes: true,
                 missing: true,
+                ..
             } => Some(
                 "the transaction writes, and misses a statement refused before it was sent or a \
                  row no read would answer, so it was rolled back",
@@ -268,6 +278,15 @@ impl Lease {
         }
     }
 
+    /// How many rows its transaction inserted, changed or erased, or the level open last: none
+    /// where it can only roll back.
+    pub(crate) fn rows(&self) -> u64 {
+        match self.transaction {
+            Transaction::Open { rows, .. } => rows,
+            _ => 0,
+        }
+    }
+
     /// Whether its commit would leave something to run again, what it may have written or the work
     /// `held` for it: nothing, where it can only roll back.
     pub(crate) fn leaves(&self, held: bool) -> bool {
@@ -449,10 +468,11 @@ impl Lease {
         self.wrote = statement.may_write() || self.wrote && statement.kind != Kind::Begin;
         // Until it answers: a caller giving up on it does not know what it did.
         match (statement.kind, stood) {
-            (_, Transaction::Open { .. }) if statement.may_write() => {
+            (_, Transaction::Open { rows, .. }) if statement.may_write() => {
                 self.transaction = Transaction::Open {
                     writes: true,
                     missing: true,
+                    rows,
                 };
             }
             (Kind::Commit, _) if self.wrote => {
@@ -476,7 +496,10 @@ impl Lease {
         answer: Result<Answer, EngineError>,
     ) -> Result<Answer, EngineError> {
         let answer = answer.map_err(|met| statement.located(met));
-        self.settle(statement, answer.as_ref().err());
+        self.settle(
+            statement,
+            answer.as_ref().map(|answer| statement.wrote(answer)),
+        );
         let met = match &answer {
             Ok(answer) => answer.values.as_ref().err(),
             Err(met) => Some(met),
@@ -511,8 +534,9 @@ impl Lease {
         }
     }
 
-    /// Leave the transaction where `statement` does, refused with `met` or not.
-    fn settle(&mut self, statement: &Statement, met: Option<&EngineError>) {
+    /// Leave the transaction where `statement` does, which `wrote` so many rows or was refused.
+    fn settle(&mut self, statement: &Statement, wrote: Result<u64, &EngineError>) {
+        let met = wrote.err();
         let undoes = statement.kind == Kind::Undo;
         match met {
             Some(met) if met.class() == ErrorClass::Conflict => self.conflict = Some(met.clone()),
@@ -525,10 +549,7 @@ impl Lease {
             met.map(EngineError::class),
             self.transaction,
         ) {
-            (Kind::Begin, None, Transaction::Closed) => Transaction::Open {
-                writes: false,
-                missing: false,
-            },
+            (Kind::Begin, None, Transaction::Closed) => Transaction::OPENED,
             (Kind::Commit, Some(_), _) if met.is_some_and(|met| self.may_be_made(met)) => {
                 Transaction::InDoubt { said: false }
             }
@@ -539,21 +560,24 @@ impl Lease {
             }
             (Kind::Savepoint, None, stands) => {
                 self.around.push(stands);
-                Transaction::Open {
-                    writes: false,
-                    missing: false,
-                }
+                Transaction::OPENED
             }
             (Kind::Release, None, level) => match (self.around.pop(), level) {
                 (
-                    Some(Transaction::Open { writes, missing }),
+                    Some(Transaction::Open {
+                        writes,
+                        missing,
+                        rows,
+                    }),
                     Transaction::Open {
                         writes: wrote,
                         missing: missed,
+                        rows: more,
                     },
                 ) => Transaction::Open {
                     writes: writes || wrote,
                     missing: missing || missed,
+                    rows: rows + more,
                 },
                 (around, _) => around.unwrap_or(Transaction::Closed),
             },
@@ -563,18 +587,20 @@ impl Lease {
             (
                 _,
                 Some(ErrorClass::Unwritable | ErrorClass::TooLarge),
-                Transaction::Open { writes, .. },
+                Transaction::Open { writes, rows, .. },
             ) => Transaction::Open {
                 writes: writes || statement.kind == Kind::Write,
                 missing: true,
+                rows,
             },
             (_, Some(class), Transaction::Open { .. }) => Transaction::Aborted {
                 clears: class.may_clear(),
             },
-            (_, None, Transaction::Open { missing, .. }) if statement.may_write() => {
+            (_, None, Transaction::Open { missing, rows, .. }) if statement.may_write() => {
                 Transaction::Open {
                     writes: true,
                     missing,
+                    rows: rows + wrote.unwrap_or_default(),
                 }
             }
             (_, _, stands) => stands,

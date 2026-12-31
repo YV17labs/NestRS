@@ -262,7 +262,7 @@ pub mod __private {
         with_request_executor,
     };
     pub use crate::held_work::giving_up;
-    pub use crate::unit::run_unit_bounded;
+    pub use crate::unit::{current_unit, run_unit_bounded};
     pub use crate::unseen_commit::{Unseen, unheard, watched};
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;

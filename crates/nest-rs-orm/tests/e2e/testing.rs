@@ -14,6 +14,7 @@ use sqlx::Executor as _;
 
 use crate::child::{Folder, Running, compiled, given_list};
 use crate::lab::{Lab, Role, database_of, exists, on_its_own, run, server, session};
+use crate::seed::{RepeatingModule, ShopModule, shop};
 
 /// Pinned to a server that is not there: the test's own is opened in its place.
 #[module(imports = [DatabaseModule::for_root(DatabaseConfig {
@@ -427,4 +428,28 @@ async fn a_role_that_may_create_no_database_is_told_so() {
     let refused = format!("{:#}", refused.err().expect("a role without it"));
     assert!(refused.contains("needs `CREATEDB`"), "{refused}");
     assert!(refused.contains(&var_name("database", "URL")), "{refused}");
+}
+
+/// The database this process's variables name, if any, holds none of these tables.
+#[tokio::test]
+async fn a_test_seeds_its_own_database_twice() {
+    let logs = LogCapture::install();
+    let database = TestDatabase::create_with(server(), shop()).await;
+    let database = database.expect("a database of the test's own");
+    let wrote = database.seed::<ShopModule>().await;
+    assert_eq!(wrote.expect("each seeder"), 4);
+    let mut own = session(database.url()).await;
+    let held = sqlx::query_as("SELECT code FROM country ORDER BY id");
+    let held: Vec<(String,)> = held.fetch_all(&mut own).await.expect("its rows");
+    assert_eq!(held, [("it".to_owned(),), ("fr".to_owned(),)]);
+    let wrote = database.seed::<ShopModule>().await;
+    assert_eq!(wrote.expect("each seeder"), 0);
+    let ran = logs.find(ORM, "seeded");
+    assert_eq!(ran.len(), 6, "three, twice: {ran:?}");
+
+    let failed = database.seed::<RepeatingModule>().await;
+    let failed = failed.expect_err("a country twice").to_string();
+    for said in ["seeder failed", "repeating", "`Country.code`"] {
+        assert!(failed.contains(said), "{said}: {failed}");
+    }
 }

@@ -161,6 +161,21 @@ impl EngineError {
         }
     }
 
+    /// The same, met by a statement `doing` something to `table`, where the server refused it and
+    /// named nothing. What it refused may be another's: a sequence, a table a trigger writes.
+    pub(crate) fn doing(self, doing: &str, table: Option<&str>) -> Self {
+        let names = &self.names;
+        let named = names.constraint.is_some() || names.table.is_some() || names.column.is_some();
+        let refused = self.code.is_some() && self.class != ErrorClass::ConnectionLost;
+        match table {
+            Some(table) if refused && !named => Self {
+                said: format!("{}, {doing} {table:?}", self.said).into(),
+                ..self
+            },
+            _ => self,
+        }
+    }
+
     /// The same, pointing `at` a part of its statement.
     pub(crate) fn pointing(self, at: At) -> Self {
         Self {

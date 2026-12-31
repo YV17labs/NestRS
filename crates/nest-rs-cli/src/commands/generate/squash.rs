@@ -4,7 +4,7 @@
 
 use nest_rs_codegen::__private::{MigrationFile, read_sql, sql_pieces};
 
-use super::draft::{asked, dated, file, written};
+use super::draft::{asked, dated, file, wrote};
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
 use crate::migration_list::{MigrationList, replace_migrations};
@@ -38,7 +38,7 @@ pub(super) fn squash(
         0 => "1 file".to_owned(),
         replaced => format!("1 file, in place of {replaced}"),
     };
-    written(ws, s, &what, &files, dry_run)?;
+    wrote(ws, s, &what, &files, dry_run)?;
     if !left_out.is_empty() {
         println!("Left out, since each may hold a secret; give them to each database by hand:");
         left_out.iter().for_each(|one| println!("  {one}"));

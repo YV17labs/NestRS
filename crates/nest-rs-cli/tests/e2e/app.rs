@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nest_rs_codegen::__private::unfinished_variable;
 use nest_rs_config::var_name;
 use nest_rs_testing::EphemeralDatabase;
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -180,6 +181,20 @@ impl App {
         let env = [(&*var_name("database", "URL"), url), ("RUST_LOG", "info")];
         let migrate = ["run", "-q", "-p", "migrations", "--bin", "migrate", "--"];
         self.cargo(&[&migrate, words].concat(), &env)
+    }
+
+    /// The same, compiled as `--remove` compiles it, where it exits with 1.
+    pub(crate) fn migrate_unfinished(&self, words: &[&str], url: &str) -> String {
+        let unfinished = unfinished_variable();
+        let env = [
+            (&*var_name("database", "URL"), url),
+            (&unfinished, "listed"),
+        ];
+        let migrate = ["run", "-q", "-p", "migrations", "--bin", "migrate", "--"];
+        let words = [&migrate, words].concat();
+        let output = cargo_in(&self.target, self.root(), &words, &env).expect("cargo runs");
+        assert_eq!(output.status.code(), Some(1), "{words:?}");
+        String::from_utf8_lossy_owned(output.stdout)
     }
 
     fn cargo(&self, words: &[&str], env: &[(&str, &str)]) -> String {

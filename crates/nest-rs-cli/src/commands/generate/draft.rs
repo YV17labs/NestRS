@@ -233,7 +233,7 @@ fn write(
             format!("{several} files, so that the app keeps running while each is applied")
         }
     };
-    written(ws, s, &what, &files, dry_run)?;
+    wrote(ws, s, &what, &files, dry_run)?;
     if left.is_empty() {
         println!("Read them, then: nestrs run db up");
     } else {
@@ -259,24 +259,36 @@ pub(super) fn dated(list: &MigrationList, files: Vec<Drafted>) -> Vec<Drafted> {
         .collect()
 }
 
-/// Commit `s`, which writes `files`, and print it as `what`.
+/// Commit `s`, and print it: it `did`, or on a dry run would do, `what`.
 pub(super) fn written(
     ws: &NestrsWorkspace,
     s: Scaffold,
+    [did, would]: [&'static str; 2],
     what: &str,
-    files: &[Drafted],
     dry_run: bool,
 ) -> CliResult<()> {
     let mut report = s.apply(dry_run)?;
     if !dry_run {
         rustfmt(&report.rust_files());
     }
-    println!("{} {what}", report.verb("Wrote", "Would write"));
+    println!("{} {what}", report.verb(did, would));
     // The list holds the names of the files, which are printed already.
     for (_, added) in &mut report.modified {
         added.clear();
     }
     report.print(&ws.root);
+    Ok(())
+}
+
+/// Commit `s`, which writes `files`, and print it as `what`, with their SQL on a dry run.
+pub(super) fn wrote(
+    ws: &NestrsWorkspace,
+    s: Scaffold,
+    what: &str,
+    files: &[Drafted],
+    dry_run: bool,
+) -> CliResult<()> {
+    written(ws, s, ["Wrote", "Would write"], what, dry_run)?;
     if dry_run {
         println!();
         print_sql(files);

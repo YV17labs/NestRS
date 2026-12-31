@@ -1,21 +1,17 @@
 //! `nestrs g migration <name> --remove`: a migration that is a file of SQL, and each one listed after
 //! it, which was written over it, taken back where the database of development holds none of them.
 
-use std::fs;
+use nest_rs_codegen::__private::{MigrationDown, MigrationFile, unfinished_variable};
 
-use nest_rs_codegen::__private::{MigrationDown, MigrationFile};
-
-use super::draft::{Drafted, environment, file, in_environment, print_sql, sources};
+use super::draft::{Drafted, environment, file, in_environment, print_sql, sources, written};
 use crate::context::NestrsWorkspace;
-use crate::error::{CliError, CliResult, FileAction, read_if_exists};
+use crate::error::{CliError, CliResult};
 use crate::migration_list::{MigrationList, remove_migrations, undated};
 use crate::process;
-use crate::scaffold::{Report, Scaffold, rel, rustfmt};
+use crate::scaffold::Scaffold;
 
-/// Take back the last listed that is `name`, dated or not. The list is shortened first, and the
-/// database asked by the app that reads it: what it knows is then what no file would, and a file that
-/// does not compile is no longer in the way. The files leave after that answer, and the list is put
-/// back whatever else happens.
+/// Take back the last listed that is `name`, dated or not, once the app said that the database holds
+/// none of them. It is asked with the list as it stands: no source changes before it answers.
 pub(super) fn take_back(
     ws: &NestrsWorkspace,
     list: &MigrationList,
@@ -25,108 +21,86 @@ pub(super) fn take_back(
     let mut names = list.names.iter();
     let snake = crate::naming::Names::parse(name).snake;
     let first = names.rposition(|listed| listed == name || undated(listed) == snake);
-    let unlisted = || CliError::MigrationUnlisted(name.to_owned());
-    let names = &list.names[first.ok_or_else(unlisted)?..];
+    let first = first.ok_or_else(|| CliError::MigrationUnlisted(name.to_owned()))?;
     environment()?;
-    let before = sources(ws, names)?;
-    let files = names.iter().zip(&before[1..]);
-    // One whose file is gone leaves the list alone.
+    let before = sources(ws, &list.names)?;
+    let mut texts = before[1..].iter().flatten();
+    let is_unfinished = texts.any(|sql| MigrationFile::is_unfinished(sql));
+    let files = list.names.iter().zip(&before[1..]).skip(first);
+    // The app does not compile where the file of one is gone, and says which.
     let files = files.filter_map(|(name, sql)| Some((name.clone(), sql.clone()?)));
     let files: Vec<Drafted> = files.collect();
-    if let Some((name, _)) = files.iter().find(|(_, sql)| stands_for_others(sql)) {
+    if let Some((name, _)) = files
+        .iter()
+        .find(|(_, sql)| MigrationFile::stands_for_others(sql))
+    {
         return Err(CliError::MigrationStandsForOthers(name.clone()));
     }
 
-    let lib = ws.migrations_lib();
-    let listed = before[0].as_deref().ok_or_else(unlisted)?;
-    let shortened = remove_migrations(names.to_vec())(listed);
-    let shortened = shortened.map_err(CliError::invalid_source(&lib))?;
-    let shortened = shortened.ok_or_else(unlisted)?;
-    let write = |text: &str| fs::write(&lib, text).map_err(CliError::file(FileAction::Write, &lib));
-
-    process::hold()?;
-    let taken = write(&shortened).and_then(|()| {
-        let mut expected = before.clone();
-        expected[0] = Some(shortened.clone());
-        delete(ws, names, &files, &expected, dry_run)
-    });
-    if dry_run || taken.is_err() {
-        // What another wrote there meanwhile is theirs.
-        let put = match read_if_exists(&lib)? == Some(shortened) {
-            true => write(listed),
-            false => Err(CliError::MigrationsEdited),
-        };
-        if let Err(met) = put {
-            return Err(CliError::RollbackIncomplete {
-                left: format!("`{}` ({met})", rel(&lib, &ws.root)),
-                source: Box::new(taken.err().unwrap_or(CliError::MigrationsEdited)),
-            });
+    let status = status(ws, is_unfinished)?;
+    let mut held = 0;
+    for (name, sql) in &files {
+        let said = status.lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            let state = words.next()?;
+            (words.next() == Some(name)).then_some((state, line))
+        });
+        let (state, line) = said.ok_or(CliError::StatusUnread)?;
+        if state == "pending" {
+            continue;
         }
+        if let Some(why) = never(sql, line) {
+            let name = name.clone();
+            return Err(CliError::MigrationKept { name, why });
+        }
+        held += 1;
     }
-    let mut report = taken?;
-    report.modified.push((lib, Vec::new()));
-    if !dry_run {
-        rustfmt(&report.rust_files());
+    if held > 0 {
+        return Err(CliError::MigrationsHeld(held));
     }
-    let several = if files.len() == 1 { "" } else { "s" };
-    let removed = report.verb("Removed", "Would remove");
-    println!("{removed} {} file{several}", files.len());
-    report.print(&ws.root);
+    if sources(ws, &list.names)? != before {
+        return Err(CliError::MigrationsEdited);
+    }
+
+    // The list first: it never names a file that is gone.
+    let mut s = Scaffold::new();
+    s.edit(
+        ws.migrations_lib(),
+        remove_migrations(list.names[first..].to_vec()),
+    );
+    for (name, _) in &files {
+        s.remove(file(ws, name));
+    }
+    let what = match files.len() {
+        1 => "1 file".to_owned(),
+        several => format!("{several} files"),
+    };
+    written(ws, s, ["Removed", "Would remove"], &what, dry_run)?;
+    println!();
+    print_sql(&files);
     Ok(())
 }
 
-/// Print `files`, then remove them, where the database holds none of `names` and the sources are still
-/// those `expected`.
-fn delete(
-    ws: &NestrsWorkspace,
-    names: &[String],
-    files: &[Drafted],
-    expected: &[Option<String>],
-    dry_run: bool,
-) -> CliResult<Report> {
-    let held = held(ws, names)?;
-    if let Some((name, why)) = files.iter().find_map(|(name, sql)| {
-        let why = held.contains(&name).then(|| never(sql)).flatten();
-        why.map(|why| (name.clone(), why))
-    }) {
-        return Err(CliError::MigrationKept { name, why });
+/// Why a migration the database holds, as `line` of the status says, cannot be undone there.
+fn never(sql: &str, line: &str) -> Option<String> {
+    if let Some((_, by)) = line.split_once("replaced by ") {
+        return Some(format!("`{by}` replaced it there"));
     }
-    if !held.is_empty() {
-        return Err(CliError::MigrationsHeld(held.len()));
-    }
-    if sources(ws, names)? != expected {
-        return Err(CliError::MigrationsEdited);
-    }
-    process::hold()?;
-    print_sql(files);
-    let mut s = Scaffold::new();
-    for (name, _) in files {
-        s.remove(file(ws, name));
-    }
-    s.apply(dry_run)
-}
-
-/// Whether a migration is written in place of others. Its file may not be one yet, so no more is read
-/// of it.
-fn stands_for_others(sql: &str) -> bool {
-    let mut lines = sql.lines();
-    lines.any(|line| line.trim_start().starts_with("-- replaces"))
-}
-
-/// Why a migration cannot be undone, where it says so.
-fn never(sql: &str) -> Option<String> {
     match MigrationFile::read(sql).ok()?.down {
         MigrationDown::Never { why } => Some(why),
         MigrationDown::Sql(_) => None,
     }
 }
 
-/// Each of `names`, which are off the list, that the database of development holds, by the app's own
-/// `migrate`: it says no name but those it was given and those the database knows. Where it does not
-/// answer, it said why, and this command ends as it did.
-fn held<'a>(ws: &NestrsWorkspace, names: &'a [String]) -> CliResult<Vec<&'a String>> {
+/// Where each migration listed stands on the database of development, as the app's own `migrate`
+/// says it. Where it does not answer, it said why, and this command ends as it did.
+fn status(ws: &NestrsWorkspace, is_unfinished: bool) -> CliResult<String> {
     // `db.just` applies them there, whichever environment the shell says.
     let mut migrate = in_environment(ws, "development");
+    // Only where one is unfinished: the developer's own build is else the one that answers.
+    if is_unfinished {
+        migrate.env(unfinished_variable(), "listed");
+    }
     migrate.args([
         "run",
         "-p",
@@ -137,13 +111,9 @@ fn held<'a>(ws: &NestrsWorkspace, names: &'a [String]) -> CliResult<Vec<&'a Stri
         "status",
     ]);
     let (ended, status) = process::read(&mut migrate, "cargo")?;
-    if !ended.success() {
-        print!("{status}");
-        return Err(process::ended_as(ended));
+    if ended.success() {
+        return Ok(status);
     }
-    if !status.trim_end().ends_with(" pending") {
-        return Err(CliError::StatusUnread);
-    }
-    let is_said = |name: &&String| status.split_whitespace().any(|word| word == *name);
-    Ok(names.iter().filter(is_said).collect())
+    print!("{status}");
+    Err(process::ended_as(ended))
 }

@@ -180,9 +180,12 @@ code, `keeping` says in the `draft` binary what stays for good, and `--remove` t
 | `--remove` stands after the name, as `--squash` does, and takes those listed after it: they were written over it | elegance; correctness |
 | It undoes nothing in the database: a generator that drops a column's values would be the surprise of EF Core's `--force` | security |
 | It asks the app's `migrate` what the database of development holds, the one `db.just` applies them to whatever the shell says, though no draft reads it: a file taken back after it was applied leaves a column no migration knows | correctness |
-| It asks with the list as it would stand, and a name taken out that the status still says is held: the list goes back byte for byte. A draft with a line left to write does not compile, so the list that names it answers nothing. The files go after the list, which never names one that is gone | correctness |
-| A file that stands for others is never taken back: the history would go with it, and the names it replaced are what the database holds. Git gives them back | security |
-| It prints the SQL of each file it removes: what a hand wrote there is in no other place | correctness |
+| It asks with the list as it stands, so no source changes before the answer: a pipe that breaks or a terminal that closes leaves the tree whole. A name not said to be pending is held, one a squash applied from another branch replaced included | correctness |
+| A file with a line left to write does not compile, so for that one question `nestrs` sets `<PREFIX>_UNFINISHED_MIGRATIONS` on the `cargo` it runs, and `migrations!` lists it as unfinished. That binary answers `status` alone: every other verb, and a draft, refuses, so the variable left set applies no list with a hole in it. Set only where a file is unfinished, it costs a build of `migrations`, and `option_env!` has the next build made anew without it | correctness |
+| "Never applied, since it never compiled" is refused as a reason not to ask: a merge lists a colleague's file, applied, after one left unfinished | correctness |
+| The new list takes the place of the old by a rename, then the files go: an error leaves the old one whole, and no list names a file that is gone. Every file a scaffold changes is written so | correctness |
+| A file that says above its first statement that it stands for others is never taken back: the history would go with it, and the names it replaced are what the database holds. Git gives them back | security |
+| It prints the SQL of each file it removed, once it did: what a hand wrote there is in no other place. That no one reads on ends nothing | correctness |
 | A signal ends a draft, a squash or a taking back with 130 or 143, and nothing written, until the write begins; from then on the write is done whole, then the same code said | correctness |
 | Where nothing follows the command, `nestrs run` and `--check`, it takes the place of `nestrs`: no process stands between it and its signals. Where something does, `nestrs` hears them, never ignoring one, for a child inherits that, and passes on a `SIGTERM` or a second Ctrl-C. `signal-hook` tells the two apart, which `ctrlc` does not, with no handler of ours; `rustix` sends the signal | correctness; elegance |
 | What is typed before a question is shown answers none: the terminal drops it, for a second `5` would drop a column unseen | security |
@@ -207,7 +210,8 @@ A change of type says three things more, measured on Postgres 18.7:
   for the command to end, and a second ends it.
 - A `SIGINT` whoever started `nestrs` had it ignore, as a shell does for a job in the background, is
   heard.
-- `--remove` shortens the list while it asks, `--dry-run` included, so an editor may show it changed. A
-  `kill -9` then leaves it so, with every file in place.
+- A list that does not compile for another reason, the file of one gone, is taken back by no command:
+  the compiler says what to mend.
+- A `kill -9` in the middle of the write leaves files that no list names, never the other way round.
 - Not run: Windows, where a command never takes the place of `nestrs`, a second Ctrl-C kills it, and
   what is typed ahead of a question is kept.

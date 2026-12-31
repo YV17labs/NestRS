@@ -226,6 +226,8 @@ fn a_signal_to_the_cli_alone_reaches_what_it_waits_for() {
             assert_eq!(nestrs.try_wait().unwrap(), None, "{words:?}: it runs none");
             std::thread::sleep(TURN);
         };
+        // One that ends it at once, a terminal that closes or a `SIGQUIT`, leaves no more behind.
+        assert_eq!(written(root), before, "{words:?}");
         // Ctrl-C is waited for once, and no more: it is pressed until it ends.
         let ended = (0..TURNS).find_map(|turn| {
             if turn == 0 || signal == "-INT" {

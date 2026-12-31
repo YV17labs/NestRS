@@ -1,9 +1,10 @@
 //! `nestrs g migration <name> --remove`: the migration of that name and each one listed after it leave
-//! where the app's own `migrate`, here a `cargo` of the test's, knows none of them once they are off
-//! the list.
+//! where the app's own `migrate`, here a `cargo` of the test's, says the database holds none of them.
 
 use std::fs;
 use std::path::Path;
+
+use nest_rs_codegen::__private::unfinished_variable;
 
 use super::draft::{Workspace, list};
 use crate::harness::{ENV_PREFIX_VAR, files_under};
@@ -16,23 +17,28 @@ const NAMES: [&str; 3] = [
 
 const SQL: &str = "SELECT 1;\n\n-- down\nSELECT 2;\n";
 
-/// What `migrate status` does: it is not compiled where a file listed is not there or has a line to
-/// write, and it says each migration held, `unknown` where the list no longer names it. `meanwhile`
-/// runs first.
+/// What `migrate status` does: it is not compiled where a file listed is not there, nor where one has a
+/// line to write, unless `nestrs` says so, which it does for no other; and it says where each stands.
+/// `meanwhile` runs first.
 fn status(held: &[&str], meanwhile: &str) -> String {
+    let variable = unfinished_variable();
     format!(
         "cd crates/migrations && {meanwhile}\n\
-         for name in $(grep -v '^//' src/lib.rs | grep -o '\"[^\"]*\"' | tr -d '\"'); do\n  \
-           if [ ! -f \"sql/$name.sql\" ] || grep -q -e '-- to write:' \"sql/$name.sql\"; then\n    \
-             echo \"error: $name\" >&2; exit 101\n  \
-           fi\n\
+         names=$(grep -v '^//' src/lib.rs | grep -o '\"[^\"]*\"' | tr -d '\"')\n\
+         for name in $names; do\n  \
+           [ -f \"sql/$name.sql\" ] || {{ echo \"error: $name\" >&2; exit 101; }}\n  \
+           ! grep -q -e '-- to write:' \"sql/$name.sql\" || unfinished=$name\n\
          done\n\
+         [ -z \"$unfinished\" ] || [ -n \"${variable}\" ] || {{ echo \"error: $unfinished\" >&2; exit 101; }}\n\
+         [ -n \"$unfinished\" ] || [ -z \"${variable}\" ] || {{ echo 'error: built anew' >&2; exit 101; }}\n\
          echo 'app, as me'\n\
-         for name in {}; do\n  \
-           grep -q \"\\\"$name\\\"\" src/lib.rs && state=applied || state=unknown\n  \
-           echo \"  $state     $name  2026-01-02, development\"\n\
+         for name in $names; do\n  \
+           case ' {} ' in\n    \
+             *\" $name \"*) echo \"  applied     $name  2026-01-02, development\";;\n    \
+             *) echo \"  pending     $name\";;\n  \
+           esac\n\
          done\n\
-         echo '0 pending'",
+         echo '2 pending'",
         held.join(" ")
     )
 }
@@ -72,12 +78,13 @@ fn the_one_named_and_each_after_it_leave_with_their_files_and_each_is_printed() 
         let workspace = listing(&NAMES[..1]);
         let before = files_under(&workspace.root());
         let said = workspace.ok(&[name, "--remove", "--dry-run"]);
-        let shown = format!("{printed}Would remove 2 files\nDry run — no files written.\n\n{gone}");
+        let shown =
+            format!("Would remove 2 files\nDry run — no files written.\n\n{gone}\n{printed}");
         assert_eq!(said, shown);
         assert_eq!(files_under(&workspace.root()), before);
 
         let said = workspace.ok(&[name, "--remove"]);
-        assert_eq!(said, format!("{printed}Removed 2 files\n{gone}"));
+        assert_eq!(said, format!("Removed 2 files\n{gone}\n{printed}"));
         let given = workspace.given();
         assert_eq!(given[1], "development");
         assert_eq!(
@@ -91,15 +98,64 @@ fn the_one_named_and_each_after_it_leave_with_their_files_and_each_is_printed() 
 }
 
 #[test]
-fn what_keeps_the_app_from_compiling_is_taken_back() {
-    // The next one was never finished, and the file of the last is gone.
-    let workspace = listing(&NAMES[..1]);
-    fs::write(workspace.file(NAMES[1]), "-- to write: it\n\n-- down\n").unwrap();
-    fs::remove_file(workspace.file(NAMES[2])).unwrap();
+fn one_with_a_line_to_write_is_taken_back_and_asked_about_like_any_other() {
+    let unfinished = |held: &[&str]| {
+        let workspace = listing(held);
+        fs::write(workspace.file(NAMES[1]), "-- to write: it\n\n-- down\n").unwrap();
+        workspace
+    };
+    // The one after it is whole, and another list may have applied it.
+    let merged = unfinished(&NAMES[2..]);
+    let before = files_under(&merged.root());
+    let refused = merged.refused(&["add_slug", "--remove"]);
+    assert!(refused.contains("holds 1 of these"), "{refused}");
+    assert_eq!(files_under(&merged.root()), before);
+
+    // The variable is named as every other one of the process.
+    let own = unfinished_variable().replace("NESTRS", "ACME");
+    let renamed = format!("{}=${own}", unfinished_variable());
+    let acme = answering(&status(&[], &renamed));
+    fs::write(acme.file(NAMES[1]), "-- to write: it\n\n-- down\n").unwrap();
+    let output = acme.run(&["add_slug", "--remove"], &[(ENV_PREFIX_VAR, "ACME")]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+
+    let workspace = unfinished(&NAMES[..1]);
+    let said = workspace.ok(&["index_slug", "--remove"]);
+    assert!(said.contains("Removed 1 file\n"), "{said}");
     let said = workspace.ok(&["add_slug", "--remove"]);
     assert!(said.contains("Removed 1 file\n"), "{said}");
+    assert!(said.ends_with("-- to write: it\n\n-- down\n\n"), "{said}");
     assert_eq!(workspace.lib(), shortened());
-    assert!(!workspace.file(NAMES[1]).exists());
+}
+
+#[test]
+fn a_list_that_compiles_no_other_way_is_refused_as_the_compiler_says() {
+    let workspace = listing(&[]);
+    fs::remove_file(workspace.file(NAMES[2])).unwrap();
+    let before = files_under(&workspace.root());
+    let output = workspace.run(&["add_slug", "--remove"], &[]);
+    assert_eq!(output.status.code(), Some(101));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(said, format!("error: {}\n", NAMES[2]));
+    assert_eq!(files_under(&workspace.root()), before);
+}
+
+#[test]
+fn no_one_reading_what_it_says_is_no_failure() {
+    for (words, left) in [(&["--dry-run"][..], 3), (&[], 1)] {
+        let workspace = listing(&NAMES[..1]);
+        let before = files_under(&workspace.root());
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut nestrs = workspace.command(&[&["add_slug", "--remove"], words].concat());
+        let output = nestrs.stdout(writer).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{said}");
+        let files = NAMES.iter().filter(|name| workspace.file(name).exists());
+        assert_eq!(files.count(), left);
+        assert_eq!(files_under(&workspace.root()) == before, left == 3);
+    }
 }
 
 #[test]
@@ -139,10 +195,21 @@ fn none_leaves_where_the_database_holds_one() {
     let why = "nothing was removed: the database of `development` holds `20260102_000000_add_slug`, \
                which cannot be undone: its values are gone. Go on from it with a migration of its own";
     assert!(refused.contains(why), "{refused}");
+
+    // Nor where a squash applied since took its place, on another branch.
+    let said = format!(
+        "  applied  {}  2026-01-02, development, replaced by 2_start\n",
+        NAMES[1]
+    );
+    let said = format!("{said}  pending  {}\n1 pending", NAMES[2]);
+    let replaced = answering(&format!("echo '{said}'"));
+    let refused = replaced.refused(&["add_slug", "--remove"]);
+    let why = "which cannot be undone: `2_start` replaced it there";
+    assert!(refused.contains(why), "{refused}");
 }
 
 #[test]
-fn the_list_is_put_back_where_the_database_does_not_answer() {
+fn nothing_leaves_where_the_database_does_not_answer() {
     let silent = answering(
         "echo 'ERROR nothing was run'; echo '      why        it does not answer'; exit 1",
     );
@@ -167,27 +234,19 @@ fn the_list_is_put_back_where_the_database_does_not_answer() {
 
 #[test]
 fn what_another_wrote_meanwhile_is_left_as_they_wrote_it() {
-    let list = answering(&status(&[], "echo '// theirs' >> src/lib.rs"));
-    let output = list.run(&["add_slug", "--remove"], &[]);
-    let refused = String::from_utf8_lossy(&output.stderr);
-    assert!(refused.contains("were edited meanwhile"), "{refused}");
-    // It names what it could not put back.
-    assert!(
-        refused.contains("crates/migrations/src/lib.rs"),
-        "{refused}"
-    );
-    assert_eq!(list.lib(), shortened() + "// theirs\n");
-    assert!(NAMES.iter().all(|name| list.file(name).exists()));
-
-    let edited = format!("echo '-- theirs' >> sql/{}.sql", NAMES[2]);
-    let file = answering(&status(&[], &edited));
-    let whole = file.lib();
-    let output = file.run(&["add_slug", "--remove"], &[]);
-    let refused = String::from_utf8_lossy(&output.stderr);
-    assert!(refused.contains("were edited meanwhile"), "{refused}");
-    assert_eq!(file.lib(), whole);
-    let kept = fs::read_to_string(file.file(NAMES[2])).unwrap();
-    assert_eq!(kept, format!("{SQL}-- theirs\n"));
+    for theirs in ["src/lib.rs".to_owned(), format!("sql/{}.sql", NAMES[2])] {
+        let edited = format!("echo '// theirs' >> {theirs}");
+        let workspace = answering(&status(&[], &edited));
+        let before = files_under(&workspace.root());
+        let output = workspace.run(&["add_slug", "--remove"], &[]);
+        let refused = String::from_utf8_lossy(&output.stderr);
+        assert!(refused.contains("were edited meanwhile"), "{refused}");
+        let theirs = workspace.root().join("crates/migrations").join(theirs);
+        let text = fs::read_to_string(&theirs).unwrap();
+        let text = text.strip_suffix("// theirs\n").expect(&text);
+        fs::write(&theirs, text).unwrap();
+        assert_eq!(files_under(&workspace.root()), before);
+    }
 }
 
 fn never_ran(workspace: &Workspace) {
@@ -214,6 +273,14 @@ fn one_that_stands_for_others_is_never_taken_back() {
         assert!(refused.contains(why), "{refused}");
         never_ran(&workspace);
     }
+
+    // Only above its first statement: what a function says below is its own.
+    let workspace = listing(&[]);
+    let body = "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$\n-- replaces the old one\n\
+                SELECT 1 $$;\n\n-- down\nDROP FUNCTION f;\n";
+    fs::write(workspace.file(NAMES[1]), body).unwrap();
+    workspace.ok(&["add_slug", "--remove"]);
+    assert_eq!(workspace.lib(), shortened());
 }
 
 #[test]

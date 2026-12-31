@@ -69,14 +69,21 @@ impl Workspace {
         self.dir.path().join("acme")
     }
 
-    /// What `nestrs g migration <words>` answers, under this `cargo`.
-    pub(super) fn run(&self, words: &[&str], env: &[(&str, &str)]) -> Output {
+    /// `nestrs g migration <words>`, under this `cargo`.
+    pub(super) fn command(&self, words: &[&str]) -> Command {
         let bin = self.dir.path().join("bin");
-        Command::new(env!("CARGO_BIN_EXE_nestrs"))
+        let mut nestrs = Command::new(env!("CARGO_BIN_EXE_nestrs"));
+        nestrs
             .args(["g", "migration"])
             .args(words)
             .current_dir(self.root())
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+        nestrs
+    }
+
+    /// What it answers.
+    pub(super) fn run(&self, words: &[&str], env: &[(&str, &str)]) -> Output {
+        self.command(words)
             .envs(env.iter().copied())
             .output()
             .unwrap()

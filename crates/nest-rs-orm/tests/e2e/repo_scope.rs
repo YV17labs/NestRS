@@ -1601,9 +1601,39 @@ fn half_told() -> Ability {
         org.can(Read, Post).when(Post::author_id.eq(1));
         org.can(Read, Author).fields((Author::id, Author::name));
         org.can(Read, Comment).fields((Comment::id, Comment::body));
+        org.can(Read, Note).fields((Note::id, Note::post_id));
+        org.can(Read, Sheet);
         org.can((Create, Update, Delete), Post)
             .when(Post::author_id.eq(1));
     })
+}
+
+/// A comment, whose org its caller may not read.
+#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
+#[entity(table = "comment")]
+struct Note {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    post_id: i64,
+    #[relation(key = post_id)]
+    sheet: BelongsTo<Sheet>,
+}
+
+/// The post it is on, whose org they read.
+#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
+#[entity(table = "post")]
+struct Sheet {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    #[relation(key = id)]
+    itself: BelongsTo<Sheet>,
+}
+
+/// Written by hand of the row a lock takes, beside another that has the same.
+fn of_the_org() -> Condition<Note> {
+    condition!("org_id = 1")
 }
 
 fn rows<E: Entity>(everyone: bool) -> RepoSelect<E> {
@@ -1782,6 +1812,53 @@ const WAYS: &[Way] = &[
             sent(rows::<Author>(every).with(named).for_update().all())
         },
         SLUG,
+    ),
+    (
+        "a text on a row locked",
+        |every| {
+            let notes = rows(every).with(Note::sheet).filter(of_the_org());
+            sent(notes.for_update().all())
+        },
+        &["org_id"],
+    ),
+    (
+        "a text on a row shared",
+        |every| {
+            let notes = rows(every).filter(of_the_org()).with(Note::sheet);
+            sent(notes.for_share().find_by_id(1))
+        },
+        &["org_id"],
+    ),
+    (
+        "a text on a row locked, of which a value is answered",
+        |every| {
+            let notes = rows::<Note>(every).select(Note::id).with(Note::sheet);
+            sent(notes.filter(of_the_org()).for_update().all())
+        },
+        &["org_id"],
+    ),
+    (
+        "a text in the order rows are locked in",
+        |every| {
+            let by = expression!("org_id + 1" as i64);
+            let notes = rows::<Note>(every).with(Note::sheet).order_by(by.asc());
+            sent(notes.for_update().all())
+        },
+        &["org_id"],
+    ),
+    (
+        "a text on a row locked, beside a relation of a relation",
+        |every| {
+            let sheet = Note::sheet.with(Sheet::itself);
+            sent(
+                rows(every)
+                    .with(sheet)
+                    .filter(of_the_org())
+                    .for_update()
+                    .all(),
+            )
+        },
+        &["org_id"],
     ),
     (
         "what is counted",

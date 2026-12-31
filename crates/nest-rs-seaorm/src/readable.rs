@@ -84,6 +84,29 @@ pub(crate) fn kept_for_replies<E: EntityTrait>(
     }
 }
 
+/// Keeps for a reply whether its caller may read `row`, once the service that wrote it wrote all
+/// it writes beside it.
+///
+/// A row that is stored no more is answered by no read, whoever asks: a "no" heard here for the
+/// first time is asked again without the caller's rules, so that a service removing the row it
+/// wrote answers it as `Repo` last found it, and is not undone.
+pub async fn written_for_replies<E: EntityTrait>(row: &E::Model) -> Result<(), RepoError> {
+    let Some((ability, withheld)) = current_ability().zip(withheld_rows()) else {
+        return Ok(());
+    };
+    let asked = || asked_row::<E>(&ability, key_of::<E>(row));
+    let refused = withheld.holds(&asked());
+    kept_for_replies::<E>(Reached::Otherwise, std::slice::from_ref(row)).await?;
+    if refused || !withheld.holds(&asked()) {
+        return Ok(());
+    }
+    let stored = E::find().filter(key_condition::<E>(row));
+    if stored.one(&Repo::<E>::conn()?).await?.is_none() {
+        withheld.keep(asked(), true);
+    }
+    Ok(())
+}
+
 /// Those of `rows` whose own columns do not say who reads them, [`ROWS_ASKED`] at a time, beside
 /// the condition naming them by their keys.
 fn left_to_the_database<E: EntityTrait>(

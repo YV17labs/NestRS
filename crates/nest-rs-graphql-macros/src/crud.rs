@@ -197,6 +197,9 @@ fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
                         .map_err(::nest_rs_seaorm::__private::graphql_crud_write_error::<#entity>(
                             <#update as ::nest_rs_seaorm::UpdateModel<#entity>>::field_for,
                         ))?;
+                        ::nest_rs_seaorm::__private::written_for_replies::<#entity>(&__row)
+                            .await
+                            .map_err(#crud_error)?;
                         ::core::result::Result::Ok(::core::option::Option::Some(
                             <#output>::from(&__row),
                         ))

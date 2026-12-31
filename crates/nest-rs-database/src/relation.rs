@@ -10,12 +10,13 @@ use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
 use crate::criteria::{Criteria, Member};
 use crate::declared::Declared;
-use crate::entity::{ColumnInfo, Entity, EntityInfo};
+use crate::entity::{ColumnInfo, Entity, EntityInfo, KeyValue as _};
 use crate::expression::{Expr, Expression};
+use crate::link::LinksOf;
 use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
 use crate::relation_criteria::RelationCriteria;
-use crate::relation_kind::{AskedBy, RelationKind, ToMany, ToOne};
+use crate::relation_kind::{AskedBy, BelongsToMany, RelationKind, ToMany, ToOne};
 use crate::row_condition::RowCondition;
 use crate::row_count::RowCount;
 use crate::row_with::LengthensRelated;
@@ -425,6 +426,19 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
             found,
             link.map(|link| Related::linked::<K::To>(link, reached)),
         )
+    }
+}
+
+impl<E: Entity, T: Entity, L: Entity> Relation<E, BelongsToMany<T, L>> {
+    /// The links by which it reaches rows from the one of `E` whose key is `id`, for a write of them.
+    pub fn links_of(self, id: E::Key) -> LinksOf {
+        let (asked, near) = (self.asking(), self.far.unwrap_or_else(key_of::<L>));
+        let (pinned, alone) = asked.pinned();
+        let id = id.into_values().into_iter().map(|id| (near, id));
+        let row = Related::linked::<E>(near, Criteria::new());
+        // One with no link points to its own row twice, which no key is.
+        let reached = Related::linked::<T>(asked.link.unwrap_or(near), Criteria::new());
+        LinksOf::new(L::info(), id.chain(pinned).collect(), (row, reached), alone)
     }
 }
 

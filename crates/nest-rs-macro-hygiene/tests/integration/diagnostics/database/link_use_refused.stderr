@@ -1,7 +1,7 @@
 error[E0277]: a `nest_rs::database::__private::BelongsToMany<Tag, PostTag>` is asked nothing of `Comment`
-  --> tests/integration/diagnostics/database/link_use_refused.rs:44:35
+  --> tests/integration/diagnostics/database/link_use_refused.rs:45:35
    |
-44 |     posts().filter(Post::tags.has(Comment::id.eq(1)));
+45 |     posts().filter(Post::tags.has(Comment::id.eq(1)));
    |                               --- ^^^^^^^^^^^^^^^^^ of another entity
    |                               |
    |                               required by a bound introduced by this call
@@ -27,9 +27,9 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::ha
    |            ^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K>::has`
 
 error[E0277]: a `nest_rs::database::__private::BelongsToMany<Tag, PostTag>` is asked nothing of `Post`
-  --> tests/integration/diagnostics/database/link_use_refused.rs:45:29
+  --> tests/integration/diagnostics/database/link_use_refused.rs:46:29
    |
-45 |     posts().with(Post::tags.filter(Post::title.eq("a")));
+46 |     posts().with(Post::tags.filter(Post::title.eq("a")));
    |                             ^^^^^^ of another entity
    |
    = help: the trait `nest_rs::database::__private::AskedBy<Post, _>` is not implemented for `nest_rs::database::__private::BelongsToMany<Tag, PostTag>`
@@ -53,9 +53,9 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>:
    |            ^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K, R>::filter`
 
 error[E0277]: a `nest_rs::database::__private::BelongsToMany<Tag, PostTag>` is asked nothing of `Comment`
-  --> tests/integration/diagnostics/database/link_use_refused.rs:46:38
+  --> tests/integration/diagnostics/database/link_use_refused.rs:47:38
    |
-46 |     posts().with(Post::tags.order_by(Comment::id.asc()));
+47 |     posts().with(Post::tags.order_by(Comment::id.asc()));
    |                             -------- ^^^^^^^^^^^^^^^^^ of another entity
    |                             |
    |                             required by a bound introduced by this call
@@ -81,9 +81,9 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>:
    |                     ^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K, R>::order_by`
 
 error[E0277]: a `nest_rs::database::__private::BelongsToMany<Tag, PostTag>` reaches several rows, and `select` reads a value off one
-  --> tests/integration/diagnostics/database/link_use_refused.rs:47:29
+  --> tests/integration/diagnostics/database/link_use_refused.rs:48:29
    |
-47 |     posts().with(Post::tags.select(Tag::name));
+48 |     posts().with(Post::tags.select(Tag::name));
    |                             ^^^^^^ reaches several rows
    |
    = help: the trait `nest_rs::database::__private::ToOne` is not implemented for `nest_rs::database::__private::BelongsToMany<Tag, PostTag>`
@@ -99,9 +99,9 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::se
    |            ^^^^^ required by this bound in `Relation::<E, K>::select`
 
 error[E0277]: a `nest_rs::database::__private::Expression<nest_rs::database::__private::Rows<Tag>, nest_rs::database::__private::OfRows<i64>>` is no value of `nest_rs::database::__private::Rows<PostTag>`
-  --> tests/integration/diagnostics/database/link_use_refused.rs:48:39
+  --> tests/integration/diagnostics/database/link_use_refused.rs:49:39
    |
-48 |     posts().with(Post::tags.aggregate(Tag::score.max()));
+49 |     posts().with(Post::tags.aggregate(Tag::score.max()));
    |                             --------- ^^^^^^^^^^^^^^^^ no value of `nest_rs::database::__private::Rows<PostTag>`
    |                             |
    |                             required by a bound introduced by this call
@@ -125,9 +125,9 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::ag
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K>::aggregate`
 
 error[E0277]: a `nest_rs::database::__private::Column<PostTag, i64>` adds nothing to rows of `Tag`
-  --> tests/integration/diagnostics/database/link_use_refused.rs:49:29
+  --> tests/integration/diagnostics/database/link_use_refused.rs:50:29
    |
-49 |     posts().with(Post::tags.with(PostTag::position));
+50 |     posts().with(Post::tags.with(PostTag::position));
    |                             ^^^^ adds nothing here
    |
    = help: the trait `nest_rs::database::__private::Adds<Tag>` is not implemented for `nest_rs::database::__private::Column<PostTag, i64>`
@@ -135,11 +135,119 @@ error[E0277]: a `nest_rs::database::__private::Column<PostTag, i64>` adds nothin
    = note: required for `nest_rs::database::__private::Column<PostTag, i64>` to implement `nest_rs::database::__private::Lengthens<Tag, Tag>`
 
 error[E0277]: a `nest_rs::database::__private::Subject<Comment>` adds nothing to rows of `Tag`
-  --> tests/integration/diagnostics/database/link_use_refused.rs:50:29
+  --> tests/integration/diagnostics/database/link_use_refused.rs:51:29
    |
-50 |     posts().with(Post::tags.with(Comment));
+51 |     posts().with(Post::tags.with(Comment));
    |                             ^^^^ adds nothing here
    |
    = help: the trait `nest_rs::database::__private::Adds<Tag>` is not implemented for `nest_rs::database::__private::Subject<Comment>`
    = note: `with` takes a relation `Tag` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among
    = note: required for `nest_rs::database::__private::Subject<Comment>` to implement `nest_rs::database::__private::Lengthens<Tag, Tag>`
+
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/database/link_use_refused.rs:52:18
+   |
+52 |     Repo::attach(Post::comments, 1, [1]).await?;
+   |     ------------ ^^^^^^^^^^^^^^ expected `Relation<_, BelongsToMany<_, _>, _>`, found `Relation<Post, HasMany<Comment>, _>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `Relation<_, nest_rs::database::__private::BelongsToMany<_, _>, _>`
+              found struct `Relation<Post, nest_rs::database::__private::HasMany<Comment>, Comment>`
+note: associated function defined here
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   |     pub fn attach<T: Entity, L: Entity>(
+   |            ^^^^^^
+
+error[E0277]: the trait bound `nest_rs::database::__private::Link<i64, PostTag>: From<Tag>` is not satisfied
+  --> tests/integration/diagnostics/database/link_use_refused.rs:53:5
+   |
+53 |     Repo::attach(Post::tags, 1, [tag]).await?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `From<Tag>` is not implemented for `nest_rs::database::__private::Link<i64, PostTag>`
+   |
+help: the trait `From<Tag>` is not implemented for `nest_rs::database::__private::Link<i64, PostTag>`
+      but trait `From<i64>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/link.rs
+   |
+   | impl<K: Ordered, L, W> From<K> for Link<K, L, W> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `i64`, found `Tag`
+   = note: required for `Tag` to implement `Into<nest_rs::database::__private::Link<i64, PostTag>>`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::attach`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn attach<T: Entity, L: Entity>(
+...
+   |         links: impl IntoIterator<Item = impl Into<Link<T::Key, L>>>,
+   |                                              ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::attach`
+
+error[E0277]: the trait bound `nest_rs::database::__private::Link<i64, PostTag>: From<&str>` is not satisfied
+  --> tests/integration/diagnostics/database/link_use_refused.rs:54:5
+   |
+54 |     Repo::attach(Post::tags, 1, ["rust"]).await?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `From<&str>` is not implemented for `nest_rs::database::__private::Link<i64, PostTag>`
+   |
+help: the trait `From<&str>` is not implemented for `nest_rs::database::__private::Link<i64, PostTag>`
+      but trait `From<i64>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/link.rs
+   |
+   | impl<K: Ordered, L, W> From<K> for Link<K, L, W> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `i64`, found `&str`
+   = note: required for `&str` to implement `Into<nest_rs::database::__private::Link<i64, PostTag>>`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::attach`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn attach<T: Entity, L: Entity>(
+...
+   |         links: impl IntoIterator<Item = impl Into<Link<T::Key, L>>>,
+   |                                              ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::attach`
+
+error[E0277]: the trait bound `nest_rs::database::__private::Link<i64, PostTag>: From<&i64>` is not satisfied
+  --> tests/integration/diagnostics/database/link_use_refused.rs:55:5
+   |
+55 |     Repo::attach(Post::tags, 1, &ids).await?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `From<&i64>` is not implemented for `nest_rs::database::__private::Link<i64, PostTag>`
+   |
+help: the trait `From<&i64>` is not implemented for `nest_rs::database::__private::Link<i64, PostTag>`
+      but trait `From<i64>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/link.rs
+   |
+   | impl<K: Ordered, L, W> From<K> for Link<K, L, W> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `i64`, found `&i64`
+   = note: required for `&i64` to implement `Into<nest_rs::database::__private::Link<i64, PostTag>>`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::attach`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn attach<T: Entity, L: Entity>(
+...
+   |         links: impl IntoIterator<Item = impl Into<Link<T::Key, L>>>,
+   |                                              ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::attach`
+
+error[E0271]: type mismatch resolving `<[Link<{integer}, _, _>; 1] as IntoIterator>::Item == i64`
+  --> tests/integration/diagnostics/database/link_use_refused.rs:56:33
+   |
+56 |     Repo::detach(Post::tags, 1, [Link::to(1)]).await?;
+   |     ------------                ^^^^^^^^^^^^^ expected `i64`, found `Link<{integer}, _, _>`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = note: expected type `i64`
+            found struct `nest_rs::database::__private::Link<{integer}, _, _>`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::detach`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn detach<T: Entity, L: Entity>(
+...
+   |         to: impl IntoIterator<Item = T::Key>,
+   |                               ^^^^^^^^^^^^^ required by this bound in `Repo::<E>::detach`

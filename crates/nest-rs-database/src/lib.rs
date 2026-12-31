@@ -143,6 +143,8 @@ mod lease;
 #[cfg(feature = "postgres")]
 mod leftover;
 #[cfg(feature = "postgres")]
+mod link;
+#[cfg(feature = "postgres")]
 mod literal;
 #[cfg(feature = "postgres")]
 mod loadable;
@@ -310,6 +312,7 @@ pub mod __private {
         key::Key,
         lease::Lease,
         leftover::{Leftover, leftovers, needed},
+        link::{Link, LinksOf},
         literal::{Literal, Slot},
         loadable::{Loadable, RowOf},
         loading::Loading,

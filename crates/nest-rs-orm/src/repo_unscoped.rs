@@ -3,9 +3,9 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Groupable, Insertable, IntoNewRow, Lengthens, Loadable, NullsSaid, OfSelect,
-    OrderBy, Relation, RelationKind, RowCondition, RowCount, Rows, Selectable, SoftDeletable,
-    Subquery, UnionRow, Writable,
+    BelongsToMany, Condition, Entity, Groupable, Insertable, IntoNewRow, KeyValue, Lengthens, Link,
+    Loadable, NullsSaid, OfSelect, OrderBy, Relation, RelationKind, RowCondition, RowCount, Rows,
+    Selectable, SoftDeletable, Subquery, UnionRow, Writable,
 };
 
 use crate::error::RepoError;
@@ -16,6 +16,7 @@ use crate::repo_deletion::RepoDeletion;
 use crate::repo_group_by::RepoGroupBy;
 use crate::repo_insert::RepoInsert;
 use crate::repo_insert_many::RepoInsertMany;
+use crate::repo_insert_many_or_existing::RepoInsertManyOrExisting;
 use crate::repo_load::RepoLoad;
 use crate::repo_lock::RepoLock;
 use crate::repo_scope::RepoScope;
@@ -183,6 +184,38 @@ impl<E: Entity> RepoUnscoped<E> {
         rows: impl IntoIterator<Item = N>,
     ) -> RepoInsertMany<E, ()> {
         RepoInsertMany::new(EVERYONE, rows)
+    }
+
+    /// Link the row whose key is `id` to each of `links` by `relation`: the key of a row, or a [`Link`] to it
+    /// saying what the link holds. One linked already stands as it is, and each link is answered, in the order
+    /// given.
+    ///
+    /// Both ends are live rows, or it is a [`RepoError::ForeignKeyViolation`]; the rest is as
+    /// [`Repo::attach`](crate::repo::Repo::attach) says.
+    pub fn attach<T: Entity, L: Entity>(
+        self,
+        relation: Relation<E, BelongsToMany<T, L>>,
+        id: E::Key,
+        links: impl IntoIterator<Item = impl Into<Link<T::Key, L, ()>>>,
+    ) -> RepoInsertManyOrExisting<L, ()> {
+        let of = relation.links_of(id);
+        let links = of.given(links);
+        RepoInsertManyOrExisting::of(EVERYONE, of.key(), links)
+    }
+
+    /// Erase the links by which `relation` reaches the rows whose keys are `to` from the one whose key is `id`,
+    /// deleted already or not. It answers how many they were.
+    ///
+    /// `relation` is one that [`attach`](Self::attach) writes through.
+    pub fn detach<T: Entity, L: Entity>(
+        self,
+        relation: Relation<E, BelongsToMany<T, L>>,
+        id: E::Key,
+        to: impl IntoIterator<Item = T::Key>,
+    ) -> RepoDeleteMany<L> {
+        let to = to.into_iter().flat_map(KeyValue::into_values).collect();
+        let found = relation.links_of(id).found_between(to);
+        RepoDeleteMany::of(EVERYONE, RepoDeletion::Erase, found)
     }
 
     /// The live row whose key is `id`, to change.

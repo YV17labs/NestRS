@@ -50,6 +50,10 @@ impl<E: Entity> RepoDeleteMany<E> {
     pub(crate) fn new(scope: RepoScope, deletion: RepoDeletion, condition: Condition<E>) -> Self {
         let mut asked = Criteria::default();
         asked.filter(condition);
+        Self::of(scope, deletion, asked)
+    }
+
+    pub(crate) fn of(scope: RepoScope, deletion: RepoDeletion, asked: Criteria) -> Self {
         Self {
             scope,
             deletion,

@@ -81,12 +81,15 @@ pub enum RepoError {
     #[error("{0}")]
     Rejected(Diagnostics),
     /// Any other failure, said by its kind.
-    #[error("{}", .__said)]
+    #[error("{}{}", of(*.__row), .__said)]
     #[non_exhaustive]
     Other {
         /// What it is, as every reader prints it.
         #[doc(hidden)]
         __said: Arc<str>,
+        /// The place of the row it is of, among those of a call.
+        #[doc(hidden)]
+        __row: Option<usize>,
         /// That what it wrote may stand all the same, where nothing answered its `COMMIT`.
         #[doc(hidden)]
         #[source]
@@ -125,24 +128,31 @@ impl RepoError {
 
     /// The same, of the row at `place` among those of a call.
     pub(crate) fn of_row(mut self, place: usize) -> Self {
-        match &mut self {
-            Self::Forbidden { row, .. } | Self::UnknownReference { row, .. } => *row = Some(place),
+        if let Some(row) = self.row() {
+            *row = Some(place);
+        }
+        self
+    }
+
+    fn row(&mut self) -> Option<&mut Option<usize>> {
+        Some(match self {
+            Self::Forbidden { row, .. } | Self::UnknownReference { row, .. } => row,
             Self::UniqueViolation(met)
             | Self::ForeignKeyViolation(met)
             | Self::SerializationFailure(met)
             | Self::Locked(met)
             | Self::QueryCanceled(met)
-            | Self::Rejected(met) => met.row = Some(place),
-            Self::Other { __said, .. } => *__said = format!("{}{__said}", of(Some(place))).into(),
-            Self::NotFound => {}
-        }
-        self
+            | Self::Rejected(met) => &mut met.row,
+            Self::Other { __row, .. } => __row,
+            Self::NotFound => return None,
+        })
     }
 
     /// A failure no variant names.
     pub(crate) fn other(said: impl Into<Arc<str>>) -> Self {
         Self::Other {
             __said: said.into(),
+            __row: None,
             __in_doubt: None,
         }
     }
@@ -152,6 +162,7 @@ impl RepoError {
         match said_above_doubt(met) {
             Some(said) => Self::Other {
                 __said: said.into(),
+                __row: None,
                 __in_doubt: Some(UnhonouredError::IN_DOUBT),
             },
             None => Self::other(error_message(met)),

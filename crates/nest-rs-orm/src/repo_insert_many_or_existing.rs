@@ -3,11 +3,12 @@
 use std::pin::Pin;
 
 use nest_rs_authz::Action;
-use nest_rs_database::__private::{Entity, Granted, Statement, UniqueKey};
+use nest_rs_database::__private::{Changeset, ColumnName, Entity, Granted, Statement, UniqueKey};
 
 use crate::error::RepoError;
 use crate::insertion::Insertion;
 use crate::repo_insert_many::{Meets, RepoInsertMany};
+use crate::repo_scope::RepoScope;
 
 /// An insert of many rows, or the live one that each meets as it stands, answered in the order given.
 /// Of several giving one key, the first may be inserted, and the others are that same row. One its
@@ -25,8 +26,17 @@ pub struct RepoInsertManyOrExisting<E, W = Granted> {
 
 impl<E: Entity, W> RepoInsertManyOrExisting<E, W> {
     pub(crate) fn new(insert: RepoInsertMany<E, W>, key: impl UniqueKey<E>) -> Self {
+        Self::met_by(insert, key.columns())
+    }
+
+    /// `rows`, each filled by its caller, or the live ones holding what they give `key`.
+    pub(crate) fn of(scope: RepoScope, key: Vec<ColumnName>, rows: Vec<Changeset>) -> Self {
+        Self::met_by(RepoInsertMany::given(scope, rows), key)
+    }
+
+    fn met_by(insert: RepoInsertMany<E, W>, key: Vec<ColumnName>) -> Self {
         let meets = Meets {
-            key: key.columns(),
+            key,
             action: Action::Read,
             said: None,
         };

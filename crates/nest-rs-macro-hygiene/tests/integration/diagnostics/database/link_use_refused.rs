@@ -1,8 +1,9 @@
-//! A relation of links is asked of the row it reaches or of the link.
+//! A relation of links is asked of the row it reaches or of the link, and is written by the keys of the rows
+//! it links.
 
 use nest_rs::authz::Read;
-use nest_rs::database::__private::{BelongsTo, BelongsToMany, HasMany};
-use nest_rs_orm::__private::Repo;
+use nest_rs::database::__private::{BelongsTo, BelongsToMany, HasMany, Link};
+use nest_rs_orm::__private::{Repo, RepoError};
 use nest_rs_orm_macros::entity;
 
 #[entity]
@@ -39,7 +40,7 @@ pub struct Comment {
     pub post: BelongsTo<Post>,
 }
 
-fn refused() {
+async fn refused(tag: Tag, ids: Vec<i64>) -> Result<(), RepoError> {
     let posts = || Repo::<Post>::scoped(Read);
     posts().filter(Post::tags.has(Comment::id.eq(1)));
     posts().with(Post::tags.filter(Post::title.eq("a")));
@@ -48,6 +49,12 @@ fn refused() {
     posts().with(Post::tags.aggregate(Tag::score.max()));
     posts().with(Post::tags.with(PostTag::position));
     posts().with(Post::tags.with(Comment));
+    Repo::attach(Post::comments, 1, [1]).await?;
+    Repo::attach(Post::tags, 1, [tag]).await?;
+    Repo::attach(Post::tags, 1, ["rust"]).await?;
+    Repo::attach(Post::tags, 1, &ids).await?;
+    Repo::detach(Post::tags, 1, [Link::to(1)]).await?;
+    Ok(())
 }
 
 fn main() {}

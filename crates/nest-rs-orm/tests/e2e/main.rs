@@ -27,7 +27,14 @@ mod draft;
 mod ended;
 #[path = "../harness/lab.rs"]
 mod lab;
+mod link;
 mod migrations;
+#[path = "../harness/projects.rs"]
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+mod projects;
 mod relation;
 mod relation_criteria;
 mod relay;

@@ -140,6 +140,8 @@ impl<E, K: RelationKind> Relation<E, K> {
     /// Of a relation that chooses its rows, by a bound or as the first in an order, those chosen are
     /// asked and no other: the author whose latest post is about Rust, and not one of whose posts is.
     ///
+    /// Of a `BelongsToMany`, `condition` asks the row it reaches, or the link.
+    ///
     /// A rule asks it of rows whosever they are, and, where it bars what it finds, under a denial
     /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it. One that
     /// chooses its rows is refused in a rule, since deleting the row it chose would choose another.
@@ -306,7 +308,8 @@ impl<E, K: RelationKind, R> Clone for Relation<E, K, R> {
 impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     /// Of the rows it reaches, those that meet `condition` too; `None` for all of them, but where a
     /// write of many finds its rows by it, which is refused. A row left with none stays: a select
-    /// drops it where it asks [`exists`](Self::exists).
+    /// drops it where it asks [`exists`](Self::exists). A `BelongsToMany` is asked of the row it reaches, or
+    /// of the link.
     pub fn filter<X, By>(mut self, condition: impl RowCondition<X>) -> Self
     where
         K: AskedBy<X, By>,
@@ -316,7 +319,7 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     }
 
     /// Its rows in `order`, those it leaves equal in the orders after it, then in the one its
-    /// declaration says, then by the key.
+    /// declaration says, then by the key: of a `BelongsToMany`, the link's, and `order` is of either.
     pub fn order_by<X, By, N: NullsSaid>(mut self, order: OrderBy<X, N>) -> Self
     where
         K: ToMany + AskedBy<X, By>,

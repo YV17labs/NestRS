@@ -18,6 +18,48 @@ pub struct HasMany<T>(PhantomData<fn() -> T>);
 
 /// The field of an entity to the rows of `T` that it is linked to, each by a row of `L`, which points to
 /// one of either.
+///
+/// `L` is an entity like any other, with a tenant, rules and columns of its own: a row is reached where its
+/// reader may read the link and the row both. Its key, or a unique index, holds one link for each pair.
+///
+/// ```
+/// use nest_rs_database::__private::{BelongsTo, BelongsToMany};
+/// use nest_rs_orm::__private::{Repo, RepoError};
+/// use nest_rs_orm_macros::entity;
+///
+/// #[entity]
+/// struct Post {
+///     id: i64,
+///     #[relation(order_by = PostTag::position.asc())]
+///     tags: BelongsToMany<Tag, PostTag>,
+/// }
+///
+/// #[entity]
+/// struct Tag {
+///     id: i64,
+///     name: String,
+/// }
+///
+/// #[entity]
+/// struct PostTag {
+///     #[column(key)]
+///     post_id: i64,
+///     #[relation(on_delete = cascade)]
+///     post: BelongsTo<Post>,
+///     #[column(key)]
+///     tag_id: i64,
+///     #[relation(on_delete = cascade)]
+///     tag: BelongsTo<Tag>,
+///     position: i32,
+/// }
+///
+/// # async fn read() -> Result<(), RepoError> {
+/// let rust = Repo::<Post>::unscoped().filter(Post::tags.has(Tag::name.eq("rust")));
+/// // Each with its tags, and what links them.
+/// let posts: Vec<(Post, Vec<(Tag, PostTag)>)> = rust.with(Post::tags.with(PostTag)).all().await?;
+/// # Ok(())
+/// # }
+/// ```
 pub struct BelongsToMany<T, L>(PhantomData<fn() -> (T, L)>);
 
 /// What the field of a relation is.

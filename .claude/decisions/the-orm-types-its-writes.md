@@ -221,3 +221,6 @@ characters: a hundred candidates of an unbounded text cost seconds. A column of 
 refused, since one of its text, a dash and the eight digits of chance fit in no less.
 
 **Known limit:** two calls at once may answer one slug: the unique index refuses the second insert.
+
+2026-12-31. A row that links two others is written by the relation that goes by it,
+`Repo::attach(Post::tags, id, tags)`: `the-orm-links-its-rows.md`.

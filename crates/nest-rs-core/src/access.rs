@@ -421,17 +421,38 @@ fn crate_of(path: &str) -> &str {
 /// The reachable providers **in declaration order** — modules depth-first from
 /// the root along what each imports, each module's `providers = [...]` left to
 /// right — for the event bus's listener order, which link order cannot give.
-pub struct ProviderOrder(HashMap<TypeId, usize>);
+pub struct ProviderOrder {
+    declared: HashMap<TypeId, usize>,
+    imports_first: HashMap<TypeId, usize>,
+}
 
 impl ProviderOrder {
     /// Index each provider by its position in `order`.
     pub fn new(order: impl IntoIterator<Item = TypeId>) -> Self {
-        Self(positions(order))
+        Self {
+            declared: positions(order),
+            imports_first: HashMap::new(),
+        }
+    }
+
+    /// The same, `order` being that of [`rank_imports_first`](Self::rank_imports_first).
+    pub(crate) fn imports_first(self, order: impl IntoIterator<Item = TypeId>) -> Self {
+        Self {
+            imports_first: positions(order),
+            ..self
+        }
     }
 
     /// Rank of `provider` in declaration order; unreachable providers sort last.
     pub fn rank(&self, provider: TypeId) -> usize {
-        self.0.get(&provider).copied().unwrap_or(usize::MAX)
+        self.declared.get(&provider).copied().unwrap_or(usize::MAX)
+    }
+
+    /// The same where a module's own come after those of each module it imports: the order modules
+    /// are built in, for what a provider does that another module's relies on.
+    pub fn rank_imports_first(&self, provider: TypeId) -> usize {
+        let rank = self.imports_first.get(&provider);
+        rank.copied().unwrap_or(usize::MAX)
     }
 }
 
@@ -966,12 +987,27 @@ pub(crate) fn reachable_provider_ids(
 /// What a provider registers on its module's behalf follows them all — a layer
 /// only a pool lists hosts what discovery reads like any provider.
 pub(crate) fn provider_order(descriptors: &[&ModuleDescriptor], roots: &[TypeId]) -> Vec<TypeId> {
+    providers_along(descriptors, |by_id| reachable_in_order(roots, by_id))
+}
+
+/// The same, a module's own providers after those of each module it imports.
+pub(crate) fn provider_order_imports_first(
+    descriptors: &[&ModuleDescriptor],
+    roots: &[TypeId],
+) -> Vec<TypeId> {
+    providers_along(descriptors, |by_id| modules_imports_first(roots, by_id))
+}
+
+fn providers_along(
+    descriptors: &[&ModuleDescriptor],
+    walk: impl FnOnce(&HashMap<TypeId, &ModuleDescriptor>) -> Vec<TypeId>,
+) -> Vec<TypeId> {
     let by_id: HashMap<TypeId, &ModuleDescriptor> =
         descriptors.iter().map(|d| ((d.module)(), *d)).collect();
     let mut seen = HashSet::new();
     let mut order = Vec::new();
     let mut on_their_modules_behalf = Vec::new();
-    for module_id in reachable_in_order(roots, &by_id) {
+    for module_id in walk(&by_id) {
         let Some(desc) = by_id.get(&module_id) else {
             continue;
         };
@@ -1855,13 +1891,23 @@ mod tests {
                 also_provides: provides_only_itself,
             }],
         };
+        let (modules, root) = ([&a, &c, &b], [TypeId::of::<AppMod>()]);
+        let imports_first = [
+            TypeId::of::<Mrepo>(),
+            TypeId::of::<Zdb>(),
+            TypeId::of::<Aservice>(),
+        ];
         assert_eq!(
-            dependency_order(&[&a, &c, &b], &[TypeId::of::<AppMod>()], &HashSet::new()),
-            [
-                TypeId::of::<Mrepo>(),
-                TypeId::of::<Zdb>(),
-                TypeId::of::<Aservice>()
-            ],
+            dependency_order(&modules, &root, &HashSet::new()),
+            imports_first
+        );
+        let order = ProviderOrder::new(provider_order(&modules, &root))
+            .imports_first(provider_order_imports_first(&modules, &root));
+        let own = TypeId::of::<Aservice>();
+        assert_eq!(order.rank(own), 0, "declared first");
+        assert_eq!(
+            imports_first.map(|key| order.rank_imports_first(key)),
+            [0, 1, 2]
         );
     }
 

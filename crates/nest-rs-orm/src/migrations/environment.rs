@@ -1,10 +1,14 @@
 //! Whose a database is, by the environment each migration was applied in, and what must be
-//! named to destroy it.
+//! named to destroy it, or to write demonstration rows there.
 
 use nest_rs_config::Environment;
+use sqlx::AssertSqlSafe;
 
-use super::record::Record;
+use super::record::{HELD, OTHER_RECORDS, Record};
+#[cfg(feature = "seed")]
+use super::record::{OWNER, READ};
 use super::run::Run;
+use super::session::{Halt, Session};
 use crate::ended::Ended;
 
 /// From the least to the most to lose. One it does not hold ranks above them all.
@@ -27,9 +31,14 @@ pub(crate) fn higher(one: Environment, other: Environment) -> Environment {
 impl Record {
     /// Where it was applied. A word not known is production.
     pub(crate) fn environment(&self) -> Environment {
-        let known = ORDER.iter().find(|one| one.as_str() == self.environment);
-        known.copied().unwrap_or(Environment::Production)
+        read_as(&self.environment)
     }
+}
+
+/// The environment a record writes as `word`.
+fn read_as(word: &str) -> Environment {
+    let known = ORDER.iter().find(|one| one.as_str() == word);
+    known.copied().unwrap_or(Environment::Production)
 }
 
 /// The last applied of `records` in the highest environment among them.
@@ -49,6 +58,70 @@ pub(crate) enum FoundEnvironment {
 }
 
 impl FoundEnvironment {
+    /// By its `records`, and where there is none, by whether it holds rows.
+    pub(crate) async fn of(session: &mut Session, records: &[Record]) -> Result<Self, Halt> {
+        Ok(match highest(records.iter()) {
+            Some(record) => Self::Applied(record.environment()),
+            None if session.holds(HELD).await? => Self::Undeclared,
+            None => Self::Nothing,
+        })
+    }
+
+    /// The same of all it holds, for what reaches past the session's own schema: the highest its
+    /// other schemas' records say too, and where one says none, or may not be read, nothing says
+    /// whose the whole is.
+    pub(crate) async fn whole(self, session: &mut Session) -> Result<Self, Halt> {
+        let others: Vec<(Option<String>,)> = session.ask(sqlx::raw_sql(OTHER_RECORDS)).await?;
+        let mut whole = self;
+        for (read,) in others {
+            let words: Vec<(Option<String>,)> = match read {
+                Some(read) => session.ask(sqlx::raw_sql(AssertSqlSafe(read))).await?,
+                None => Vec::new(),
+            };
+            let words: Option<Vec<String>> = words.into_iter().map(|(word,)| word).collect();
+            let words = words.unwrap_or_default();
+            let Some(highest) = words.iter().map(|word| read_as(word)).reduce(higher) else {
+                return Ok(Self::Undeclared);
+            };
+            whole = match whole {
+                Self::Undeclared => Self::Undeclared,
+                Self::Nothing => Self::Applied(highest),
+                Self::Applied(one) => Self::Applied(higher(one, highest)),
+            };
+        }
+        Ok(whole)
+    }
+
+    /// The same, its record read first. One another role made is not: its rows are of none.
+    #[cfg(feature = "seed")]
+    pub(crate) async fn read(session: &mut Session) -> Result<Self, Halt> {
+        let owner: Vec<(String, bool)> = session.ask(sqlx::raw_sql(OWNER.1)).await?;
+        let records: Vec<Record> = match owner.first() {
+            Some((_, true)) => session.ask(sqlx::raw_sql(READ)).await?,
+            _ => Vec::new(),
+        };
+        Self::of(session, &records).await?.whole(session).await
+    }
+
+    /// Whether `process` may run `command` on `database`, `why` saying what that does which nobody
+    /// takes back, and `named` being what `--in` says.
+    pub(crate) fn allows(
+        self,
+        process: Environment,
+        database: String,
+        (command, why): (&str, &str),
+        named: Option<&str>,
+    ) -> Result<(), Ended> {
+        self.opening(process, named).map_err(|(highest, said)| {
+            let because = match said {
+                Some(said) if highest == process => said,
+                Some(said) => format!("{said}, and {}", here(process)),
+                None => here(process),
+            };
+            unnamed(why, because, database, command, highest)
+        })
+    }
+
     /// What `process` applies here is recorded in.
     pub(crate) fn recorded_as(self, process: Environment) -> Environment {
         match self {
@@ -57,7 +130,7 @@ impl FoundEnvironment {
         }
     }
 
-    /// Whether what destroys may run, `named` being what `--in` says: otherwise the
+    /// Whether it may run, `named` being what `--in` says: otherwise the
     /// environment to name, and what the database says of it.
     fn opening(
         self,
@@ -99,6 +172,24 @@ fn undoing(
     }
 }
 
+fn here(process: Environment) -> String {
+    format!("this process is in {}", process.as_str())
+}
+
+/// Refused until `command` names the `highest` environment there is to lose.
+fn unnamed(
+    why: impl ToString,
+    because: String,
+    database: String,
+    command: &str,
+    highest: Environment,
+) -> Ended {
+    Ended::refused(why)
+        .with("database", database)
+        .with("because", because)
+        .with("to_go_on", format!("{command} --in {}", highest.as_str()))
+}
+
 impl Run {
     /// Whether `command`, which `does` what cannot be taken back, may run here.
     pub(crate) fn may_destroy(
@@ -108,17 +199,9 @@ impl Run {
         does: &str,
         named: Option<&str>,
     ) -> Result<(), Ended> {
-        found
-            .opening(self.process, named)
-            .map_err(|(highest, said)| {
-                let because = match said {
-                    Some(said) if highest == self.process => said,
-                    Some(said) => format!("{said}, and {}", self.here()),
-                    None => self.here(),
-                };
-                let why = format!("{command} {does}");
-                self.unnamed(why, because, command, highest)
-            })
+        let (whole, why) = (format!("migrate {command}"), format!("{command} {does}"));
+        let database = self.session.dialer().database();
+        found.allows(self.process, database, (&whole, &why), named)
     }
 
     /// Whether the last `steps` of `records` may be undone from here.
@@ -139,24 +222,18 @@ impl Run {
             };
             let mut because = format!("it was applied in {}", applied.as_str());
             if applied != self.process {
-                because = format!("{because}, and {}", self.here());
+                because = format!("{because}, and {}", here(self.process));
             }
             let why = format!("{command} undoes {}", last.name);
-            self.unnamed(why, because, &command, highest)
+            let database = self.session.dialer().database();
+            unnamed(
+                why,
+                because,
+                database,
+                &format!("migrate {command}"),
+                highest,
+            )
         })
-    }
-
-    fn here(&self) -> String {
-        format!("this process is in {}", self.process.as_str())
-    }
-
-    /// Refused until `command` names the `highest` environment there is to lose.
-    fn unnamed(&self, why: String, because: String, command: &str, highest: Environment) -> Ended {
-        let to_go_on = format!("migrate {command} --in {}", highest.as_str());
-        Ended::refused(why)
-            .with("database", self.session.dialer().database())
-            .with("because", because)
-            .with("to_go_on", to_go_on)
     }
 }
 

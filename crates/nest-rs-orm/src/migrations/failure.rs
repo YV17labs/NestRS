@@ -70,23 +70,11 @@ impl Ended {
 
     /// This end, with what was `met`, the file cut `at` what it points at.
     fn refused_at(self, at: Option<(&str, &str)>, met: &sqlx::Error) -> Self {
-        let refused = match (server(met), met) {
-            (Some(refused), _) => refused,
-            (None, sqlx::Error::Io(why)) => {
-                let why = error_message(why);
-                return self.with("error", format!("the database gave no answer: {why}"));
-            }
-            // Its text may quote what was read.
-            _ => {
-                return self.with(
-                    "error",
-                    "the database gave no answer: what came does not follow its protocol",
-                );
-            }
+        let Some(refused) = server(met) else {
+            return self.with("error", said(met));
         };
         let code = refused.code();
-        let named = format!("{code} {}", sqlstate::name(code));
-        let mut ended = self.with("code", named.trim_end());
+        let mut ended = self.with("code", named(code));
         let repeats = |(before, from)| quotes(from, code) || names_a_password(before);
         if speaks_of_the_file(refused) && !at.is_some_and(repeats) {
             ended = ended.with("error", refused.message());
@@ -172,6 +160,24 @@ fn line_in_block(statement: &str, context: &str) -> Option<usize> {
     let (line, _) = after.split_once(' ')?;
     let (before, _) = statement.split_once('$')?;
     (before.matches('\n').count() + line.parse::<usize>().ok()?).checked_sub(1)
+}
+
+/// What `met` says, no value in it nor a line of the server's own source.
+pub(crate) fn said(met: &sqlx::Error) -> String {
+    match (server(met), met) {
+        (Some(refused), _) => named(refused.code()),
+        (None, sqlx::Error::Io(why)) => {
+            format!("the database gave no answer: {}", error_message(why))
+        }
+        // Its text may quote what was read.
+        _ => "the database gave no answer: what came does not follow its protocol".to_owned(),
+    }
+}
+
+/// `code`, and Postgres's name for it.
+fn named(code: &str) -> String {
+    let named = format!("{code} {}", sqlstate::name(code));
+    named.trim_end().to_owned()
 }
 
 /// What the server itself refused.

@@ -224,8 +224,9 @@ names the entity, which `#[subscribe_message]` parameter is the payload (`&WsCli
 the protocol's arguments, read the same way, a GraphQL field's
 `&DataLoader<L>`, whose `L` the boot reads the owner of, and the request parameters an
 OpenAPI document lists off the extractor spelling them (`Json<T>`, `Form<T>`,
-`Query<T>`, `Header<T>`, `Path<…>`, `Multipart`; an extractor that is the body
-says so by type, `nest_rs_http::__private::DocumentedBody`). What a route
+`Query<T>`, `Header<T>`, `Path<…>`, `Multipart`; an extractor that is the body, an
+`#[upload]` struct among them, says so by type,
+`nest_rs_http::__private::DocumentedBody`). What a route
 answers is no such reading: `#[routes]` documents its status, its headers and
 its body through `nest_rs_http::__private::{AnswerProbe, MediaProbe,
 PayloadProbe}`, an alias included, and `#[api(response = T)]` names only the body of a handler

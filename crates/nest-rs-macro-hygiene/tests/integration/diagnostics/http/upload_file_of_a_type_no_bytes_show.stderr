@@ -1,0 +1,27 @@
+error[E0080]: evaluation panicked: #[file] `accept` takes types a file's bytes show, and one of these is none of them: text of any kind, CSV and JSON among them, shows as `text/plain`, and one starting with `<`, as HTML, XML and SVG do, is never taken, since it may carry scripts. It takes: application/gzip application/ogg application/pdf application/zip audio/flac audio/mp4 audio/mpeg audio/wav image/avif image/gif image/heic image/jpeg image/png image/webp text/plain video/mp4 video/quicktime video/webm
+ --> tests/integration/diagnostics/http/upload_file_of_a_type_no_bytes_show.rs:8:5
+  |
+8 |     #[file(max_bytes = 1024, accept = ["image/svg+xml"])]
+  |     ^ evaluation of `_::__UPLOAD_FILE` failed here
+
+error[E0080]: evaluation panicked: #[file] `max_bytes` is 0, which refuses every file
+  --> tests/integration/diagnostics/http/upload_file_of_a_type_no_bytes_show.rs:14:5
+   |
+14 |     #[file(max_bytes = 0, accept = ["image/png"])]
+   |     ^ evaluation of `_::__UPLOAD_FILE` failed here
+
+note: erroneous constant encountered
+ --> tests/integration/diagnostics/http/upload_file_of_a_type_no_bytes_show.rs:6:1
+  |
+6 | #[upload]
+  | ^^^^^^^^^
+  |
+  = note: this note originates in the attribute macro `upload` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/http/upload_file_of_a_type_no_bytes_show.rs:12:1
+   |
+12 | #[upload]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `upload` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -177,6 +177,7 @@ mod scope;
 mod secret;
 mod sentence;
 mod served_address;
+mod signature;
 mod site;
 mod stderr_lines;
 mod system_unit;
@@ -190,6 +191,7 @@ mod transport;
 mod type_name;
 pub mod unit;
 mod unit_context;
+mod upload;
 mod uri;
 mod viewed;
 mod way_down;
@@ -258,6 +260,7 @@ pub use trace_context::{
 };
 pub use transport::{Listening, MAX_STOP_BOUND, Transport, TransportContribution};
 pub use unit_context::{Peer, UnitContext, UnitView};
+pub use upload::{FileDeclaration, Upload};
 pub use wiring::WiringContribution;
 
 // An app names none of these, and rustc's errors do: beneath `__private` it
@@ -383,6 +386,7 @@ pub mod __private {
     pub use crate::sentence::{
         Message, Sentence, constants as sentence, fill, said, said_errors, sentences,
     };
+    pub use crate::signature::SIGNATURE_LEN;
     pub use crate::site::{
         GlobalLayers, Shape, Site, SiteDeclaration, SiteLayers, UnitChains, compose_site,
         declare_site,
@@ -400,6 +404,7 @@ pub mod __private {
     pub use crate::unit_context::{
         carries, new_unit_context, pending_of, take_pending, withhold_from_reads,
     };
+    pub use crate::upload::{file_too_large, file_type, file_type_refused};
     pub use crate::uri::{is_uri_text, percent_decoded};
     pub use crate::way_down::{
         MainCrate, Received, StopSignal, flush_console, joined_stop_signal, main, stop_signal,

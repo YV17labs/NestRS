@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: a route has one request body, and two parameters of `beside_json` read one — keep one
+  --> tests/integration/diagnostics/http/two_bodies_on_a_route.rs:18:14
+   |
+18 |     async fn beside_json(&self, cover: CoverDto, title: Json<String>) -> String {
+   |              ^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: a route has one request body, and two parameters of `beside_raw` read one — keep one
+  --> tests/integration/diagnostics/http/two_bodies_on_a_route.rs:24:14
+   |
+24 |     async fn beside_raw(&self, bytes: RawBody, cover: CoverDto) -> String {
+   |              ^^^^^^^^^^ evaluation of `_` failed here

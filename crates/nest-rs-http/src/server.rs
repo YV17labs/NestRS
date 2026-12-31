@@ -1068,6 +1068,7 @@ mod tests {
                 .expect("the container builds"),
             None,
             crate::RawBody::DEFAULT_LIMIT,
+            0,
             Deadlines::default().body_read,
             crate::default_headers::DefaultHeaders::new(vec![
                 (

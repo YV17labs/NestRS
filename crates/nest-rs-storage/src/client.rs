@@ -4,16 +4,19 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use http::Method;
 use http::header::{HeaderName, HeaderValue};
 use nest_rs_config::ConfigModule;
-use nest_rs_core::{Budget, ContainerBuilder, Discoverable, ProviderResidency, TaskContext};
+use nest_rs_core::__private::{SIGNATURE_LEN, file_too_large, file_type, file_type_refused};
+use nest_rs_core::{
+    Budget, ContainerBuilder, Discoverable, ProviderResidency, TaskContext, Upload,
+};
 use object_store::path::Path;
 use object_store::signer::{SignedUrlOptions, Signer};
 use object_store::{
-    Attribute, GetOptions, MultipartUpload, ObjectStoreExt, PutMultipartOptions, PutOptions,
-    PutPayload,
+    Attribute, GetOptions, GetRange, MultipartUpload, ObjectStoreExt, PutMultipartOptions,
+    PutOptions, PutPayload,
 };
 
 use crate::config::StorageConfig;
@@ -26,6 +29,9 @@ use crate::transfer::download;
 /// Bytes buffered before a multipart part is shipped: S3 requires every part
 /// but the last to be at least 5 MiB.
 pub const MULTIPART_PART_SIZE: usize = 5 * 1024 * 1024;
+
+/// Under this, a chunk of an upload is copied beside its neighbours.
+const GATHERED_BELOW: usize = 4096;
 
 /// The lifetimes a SigV4 presigned URL may carry, signed in whole seconds
 /// (`X-Amz-Expires`): S3 refuses a URL past seven days when it is used.
@@ -250,10 +256,62 @@ impl Storage {
         }
     }
 
+    /// The object a client sent to `key` through a
+    /// [`presign_put`](Self::presign_put), held to the file `U` declares, as
+    /// the route receiving one holds it; `None` if nothing was sent. Call it
+    /// before anything reads the object: a presigned `PUT` binds the type its
+    /// client writes, and neither the size nor the bytes.
+    ///
+    /// Its size is read first, then its first bytes, whose type must be one `U`
+    /// accepts and the one the object is stored under, since it is served under
+    /// that one. What `U` does not take is refused as [`StorageError::Confirm`]
+    /// and left stored: the key a client sends back may be another's. The URL
+    /// writes the object again until it expires, whatever was confirmed.
+    pub async fn confirm<U: Upload>(&self, key: &str) -> Result<Option<ObjectMetadata>> {
+        let mut read_again = false;
+        let (stored, head) = loop {
+            let Some(stored) = self.head(key).await? else {
+                return Ok(None);
+            };
+            if stored.byte_size > U::FILE.max_bytes() as u64 {
+                return Err(StorageError::Confirm(file_too_large(&U::FILE)));
+            }
+            match self.first_bytes(key, &stored).await {
+                Ok(head) => break (stored, head),
+                // Whoever holds the URL may have replaced or deleted the object since.
+                Err(_) if !read_again => read_again = true,
+                Err(error) => return Err(error),
+            }
+        };
+        let shown = file_type(&U::FILE, &head).map_err(StorageError::Confirm)?;
+        let written = stored.content_type.as_deref().unwrap_or_default();
+        let essence = written.split(';').next().unwrap_or_default().trim();
+        if !essence.eq_ignore_ascii_case(shown) {
+            return Err(StorageError::Confirm(file_type_refused(&U::FILE)));
+        }
+        Ok(Some(stored))
+    }
+
+    /// What `stored`, the object at `key`, starts with, as far as its type is read.
+    async fn first_bytes(&self, key: &str, stored: &ObjectMetadata) -> Result<Vec<u8>> {
+        use futures_util::TryStreamExt;
+        if stored.byte_size == 0 {
+            // No range of an empty object is one its store answers.
+            return Ok(Vec::new());
+        }
+        let options = GetOptions {
+            if_match: stored.etag.clone(),
+            range: Some(GetRange::Bounded(0..SIGNATURE_LEN as u64)),
+            ..GetOptions::default()
+        };
+        let (_, first) = self.transfer(key, options).await?;
+        Ok(first.try_collect::<Vec<_>>().await?.concat())
+    }
+
     /// Download an object's full bytes (e.g. a media worker reads the original).
     pub async fn get_bytes(&self, key: &str) -> Result<Bytes> {
         use futures_util::StreamExt;
-        let (size, body) = self.transfer(key).await?;
+        let (size, body) = self.transfer(key, GetOptions::default()).await?;
         let mut body = std::pin::pin!(body);
         let Some(first) = body.next().await.transpose()? else {
             return Ok(Bytes::new());
@@ -276,33 +334,33 @@ impl Storage {
         &self,
         key: &str,
     ) -> Result<impl futures_util::Stream<Item = Result<Bytes>> + Send + 'static + use<>> {
-        Ok(self.transfer(key).await?.1)
+        Ok(self.transfer(key, GetOptions::default()).await?.1)
     }
 
-    /// The object at `key`'s size, and its bytes as the store sends them.
+    /// The size of what `options` ask of the object at `key`, and its bytes as
+    /// the store sends them.
     async fn transfer(
         &self,
         key: &str,
+        options: GetOptions,
     ) -> Result<(
         u64,
         impl futures_util::Stream<Item = Result<Bytes>> + Send + 'static + use<>,
     )> {
         let path = object(key)?;
         let first = self
-            .answered(self.store.objects.get(&path))
+            .answered(self.store.objects.get_opts(&path, options))
             .await
             .map_err(|error| StorageError::download(&self.store.shown, &error))?;
         let size = first.range.end - first.range.start;
-        Ok((
-            size,
-            download(
-                Arc::clone(&self.store),
-                path,
-                first,
-                self.config.read_timeout,
-                self.config.operation_timeout,
-            ),
-        ))
+        let body = download(
+            Arc::clone(&self.store),
+            path,
+            first,
+            self.config.read_timeout,
+            self.config.operation_timeout,
+        );
+        Ok((size, body))
     }
 
     /// List the objects stored under `prefix`, one entry at a time, fetching
@@ -404,8 +462,7 @@ impl Storage {
         );
 
         let mut stream = std::pin::pin!(stream);
-        let mut pending: Vec<Bytes> = Vec::new();
-        let mut pending_len = 0usize;
+        let mut pending = Part::default();
         while let Some(chunk) = stream.next().await {
             let chunk = match chunk {
                 Ok(chunk) => chunk,
@@ -414,25 +471,20 @@ impl Storage {
                     return Err(StorageError::PutSource(source));
                 }
             };
-            pending_len += chunk.len();
             pending.push(chunk);
-            if pending_len < MULTIPART_PART_SIZE {
+            if pending.len < MULTIPART_PART_SIZE {
                 continue;
             }
-            // S3 bounds a part only from below, so the chunks ship uncopied.
-            let part = upload
-                .get()
-                .put_part(PutPayload::from_iter(pending.drain(..)));
+            let part = upload.get().put_part(pending.take());
             if let Err(e) = self.answered(part).await {
                 upload.abort().await;
                 return Err(self.put_failed(e));
             }
-            pending_len = 0;
         }
 
         // The tail ships even when empty: a multipart upload with no part at all
         // is rejected on completion, so a zero-byte stream still needs one.
-        let tail = upload.get().put_part(PutPayload::from_iter(pending));
+        let tail = upload.get().put_part(pending.take());
         if let Err(e) = self.answered(tail).await {
             upload.abort().await;
             return Err(self.put_failed(e));
@@ -476,6 +528,34 @@ impl Storage {
         bounded(self.config.operation_timeout, self.store.backend, call)
             .await
             .and_then(|answer| answer)
+    }
+}
+
+/// The bytes of a part not shipped yet, as they came: S3 bounds a part only from
+/// below. The chunks under [`GATHERED_BELOW`] are copied into one, since each kept
+/// on its own holds far more than its bytes.
+#[derive(Default)]
+struct Part {
+    chunks: Vec<Bytes>,
+    gathered: BytesMut,
+    len: usize,
+}
+
+impl Part {
+    fn push(&mut self, chunk: Bytes) {
+        self.len += chunk.len();
+        if chunk.len() < GATHERED_BELOW {
+            self.gathered.extend_from_slice(&chunk);
+        } else {
+            let gathered = self.gathered.split().freeze();
+            self.chunks.extend([gathered, chunk]);
+        }
+    }
+
+    fn take(&mut self) -> PutPayload {
+        self.len = 0;
+        self.chunks.push(self.gathered.split().freeze());
+        self.chunks.drain(..).collect()
     }
 }
 
@@ -943,6 +1023,25 @@ mod tests {
             self.0.store(true, Ordering::SeqCst);
             Ok(())
         }
+    }
+
+    #[test]
+    fn small_chunks_of_a_part_are_gathered_and_large_ones_ship_as_they_came() {
+        let mut part = Part::default();
+        let large = Bytes::from(vec![b'l'; GATHERED_BELOW]);
+        for chunk in [&b"ab"[..], b"c"] {
+            part.push(Bytes::from_static(chunk));
+        }
+        part.push(large.clone());
+        for _ in 0..10_000 {
+            part.push(Bytes::from_static(b"d"));
+        }
+        assert_eq!(part.len, 3 + large.len() + 10_000);
+        let shipped = part.take();
+        assert_eq!(shipped.as_ref()[..2], [Bytes::from("abc"), large.clone()]);
+        assert_eq!(shipped.as_ref()[2..], [Bytes::from(vec![b'd'; 10_000])]);
+        assert_eq!(shipped.as_ref()[1].as_ptr(), large.as_ptr(), "uncopied");
+        assert_eq!((part.len, part.take().content_length()), (0, 0));
     }
 
     #[test]
@@ -1941,6 +2040,68 @@ mod tests {
                 return Ok(answer);
             }
             Ok(empty_object())
+        }
+    }
+
+    /// An S3 double holding a PNG replaced, or deleted where it says so, before
+    /// its first `GET`.
+    #[derive(Debug, Clone)]
+    struct Overwritten {
+        deleted: bool,
+        met: Arc<AtomicBool>,
+    }
+
+    impl HttpConnector for Overwritten {
+        fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
+            Ok(HttpClient::new(self.clone()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HttpService for Overwritten {
+        async fn call(&self, request: HttpRequest) -> Exchanged {
+            let read = request.method() == http::Method::GET;
+            let mut answer = empty_object();
+            if read && !self.met.swap(true, Ordering::SeqCst) {
+                *answer.status_mut() = StatusCode::PRECONDITION_FAILED;
+            } else if self.deleted && self.met.load(Ordering::SeqCst) {
+                *answer.status_mut() = StatusCode::NOT_FOUND;
+            } else if read {
+                *answer.status_mut() = StatusCode::PARTIAL_CONTENT;
+                *answer.body_mut() = b"\x89PNG\r\n\x1A\n".to_vec().into();
+            }
+            for (name, value) in [
+                ("content-length", "8"),
+                ("content-range", "bytes 0-7/8"),
+                ("content-type", "image/png"),
+            ] {
+                answer
+                    .headers_mut()
+                    .insert(name, http::HeaderValue::from_static(value));
+            }
+            Ok(answer)
+        }
+    }
+
+    /// Whoever holds the presigned URL writes the object again at any time, so
+    /// that is no failure of the store's.
+    #[tokio::test]
+    async fn confirm_reads_an_object_overwritten_under_it_again() {
+        struct Cover;
+        impl Upload for Cover {
+            const FILE: nest_rs_core::FileDeclaration =
+                nest_rs_core::FileDeclaration::new("file", 16, &["image/png"]);
+        }
+        for deleted in [false, true] {
+            let storage = Storage::dialing(
+                s3_at("https://s3.test", Surface::Closed),
+                Overwritten {
+                    deleted,
+                    met: Arc::default(),
+                },
+            );
+            let confirmed = storage.confirm::<Cover>("k").await.expect("confirm");
+            assert_eq!(confirmed.is_none(), deleted);
         }
     }
 

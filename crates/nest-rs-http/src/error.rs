@@ -1057,19 +1057,34 @@ pub(crate) enum MultipartError {
          order, one part at a time, so read it or drop it first"
     )]
     PartHeld,
+    /// The file the route takes was not sent: `400`.
+    #[error("form field `{0}`: missing")]
+    Missing(&'static str),
+    /// The file came before a text the form owes, or without it: `400`.
+    #[error("{text} before the file `{part}`, which is sent last")]
+    FileFirst { text: FormError, part: &'static str },
+    /// The file is not what its declaration takes: `413` or `415`.
+    #[error(transparent)]
+    File(Problem),
 }
 
 impl ResponseError for MultipartError {
     fn status(&self) -> StatusCode {
         match self {
             Self::MediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Self::Malformed(_) => StatusCode::BAD_REQUEST,
+            Self::Malformed(_) | Self::Missing(_) | Self::FileFirst { .. } => {
+                StatusCode::BAD_REQUEST
+            }
             Self::PartHeld => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::File(problem) => status_of(problem),
         }
     }
 
     fn as_response(&self) -> Response {
-        refusal_response(self.status(), self)
+        match self {
+            Self::File(problem) => problem_response(problem),
+            _ => refusal_response(self.status(), self),
+        }
     }
 }
 

@@ -875,6 +875,12 @@ mod answers {
             order.sku
         }
 
+        #[post("/result")]
+        #[public]
+        async fn result(&self, order: Result<Json<Order>>) -> Result<String> {
+            Ok(order?.0.sku)
+        }
+
         #[post("/form")]
         #[public]
         async fn form(&self, Form(order): Form<Order>) -> String {
@@ -1353,7 +1359,12 @@ mod answers {
     async fn a_body_documents_the_415_its_media_type_is_refused_with() {
         let app = TestApp::for_module::<DefaultApp>().await.expect("boots");
         let doc = document(&app, "/api-json").await;
-        for path in ["/orders/json", "/orders/form", "/orders/upload"] {
+        for path in [
+            "/orders/json",
+            "/orders/result",
+            "/orders/form",
+            "/orders/upload",
+        ] {
             let live = app
                 .http()
                 .post(path)
@@ -1362,7 +1373,9 @@ mod answers {
                 .send()
                 .await;
             live.assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-            assert_a_problem(responses(&doc, path, "post"), "415");
+            for refusal in ["400", "415"] {
+                assert_a_problem(responses(&doc, path, "post"), refusal);
+            }
         }
     }
 

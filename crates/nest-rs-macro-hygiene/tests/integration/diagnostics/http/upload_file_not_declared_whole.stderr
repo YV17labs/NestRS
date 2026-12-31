@@ -1,0 +1,31 @@
+error: #[file] requires `max_bytes` — write `max_bytes = 5 * 1024 * 1024`
+ --> tests/integration/diagnostics/http/upload_file_not_declared_whole.rs:7:5
+  |
+7 |     #[file(accept = ["image/png"])]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[file] requires `accept` — write `accept = ["image/png"]`
+  --> tests/integration/diagnostics/http/upload_file_not_declared_whole.rs:13:5
+   |
+13 |     #[file(max_bytes = 1024)]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[file] stands alone on its field: the file is held to what it declares, under the field's own name
+  --> tests/integration/diagnostics/http/upload_file_not_declared_whole.rs:19:5
+   |
+19 |     #[serde(rename = "cover")]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[upload] takes no arguments
+  --> tests/integration/diagnostics/http/upload_file_not_declared_whole.rs:24:10
+   |
+24 | #[upload(max_bytes = 1024)]
+   |          ^^^^^^^^^^^^^^^^
+
+warning: unused import: `UploadedFile`
+ --> tests/integration/diagnostics/http/upload_file_not_declared_whole.rs:3:21
+  |
+3 | use nest_rs::http::{UploadedFile, upload};
+  |                     ^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

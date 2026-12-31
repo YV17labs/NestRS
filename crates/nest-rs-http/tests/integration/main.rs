@@ -44,6 +44,7 @@ mod tls;
 mod trace_context;
 mod transport;
 mod trusted_proxy;
+mod upload;
 mod versioning;
 mod websocket;
 

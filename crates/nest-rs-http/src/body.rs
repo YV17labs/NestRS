@@ -373,7 +373,7 @@ pub(crate) struct Collected {
 }
 
 impl Collected {
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match (&self.first, &self.rest) {
             (_, Some(rest)) => rest.len(),
             (Some(first), None) => first.len(),

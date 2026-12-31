@@ -333,8 +333,9 @@ pub struct AudioQueue;
 
 A service pushes through the injected `Arc<Jobs>`:
 
-```rust title="crates/features/src/audio/service.rs (from the demo)"
+```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
 pub async fn enqueue_transcode(&self, file: Uuid) -> Result<(), AudioError> {
+    // …
     self.jobs
         .push(AudioQueue, TranscodeCommand { file })
         .await?;

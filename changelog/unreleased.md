@@ -696,6 +696,27 @@ list, `pipe(Trim)` in its `#[expose]`. A pipe of your own implements the new
 `nest_rs::pipes::FieldPipe`, which `Trim`, `Lowercase` and `Uppercase` now do. (#235)
 ([Normalizing a field](https://nestrs.dev/main/pipes/#normalizing-a-field))
 
+#### An upload is declared, its size and its type held
+
+`#[upload]` declares a `multipart/form-data` body by one struct: its texts, each an `#[input]`
+field, then its file, `#[file(max_bytes = 5 * 1024 * 1024, accept = ["image/png"])]`, which the
+handler reads as an `UploadedFile`, a stream a store takes as it is. The texts are held to their
+rules before the file is read. The type is read off the file's bytes, never off the header its
+client wrote: another is a `415` the handler never sees, and a text starting with `<`, which may
+be a page, is of none. Past `max_bytes` the stream fails, the
+client reads `413` and the store keeps nothing. The route takes a file larger than
+`<PREFIX>_HTTP__MAX_BODY_BYTES`, which holds every other route and every text beside the file, and
+its OpenAPI operation says the size and the types. (#236)
+([Accepting a file upload](https://nestrs.dev/main/http/#accepting-a-file-upload))
+
+`Storage::confirm::<CoverDto>(&key)` holds a file sent through a presigned URL to the same
+declaration, before anything reads it. Its refusal is the new `StorageError::Confirm`, and
+`StorageError` implements `ToProblem`: `?` in a handler answers the `413` or the `415`, and any
+other storage failure opaquely.
+([Confirming an upload](https://nestrs.dev/main/storage/#confirming-an-upload))
+
+`TestFormField::content_type` sends a test's file under the type a client would write.
+
 #### `nestrs lint` holds a name to its file
 
 `nestrs lint` reads every type a file declares and refuses a controller, a guard, a
@@ -883,6 +904,13 @@ A developer runs it on their own machine, like every other provider
 
 ### Changed
 
+- In an app mounting an `#[upload]`, a declared `Content-Length` is refused unread past the body cap
+  and the largest file a route takes together, and the `413` names that sum. Between the cap and
+  the sum, the route answers: one reading its body still answers `413` past the cap, once it is
+  read, and one reading none answers as it does any request.
+- A handler two of whose parameters read the request's body does not compile, whatever extractors
+  they are. A `Json` beside a `Form` already did not; any other pair answered every request an
+  error.
 - Two providers bound to one trait in one `providers` list do not compile, where the boot
   refused them naming one module twice.
 - **The queue's documentation is one page per capability.**
@@ -1967,7 +1995,7 @@ A developer runs it on their own machine, like every other provider
   app skips. With `compression` on, a body that compresses well was held in memory, decoded,
   ahead of a slow store, up to `max_body_bytes` a request; one sent plain was held back by its
   connection. Also fixed in 7.2.1.
-  ([Streaming the part into storage](https://nestrs.dev/main/http/#streaming-the-part-into-storage))
+  ([Streaming the file into storage](https://nestrs.dev/main/http/#streaming-the-file-into-storage))
 - A request's own body that is cut, does not decompress or ends inside a form's part answers
   `400`, as an extractor does, and files no line, where the route read it and handed the failure
   to `.opaque()`, returned it in an `anyhow` chain or through an error whose `to_problem` answers
@@ -1986,6 +2014,16 @@ A developer runs it on their own machine, like every other provider
 - A form's next part asked for while the one before is still held, two parts kept in a `Vec` for
   instance, answers `500` on every route, its line saying to read or drop the first. It answered
   the client `400` where the route returned the failure as it came. Also fixed in 7.2.1.
+- A route takes `Result<T>` of any extractor (`body: Result<Json<CreatePost>>`), to answer what
+  the extractor refuses itself; the rules of the value it read are still answered before the
+  handler runs. `FromRequest` said so, and no `#[routes]` compiled one.
+  Also fixed in 7.2.2.
+- `Storage::put_stream` holds the size of the part it is filling, whatever the size of the chunks
+  it is given. Each small chunk kept a buffer of its own: 4 MiB sent byte by byte held 400 MiB.
+  Also fixed in 7.2.2.
+- A `multipart/form-data` body whose first part, or whose next one, does not start within 64 KiB
+  is refused `400`. It was read on to the body cap and searched again from its start at each
+  chunk, so one sent byte by byte burned a core. Also fixed in 7.2.2.
 - The global pipe the docs print refuses U+0000 at any depth and alters nothing. The one before
   it trimmed every text at the top of a JSON body, a password too: an app that copied
   `TrimStringsPipe` replaces it, and trims a value with `#[pipe(Trim)]` on its field.

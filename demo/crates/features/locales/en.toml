@@ -1,5 +1,5 @@
 [audio]
-no_file = "multipart body has no `file` part"
+not_uploaded = "nothing was uploaded under this key"
 
 [posts]
 already_published = "Post %{id} is already published."

@@ -1462,7 +1462,7 @@ pub struct ApiModule;
 
 | Request | Answer |
 |---|---|
-| `POST <path>` | one JSON request, an array of up to `max_batch_size` (a longer one is `413`), or a [multipart request](https://github.com/jaydenseric/graphql-multipart-request-spec), each upload held to the body cap |
+| `POST <path>` | one JSON request, an array of up to `max_batch_size` (a longer one is `413`), or a [multipart request](https://github.com/jaydenseric/graphql-multipart-request-spec), the whole request, its files included, held to the [body cap](/http/#capping-the-request-body), each file under the type its client wrote |
 | `GET <path>` asking to upgrade | the [graphql-ws socket](#opening-the-socket), whether or not the schema holds a subscription |
 | a plain `GET <path>` | the playground when open, else `405` under `METHOD_NOT_ALLOWED`, with `Allow: POST` |
 | any other method | the same `405`, with `Allow: POST, GET, HEAD` |

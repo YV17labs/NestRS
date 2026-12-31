@@ -11,6 +11,7 @@ mod crud;
 mod response;
 mod routes;
 mod trusted_proxy;
+mod upload;
 
 /// Generates `pub const PATH`, `pub const VERSIONS` (empty when unversioned)
 /// and a hidden constructor the boot builds the controller with.
@@ -86,9 +87,10 @@ pub fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
 /// carry no schema unless `#[api(response = T)]` names one. The request's
 /// parameters and body, unlike its answer, are read off the extractor's
 /// spelling — `Json<T>`, `Form<T>`, `Query<T>`, `Header<T>`, `Path<…>`,
-/// `Multipart`, bare or inside `Piped` — so one behind an alias or a renamed
-/// import still extracts but is left out of the document; an extractor
-/// reading a body of its own type documents it by that type.
+/// `Multipart`, bare or inside `Piped` or a `Result` — so one behind an alias
+/// or a renamed import still extracts but is left out of the document; an
+/// extractor reading a body of its own type documents it by that type. Two
+/// parameters reading the body do not compile.
 ///
 /// # Expands to
 ///
@@ -220,4 +222,19 @@ pub fn redirect(_args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn trusted_proxy(input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(trusted_proxy::expand(input.into())).into()
+}
+
+/// `#[upload]` — a `multipart/form-data` body declared by a struct: its text
+/// fields, each as an `#[input]` field is, then the file.
+///
+/// # Expands to
+///
+/// The struct, its text fields' attributes taken off, a hidden `#[input]` of its
+/// form, and the impls of `nest_rs_core::Upload`, which a declaration refused
+/// fails as it compiles, and of `nest_rs_http::FromRequest`, with the body the
+/// route documents.
+#[proc_macro_attribute]
+pub fn upload(args: TokenStream, input: TokenStream) -> TokenStream {
+    let expanded = upload::expand(args.into(), input.into());
+    ::nest_rs_codegen::reroot(expanded.unwrap_or_else(|refused| refused.to_compile_error())).into()
 }

@@ -65,7 +65,8 @@ pub trait Opaque<T> {
     ///
     /// Where what failed is reading the request's own body, streamed into a
     /// store say, the client broke it and is told so: `413`, `408` or `400`,
-    /// with no line, as an extractor answers it.
+    /// with no line, as an extractor answers it. So is a file its
+    /// [`#[upload]`](macro@crate::upload) refuses while it is read.
     fn opaque(self) -> Result<T, HttpError>;
 }
 

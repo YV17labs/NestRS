@@ -122,6 +122,12 @@ sentences! {
     AFTER_ARGUMENT = r#"Invalid value for argument "after", %{why}"#;
     /// A WebSocket message a pipe refuses.
     MESSAGE_REFUSED = "invalid %{what} for `%{event}`: %{why}";
+    /// An uploaded file over the size its route takes.
+    FILE_TOO_LARGE = "the file `%{part}` is larger than %{max} bytes";
+    /// An uploaded file of no bytes.
+    FILE_EMPTY = "the file `%{part}` is empty";
+    /// An uploaded file whose bytes show a type its route does not take.
+    FILE_TYPE_REFUSED = "the file `%{part}` is none of the types taken here: %{types}";
 }
 
 /// Each class of [`code`](crate::code) in words, what a refusal saying nothing more is

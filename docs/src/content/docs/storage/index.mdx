@@ -131,15 +131,48 @@ A presigned type or user metadata value holds no space or comma
 (`text/plain;charset=utf-8`), since SigV4 would bind values you never signed.
 `expires` runs from one second to seven days, for `presign_get` too.
 
-<Aside type="caution">
-A presigned `PUT` does not bound the upload's size. `object_store` refuses
-to sign `Content-Length`, so `Put` has no length to bind: read
-`byte_size` back with `head` once the upload lands and delete what exceeds
-your bound. A `StorageError::Head` on an upload is a refusal too: delete the
-key. S3 caps a single `PUT` at 5 GiB.
-</Aside>
+Nothing in the signature bounds the upload's size, up to the 5 GiB S3 takes in one `PUT`, nor
+says what the bytes are: [confirm the upload](#confirming-an-upload) before you use it.
 
 ### Confirming an upload
+
+`confirm` holds what the client sent to the file an
+[`#[upload]`](/http/#accepting-a-file-upload) declares, so one declaration serves the direct
+route and the presigned one:
+
+```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
+pub async fn enqueue_transcode(&self, file: Uuid) -> Result<(), AudioError> {
+    self.storage
+        .confirm::<DirectUploadDto>(&file.to_string())
+        .await?
+        .ok_or(AudioError::NotUploaded)?;
+    // …
+}
+```
+
+It reads the object's size, then the type its first bytes show, and never downloads it whole:
+
+| What it finds | What it answers |
+|---|---|
+| the declared file | its [metadata](#reading-an-objects-metadata) |
+| nothing under the key | `None` |
+| more than `max_bytes` | `StorageError::Confirm`, a `413` |
+| nothing in it, or bytes of a type outside `accept`, or of another than the one it is stored under | `StorageError::Confirm`, a `415` |
+
+`?` in a handler answers that `413` or `415`, since `StorageError` is a
+[`ToProblem`](/fundamentals/exception-filters/); an error of yours holding one hands on
+`storage.to_problem()`. A refused object stays stored: the key a client sends back may name
+another's, so delete it only once you know whose it is.
+
+It proves a type, never that a file is harmless: a route serving an upload keeps
+[`nosniff`](/http/#setting-the-security-headers), and sends a PDF as an `attachment`.
+
+<Aside type="caution">
+The client can write the object again until its URL expires, whatever `confirm` answered. Keep
+`expires` short, and where that matters copy the bytes under a key of your own.
+</Aside>
+
+### Reading an object's metadata
 
 `head` reads back what was stored, its `byte_size`, `content_type`,
 `cache_control`, `etag`, `last_modified` and `user_metadata`, or `None` while
@@ -210,17 +243,14 @@ sees a mismatch, never a value of the uploader's choosing.
 
 ### Uploading from the server
 
-A route that receives the bytes itself streams them in as a multipart upload,
-one 5 MiB part at a time:
+A route that receives [the file itself](/http/#accepting-a-file-upload) streams it in as a
+multipart upload, one 5 MiB part at a time:
 
 ```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
-pub async fn store_upload(
-    &self,
-    part: impl Stream<Item = std::io::Result<Bytes>> + Send,
-) -> Result<PresignedUrlDto, AudioError> {
+pub async fn store_upload(&self, file: UploadedFile) -> Result<PresignedUrlDto, AudioError> {
     let key = Uuid::now_v7().to_string();
     self.storage
-        .put_stream(&key, &Put::new(AUDIO_CONTENT_TYPE), part)
+        .put_stream(&key, &Put::new(file.content_type()), file)
         .await?;
     let download = self.storage.presign_get(&key, PRESIGN_TTL).await?;
     // …

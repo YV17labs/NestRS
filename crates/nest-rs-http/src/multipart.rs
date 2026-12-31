@@ -2,7 +2,8 @@
 //! buffered or streamed as it arrives; the parser is multer's.
 //!
 //! The request body stays capped at [`HttpConfig.max_body_bytes`](crate::HttpConfig):
-//! streaming bounds memory, not the request.
+//! streaming bounds memory, not the request. A form a struct declares is an
+//! [`#[upload]`](macro@crate::upload)'s, read through this one.
 #![expect(
     clippy::disallowed_types,
     reason = "multer is the multipart parser this file wraps, and the one that names it"
@@ -27,7 +28,7 @@ use crate::request::{FromRequest, Request, RequestBody};
 
 /// How many of the body's bytes the parser takes at once, past the frame
 /// reaching it.
-const READ_AHEAD: usize = 64 * 1024;
+pub(crate) const READ_AHEAD: usize = 64 * 1024;
 
 /// How far the parser may read the body, shared by the body it reads
 /// ([`Metered`]) and whoever polls it.
@@ -63,23 +64,28 @@ impl Room {
         read
     }
 
-    /// `parser` polled for the next part, on what it holds first.
+    /// `parser` polled for the next part, on what it holds first, then on
+    /// [`READ_AHEAD`] of the body, however many polls bring them.
     ///
     /// Until it finds one it keeps all it read, and searches it whole at each
-    /// poll: it is given as much again, and polled on more alone, so a body
-    /// holding no part is searched a few times, not once every [`READ_AHEAD`].
+    /// poll, so a body where that many hold none is refused.
     fn seeking<T>(
         &self,
         cx: &mut Context<'_>,
-        mut parser: impl FnMut(&mut Context<'_>) -> Poll<T>,
-    ) -> Poll<T> {
-        let searched = self.0.sought.load(Ordering::Relaxed);
-        if searched < READ_AHEAD
+        mut parser: impl FnMut(&mut Context<'_>) -> Poll<multer::Result<T>>,
+    ) -> Poll<multer::Result<T>> {
+        let sought = || self.0.sought.load(Ordering::Relaxed);
+        if sought() == 0
             && let Poll::Ready(held) = self.poll(cx, 0, &mut parser)
         {
             return Poll::Ready(held);
         }
-        self.poll(cx, READ_AHEAD.max(searched), &mut parser)
+        let found = self.poll(cx, READ_AHEAD.saturating_sub(sought()), &mut parser);
+        if found.is_pending() && sought() >= READ_AHEAD {
+            let limit = READ_AHEAD as u64;
+            return Poll::Ready(Err(multer::Error::StreamSizeExceeded { limit }));
+        }
+        found
     }
 
     fn poll<T>(
@@ -170,18 +176,23 @@ impl Multipart {
     /// the one before is still held is the handler's mistake, and answers the
     /// opaque `500`.
     pub async fn next_field(&mut self) -> Result<Option<Field>> {
-        let part = poll_fn(|cx| {
-            ready!(self.poll_skipped(cx))?;
-            let Self { parts, room, .. } = self;
-            room.seeking(cx, |cx| parts.poll_next_field(cx))
-        })
-        .await
-        .map_err(malformed)?;
-        Ok(part.map(|part| Field {
+        poll_fn(|cx| self.poll_next_part(cx))
+            .await
+            .map_err(malformed)
+    }
+
+    pub(crate) fn poll_next_part(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<std::result::Result<Option<Field>, multer::Error>> {
+        ready!(self.poll_skipped(cx))?;
+        let Self { parts, room, .. } = self;
+        let part = ready!(room.seeking(cx, |cx| parts.poll_next_field(cx)))?;
+        Poll::Ready(Ok(part.map(|part| Field {
             part: Some(part),
             room: self.room.clone(),
             dropped: Arc::clone(&self.dropped),
-        }))
+        })))
     }
 
     /// The rest of a part dropped before its end, read and let go.
@@ -318,7 +329,8 @@ fn by_kind(refused: multer::Error) -> MultipartError {
         Refused::DecodeHeaderValue { .. } => "a part's header value does not decode",
         Refused::IncompleteStream => "the body ends before its closing boundary",
         Refused::FieldSizeExceeded { .. } => "a part is larger than its limit",
-        Refused::StreamSizeExceeded { .. } => "the body is larger than its limit",
+        // `Room::seeking`'s own, the parser being given no limit.
+        Refused::StreamSizeExceeded { .. } => "no part starts, or its headers end, within 64 KiB",
         // What is left reads a `Content-Type` or a part's JSON, neither done here.
         _ => "its parts do not parse",
     };
@@ -344,7 +356,7 @@ fn malformed(refused: multer::Error) -> HttpError {
 
 /// What the parser refused, as a part's stream fails with it: the body's own
 /// read failure as the body failed, any other said by kind.
-fn unreadable(refused: multer::Error) -> io::Error {
+pub(crate) fn unreadable(refused: multer::Error) -> io::Error {
     match refused {
         multer::Error::StreamReadFailed(cause) => body_failed(cause),
         refused => io::Error::new(io::ErrorKind::InvalidData, by_kind(refused)),
@@ -577,13 +589,14 @@ mod tests {
         }
         assert_eq!(taken, LEN);
         assert!(polls <= 2 * (LEN / READ_AHEAD + 1), "{polls} polls");
+        drop(stream);
+        assert!(form.next_field().await.expect("the end").is_none());
     }
 
-    /// RFC 2046 §5.1.1: what precedes the first boundary is ignored, however
-    /// long it is.
+    /// RFC 2046 §5.1.1: what precedes the first boundary is ignored.
     #[tokio::test]
-    async fn a_preamble_longer_than_what_is_read_at_once_is_skipped() {
-        for len in [READ_AHEAD - 2, READ_AHEAD, 3 * READ_AHEAD] {
+    async fn a_preamble_is_skipped() {
+        for len in [0, 1024, READ_AHEAD - 1024] {
             let body = [&vec![b'p'; len][..], b"\r\n", &one_part(3)].concat();
             let (_, mut form) = all_ready(body, 1024).await;
             let field = form.next_field().await.expect("parts").expect("one part");
@@ -615,11 +628,10 @@ mod tests {
         (part, polls, most)
     }
 
-    /// Until it finds a part, the parser searches all it read at each poll, so
-    /// what it is given grows with what it holds: a client would otherwise have
-    /// a body searched once for each 64 KiB of it.
+    /// Until it finds a part, the parser searches all it read at each poll: a
+    /// client would otherwise have a body searched once for each frame of it.
     #[tokio::test]
-    async fn a_body_holding_no_part_is_searched_a_few_times_whatever_its_length() {
+    async fn a_body_holding_no_part_is_refused_once_64_kib_of_it_are_read() {
         const LEN: usize = 8 * 1024 * 1024;
         let endless = b"\r\n\r".repeat(LEN / 3);
         for (what, skipped, head) in [
@@ -631,14 +643,20 @@ mod tests {
                 &[PART_START, b"abc\r\n--x\r\n"].concat(),
             ),
         ] {
-            let (handed, mut form) = all_ready([head, &endless].concat(), 1024).await;
-            if skipped {
-                drop(next(&mut form).await);
+            for frame in [1, 1024] {
+                let (handed, mut form) = all_ready([head, &endless].concat(), frame).await;
+                if skipped {
+                    drop(next(&mut form).await);
+                }
+                let (refused, polls, _) = found(&mut form, &handed).await;
+                let refused = refused.expect_err("no part");
+                let said = nest_rs_core::error_message(&refused);
+                assert!(said.ends_with("within 64 KiB"), "{what}: {said}");
+                assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "{what}");
+                assert!(polls <= 3, "{what}: searched {polls} times");
+                let read = handed.load(Ordering::Relaxed);
+                assert!(read <= 3 * READ_AHEAD, "{what}: {read} bytes read");
             }
-            let (refused, polls, _) = found(&mut form, &handed).await;
-            let refused = refused.expect_err("no part");
-            assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "{what}");
-            assert!(polls <= 16, "{what}: searched {polls} times");
         }
     }
 

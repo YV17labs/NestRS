@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use http::Method;
 use nest_rs_core::__private::{ExceptionFilterSpec, InterceptorSpec, MetaValue, Site};
-use nest_rs_core::{Container, DenialDocument, InjectedRemedy};
+use nest_rs_core::{Container, DenialDocument, FileDeclaration, InjectedRemedy};
 use nest_rs_guards::__private::GuardSpec;
 use nest_rs_pipes::__private::PipeSpec;
 
@@ -69,6 +69,9 @@ pub enum RequestBodyMeta {
     /// A `multipart/form-data` body: `Some` when `#[api(multipart = T)]` names
     /// the form's type, `None` for a bare [`Multipart`](crate::Multipart) parameter.
     Multipart(Option<SchemaFn>),
+    /// A `multipart/form-data` body an [`#[upload]`](macro@crate::upload) declares: its form's
+    /// schema, and the file it takes.
+    Upload(SchemaFn, FileDeclaration),
     /// A `Form<T>` extractor — `application/x-www-form-urlencoded`, carrying
     /// `T`'s schema; on `GET` it reads the query instead, and no body.
     Form(SchemaFn),
@@ -82,7 +85,7 @@ impl RequestBodyMeta {
     pub fn media_type(self) -> &'static str {
         match self {
             Self::Json(_) => "application/json",
-            Self::Multipart(_) => "multipart/form-data",
+            Self::Multipart(_) | Self::Upload(..) => "multipart/form-data",
             Self::Form(_) => "application/x-www-form-urlencoded",
             Self::Raw => "*/*",
         }
@@ -93,7 +96,7 @@ impl RequestBodyMeta {
         match self {
             Self::Json(schema) => Some(schema),
             Self::Multipart(schema) => schema,
-            Self::Form(schema) => Some(schema),
+            Self::Form(schema) | Self::Upload(schema, _) => Some(schema),
             Self::Raw => None,
         }
     }

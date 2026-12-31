@@ -76,6 +76,7 @@ impl OrgsController {}
 | `#[http_code]` | method | Sets the success status | [Fixing the status on the route](/http/#fixing-the-status-on-the-route) |
 | `#[response_header]` | method | Sets a response header (repeatable) | [Setting a response header](/http/#setting-a-response-header) |
 | `#[redirect]` | method | Answers a redirect | [Redirecting](/http/#redirecting) |
+| `#[upload]` | struct | Declares a form: its text fields, then its file, `#[file(max_bytes = …, accept = […])]` | [Accepting a file upload](/http/#accepting-a-file-upload) |
 | `#[no_pipes]` | method | Runs no global pipe over the route's body | [Opting a route out](/pipes/#opting-a-route-out) |
 | `#[version]` | method | Narrows a route to some of its controller's versions | [Versioning](/http/#versioning) |
 

@@ -254,7 +254,9 @@ guard, filter or interceptor loop of its own.
     request's own body that could not be read, `/mcp`'s included, is the
     client's failure: where the route states no status, and the chain it
     failed with still holds that body's error, it answers `413`, `408` or
-    `400` and files nothing (`http/src/error.rs`, `body_refusal`).
+    `400` and files nothing (`http/src/error.rs`, `body_refusal`), as a file
+    its `#[upload]` refuses while it is read does
+    (`.claude/decisions/an-upload-is-declared.md`).
     `Problem`, `Code` and `ToProblem` are the
     one client-error contract: a `Problem` answers in the edge's standard
     form (a `code` member, `extensions.code`, `data.code` on WebSocket and

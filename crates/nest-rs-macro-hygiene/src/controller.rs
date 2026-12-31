@@ -7,7 +7,7 @@ use nest_rs::core::{Layer, UnitContext, async_trait, injectable, input};
 use nest_rs::guards::{Denial, Guard, GuardFor};
 use nest_rs::http::futures_util::stream;
 use nest_rs::http::{ClientIp, Header, HttpView, SseEvent, SseStream, controller, routes};
-use nest_rs::http::{Json, Multipart, Path};
+use nest_rs::http::{Json, Multipart, Path, UploadedFile, upload};
 use nest_rs::pipes::validator::ValidationError;
 use nest_rs::pipes::{GlobalPipe, Trim};
 
@@ -39,6 +39,15 @@ pub struct HygieneForm {
     pub file: String,
 }
 
+#[upload]
+pub struct HygieneUpload {
+    #[pipe(Trim)]
+    #[validate(custom(function = "not_blank"))]
+    pub form: String,
+    #[file(max_bytes = 1024, accept = ["image/png"])]
+    pub file: Option<UploadedFile>,
+}
+
 /// A value `#[meta]` declares, read by type.
 pub struct HygieneLimit(pub u32);
 
@@ -56,6 +65,13 @@ impl HygieneController {
     #[meta(HygieneLimit(10))]
     async fn echo(&self, Json(body): Json<HygienePayload>, ip: ClientIp) -> String {
         format!("{} {}", body.name, ip.ip)
+    }
+
+    /// A declared upload, a field under its emission's own local name.
+    #[post("/declared-upload")]
+    #[public]
+    async fn declared_upload(&self, upload: HygieneUpload) -> String {
+        format!("{} {}", upload.form, upload.file.is_some())
     }
 
     /// The same, under a response shaper's second emission path.

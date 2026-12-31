@@ -552,6 +552,10 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         let mut param_types = param_types(&inputs);
         let typed_body = documented_body(&param_types);
         let typed_refusal = documented_refusal(&param_types);
+        if param_types.len() > 1 {
+            let one_body = one_body(&method_name, &inputs, &param_types);
+            wrappers.push(quote! { #(#cfgs)* #one_body });
+        }
 
         // Checked like a `Scoped<T>` parameter's: an unimported service fails
         // the boot.
@@ -1297,6 +1301,23 @@ fn documented_refusal(param_types: &[Type]) -> TokenStream2 {
     )
 }
 
+/// The compile error of a handler two of whose parameters read the request's body: those spelled
+/// as a body, and those that are one by their type.
+fn one_body(method: &syn::Ident, inputs: &[FnArg], param_types: &[Type]) -> TokenStream2 {
+    let spelled = extractor_payloads(inputs, "Json").len()
+        + extractor_payloads(inputs, "Form").len()
+        + usize::from(takes_multipart(inputs));
+    let message = format!(
+        "a route has one request body, and two parameters of `{method}` read one — keep one",
+    );
+    quote_spanned! {method.span()=>
+        const _: () = ::core::assert!(
+            #spelled + ::nest_rs_http::__bodies_among!(#(#param_types),*) < 2,
+            #message,
+        );
+    }
+}
+
 /// One routed handler, as its route's site declares it and its mount mounts
 /// it: the site (its interceptors and exception filters, its guard stage and
 /// class gates), and the call registering the handler — its response shaper
@@ -1613,16 +1634,14 @@ fn piped_parts(ty: &Type) -> Option<(&Type, Option<&Type>)> {
     Some((pipe, nth_generic_type(ty, "Piped", 1)))
 }
 
-/// The payload type behind an extractor named `name`: `Name<T>` and
-/// `Piped<_, Name<T>>` both yield `T`.
+/// The payload type behind an extractor named `name`: `Name<T>`,
+/// `Piped<_, Name<T>>` and `Result<Name<T>>` all yield `T`.
 fn extractor_payload(ty: &Type, name: &str) -> Option<Type> {
     if let Some(payload) = nth_generic_type(ty, name, 0) {
         return Some(payload.clone());
     }
-    if let Some(inner) = nth_generic_type(ty, "Piped", 1) {
-        return extractor_payload(inner, name);
-    }
-    None
+    let carried = nth_generic_type(ty, "Piped", 1).or_else(|| nth_generic_type(ty, "Result", 0));
+    extractor_payload(carried?, name)
 }
 
 /// Every `Name<T>` payload in the handler signature, in argument order.
@@ -1659,7 +1678,10 @@ fn last_segment_is(ty: &Type, name: &str) -> bool {
 /// Whether the handler pulls the parts itself through a `Multipart` parameter.
 fn takes_multipart(inputs: &[FnArg]) -> bool {
     inputs.iter().any(|arg| match arg {
-        FnArg::Typed(pt) => last_segment_is(&pt.ty, "Multipart"),
+        FnArg::Typed(pt) => {
+            let taken = nth_generic_type(&pt.ty, "Result", 0).unwrap_or(&pt.ty);
+            last_segment_is(taken, "Multipart")
+        }
         FnArg::Receiver(_) => false,
     })
 }
@@ -1853,12 +1875,13 @@ mod tests {
     }
 
     #[test]
-    fn a_payload_is_unwrapped_through_the_pipe_carriers() {
+    fn a_payload_is_unwrapped_through_a_pipe_carrier_and_a_result() {
         for name in ["Header", "Json", "Form", "Query", "Path"] {
             let name_ident = format_ident!("{name}");
-            let shapes: [Type; 2] = [
+            let shapes: [Type; 3] = [
                 parse_quote!(#name_ident<Tracing>),
                 parse_quote!(Piped<Trim, #name_ident<Tracing>>),
+                parse_quote!(nest_rs::http::Result<#name_ident<Tracing>>),
             ];
             for ty in shapes {
                 let inner = extractor_payload(&ty, name).expect("a payload");
@@ -1891,6 +1914,7 @@ mod tests {
             parse_quote!(form: nest_rs::http::Multipart),
         ];
         assert!(takes_multipart(&inputs));
+        assert!(takes_multipart(&[parse_quote!(form: Result<Multipart>)]));
         assert!(!takes_multipart(&[parse_quote!(body: Json<Post>)]));
     }
 

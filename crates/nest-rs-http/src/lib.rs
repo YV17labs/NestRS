@@ -86,6 +86,7 @@ mod trace_context;
 mod transport;
 mod trusted_proxy;
 pub mod unit;
+mod uploaded_file;
 mod user_agent;
 mod vary;
 mod versioning;
@@ -249,6 +250,7 @@ pub use tls::HttpTls;
 pub use trace_context::{TRACERESPONSE_HEADER, UPSTREAM_REQUEST_ID_HEADER};
 pub use transport::HttpTransport;
 pub use trusted_proxy::TrustedProxy;
+pub use uploaded_file::UploadedFile;
 pub use versioning::{ApiVersioning, DEFAULT_VERSION_HEADER, MEDIA_TYPE_PARAM};
 pub use view::HttpView;
 
@@ -267,7 +269,9 @@ pub mod __private {
     pub use crate::documented_answer::{
         AnswerDoc, AnswerProbe, ComputedAnswerProbe, DocumentedAnswer,
     };
-    pub use crate::documented_body::{BodyProbe, DocumentedBody, UndocumentedProbe};
+    pub use crate::documented_body::{
+        BodyProbe, DocumentedBody, OtherParameter, UndocumentedProbe,
+    };
     pub use crate::documented_media::{DocumentedMedia, MediaProbe, UndocumentedMediaProbe};
     pub use crate::documented_payload::{
         DocumentedPayload, PayloadProbe, UndocumentedPayloadProbe,
@@ -298,6 +302,7 @@ pub mod __private {
         join_path, literal_mount_path, normalize_mount_path, version_path, versions_declare,
     };
     pub use crate::trusted_proxy::literal as trusted_proxy_literal;
+    pub use crate::uploaded_file::{missing_file, read_upload};
     pub use crate::vary::vary_on;
     pub use crate::versioning::{VersionLocation, declared_versions, version_location};
     pub use crate::view::with_view;
@@ -420,6 +425,67 @@ pub use nest_rs_http_macros::crud;
 /// let ingress = nest_rs_http::trusted_proxy!("10.42.0.0/61");
 /// ```
 pub use nest_rs_http_macros::trusted_proxy;
+
+/// `#[upload]` — a `multipart/form-data` body declared by a struct, a handler's
+/// parameter as it is: its text fields first, each taking what an `#[input]`
+/// field takes, then the file, `#[file(max_bytes = …, accept = […])]`.
+///
+/// ```
+/// use nest_rs_http::{Result, StatusCode, UploadedFile, controller, routes, upload};
+/// use nest_rs_pipes::Trim;
+/// # use nest_rs_core::module;
+/// # use nest_rs_testing::{TestApp, TestForm};
+///
+/// #[upload]
+/// struct CoverDto {
+///     #[pipe(Trim)]
+///     #[validate(length(min = 1))]
+///     title: String,
+///     #[file(max_bytes = 5 * 1024 * 1024, accept = ["image/png", "image/jpeg"])]
+///     file: UploadedFile,
+/// }
+///
+/// #[controller(path = "/covers")]
+/// #[derive(Default)]
+/// struct CoversController;
+///
+/// #[routes]
+/// impl CoversController {
+///     #[post("/")]
+///     #[public]
+///     async fn create(&self, cover: CoverDto) -> Result<String> {
+///         let content_type = cover.file.content_type();
+///         let bytes = cover.file.bytes().await?;
+///         Ok(format!("{}, {} bytes of {content_type}", cover.title, bytes.len()))
+///     }
+/// }
+/// # #[module(providers = [CoversController])]
+/// # struct CoversModule;
+/// # #[nest_rs_core::main]
+/// # async fn main() -> anyhow::Result<()> {
+/// # let app = TestApp::for_module::<CoversModule>().await?;
+///
+/// let png = TestForm::new().text("title", " Ada ").bytes("file", b"\x89PNG\r\n\x1A\n");
+/// let created = app.http().post("/covers").multipart(png).send().await;
+/// created.assert_text("Ada, 8 bytes of image/png").await;
+///
+/// let page = TestForm::new().text("title", "Ada").bytes("file", "<script>alert(1)</script>");
+/// let refused = app.http().post("/covers").multipart(page).send().await;
+/// refused.assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// The texts come before the file in the form, and are refused before the file
+/// is read. The file is the part named like its field, `Option<UploadedFile>`
+/// where the form may do without; what it is held to is on [`UploadedFile`].
+///
+/// The route raises [`max_body_bytes`](HttpConfig::max_body_bytes) for its own
+/// file's bytes: what stands beside them, and every other route, stay under it.
+///
+/// `accept` takes types a file's bytes show, any text being `text/plain`, and
+/// never one carrying scripts. Another is a compile error.
+pub use nest_rs_http_macros::upload;
 
 pub use nest_rs_http_macros::http_code;
 pub use nest_rs_http_macros::redirect;

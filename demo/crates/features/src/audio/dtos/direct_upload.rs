@@ -1,7 +1,9 @@
-use schemars::JsonSchema;
+use nest_rs::http::{UploadedFile, upload};
 
-#[derive(Debug, Clone, JsonSchema)]
+use crate::audio::service::AUDIO_CONTENT_TYPE;
+
+#[upload]
 pub struct DirectUploadDto {
-    #[schemars(extend("format" = "binary"))]
-    pub file: String,
+    #[file(max_bytes = 50 * 1024 * 1024, accept = [AUDIO_CONTENT_TYPE])]
+    pub file: UploadedFile,
 }

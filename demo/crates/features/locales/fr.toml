@@ -1,5 +1,5 @@
 [audio]
-no_file = "le corps multipart n’a pas de partie `file`"
+not_uploaded = "rien n’a été envoyé sous cette clé"
 
 [posts]
 already_published = "L’article %{id} est déjà publié."

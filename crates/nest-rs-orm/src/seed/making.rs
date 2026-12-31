@@ -1,10 +1,10 @@
 //! [`Making`] — one call of a factory.
 
-use std::mem;
+use std::{iter, mem};
 
 use nest_rs_database::__private::{
-    BelongsTo, Changeset, Criteria, Entity, IntoNewRow as _, NewRow, Relation, RelationInfo,
-    SqlType, Value,
+    BelongsTo, Changeset, ColumnName, Criteria, Entity, IntoNewRow as _, NewRow, Relation,
+    RelationInfo, SqlType, Value,
 };
 
 use super::factory::Factory;
@@ -16,7 +16,9 @@ use super::parents::Parents;
 use super::row_seed::{Call, RowSeed};
 use super::told::{Each, Told};
 use crate::error::RepoError;
+use crate::insertion::Insertion;
 use crate::repo::Repo;
+use crate::repo_insert_many_or_existing::RepoInsertManyOrExisting;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 
@@ -140,15 +142,53 @@ impl<E: Entity> Making<'_, E> {
             let held = self.had(relation, given).await?;
             self.point(relation, &held, 1)?;
         }
-        let mut rows: Vec<NewRow<E, ()>> = Vec::with_capacity(self.count);
+        let mut rows = Vec::with_capacity(self.count);
         for place in 0..self.count {
             let seed = self.call.row(place);
             let row = define(place, &mut Fake::of(&seed));
-            rows.push(NewRow::of(self.filled(row, place, &seed)?));
+            rows.push(self.filled(row, place, &seed)?);
         }
+        let key = self.found_again_by(&rows)?;
         self.graph.among.truncate(self.outside);
         self.graph.depth -= 1;
-        Repo::<E>::unscoped().insert_many(rows).await
+        let rows = rows.into_iter().map(NewRow::<E, ()>::of);
+        let rows = Repo::<E>::unscoped().insert_many(rows);
+        let Some(key) = key else {
+            return rows.await;
+        };
+        let rows = RepoInsertManyOrExisting::by(rows, key, true).await?;
+        Ok(rows.into_iter().map(Insertion::row).collect())
+    }
+
+    /// What a later run of the seeder that makes `rows` finds each of them again by: their key where
+    /// each says it whole, else the first `unique` that each says with no null. None in a test, which
+    /// makes them once.
+    fn found_again_by(&self, rows: &[Changeset]) -> Result<Option<Vec<ColumnName>>, RepoError> {
+        if !self.call.runs_again() {
+            return Ok(None);
+        }
+        let entity = E::info();
+        let named = |places: &[usize]| {
+            let names = places.iter().map(|place| entity.columns[*place].name);
+            names.collect::<Vec<_>>()
+        };
+        let unique = entity.indexes.iter().filter(|index| index.unique);
+        let mut keys = iter::once(entity.key)
+            .chain(unique.map(|index| index.columns))
+            .map(named);
+        let said = |key: &Vec<ColumnName>| {
+            let mut each = rows.iter();
+            each.all(|row| key.iter().all(|column| row.value(*column).is_some()))
+        };
+        let Some(key) = keys.find(said) else {
+            let (factory, name) = (self.told.factory, entity.name);
+            let key = entity.field(entity.key[0]);
+            return Err(RepoError::other(format!(
+                "a seeder runs again, and would write the rows of `{factory}` twice: the database \
+                 counts `{key}`, and no unique column of `{name}` is said by each row"
+            )));
+        };
+        Ok(Some(key))
     }
 
     /// `row`, as the definition answers it, and all else that is said of it.

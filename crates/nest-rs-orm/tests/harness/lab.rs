@@ -70,6 +70,10 @@ impl Lab {
         self.database.url()
     }
 
+    pub(crate) fn database(&self) -> &TestDatabase {
+        &self.database
+    }
+
     /// It as a draft plays on it.
     pub(crate) fn scratch(&self) -> &ScratchDatabase {
         self.database.as_ref()

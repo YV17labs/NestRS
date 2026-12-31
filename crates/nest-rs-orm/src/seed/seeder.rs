@@ -13,7 +13,8 @@ use nest_rs_database::__private::target::ORM;
 ///
 /// `seed` is one unit of work: what it writes is kept where it answers `Ok`, and undone where not. It
 /// is run again and again, so each row says what it meets, by `.or_existing(…)` or `.or_update(…)`,
-/// and never by a plain insert, which a second run finds taken.
+/// and never by a plain insert, which a second run finds taken. What a `#[factory]`
+/// makes meets its own.
 ///
 /// It is the system's work, for no caller: it writes by `Repo::<Post>::unscoped()`, and what asks a
 /// caller's rules is refused. A service that asks them runs under those it is given,

@@ -352,6 +352,13 @@ pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// The rows are told by the thread that runs the test: in a task it spawned, or in two calls at once,
 /// say a unique column by hand.
+///
+/// # In a seeder
+///
+/// The name of the seeder stands for the path of the test, and ends each `email`, `user_name` and
+/// `slug` made up. Run again, it leaves a row there as it is: one is found by its key where each row of
+/// the call says it whole, else by the first `unique` that each says with no null. A call that says
+/// neither is refused, since each run would add its rows again, and one deleted since fails the seeder.
 #[proc_macro_attribute]
 pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(factory::factory(args.into(), input.into())).into()

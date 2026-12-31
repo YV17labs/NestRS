@@ -19,10 +19,11 @@ use uuid::{Builder, Uuid};
 
 use super::row_seed::RowSeed;
 
-/// Values made up for one row, the same ones each time the same test makes it.
+/// Values made up for one row, the same ones each time the same test or the same seeder makes it.
 ///
-/// No two rows a test makes in one table have the same `email`, `user_name`, `slug` or `serial`, and
-/// nothing made up reaches anyone: a mail goes to `example.com`, a telephone is of the range kept for
+/// No two rows of one test, nor of one command, have the same `email`, `user_name` or `slug`: each ends
+/// by the number of its row, after the name of its seeder in one, `jane.doe.posts.0@example.com`.
+/// Nothing made up reaches anyone: a mail goes to `example.com`, a telephone is of the range kept for
 /// fiction, an address of those kept for documentation. A range that goes down is its start alone.
 ///
 /// Each type of column has a word that fills it, but a `#[column_group]` and a document, which are the
@@ -30,6 +31,8 @@ use super::row_seed::RowSeed;
 pub struct Fake {
     values: ChaCha8Rng,
     serial: u64,
+    /// The seeder that makes the row, where one does.
+    seeder: Option<&'static str>,
 }
 
 /// How many letters of a mail's address stand before its `@` at most (RFC 5321, 4.5.3.1.1).
@@ -46,6 +49,7 @@ impl Fake {
         Self {
             values: ChaCha8Rng::from_seed(row.bytes),
             serial: row.serial,
+            seeder: row.seeder,
         }
     }
 
@@ -217,8 +221,8 @@ impl Fake {
         Builder::from_random_bytes(bytes).into_uuid()
     }
 
-    /// The number of the row: its place in its call, a million for each call its test made on the
-    /// table before.
+    /// The number of the row: its place in its call, a million for each call its test or its seeder
+    /// made on the table before. Two seeders of one table give the same ones.
     pub fn serial(&mut self) -> i64 {
         self.serial.try_into().unwrap_or(i64::MAX)
     }
@@ -242,7 +246,13 @@ impl Fake {
 
     /// `words`, in letters `a` to `z`, then what no other row ends by, `between` them.
     fn marked(&self, words: &[String], between: char) -> String {
-        let mark = format!("{between}{}", self.serial);
+        let mark = match self.seeder {
+            Some(seeder) => {
+                let seeder = seeder.replace('_', &between.to_string());
+                format!("{between}{seeder}{between}{}", self.serial)
+            }
+            None => format!("{between}{}", self.serial),
+        };
         let mut said = String::new();
         for word in words {
             if !said.is_empty() {
@@ -259,9 +269,12 @@ impl Fake {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use nest_rs_core::with_ambient;
 
     use super::*;
-    use crate::seed::row_seed::Call;
+    use crate::seed::row_seed::{Call, Seeding};
 
     fn fakes(calls: &[Call], rows: usize) -> impl Iterator<Item = Fake> {
         let each = calls.iter();
@@ -291,6 +304,17 @@ mod tests {
                 assert!(held.insert(said.clone()), "twice: {said}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_seeder_marks_its_names_by_its_own() {
+        let seeding = Arc::new(Seeding::of("blog_posts"));
+        let call = with_ambient(seeding, async { Call::on("user") }).await;
+        let mut fake = Fake::of(&call.row(7));
+        let email = fake.email();
+        assert!(email.ends_with(".blog.posts.7@example.com"), "{email}");
+        assert!(fake.user_name().ends_with("_blog_posts_7"));
+        assert!(fake.slug().ends_with("-blog-posts-7"));
     }
 
     #[test]

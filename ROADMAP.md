@@ -424,13 +424,13 @@ Ours are held to semver from their first release: each design is settled before 
   statement, many rows inserted in one call, and `on_delete` over a row kept deleted; its relations, read beside the
   rows, into rows held or from one parent; the values a select chooses, computes, adds up and groups; a table walked
   in pieces, by its key; rows and names held until a transaction ends, and what met another transaction run again;
-  migrations drafted from the entities; and so are the seeders, run in the order their module lists them. No app
-  reaches them yet (`the-orm-opens-its-own-pool.md`, `the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`,
-  `the-boot-holds-entities-to-the-schema.md`, `the-orm-holds-every-row-to-its-caller.md`,
-  `the-orm-loads-its-relations.md`, `the-orm-selects-values.md`, `the-orm-walks-and-locks.md`,
-  `a-migration-is-drafted-from-the-entities.md`, `the-orm-seeds-its-database.md`). Left before an app does: one
-  migration standing for many others; then views, the outbox and the occurrence lock over this pool, factories, and
-  rows exposed on the edges; then the change that removes SeaORM. The design:
+  migrations drafted from the entities; and so are the seeders, run in the order their module lists them, and the
+  factories that make their rows. No app reaches them yet (`the-orm-opens-its-own-pool.md`,
+  `the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`, `the-boot-holds-entities-to-the-schema.md`,
+  `the-orm-holds-every-row-to-its-caller.md`, `the-orm-loads-its-relations.md`, `the-orm-selects-values.md`,
+  `the-orm-walks-and-locks.md`, `a-migration-is-drafted-from-the-entities.md`, `the-orm-seeds-its-database.md`). Left
+  before an app does: one migration standing for many others; then views, the outbox and the occurrence lock over this
+  pool, and rows exposed on the edges; then the change that removes SeaORM. The design:
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
     reaches an edge, and `#[expose]` stays on each field;
   - a column is `Post::title`, in the field's own case;

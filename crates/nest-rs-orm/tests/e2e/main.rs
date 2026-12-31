@@ -59,6 +59,7 @@ mod retry;
 mod sales;
 mod search_path;
 mod seed;
+mod seeded_factory;
 mod slug;
 mod testing;
 mod waited_write;

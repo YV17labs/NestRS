@@ -43,6 +43,8 @@ const MOST: usize = 1_000;
 /// What the rows of a call do where a live one holds their key.
 pub(crate) struct Meets {
     pub(crate) key: Vec<ColumnName>,
+    /// Whether two rows of the call that say one key are refused, and not one row.
+    pub(crate) once: bool,
     /// What its caller does to that one, `Read` or `Update`.
     pub(crate) action: Action,
     /// What `.set` says it becomes, once it said something.
@@ -182,10 +184,10 @@ impl<E: Entity, W> RepoInsertMany<E, W> {
             });
         }
         let mut again = Vec::new();
-        if let Some(Meets { key, action, .. }) = &meets {
+        if let Some(Meets { key, once, .. }) = &meets {
             (rows, again) = by_key(rows);
             let twice = again.iter().min_by_key(|fresh| fresh.place);
-            if let Some(other) = twice.filter(|_| *action == Action::Update) {
+            if let Some(other) = twice.filter(|_| *once) {
                 let one = rows.iter().find(|one| one.key() == other.key());
                 let one = one.map_or(other.place, |one| one.place);
                 return Err(entity.given_twice(key, (one, other.place)).into());

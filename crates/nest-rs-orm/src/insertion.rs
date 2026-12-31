@@ -12,3 +12,12 @@ pub enum Insertion<E> {
     /// A live row held the key, and stands as it did.
     Existing(E),
 }
+
+impl<E> Insertion<E> {
+    /// The row, whichever it is.
+    pub fn row(self) -> E {
+        match self {
+            Self::New(row) | Self::Existing(row) => row,
+        }
+    }
+}

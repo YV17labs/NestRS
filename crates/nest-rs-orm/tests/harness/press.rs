@@ -1,5 +1,6 @@
 //! A press several orgs share: its entities, and the factories of their rows.
 
+use nest_rs_core::module;
 use nest_rs_database::__private::{BelongsTo, Timestamp};
 use nest_rs_orm::__private::{Fake, Migration, factory};
 use nest_rs_orm_macros::{column_enum, entity};
@@ -82,6 +83,10 @@ pub(crate) struct Label {
     #[column(length = 20)]
     pub(crate) color: Option<String>,
 }
+
+/// Its app boots once these are the tables it finds.
+#[module]
+pub(crate) struct PressModule;
 
 pub(crate) const PRESS: &str = "\
 CREATE TABLE org (id uuid PRIMARY KEY, name text NOT NULL);

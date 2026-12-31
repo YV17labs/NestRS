@@ -2,10 +2,11 @@
 //! caller, what it asks of those it leaves, and what is refused before anything is sent.
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Manage, Update};
-use nest_rs_database::__private::Statement;
+use nest_rs_authz::{Manage, Read, Update};
 use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{Condition, Statement, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoUpdate, RepoUpdateMany, Set, unqualified};
+use nest_rs_orm_macros::expression;
 use nest_rs_testing::LogCapture;
 
 use crate::blog::{Author, Failed, For, Post, PostStatus, ability};
@@ -249,4 +250,95 @@ async fn many_rows_are_changed_by_one_statement_that_counts_those_it_may_not_lea
             r#"WITH nestrs_met (nestrs_k0) AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."id" > $1::int8 LIMIT $2::int8 FOR NO KEY UPDATE) {set}3::text, "updated_at" = $4::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met.nestrs_k0"#
         )
     );
+}
+
+/// The why of each value of `statement` that keeps it from being sent.
+fn refusals(statement: &Statement) -> Vec<&'static str> {
+    let refused = statement.values().iter().filter_map(|value| match value {
+        Value::Refused(_, why) => Some(*why),
+        _ => None,
+    });
+    refused.collect()
+}
+
+/// A `None` that leaves a filter out finds more rows, or fewer: a write of many asks which was meant.
+#[tokio::test]
+async fn a_write_of_many_goes_by_no_filter_left_out() {
+    type Asked = fn(Option<Condition<Author>>) -> Condition<Post>;
+    let ways: [(&str, Asked); 10] = [
+        ("one of", |named| {
+            let authors = Repo::<Author>::scoped(Read).filter(named);
+            Post::author_id.is_in(authors.select(Author::id))
+        }),
+        ("none of everyone's", |named| {
+            let authors = Repo::<Author>::unscoped().filter(named);
+            Post::author_id.not_in(authors.select(Author::id))
+        }),
+        ("one of those another points to", |named| {
+            let post = Repo::<Author>::scoped(Read).of(Post::author.filter(named), 1);
+            Post::author_id.is_in(post.select(Author::id))
+        }),
+        ("compared", |named| {
+            let authors = Repo::<Author>::scoped(Read).filter(named);
+            Post::author_id.eq(authors.aggregate(Author::id.max()))
+        }),
+        ("groups", |named| {
+            let authors = Repo::<Author>::scoped(Read).filter(named);
+            Post::id.is_in(authors.group_by(Author::org_id))
+        }),
+        ("a relation", |named| Post::author.filter(named).exists()),
+        ("a relation no row meets", |named| {
+            !Post::author.filter(named).has(Author::banned.eq(true))
+        }),
+        ("a relation that chooses", |named| {
+            let posts = Post::author.filter(named).has(Author::latest_post.exists());
+            Post::id.gt(1) & (posts | Post::id.eq(1))
+        }),
+        ("a select in a relation", |named| {
+            let authors = Repo::<Author>::scoped(Read).filter(named);
+            Post::author.has(Author::id.is_in(authors.select(Author::id)))
+        }),
+        ("a relation in a select", |named| {
+            let posts = Repo::<Post>::scoped(Read).filter(Post::author.filter(named).exists());
+            Post::id.is_in(posts.select(Post::id))
+        }),
+    ];
+    let own = || of_seven(|rules| rules.tenant(7).can(Manage, (Post, Author)));
+    for (said, asked) in ways {
+        for (named, left_out) in [(None, true), (Some(Condition::always()), false)] {
+            let asked = || asked(named.clone());
+            let sent = unserved(own(), async {
+                let title = Repo::<Post>::update_many(asked()).set(Post::title, "B");
+                let read = Repo::<Post>::scoped(Read).filter(asked()).statement()?;
+                assert_eq!(refusals(&read), [""; 0], "{said}");
+                Ok([
+                    title.statement()?.expect("its rows"),
+                    Repo::<Post>::delete_many(asked()).statement()?,
+                    Repo::<Post>::soft_delete_many(asked()).statement()?,
+                    Repo::<Post>::restore_many(asked()).statement()?,
+                ])
+            });
+            for sent in sent.await.expect("statements") {
+                let refused = refusals(&sent);
+                assert_eq!(!refused.is_empty(), left_out, "{said}: {}", sent.text());
+                let meant = |why: &&str| why.contains("`.filter(Condition::always())`");
+                assert!(refused.iter().all(meant), "{refused:?}");
+            }
+        }
+    }
+    // What it sets is no condition of it, and what a rule asks is the policy's.
+    let sent = unserved(
+        of_seven(|rules| {
+            let any = Post::author.filter(None).exists();
+            rules.tenant(7).can(Manage, Post).when(any);
+        }),
+        async {
+            let many = Repo::<Author>::unscoped().filter(None).count();
+            let many = expression!("{many}::text" as String);
+            let set = Repo::<Post>::update_many(Post::id.gt(1)).set(Post::title, many);
+            set.statement()
+        },
+    );
+    let sent = sent.await.expect("a statement").expect("its rows");
+    assert_eq!(refusals(&sent), [""; 0]);
 }

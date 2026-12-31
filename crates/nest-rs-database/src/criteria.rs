@@ -24,6 +24,8 @@ use crate::value::{ColumnType, Scalar, SqlType, Value};
 #[derive(Clone, Default, PartialEq)]
 pub struct Criteria {
     pub(crate) conditions: Vec<Node>,
+    /// Whether a `None` stood where a condition does.
+    pub(crate) left_out: bool,
     orders: Vec<Order>,
     /// Those of the rows the others leave equal, which are a relation's own.
     closing: Vec<Order>,
@@ -62,6 +64,11 @@ const COMPUTED: [ColumnName; 8] = [
     ColumnName::new("nestrs_8"),
 ];
 
+/// Why a write of many goes by no rows a `None` said nothing of.
+pub(crate) const LEFT_OUT: &str = "a `None` left a filter out of what this write finds its rows by, \
+                                   which may find more than was meant: say what it is to find, or \
+                                   every one, `.filter(Condition::always())`";
+
 const NOT_ANSWERED: &str = "an order of a union goes by a value its first side answers: add it to its \
                             `.select(…)`";
 
@@ -76,6 +83,7 @@ impl Criteria {
     pub const fn new() -> Self {
         Self {
             conditions: Vec::new(),
+            left_out: false,
             orders: Vec::new(),
             closing: Vec::new(),
             limit: None,
@@ -91,6 +99,15 @@ impl Criteria {
     /// The rows that meet `condition` too.
     pub fn filter<E>(&mut self, condition: Condition<E>) {
         self.conditions.push(condition.node);
+    }
+
+    /// The same where a condition is said, and else a note that none was: a write of many goes by no
+    /// filter left out.
+    pub fn filter_if<E>(&mut self, condition: Option<Condition<E>>) {
+        match condition {
+            Some(condition) => self.filter(condition),
+            None => self.left_out = true,
+        }
     }
 
     /// The rows holding what `row` gives each of `key`.
@@ -129,6 +146,7 @@ impl Criteria {
     pub fn of<P: Entity, K: RelationKind>(&mut self, relation: Relation<P, K>, parent: P::Key) {
         let mut related = relation.related();
         let asked = &mut related.asked;
+        self.left_out |= asked.left_out;
         self.closing.extend(asked.orders.iter().cloned());
         if !asked.counts_off() {
             self.conditions.append(&mut asked.conditions);
@@ -320,6 +338,7 @@ impl Criteria {
     pub(crate) fn at_use(&mut self, said: Self) {
         let Self {
             conditions,
+            left_out,
             orders,
             closing,
             limit,
@@ -331,6 +350,7 @@ impl Criteria {
             lock: _,
         } = said;
         self.conditions.extend(conditions);
+        self.left_out |= left_out;
         self.orders.splice(0..0, orders);
         self.closing.extend(closing);
         (self.limit, self.offset) = (limit, offset);
@@ -392,6 +412,7 @@ impl Criteria {
     pub(crate) fn asks(&self, entity: &'static EntityInfo, columns: &mut AskedColumns) {
         let Self {
             conditions,
+            left_out: _,
             orders,
             closing,
             limit: _,

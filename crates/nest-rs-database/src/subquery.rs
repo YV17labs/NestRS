@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::asked_columns::AskedColumns;
 use crate::condition::{Condition, Node};
-use crate::criteria::{Criteria, Member};
+use crate::criteria::{Criteria, LEFT_OUT, Member};
 use crate::entity::EntityInfo;
 use crate::expression::Expr;
 use crate::row_filter::RowFilter;
@@ -85,6 +85,9 @@ impl Subquery {
 
     /// Which rows it reads in the statement `sql` is, or why it is never sent.
     pub(crate) fn filter(&self, sql: &Sql) -> Result<RowFilter, &'static str> {
+        if sql.is_found_by() && self.asked.left_out {
+            return Err(LEFT_OUT);
+        }
         let filter = match &self.caller {
             None => RowFilter::unscoped(),
             Some(_) if sql.is_ruled() => return Err(OF_A_RULE),

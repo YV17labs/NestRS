@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::Node;
-use crate::criteria::{Criteria, Member, names};
+use crate::criteria::{Criteria, LEFT_OUT, Member, names};
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::erased_condition::ErasedCondition;
 use crate::expression::Expr;
@@ -859,6 +859,9 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         test,
         ..
     } = related;
+    if sql.is_found_by() && asked.left_out {
+        return sql.bind(Value::Refused(SqlType::Bool, LEFT_OUT));
+    }
     let (entity, points) = (target(), sql.row());
     let filter = reachable(entity, sql);
     let filter = match sql.bars() {
@@ -1520,7 +1523,7 @@ fn kept_to(
         }
         Some((filter, conditions)) => {
             let joint = asking(references, " WHERE ", sql);
-            held(entity, &filter, conditions, joint, sql);
+            sql.finds(|sql| held(entity, &filter, conditions, joint, sql));
         }
     }
 }
@@ -1552,7 +1555,7 @@ fn found(
         sql.push(&texts.key);
         sql.push(&texts.from);
         let next = asking(references, " WHERE ", sql);
-        held(entity, &filter, conditions, next, sql);
+        sql.finds(|sql| held(entity, &filter, conditions, next, sql));
         ordered(entity, &filter, asked, sql);
         sql.push(lock);
         sql.push(")");

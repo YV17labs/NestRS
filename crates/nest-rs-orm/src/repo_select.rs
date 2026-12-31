@@ -271,7 +271,8 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     }
 
     /// The rows that meet `condition` too, whatever the filters before it; `None` for all of them,
-    /// which is a filter a request leaves out.
+    /// which is a filter a request leaves out. A write of many that finds its rows by one of these
+    /// selects is refused.
     ///
     /// ```
     /// use nest_rs_orm::__private::{Repo, RepoError};
@@ -291,9 +292,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// # }
     /// ```
     pub fn filter(mut self, condition: impl RowCondition<E>) -> Self {
-        if let Some(condition) = condition.condition() {
-            self.rows.asked.filter(condition);
-        }
+        self.rows.asked.filter_if(condition.condition());
         self
     }
 

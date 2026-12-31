@@ -169,12 +169,11 @@ impl<E, K: RelationKind, R> Clone for Relation<E, K, R> {
 }
 
 impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
-    /// Of the rows it reaches, those that meet `condition` too; `None` for all of them. A row left
-    /// with none stays: a select drops it where it asks [`exists`](Self::exists).
+    /// Of the rows it reaches, those that meet `condition` too; `None` for all of them, but where a
+    /// write of many finds its rows by it, which is refused. A row left with none stays: a select
+    /// drops it where it asks [`exists`](Self::exists).
     pub fn filter(mut self, condition: impl RowCondition<K::To>) -> Self {
-        if let Some(condition) = condition.condition() {
-            self.asked.filter(condition);
-        }
+        self.asked.filter_if(condition.condition());
         self
     }
 

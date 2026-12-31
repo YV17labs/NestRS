@@ -81,6 +81,8 @@ impl fmt::Display for Selected<'_> {
 enum Voice {
     /// What a caller asks for, or an app of everyone's rows.
     Asked,
+    /// The same, and what a write of many finds its rows by.
+    Finds,
     /// A rule's, where they would open more of its rows.
     Opens,
     /// A rule's, under a `!` or a denial, where they would bar more of them.
@@ -381,11 +383,23 @@ impl Sql {
         self.voice = around;
     }
 
+    /// What `write` writes, by which a write of many finds its rows.
+    pub(crate) fn finds(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = mem::replace(&mut self.voice, Voice::Finds);
+        write(self);
+        self.voice = around;
+    }
+
+    /// Whether a write of many finds its rows by what is written here.
+    pub(crate) fn is_found_by(&self) -> bool {
+        self.voice == Voice::Finds
+    }
+
     /// What `write` writes, which stands under a `!`.
     pub(crate) fn negated(&mut self, write: impl FnOnce(&mut Self)) {
         let around = self.voice;
         self.voice = match around {
-            Voice::Asked => Voice::Asked,
+            Voice::Asked | Voice::Finds => around,
             Voice::Opens => Voice::Bars,
             Voice::Bars => Voice::Opens,
         };
@@ -395,7 +409,7 @@ impl Sql {
 
     /// Whether what is written here is the word of a rule.
     pub(crate) fn is_ruled(&self) -> bool {
-        self.voice != Voice::Asked
+        matches!(self.voice, Voice::Opens | Voice::Bars)
     }
 
     /// Say whether it locks the rows it reads.

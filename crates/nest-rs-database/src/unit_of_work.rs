@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use futures_util::future::{BoxFuture, ready};
 use nest_rs_core::Edge;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
 use crate::error::UnhonouredError;
 use crate::executor::Executor;
+use crate::held_work::wait_for_held_work;
 use crate::pool::DatabasePool;
-use crate::target::ORM;
 use crate::unit::{OpenUnit, Settlement, TransactionPolicy, UnitOfWork, UnitSpec};
 use crate::unit_pool::UnitPool;
 use crate::unit_transaction::{Around, Ended, Installed, UnitTransaction};
@@ -46,10 +46,7 @@ impl UnitOfWork for DatabaseUnitOfWork {
         let transport = edge.map_or(spec.unit.name(), Edge::as_str);
         let pool = UnitPool::new(self.pool.clone());
         match spec.policy {
-            TransactionPolicy::Pool => Ok(Box::new(OnPool {
-                pool: Arc::new(pool),
-                transport,
-            })),
+            TransactionPolicy::Pool => Ok(Box::new(OnPool(Arc::new(pool)))),
             TransactionPolicy::PerUnit => {
                 let transaction = UnitTransaction::new(Around::Pool(pool), transport);
                 Ok(Box::new(InTransaction {
@@ -68,23 +65,15 @@ impl UnitOfWork for DatabaseUnitOfWork {
 }
 
 /// A unit whose statements commit on their own.
-struct OnPool {
-    pool: Arc<UnitPool>,
-    transport: &'static str,
-}
+struct OnPool(Arc<UnitPool>);
 
 impl OpenUnit for OnPool {
     fn executor(&self) -> Arc<dyn Executor> {
-        Arc::clone(&self.pool) as Arc<dyn Executor>
+        Arc::clone(&self.0) as Arc<dyn Executor>
     }
 
-    fn settle(self: Box<Self>, ok: bool) -> BoxFuture<'static, Settlement> {
-        let doubt = match ok {
-            true => None,
-            false => self.pool.unseen().doubt(self.transport),
-        };
-        let settled = doubt.map_or(Settlement::Settled, Settlement::Unhonoured);
-        Box::pin(ready(settled))
+    fn settle(self: Box<Self>, _ok: bool) -> BoxFuture<'static, Settlement> {
+        Box::pin(ready(Settlement::Settled))
     }
 }
 
@@ -106,24 +95,13 @@ impl OpenUnit for InTransaction {
             return Box::pin(ready(Settlement::Settled));
         }
         let (deadline, transport) = (self.deadline, transaction.transport());
-        let (ended, task) = transaction.settling(ok, escaped, |_| {});
+        let (ended, task) = transaction.settling(ok, escaped);
         Box::pin(async move {
             let ended = ended.await;
-            if !ended.kept() {
-                return settlement(ended, ok);
+            if let Some(task) = task.filter(|_| ended.kept()) {
+                wait_for_held_work(task, deadline, transport).await;
             }
-            let Some(deadline) = deadline else {
-                drop(task.await);
-                return Settlement::Settled;
-            };
-            if timeout_at(deadline, task).await.is_err() {
-                tracing::debug!(
-                    target: ORM,
-                    transport,
-                    "after-commit work outlived the unit's deadline",
-                );
-            }
-            Settlement::Settled
+            settlement(ended, ok)
         })
     }
 }

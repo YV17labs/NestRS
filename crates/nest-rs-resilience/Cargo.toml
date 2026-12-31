@@ -90,8 +90,9 @@ opentelemetry = { workspace = true, optional = true }
 
 [dev-dependencies]
 # `test-util` (not part of tokio's `full`) pauses time, so a breaker's open
-# window and a backoff pass without the suite waiting them out.
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+# window and a backoff pass without the suite waiting them out; `net` is a stream
+# that always has more.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "test-util"] }
 # The composition witnesses boot the documented wiring; the middleware's suite
 # sends real requests to a TLS double whose certificate a `TestAuthority`
 # issued; a decorated subscription streams over the graphql-ws driver.

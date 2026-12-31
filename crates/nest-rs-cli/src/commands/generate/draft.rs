@@ -1,7 +1,7 @@
 //! `nestrs g migration <name>` where the migrations are files of SQL: drafted by the app's own
 //! `draft` binary, which alone reads its entities, then dated, listed and written here.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
@@ -9,8 +9,9 @@ use tempfile::TempDir;
 use super::migration::next_seq;
 use crate::commands::doctor::{cascade_environment, process_env};
 use crate::context::NestrsWorkspace;
-use crate::error::{CliError, CliResult, FileAction};
+use crate::error::{CliError, CliResult, FileAction, read_if_exists};
 use crate::migration_list::{MigrationList, add_migrations};
+use crate::process;
 use crate::scaffold::{Scaffold, rel, rustfmt};
 
 /// What a developer answers to the questions of a draft, each as they typed it.
@@ -56,7 +57,7 @@ const EMPTY: &str = "\
 const TO_WRITE: &str = "-- to write: ";
 
 /// A file of a draft: its name, and its SQL.
-type Drafted = (String, String);
+pub(super) type Drafted = (String, String);
 
 /// Write one file, to be filled by hand.
 pub(super) fn empty(
@@ -76,7 +77,7 @@ pub(super) fn draft(
     answers: &Answers,
     dry_run: bool,
 ) -> CliResult<()> {
-    let folder = asked(ws, name, &answers.flags())?;
+    let folder = asked(ws, list, name, &answers.flags())?;
     match drafted(folder.path())? {
         files if files.is_empty() => Ok(()),
         files => {
@@ -86,49 +87,91 @@ pub(super) fn draft(
     }
 }
 
-/// Run the app's own `draft` binary with these `flags`: the folder it wrote in. Where it wrote
-/// nothing, it said why, and this process exits as it did.
-pub(super) fn asked(ws: &NestrsWorkspace, name: &str, flags: &[&str]) -> CliResult<TempDir> {
+/// Have the app say what a draft would be, and end as it does where a migration is missing.
+pub(super) fn check(ws: &NestrsWorkspace) -> CliResult<()> {
+    Err(process::replaced_by(binary(ws)?.arg("--check"), "cargo"))
+}
+
+/// Run the app's own `draft` binary with these `flags`: the folder it wrote in. What it was made over
+/// still stands then.
+pub(super) fn asked(
+    ws: &NestrsWorkspace,
+    list: &MigrationList,
+    name: &str,
+    flags: &[&str],
+) -> CliResult<TempDir> {
+    let folder = tempfile::tempdir().map_err(|err| CliError::Anyhow(err.into()))?;
+    let mut draft = binary(ws)?;
+    draft.args([name, "--into"]).arg(folder.path()).args(flags);
+    let before = sources(ws, &list.names)?;
+    let status = process::run(&mut draft, "cargo")?;
+    match status.success() {
+        // It said why.
+        false => Err(process::ended_as(status)),
+        true if sources(ws, &list.names)? != before => Err(CliError::MigrationsEdited),
+        true => Ok(folder),
+    }
+}
+
+/// The source that holds the list, then the file of each of `names`; none for one that is not there.
+pub(super) fn sources(ws: &NestrsWorkspace, names: &[String]) -> CliResult<Vec<Option<String>>> {
+    let files = names.iter().map(|name| file(ws, name));
+    let sources = [ws.migrations_lib()].into_iter().chain(files);
+    sources.map(|path| read_if_exists(&path)).collect()
+}
+
+/// Where the SQL of the migration `name` is.
+pub(super) fn file(ws: &NestrsWorkspace, name: &str) -> PathBuf {
+    ws.migrations_sql().join(format!("{name}.sql"))
+}
+
+/// Print each of `files`, its name above it.
+pub(super) fn print_sql(files: &[Drafted]) {
+    for (name, sql) in files {
+        println!("-- {name}.sql\n{}\n", sql.trim_end());
+    }
+}
+
+/// The app's own `draft` binary, to be given its words.
+fn binary(ws: &NestrsWorkspace) -> CliResult<Command> {
     let binary = ws.root.join("crates/seed/src/bin/draft.rs");
     if !binary.is_file() {
         return Err(CliError::NoDraft {
             path: binary.trim_prefix(&ws.root).to_path_buf(),
         });
     }
-    let variable = format!("{}_ENV", crate::context::env_prefix());
-    let environment = environment(&variable)?;
-    let folder = tempfile::tempdir().map_err(|err| CliError::Anyhow(err.into()))?;
-    let status = Command::new("cargo")
-        .args(["run", "-p", "seed", "--bin", "draft", "--", name, "--into"])
-        .arg(folder.path())
-        .args(flags)
-        .current_dir(&ws.root)
-        .env(variable, environment)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .map_err(CliError::spawn("cargo"))?;
-    if !status.success() {
-        // It said why. An exit runs no drop.
-        drop(folder);
-        std::process::exit(status.code().unwrap_or(1));
-    }
-    Ok(folder)
+    let mut draft = in_environment(ws, environment()?);
+    draft.args(["run", "-p", "seed", "--bin", "draft", "--"]);
+    Ok(draft)
 }
 
-/// The profile the draft runs in: the one the shell's `variable` says, else, as `db.just` does,
+/// A `cargo` of the workspace, given the developer's terminal and run in `environment`.
+pub(super) fn in_environment(ws: &NestrsWorkspace, environment: &str) -> Command {
+    let mut cargo = Command::new("cargo");
+    cargo
+        .current_dir(&ws.root)
+        .env(variable(), environment)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    cargo
+}
+
+fn variable() -> String {
+    format!("{}_ENV", crate::context::env_prefix())
+}
+
+/// The environment the app's binaries run in here: the one the shell says, else, as `db.just` does,
 /// the one whose `.env.development` names the services. None of a deployment.
-fn environment(variable: &str) -> CliResult<String> {
-    let declared = process_env(variable).unwrap_or_default();
+pub(super) fn environment() -> CliResult<&'static str> {
+    let variable = variable();
+    let declared = process_env(&variable).unwrap_or_default();
     let declared = declared.to_string_lossy().trim().to_owned();
     match cascade_environment(Some(&declared)) {
-        _ if declared.is_empty() => Ok("development".into()),
-        profile @ ("development" | "test") => Ok(profile.into()),
-        _ => Err(CliError::DraftDeployed {
-            variable: variable.into(),
-            declared,
-        }),
+        _ if declared.is_empty() => Ok("development"),
+        "development" => Ok("development"),
+        "test" => Ok("test"),
+        _ => Err(CliError::DraftDeployed { variable, declared }),
     }
 }
 
@@ -175,7 +218,7 @@ fn write(
     let mut s = Scaffold::new();
     let mut left = Vec::new();
     for (name, sql) in &files {
-        let path = ws.migrations_sql().join(format!("{name}.sql"));
+        let path = file(ws, name);
         left.extend(to_write(sql).map(|(line, what)| {
             let at = rel(&path, &ws.root);
             format!("  {at}:{line}: {what}")
@@ -190,7 +233,7 @@ fn write(
             format!("{several} files, so that the app keeps running while each is applied")
         }
     };
-    written(ws, s, &what, &files, dry_run)?;
+    wrote(ws, s, &what, &files, dry_run)?;
     if left.is_empty() {
         println!("Read them, then: nestrs run db up");
     } else {
@@ -216,29 +259,39 @@ pub(super) fn dated(list: &MigrationList, files: Vec<Drafted>) -> Vec<Drafted> {
         .collect()
 }
 
-/// Commit `s`, which writes `files`, and print it as `what`.
+/// Commit `s`, and print it: it `did`, or on a dry run would do, `what`.
 pub(super) fn written(
     ws: &NestrsWorkspace,
     s: Scaffold,
+    [did, would]: [&'static str; 2],
     what: &str,
-    files: &[Drafted],
     dry_run: bool,
 ) -> CliResult<()> {
     let mut report = s.apply(dry_run)?;
     if !dry_run {
         rustfmt(&report.rust_files());
     }
-    println!("{} {what}", report.verb("Wrote", "Would write"));
+    println!("{} {what}", report.verb(did, would));
     // The list holds the names of the files, which are printed already.
     for (_, added) in &mut report.modified {
         added.clear();
     }
     report.print(&ws.root);
+    Ok(())
+}
+
+/// Commit `s`, which writes `files`, and print it as `what`, with their SQL on a dry run.
+pub(super) fn wrote(
+    ws: &NestrsWorkspace,
+    s: Scaffold,
+    what: &str,
+    files: &[Drafted],
+    dry_run: bool,
+) -> CliResult<()> {
+    written(ws, s, ["Wrote", "Would write"], what, dry_run)?;
     if dry_run {
-        for (name, sql) in files {
-            println!("\n-- {name}.sql\n{}", sql.trim_end());
-        }
         println!();
+        print_sql(files);
     }
     Ok(())
 }

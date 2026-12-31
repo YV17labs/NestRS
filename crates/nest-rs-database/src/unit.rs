@@ -9,11 +9,13 @@ use futures_util::future::Either;
 use nest_rs_core::__private::{HookFuture, LifecycleUnitOfWork};
 use nest_rs_core::anyhow;
 use nest_rs_core::operation_log::Unit;
-use nest_rs_core::{Container, ContainerBuilder, FactoryInputs};
+use nest_rs_core::{Container, ContainerBuilder, Edge, FactoryInputs};
 use tokio::time::Instant;
 
 use crate::error::UnhonouredError;
 use crate::executor::{Executor, ExecutorScope, install_unit};
+use crate::target::ORM;
+use crate::unseen_commit::{Unseen, Watched};
 use crate::withheld::WithheldRows;
 
 /// What one unit of work is, as the edge running it declares it.
@@ -236,15 +238,15 @@ pub trait OpenUnit: Send {
     /// - **It answers within [`settle_net`](UnitOfWork::settle_net)** of the
     ///   commit being sent, and [`UnhonouredError::IN_DOUBT`] past it — a commit that
     ///   did not answer may have landed, so it is never retried.
-    /// - **It waits for the work held for a commit until the unit's deadline**
-    ///   ([`UnitSpec::deadline`]), then answers and lets that work run on: a
-    ///   slow listener never turns a committed unit into a failure.
+    /// - **It holds an [`UnseenCommit`](crate::UnseenCommit) while it waits for
+    ///   that answer**, as an [`atomic`](fn@crate::atomic) block of its own does:
+    ///   its caller cut there is told by it.
+    /// - **It waits for the work held for a commit by
+    ///   [`wait_for_held_work`](crate::wait_for_held_work)**, until the unit's
+    ///   deadline ([`UnitSpec::deadline`]) at most.
     ///
     /// [`run_unit`] waits for a failed unit's rollback until the deadline at
-    /// most, and the failure stands unless the driver answers
-    /// [`UnhonouredError::IN_DOUBT`]: a commit the body set off before it was cut
-    /// (an [`atomic`](fn@crate::atomic) block's own) still running on the
-    /// driver's task.
+    /// most, and reads nothing in what it answers.
     fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>>;
 }
 
@@ -269,9 +271,8 @@ pub enum Settlement {
     /// The unit's outcome stands: committed, rolled back, or nothing to settle.
     Settled,
     /// The unit succeeded and the driver could **not** honour it — nothing it
-    /// wrote stands: it becomes the failure the [`UnhonouredError`] describes. A
-    /// failed unit answered [`UnhonouredError::IN_DOUBT`] becomes it too, since a
-    /// commit it set off may have landed.
+    /// wrote stands, or nothing says whether it does: it becomes the failure the
+    /// [`UnhonouredError`] describes.
     Unhonoured(UnhonouredError),
 }
 
@@ -308,7 +309,9 @@ impl Bound {
 /// job unit is an edge's, opened on a task of its own. Once the
 /// body ended and was dropped, the unit settles on `ok(&outcome)`: a unit the
 /// driver could not honour turns a success into `unhonoured(why)`, and a
-/// failure stands unless the driver answers it [`UnhonouredError::IN_DOUBT`].
+/// failure stands unless the body left a commit of its own unseen
+/// ([`UnseenCommit`](crate::UnseenCommit)): it is then
+/// `unhonoured(UnhonouredError::IN_DOUBT)`, said here where no driver did.
 ///
 /// The spec's deadline is ambient inside `body` (`nest_rs_core::Deadline`),
 /// bound or bare, so work there can stop waiting before the cut. The edge cuts
@@ -365,12 +368,18 @@ where
         unit_of_work: Arc::clone(binding),
         unit: spec.unit,
     };
-    let deadline = spec.deadline;
+    let (unit, deadline) = (spec.unit, spec.deadline);
     let withheld = Arc::<WithheldRows>::default();
     let learnt = Arc::clone(&withheld);
-    let ran = install_unit(open.executor(), spec.scope, bound, learnt, body);
-    Either::Right(ran.then(move |outcome| async move {
-        let settled = settle(open, outcome, ok, unhonoured, deadline).await;
+    let ran = Watched::new(install_unit(
+        open.executor(),
+        spec.scope,
+        bound,
+        learnt,
+        body,
+    ));
+    Either::Right(ran.then(move |ran| async move {
+        let settled = settle(open, unit, ran, ok, unhonoured, deadline).await;
         withheld.settle(ok(&settled));
         settled
     }))
@@ -412,34 +421,40 @@ where
 }
 
 /// Settle `open` on `outcome`, which a success the driver could not honour
-/// replaces.
+/// replaces, and a failure over a commit its body left `unseen`.
 async fn settle<T>(
     open: Box<dyn OpenUnit>,
-    outcome: T,
+    unit: Unit,
+    (outcome, unseen): (T, Unseen),
     ok: fn(&T) -> bool,
     unhonoured: fn(UnhonouredError) -> T,
-    deadline: Option<tokio::time::Instant>,
+    deadline: Option<Instant>,
 ) -> T {
     let succeeded = ok(&outcome);
     let settling = open.settle(succeeded);
-    if !succeeded {
-        // A rollback may wait on a statement the cut body left running: the
-        // edge answers by its deadline, and the driver's task finishes it.
-        let settled = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, settling).await.ok(),
-            None => Some(settling.await),
-        };
-        return match settled {
-            Some(Settlement::Unhonoured(why)) if why == UnhonouredError::IN_DOUBT => {
-                unhonoured(why)
-            }
-            _ => outcome,
+    if succeeded {
+        return match settling.await {
+            Settlement::Settled => outcome,
+            Settlement::Unhonoured(why) => unhonoured(why),
         };
     }
-    match settling.await {
-        Settlement::Settled => outcome,
-        Settlement::Unhonoured(why) => unhonoured(why),
+    // A rollback may wait on a statement the cut body left running: the
+    // edge answers by its deadline, and the driver's task finishes it.
+    match deadline {
+        Some(deadline) => drop(tokio::time::timeout_at(deadline, settling).await),
+        None => drop(settling.await),
     }
+    match unseen {
+        Unseen::Nothing => return outcome,
+        Unseen::Said => {}
+        Unseen::Unsaid => tracing::error!(
+            target: ORM,
+            transport = unit.edge().map_or(unit.name(), Edge::as_str),
+            outcome = "in_doubt",
+            "the unit failed over a commit it saw no answer to; its writes may have landed",
+        ),
+    }
+    unhonoured(UnhonouredError::IN_DOUBT)
 }
 
 /// The binding that opened the running unit, for in-process work that opens a

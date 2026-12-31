@@ -15,14 +15,14 @@ use crate::harness::{
 const LIB: &str = "crates/migrations/src/lib.rs";
 
 /// A workspace whose migrations are files of SQL, and the `cargo` it is run with.
-struct Workspace {
+pub(super) struct Workspace {
     dir: TempDir,
 }
 
 impl Workspace {
     /// One listing `names`, whose `cargo` writes `drafts` in the folder it is given and exits
     /// `code`.
-    fn new(names: &str, drafts: &[(&str, &str)], code: i32) -> Self {
+    pub(super) fn new(names: &str, drafts: &[(&str, &str)], code: i32) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Self { dir };
         let root = workspace.root();
@@ -56,24 +56,40 @@ impl Workspace {
         workspace
     }
 
-    fn root(&self) -> PathBuf {
+    /// Have its `cargo` run `script`, whatever it is asked.
+    pub(super) fn running(self, script: &str) -> Self {
+        let cargo = self.dir.path().join("bin/cargo");
+        let stub = fs::read_to_string(&cargo).unwrap();
+        let stub = stub.replace("echo 'Post.slug: no column \"slug\"; added'", script);
+        fs::write(&cargo, stub).unwrap();
+        self
+    }
+
+    pub(super) fn root(&self) -> PathBuf {
         self.dir.path().join("acme")
     }
 
-    /// What `nestrs g migration <words>` answers, under this `cargo`.
-    fn run(&self, words: &[&str], env: &[(&str, &str)]) -> Output {
+    /// `nestrs g migration <words>`, under this `cargo`.
+    pub(super) fn command(&self, words: &[&str]) -> Command {
         let bin = self.dir.path().join("bin");
-        Command::new(env!("CARGO_BIN_EXE_nestrs"))
+        let mut nestrs = Command::new(env!("CARGO_BIN_EXE_nestrs"));
+        nestrs
             .args(["g", "migration"])
             .args(words)
             .current_dir(self.root())
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+        nestrs
+    }
+
+    /// What it answers.
+    pub(super) fn run(&self, words: &[&str], env: &[(&str, &str)]) -> Output {
+        self.command(words)
             .envs(env.iter().copied())
             .output()
             .unwrap()
     }
 
-    fn ok(&self, words: &[&str]) -> String {
+    pub(super) fn ok(&self, words: &[&str]) -> String {
         let output = self.run(words, &[]);
         let said = String::from_utf8_lossy_owned(output.stderr);
         assert!(output.status.success(), "{words:?}: {said}");
@@ -81,7 +97,7 @@ impl Workspace {
     }
 
     /// What it is refused with, the tree left as it was.
-    fn refused(&self, words: &[&str]) -> String {
+    pub(super) fn refused(&self, words: &[&str]) -> String {
         let before = files_under(&self.root());
         let output = self.run(words, &[]);
         assert!(!output.status.success(), "{words:?}");
@@ -90,16 +106,16 @@ impl Workspace {
     }
 
     /// Where the `cargo` ran, the environment it was in and the words it was given.
-    fn given(&self) -> Vec<String> {
+    pub(super) fn given(&self) -> Vec<String> {
         let given = fs::read_to_string(self.dir.path().join("given")).unwrap();
         given.lines().map(str::to_owned).collect()
     }
 
-    fn lib(&self) -> String {
+    pub(super) fn lib(&self) -> String {
         fs::read_to_string(self.root().join(LIB)).unwrap()
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(super) fn file(&self, name: &str) -> PathBuf {
         let path = format!("crates/migrations/sql/{name}.sql");
         self.root().join(path)
     }
@@ -109,7 +125,7 @@ impl Workspace {
     }
 }
 
-fn list(names: &str) -> String {
+pub(super) fn list(names: &str) -> String {
     format!(
         "//! The migrations.\n\nuse nest_rs::orm::{{Migration, migrations}};\n\n\
          pub const MIGRATIONS: &[Migration] = migrations![{names}];\n"
@@ -179,6 +195,35 @@ fn a_draft_is_dated_listed_and_written_as_the_app_drafted_it() {
              Then: nestrs run db up\n"
         )
     );
+}
+
+#[test]
+fn a_check_ends_with_the_code_of_the_app_and_writes_nothing() {
+    for code in [0, 1] {
+        let workspace = Workspace::new("", &DRAFTS, code);
+        let before = files_under(&workspace.root());
+        let output = workspace.run(&["--check"], &[]);
+        assert_eq!(output.status.code(), Some(code));
+        assert_eq!(output.stderr, b"");
+        assert_eq!(
+            workspace.given()[2..].join(" "),
+            "run -p seed --bin draft -- --check"
+        );
+        assert_eq!(files_under(&workspace.root()), before);
+    }
+    let workspace = Workspace::new("", &DRAFTS, 0);
+    for other in [
+        &["add_slug"][..],
+        &["--dry-run"],
+        &["--keep", "post.title"],
+        &["--empty"],
+        &["--squash"],
+    ] {
+        let refused = workspace.refused(&[&["--check"], other].concat());
+        assert!(refused.contains("cannot be used with"), "{refused}");
+    }
+    let refused = workspace.refused(&[]);
+    assert!(refused.contains("<NAME>"), "{refused}");
 }
 
 #[test]
@@ -316,7 +361,7 @@ fn a_squash_takes_the_place_of_the_list_and_of_its_files() {
     assert!(!said.contains("hunter2"), "{said}");
     assert_eq!(files_under(&workspace.root()), before);
 
-    // What the list was read from is what it replaces.
+    // What the list was read from is what a squash replaces, and what a draft was made over.
     let lib = workspace.root().join(LIB);
     for edited in [&lib, &workspace.file(old[1])] {
         let was = fs::read_to_string(edited).unwrap();
@@ -324,13 +369,14 @@ fn a_squash_takes_the_place_of_the_list_and_of_its_files() {
         let stub = fs::read_to_string(&cargo).unwrap();
         let writes = format!("printf '\\n' >> '{}'\nexit 0\n", edited.display());
         fs::write(&cargo, stub.replace("exit 0\n", &writes)).unwrap();
-        let output = workspace.run(&["a", "--squash"], &[]);
-        let said = String::from_utf8_lossy(&output.stderr);
-        let why = "nothing was written: the migrations were edited while they were dumped: run it \
-                   again";
-        assert!(!output.status.success() && said.contains(why), "{said}");
-        assert_eq!(fs::read_to_string(edited).unwrap(), was.clone() + "\n");
-        fs::write(edited, was).unwrap();
+        for words in [&["a", "--squash"][..], &["c"]] {
+            let output = workspace.run(words, &[]);
+            let said = String::from_utf8_lossy(&output.stderr);
+            let why = "nothing was written: the migrations were edited meanwhile: run it again";
+            assert!(!output.status.success() && said.contains(why), "{said}");
+            assert_eq!(fs::read_to_string(edited).unwrap(), was.clone() + "\n");
+            fs::write(edited, &was).unwrap();
+        }
         fs::write(&cargo, stub).unwrap();
     }
     assert_eq!(files_under(&workspace.root()), before);
@@ -372,6 +418,8 @@ fn a_name_or_a_workspace_no_draft_is_of_is_refused_before_the_app_runs() {
     let refused = listed.refused(&["add_slug"]);
     let at = "crates/migrations/sql/20260101_000000_add_slug.sql";
     assert!(refused.contains(at), "{refused}");
+    let or = "or take that one back: nestrs g migration add_slug --remove";
+    assert!(refused.contains(or), "{refused}");
     let refused = listed.refused(&["nestrs_x"]);
     let own =
         "`nestrs_x` starts with `nestrs_`, which names the framework's own: take another name";
@@ -398,8 +446,13 @@ fn a_seaorm_list_takes_none_of_what_a_draft_is_answered_with() {
     write_fake_workspace(dir.path());
     write_fake_migrations_crate(dir.path());
     let before = files_under(dir.path());
-    for flag in [&["--empty"][..], &["--squash"], &["--drop", "post.title"]] {
-        let refused = run_err(dir.path(), &[&["g", "migration", "add_x"], flag].concat());
+    for words in [
+        &["add_x", "--empty"][..],
+        &["add_x", "--squash"],
+        &["add_x", "--drop", "post.title"],
+        &["--check"],
+    ] {
+        let refused = run_err(dir.path(), &[&["g", "migration"], words].concat());
         let why = "belong to a list of SQL files, `migrations![…]`, and \
                    `crates/migrations/src/lib.rs` holds none";
         assert!(refused.contains(why), "{refused}");

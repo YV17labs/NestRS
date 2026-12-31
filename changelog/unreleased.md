@@ -1905,15 +1905,21 @@ A developer runs it on their own machine, like every other provider
   its `ROLLBACK TO` is retried, as after any other statement, where it was dead-lettered.
   Also fixed in 7.2.0.
 - A `#[resilient]` method, a call by hand and a request `ResilienceMiddleware` runs are not
-  sent again over a commit in doubt either, SeaORM's or our own ORM's, which only a version
-  holding a resilience policy needs: 7.2.0 has neither.
+  sent again over a commit in doubt either, SeaORM's or our own ORM's, though the policy's own
+  timeout cut the attempt as it committed: the run ends on `ResilienceError::InDoubt`, an opaque
+  `500` no fallback answers. Only a version holding a resilience policy needs it: 7.2.0 has none.
+  ([What counts as a failure](https://nestrs.dev/main/resilience/#what-counts-as-a-failure))
 - A commit in doubt is seen beneath what hides a failure's cause from a client: a
   `ServiceError::internal_because`, an `.opaque()` on HTTP or WebSocket, a `ReqwestError`. A job
   answering one was run again, and wrote twice. Also fixed on 7.x after 7.2.0, but for
   `ReqwestError`, which 7.x has not.
-- An `atomic` block on the pool whose caller is cut once its `COMMIT` was answered, while what
-  the block held runs, or that sent no statement at all, is no longer told in doubt: its job is
-  retried, where it was dead-lettered. Also fixed on 7.x after 7.2.0.
+- An `atomic` block on the pool whose `COMMIT` was answered answers it as its caller's time ends,
+  while what it held runs on: a `transactional = false` job that ends on it succeeds, where a slow
+  listener had it dead-lettered in doubt, and a safe request answers in place of a `503`. One that
+  goes on past its block, or runs a call beside it, is in doubt there: dead-lettered, or a `500`. A
+  block that sent no statement and held no work leaves nothing in doubt. Also fixed on 7.x after 7.2.0. **Breaking** for a database driver of your own: `run_unit` reads no
+  `UnhonouredError::IN_DOUBT` off a failed unit's settle, but an `UnseenCommit` its driver held
+  (upgrading, step 5).
 - A commit in doubt inside a unit on the pool files one `error` line, where the unit repeated
   the commit's own. A dead-lettered job's says `its commit was not confirmed`, where `did not
   answer in time` was untrue of a connection lost at once. Also fixed on 7.x after 7.2.0.
@@ -2081,6 +2087,9 @@ A developer runs it on their own machine, like every other provider
 - A module named for a Rust keyword is spelled `r#match` and stands in `match.rs`. An
   entity over the table `match` was declared `pub mod match;`, which does not compile, and
   a generator looked for a port's `mod r#match;` in `r#match.rs`.
+- Ctrl-C on `nestrs run` leaves the shell's prompt to the command it runs, and a signal sent to
+  `nestrs` alone reaches it: on Unix the command takes the place of `nestrs`, its code included.
+- `nestrs info | head -3`, and any other command whose reader leaves, is done whole: it panicked.
 - A generator refuses to join a `mod` or an import a test build alone reads, under
   `#[cfg(test)]` or `#[cfg(all(test, …))]`, where it took it for one every build reads.
 - The architecture rules a scaffold writes say that the process's variables, never a

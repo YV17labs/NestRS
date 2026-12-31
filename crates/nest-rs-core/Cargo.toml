@@ -75,6 +75,10 @@ sea-orm = { workspace = true, optional = true }
 # tells its refusal of a header by its type.
 http.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# A command asks whether a signal came: tokio says so once a task of its own has run.
+signal-hook.workspace = true
+
 [dev-dependencies]
 # `LogCapture`: what the kernel says only in a line — an inert host, a hook or
 # a close that failed, the way down's bound — is asserted on that event.

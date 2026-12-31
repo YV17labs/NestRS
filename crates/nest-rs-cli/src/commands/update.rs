@@ -4,6 +4,7 @@ use std::process::{Command, Stdio};
 
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
+use crate::process;
 
 const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
@@ -82,7 +83,7 @@ fn run_crates_io_install(force: bool) -> CliResult<()> {
 
     cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
 
-    let status = cmd.status().map_err(CliError::spawn("cargo"))?;
+    let status = process::run(&mut cmd, "cargo")?;
     if !status.success() {
         return Err(CliError::Anyhow(anyhow::anyhow!(
             "cargo install failed — try manually: cargo install --locked {CRATE_NAME}"
@@ -104,7 +105,7 @@ fn run_path_install(crate_path: &std::path::Path) -> CliResult<()> {
 
     cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
 
-    let status = cmd.status().map_err(CliError::spawn("cargo"))?;
+    let status = process::run(&mut cmd, "cargo")?;
     if !status.success() {
         return Err(CliError::Anyhow(anyhow::anyhow!(
             "cargo install failed — try manually: cargo install --locked --path {}",

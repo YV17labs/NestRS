@@ -15,6 +15,8 @@ use crate::scaffold::Transform;
 pub(crate) struct MigrationList {
     /// The names it lists, in its order.
     pub(crate) names: Vec<String>,
+    /// Where each is written, then its comma where one follows it.
+    places: Vec<Vec<Range<usize>>>,
     /// What stands between its brackets.
     inner: Range<usize>,
     /// Where its last name ends, unless a comma follows it.
@@ -87,6 +89,43 @@ pub(crate) fn replace_migrations(name: String) -> Transform {
     })
 }
 
+/// Take `names` off the one list of a source, each comment beside them left where it is.
+pub(crate) fn remove_migrations(names: Vec<String>) -> Transform {
+    Box::new(move |source: &str| {
+        let Some(list) = lists(source)?.pop() else {
+            return Ok(None);
+        };
+        let mut written = source.to_owned();
+        let listed = list.names.iter().zip(&list.places);
+        let gone = listed.filter(|(name, _)| names.contains(name));
+        let gone: Vec<_> = gone.flat_map(|(_, places)| places).cloned().collect();
+        // From the last: what stands before it is where it was.
+        for place in gone.into_iter().rev() {
+            take(&mut written, place);
+        }
+        let taken = source.len() - written.len();
+        let inner = list.inner.start..list.inner.end - taken;
+        if written[inner.clone()].trim().is_empty() {
+            written.replace_range(inner, "");
+        }
+        Ok((taken > 0).then_some(written))
+    })
+}
+
+/// Take `place` off `source`, the blanks beside it, and its line where nothing else is on it.
+fn take(source: &mut String, place: Range<usize>) {
+    let blank = |c: char| matches!(c, ' ' | '\t' | '\r');
+    let (before, after) = (&source[..place.start], &source[place.end..]);
+    let rest = after.trim_start_matches(blank);
+    let (mut start, mut end) = (place.start, source.len() - rest.len());
+    if rest.starts_with(['\n', ']']) {
+        start = before.trim_end_matches(blank).len();
+        let is_empty = before[..start].ends_with('\n') && rest.starts_with('\n');
+        end += usize::from(is_empty);
+    }
+    source.replace_range(start..end, "");
+}
+
 fn lists(source: &str) -> syn::Result<Vec<MigrationList>> {
     let mut lists = Vec::new();
     find(source.parse::<TokenStream>()?, &mut lists)?;
@@ -125,10 +164,16 @@ fn list(group: &Group) -> syn::Result<MigrationList> {
                 let Lit::Str(name) = Lit::new(literal.clone()) else {
                     return Err(syn::Error::new(literal.span(), UNREAD));
                 };
+                let place = literal.span().byte_range();
                 list.names.push(LitStr::value(&name));
-                list.open = Some(literal.span().byte_range().end);
+                list.open = Some(place.end);
+                list.places.push(vec![place]);
             }
-            TokenTree::Punct(comma) if comma.as_char() == ',' => list.open = None,
+            TokenTree::Punct(comma) if comma.as_char() == ',' => {
+                list.open = None;
+                let last = list.places.last_mut().into_iter();
+                last.for_each(|places| places.push(comma.span().byte_range()));
+            }
             other => return Err(syn::Error::new(other.span(), UNREAD)),
         }
     }
@@ -178,6 +223,49 @@ mod tests {
                 format!("//! é, `migrations![]`\npub const LIST: &[Migration] = orm::{list};\n")
             };
             assert_eq!(added(&whole(before), &["2_b"]), whole(after));
+        }
+    }
+
+    #[test]
+    fn names_are_taken_off_with_their_lines_and_each_comment_stays() {
+        let cases = [
+            ("[\"2_b\"]", "[]"),
+            ("[\n    \"2_b\",\n    \"3_c\",\n]", "[]"),
+            (
+                "[\n    \"1_a\", // é, the first\n    \"2_b\",\n    \"3_c\",\n]",
+                "[\n    \"1_a\", // é, the first\n]",
+            ),
+            (
+                "[\n    \"1_a\",\n    \"2_b\", // for the slug\n    \"3_c\" /* no comma */\n]",
+                "[\n    \"1_a\",\n    // for the slug\n    /* no comma */\n]",
+            ),
+            ("[\"1_a\", \"2_b\", \"3_c\"]", "[\"1_a\",]"),
+            (
+                "[\n    \"1_a\", \"2_b\",\n    \"3_c\"]",
+                "[\n    \"1_a\",\n]",
+            ),
+        ];
+        for (before, after) in cases {
+            let whole = |list| {
+                format!("//! é, `migrations![]`\npub const LIST: &[M] = orm::migrations!{list};\n")
+            };
+            let removed = remove_migrations(vec!["2_b".into(), "3_c".into()]);
+            let removed = removed(&whole(before)).expect("it is read");
+            assert_eq!(removed.as_deref(), Some(&*whole(after)));
+        }
+    }
+
+    #[test]
+    fn what_is_taken_off_after_it_was_added_leaves_no_trace() {
+        for list in [
+            "[]",
+            "[\n    \"1_a\", // the first\n]",
+            "[\n    \"1_a\",\n    // none yet\n]",
+        ] {
+            let whole = format!("pub const LIST: &[M] = migrations!{list};\n");
+            let names = ["2_b", "3_c"].map(str::to_owned).to_vec();
+            let removed = remove_migrations(names.clone())(&added(&whole, &["2_b", "3_c"]));
+            assert_eq!(removed.expect("it is read").as_deref(), Some(&*whole));
         }
     }
 

@@ -209,8 +209,8 @@ async fn a_required_column_is_filled_by_the_developer_then_held_to_its_rows() {
              -- down\nALTER TABLE post ALTER COLUMN owner_id DROP NOT NULL;\n\n\
              ALTER TABLE post DROP COLUMN owner_id;\n",
             "-- to write: the owner_id of each row of post that stands. If one value is right \
-             for every row: write #[column(default = …)], delete these files and their lines in \
-             the list, then draft again\n\
+             for every row: take this draft back, from its first file (nestrs g migration <name> \
+             --remove), write #[column(default = …)], then draft again\n\
              -- UPDATE post SET owner_id = … WHERE owner_id IS NULL;\n\n\
              -- down\n-- nothing: the column leaves with the file that added it\n",
             "-- reads every row of post, which is read and written meanwhile\n\
@@ -1229,7 +1229,7 @@ async fn a_text_that_compares_otherwise_is_made_a_plain_one() {
         folded: String,
         ruled: String,
     }
-    Change {
+    let files = Change {
         said: &[
             "Sheet.folded: the column is public.citext, and the field reads text; made text: \
              `Ann` and `ann` were equal, and no longer are",
@@ -1248,6 +1248,74 @@ async fn a_text_that_compares_otherwise_is_made_a_plain_one() {
     }
     .drafted()
     .await;
+    assert_eq!(
+        files,
+        [
+            "-- builds each index on folded again, and no one reads nor writes sheet meanwhile\n\
+             -- a release still running that reads sheet.folded as citext fails from the moment \
+             this is applied\n\
+             ALTER TABLE sheet ALTER COLUMN folded TYPE text;\n\n\
+             -- down\n\
+             -- builds each index on folded again, and no one reads nor writes sheet meanwhile\n\
+             -- fails if a unique index on folded finds two rows equal again; nothing is changed\n\
+             ALTER TABLE sheet ALTER COLUMN folded TYPE citext;\n",
+            "-- a release still running that reads sheet.ruled as text COLLATE folding fails from \
+             the moment this is applied\n\
+             ALTER TABLE sheet ALTER COLUMN ruled TYPE text;\n\n\
+             -- down\n\
+             ALTER TABLE sheet ALTER COLUMN ruled TYPE text COLLATE folding;\n",
+        ]
+    );
+}
+
+/// Neither a plain change nor its undoing writes the table: what holds the values does.
+#[tokio::test]
+async fn what_a_check_never_validated_and_a_domain_are_held_to_is_said() {
+    #[entity(table = "sheet")]
+    struct Sheet {
+        id: Uuid,
+        #[column(length = 16)]
+        code: String,
+        tag: String,
+    }
+    let files = Change {
+        said: &[
+            "Sheet.code: the column is varchar(8), and the field says varchar(16); made \
+             varchar(16)",
+            "Sheet.tag: the column is public.citext, and the field reads text; made text: \
+             `Ann` and `ann` were equal, and no longer are",
+        ],
+        ..Change::of::<Sheet>(
+            "CREATE EXTENSION IF NOT EXISTS citext;
+             CREATE DOMAIN filled AS citext CHECK (value <> '');
+             CREATE DOMAIN tag AS filled;
+             CREATE TABLE sheet (id uuid PRIMARY KEY, code varchar(8) NOT NULL, tag tag NOT NULL);
+             INSERT INTO sheet VALUES (gen_random_uuid(), '', 'a');
+             ALTER TABLE sheet ADD CONSTRAINT coded CHECK (code <> '') NOT VALID;",
+            "SELECT 1;",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "ALTER TABLE sheet ALTER COLUMN code TYPE varchar(16);\n\n\
+             -- down\n\
+             -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+             -- fails if a value does not fit; nothing is changed\n\
+             -- the spaces a text ends with, past its length, are cut\n\
+             ALTER TABLE sheet ALTER COLUMN code TYPE character varying(8);\n",
+            "-- a release still running that reads sheet.tag as tag fails from the moment this is \
+             applied\n\
+             -- the checks and the default of its domain leave it\n\
+             ALTER TABLE sheet ALTER COLUMN tag TYPE text;\n\n\
+             -- down\n\
+             -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+             -- fails if a value does not pass the checks of its domain; nothing is changed\n\
+             ALTER TABLE sheet ALTER COLUMN tag TYPE tag;\n",
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1666,8 +1734,29 @@ async fn an_entity_of_a_view_is_left_and_two_that_disagree_draft_nothing() {
     assert_eq!(
         ended.expect_err("a default no row holds").to_string(),
         "nothing was written\n      why        no migration changes what an entity says: correct \
-         the entity\n      error      its default: `Filed.state` is varchar(4), and what it is given \
-         does not fit"
+         the entity\n      error      the default of Filed: `Filed.state` is varchar(4), and what \
+         it is given does not fit"
+    );
+
+    // The column is one, and as long as the other says.
+    #[entity(table = "sheet")]
+    struct Stated {
+        id: Uuid,
+        #[column(length = 4)]
+        state: String,
+    }
+    #[entity(table = "sheet")]
+    struct Drafted {
+        id: Uuid,
+        #[column(default = "draft")]
+        state: String,
+    }
+    let ended = bench.asked(&[Drafted::info(), Stated::info()], "").await;
+    assert_eq!(
+        ended.expect_err("a default no row holds").to_string(),
+        "nothing was written\n      why        no migration changes what an entity says: correct \
+         the entity\n      error      the default of Drafted: `Stated.state` is varchar(4), and \
+         what it is given does not fit"
     );
 
     #[entity(table = "sheet")]

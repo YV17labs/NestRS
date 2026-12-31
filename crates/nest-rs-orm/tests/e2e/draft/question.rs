@@ -311,7 +311,8 @@ Left in place, no entity uses them:
 no one's rules: declare it with a `BelongsTo`
   label state.paid: a row that holds it is not read
   type unread
-to drop one, once no release still running reads it: nestrs g migration <name> --drop post.subtitle"
+to drop one, once no release still running reads it: nestrs g migration <name> --drop post.subtitle
+to keep one for good: .keeping([\"post.subtitle\"]) in crates/seed/src/bin/draft.rs"
     );
 }
 

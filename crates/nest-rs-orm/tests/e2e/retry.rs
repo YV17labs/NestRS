@@ -320,8 +320,11 @@ async fn a_commit_nothing_answers_is_never_run_again() {
             .await
         });
         let cut = async {
-            lab.until_true("EXISTS (SELECT FROM pg_stat_activity WHERE wait_event = 'PgSleep')")
-                .await;
+            lab.until_true(
+                "EXISTS (SELECT FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event = 'PgSleep')",
+            )
+            .await;
             relay.cut();
         };
         let (done, ()) = tokio::join!(done, cut);

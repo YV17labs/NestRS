@@ -24,6 +24,13 @@ pub struct SqlComment {
     pub alone: bool,
 }
 
+impl SqlComment {
+    /// Its text in `sql`, its dashes first.
+    pub(crate) fn said<'a>(&self, sql: &'a str) -> &'a str {
+        sql[self.start..self.end].trim_end()
+    }
+}
+
 /// The statements of `sql` and its `--` comments, each in order.
 pub fn read_sql(sql: &str) -> (Vec<SqlStatement>, Vec<SqlComment>) {
     let b = sql.as_bytes();

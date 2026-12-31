@@ -261,9 +261,17 @@ pub fn migrations(input: TokenStream) -> TokenStream {
         reason = "cargo's own variable, naming the crate being compiled"
     )]
     let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+    let variable = ::nest_rs_codegen::__private::unfinished_variable();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "what `nestrs` sets on the cargo it runs, for this crate to compile by"
+    )]
+    let lists_unfinished = std::env::var_os(&variable).is_some();
     ::nest_rs_codegen::reroot(migrations::migrations(
         input.into(),
         &Path::new(&folder).join("sql"),
+        &variable,
+        lists_unfinished,
     ))
     .into()
 }

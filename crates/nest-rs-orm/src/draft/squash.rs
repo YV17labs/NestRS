@@ -1,9 +1,7 @@
 //! [`squashed`] — what a database holds as `pg_dump` says it, for the one migration that stands for
 //! all that made it.
 
-use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::Path;
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
@@ -70,14 +68,13 @@ FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
 WHERE c.relkind OPERATOR(pg_catalog.=) 'm' AND c.relispopulated";
 
-/// Write in `into` what one migration is made of: `dump.sql`, in `role.txt` who dumped it, and in
-/// `replaces.txt` each name it stands for, one a line. They are those of `list`, or, where it lists
-/// none, those SeaORM applied on the database `config` names. Answers what the command prints.
+/// The files one migration is made of: `dump.sql`, in `role.txt` who dumped it, and in `replaces.txt`
+/// each name it stands for, one a line. They are those of `list`, or, where it lists none, those SeaORM
+/// applied on the database `config` names. Then what the command prints.
 pub(super) async fn squashed(
     config: DatabaseConfig,
     list: &'static [Migration],
-    into: &Path,
-) -> Result<String, Ended> {
+) -> Result<([(&'static str, String); 3], String), Ended> {
     let Squash {
         dump,
         role,
@@ -103,12 +100,12 @@ pub(super) async fn squashed(
             said: large_objects(&mut session).await?,
         }
     };
-    let write = |name, text: &str| fs::write(into.join(name), text);
-    write("dump.sql", &dump)
-        .and_then(|()| write("role.txt", &role))
-        .and_then(|()| write("replaces.txt", &replaces.join("\n")))
-        .map_err(|met| Ended::unwritten(error_message(&met)))?;
-    Ok(said)
+    let files = [
+        ("dump.sql", dump),
+        ("role.txt", role),
+        ("replaces.txt", replaces.join("\n")),
+    ];
+    Ok((files, said))
 }
 
 struct Squash {

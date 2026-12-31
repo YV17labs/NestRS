@@ -99,7 +99,8 @@ pub enum ResilienceEvent {
     /// ran in cannot be rolled back the run answers
     /// [`Unsettled`](crate::ResilienceError::Unsettled) in place of either, the
     /// last attempt's counted all the same and one with a retry left counted
-    /// among none.
+    /// among none; where that attempt left a commit in doubt it is the last, and
+    /// the run answers [`InDoubt`](crate::ResilienceError::InDoubt).
     ///
     /// Three timeouts are told by no event. Each counts as a timeout in the
     /// breaker, the dependency having delivered nothing in time, and leaves

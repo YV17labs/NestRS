@@ -45,9 +45,12 @@ impl Run {
         pending += files.len();
         lines.extend(files.into_iter().map(|(name, file)| {
             let outside = file.outside.then(|| "outside a transaction".to_owned());
+            let unfinished = file
+                .unfinished
+                .then(|| "a line is left to write".to_owned());
             let more = match plan::stands_for_what_is_held(self.list, file, &held) {
                 Ok(true) => replaced(file).map(|said| format!("{said}, recorded alone")),
-                Ok(false) => replaced(file).or(outside),
+                Ok(false) => unfinished.or_else(|| replaced(file)).or(outside),
                 Err(why) => Some(why),
             };
             (name, "pending", more.unwrap_or_default())
@@ -130,6 +133,7 @@ mod tests {
     fn a_part_is_printed_with_its_last_statement_ended() {
         let migration = |sql, outside| Migration {
             name: "1_a",
+            unfinished: false,
             outside,
             replaces: &[],
             up: Part {

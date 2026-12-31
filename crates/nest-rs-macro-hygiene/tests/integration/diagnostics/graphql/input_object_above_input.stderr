@@ -1,0 +1,21 @@
+error[E0119]: conflicting implementations of trait `_::InputObjectIsDerivedBeneathInput` for type `SignUpInput`
+ --> tests/integration/diagnostics/graphql/input_object_above_input.rs:9:1
+  |
+9 | #[input]
+  | ^^^^^^^^
+  | |
+  | first implementation here
+  | conflicting implementation for `SignUpInput`
+  |
+  = note: this error originates in the macro `::nest_rs::__no_input_object` which comes from the expansion of the attribute macro `input` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `_::InputObjectIsDerivedBeneathInput` for type `PageInput<SignUpInput>`
+  --> tests/integration/diagnostics/graphql/input_object_above_input.rs:16:1
+   |
+16 | #[input]
+   | ^^^^^^^^
+   | |
+   | first implementation here
+   | conflicting implementation for `PageInput<SignUpInput>`
+   |
+   = note: this error originates in the macro `::nest_rs::__no_input_object` which comes from the expansion of the attribute macro `input` (in Nightly builds, run with -Z macro-backtrace for more info)

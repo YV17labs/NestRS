@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashSet, LinkedList, VecDeque};
 use std::marker::PhantomData;
 
 use async_graphql::{Json, MaybeUndefined};
+use nest_rs_core::__private::Normalized;
 use nest_rs_pipes::__private::rules::{Rules, check_each};
 use validator::ValidationErrors;
 
@@ -35,6 +36,15 @@ where
 {
     fn check(&self) -> Result<(), ValidationErrors> {
         <T as Rules<Reach>>::check(&self.0)
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<T: Normalized<Reach, P>, Reach, P> Normalized<Carried<Reach>, P> for MaybeUndefined<T> {
+    fn normalized(&mut self) {
+        if let Self::Value(value) = self {
+            value.normalized();
+        }
     }
 }
 

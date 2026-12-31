@@ -24,11 +24,13 @@ const DECODED_NOWHERE: [&str; 4] = ["from", "try_from", "skip", "skip_deserializ
 /// naming no pipe.
 ///
 /// serde reads an absent `Option` as `None` only where it decodes the field itself, so one spelled
-/// so is given serde's `default`, which its schema is told to leave out.
+/// so is given serde's `default`, which its schema is told to leave out. `graphql` says that
+/// async-graphql's `InputObject` is derived beneath, which decodes each field on its own.
 pub fn field_pipes(
     decorator: &'static str,
     root: &TokenStream,
     item: &mut ItemStruct,
+    graphql: bool,
 ) -> syn::Result<TokenStream> {
     let mut refusals = Refusals::default();
     let decorated = site(decorator, None);
@@ -90,6 +92,9 @@ pub fn field_pipes(
         let mut read = vec![quote!(serde(deserialize_with = #decode))];
         if nth_generic_type(ungrouped_type(ty), "Option", 0).is_some() && !said("default") {
             read.extend([quote!(serde(default)), quote!(schemars(!default))]);
+        }
+        if graphql {
+            read.push(quote!(graphql(process_with = Self::#normalize)));
         }
         let read = read.iter().map(|read| parse_quote_spanned!(at=> #[#read]));
         field.attrs.extend(read);

@@ -185,7 +185,7 @@ pub mod __private {
         RESILIENT, is_resilient, resilient_policy_setting, resilient_retries, resilient_timeout,
     };
     pub use crate::root::{
-        CHECKED_BY_CRUD, refused_without, reroot_as, reroot_impl_half, with_i18n,
+        CHECKED_BY_CRUD, no_input_object, refused_without, reroot_as, reroot_impl_half, with_i18n,
     };
     pub use crate::route_path::RoutePath;
     pub use crate::row_probe::no_row_answered;

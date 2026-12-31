@@ -2,11 +2,14 @@
 //! and `JsonSchema` routed through `nest_rs_core`, plus
 //! `#[serde(deny_unknown_fields)]`.
 
-use nest_rs_codegen::__private::{field_pipes, held_rules, item_shape, worded_rules};
+use nest_rs_codegen::__private::{
+    field_pipes, held_rules, item_shape, last_segment_ident, no_input_object, worded_rules,
+};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{Item, Meta};
+use syn::punctuated::Punctuated;
+use syn::{Attribute, Item, Meta, Path, Token};
 
 pub(crate) fn input(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(args.into(), input.into()).into()
@@ -77,10 +80,14 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
         }
     }
 
-    let pipes = match field_pipes("input", &root, &mut item) {
+    let graphql = derives_input_object(&item.attrs);
+    let mut pipes = match field_pipes("input", &root, &mut item, graphql) {
         Ok(pipes) => pipes,
         Err(error) => return error.into_compile_error(),
     };
+    if !pipes.is_empty() && !graphql {
+        pipes.extend(no_input_object(&item));
+    }
     let validate = match held_rules("input", &root, &mut item) {
         Ok(validate) => validate,
         Err(error) => return error.into_compile_error(),
@@ -109,6 +116,18 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 
         #messages
     }
+}
+
+/// Whether a `#[derive(…)]` beneath the decorator names async-graphql's `InputObject`.
+fn derives_input_object(attrs: &[Attribute]) -> bool {
+    let derives = attrs.iter().filter(|attr| attr.path().is_ident("derive"));
+    derives
+        .filter_map(|attr| {
+            attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)
+                .ok()
+        })
+        .flatten()
+        .any(|derive| last_segment_ident(&derive) == "InputObject")
 }
 
 #[cfg(test)]

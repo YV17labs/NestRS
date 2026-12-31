@@ -212,7 +212,7 @@ pub mod __private {
     pub use crate::registries::WsRegistryEntry;
     pub use crate::scope::scoped_parameter;
     pub use crate::server::{LentClient, lend};
-    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, PipeSpec, ValidateProbe};
+    pub use nest_rs_pipes::__private::{PipeError, PipeSpec, rules};
     pub use nest_rs_pipes::GlobalPipe;
 
     // So a crate on this one alone reaches the HTTP edge the upgrade rides.

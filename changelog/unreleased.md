@@ -1447,6 +1447,19 @@ A developer runs it on their own machine, like every other provider
 
 ### Security
 
+- **An input runs the rules of all it holds.** A type's rules ran where it was an argument, and
+  nowhere where it was a field, until `#[validate(nested)]` was written on it: leaving it out
+  compiled, and let in what the type refuses. An `#[input]`, a `#[config]` and an `#[expose]`d
+  entity's inputs now run them at any depth, through an `Option`, a list, a map, a pointer and a
+  tuple, and `#[validate(skip)]` is the line that says they do not. A `Box` or a `Secret`
+  around one value is held to its rules as an argument too. What would run no rule and say
+  nothing does not compile: a value written where nothing reaches it, such as an address in a
+  tuple beside a date, as a field or as an argument, and a `context`. A `schema` judges the
+  whole once every field passed, where it ran before what they hold and could read a value its
+  own rules refuse.
+  ([Validating a body](https://nestrs.dev/main/pipes/#validating-a-body))
+  **Breaking**: what a client sent and was let in is refused, `nested` is a compile error, and
+  a refusal names the field `r#type` as `type` (upgrading, step 51).
 - **A sign-in's cookie is encrypted for your app alone.** It was a token signed with the key
   that signs access tokens, under the same issuer and audience: whoever held it read the
   flow's `state` and PKCE verifier, and a verifier that skips a token's `typ`, as RFC 8725
@@ -1860,7 +1873,7 @@ A developer runs it on their own machine, like every other provider
   Upgrading: nothing to edit where who changes a row may read it after the change. A `PUT` of
   `#[crud]` that moves a row out of its caller's own sight, a transfer or an archive, answered
   `200` and now answers `403` and writes nothing, and so does a creation whose reader is granted
-  after its service returned (upgrading, step 51). A row an `atomic` block took out of its
+  after its service returned (upgrading, step 52). A row an `atomic` block took out of its
   caller's sight before it was undone is refused until `Repo` reads it again. Where the row does
   not decide its `Read` rule, each statement reaching it to change it sends one more, which reads
   those rows whole.
@@ -1871,7 +1884,7 @@ A developer runs it on their own machine, like every other provider
   `403`, undoes the write and names no row, over every rule of `Read`. Not on 7.x, where such a
   route keeps its status.
   ([What a reply shows of a row](https://nestrs.dev/main/authz/#what-a-grant-may-withhold--exposenullable))
-  Upgrading: grant who creates a row its `Read`, or answer no row (upgrading, step 51).
+  Upgrading: grant who creates a row its `Read`, or answer no row (upgrading, step 52).
 
 ### Fixed
 
@@ -2126,3 +2139,5 @@ A developer runs it on their own machine, like every other provider
 - `EphemeralDatabase` never drops a database whose test still runs, where a test past five
   minutes lost its own to the next one that opened; what a killed run left still goes then.
   ([Booting on a throwaway database](https://nestrs.dev/main/testing/#booting-on-a-throwaway-database))
+- A `#[config]` its `schema(function = "…")` refuses names its namespace,
+  `<PREFIX>_HTTP__*`, where the boot error named a variable `__ALL__` nothing reads.

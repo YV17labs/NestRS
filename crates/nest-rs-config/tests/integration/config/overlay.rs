@@ -4,7 +4,6 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
-use nest_rs_config::__private::validator::Validate as _;
 use nest_rs_config::{
     Bound, Config, ConfigError, ConfigService, CountBounds, DurationBounds, Field, Floor,
     FromSetting, Result, Surface, config, var_name,
@@ -473,8 +472,34 @@ struct Limits {
 #[derive(Clone, Debug, Default)]
 struct FiringConfig {
     #[config(json)]
-    #[validate(nested)]
     limits: Limits,
+}
+
+#[config(namespace = "overlay_flue")]
+#[derive(Clone, Debug, Default)]
+struct FlueConfig {
+    #[config(json)]
+    each: Vec<Option<Limits>>,
+    #[config(json)]
+    #[validate(skip)]
+    draft: Limits,
+}
+
+#[test]
+fn a_list_in_a_config_is_held_to_the_rules_of_its_items_and_a_field_that_skips_them_to_none() {
+    let refused = |each: Vec<Option<Limits>>| {
+        let draft = Limits { max: 99 };
+        FlueConfig { each, draft }
+            .check()
+            .map_err(|refused| refused.to_string())
+    };
+    assert!(refused(vec![None, Some(Limits { max: 10 })]).is_ok());
+    let refused = refused(vec![None, Some(Limits { max: 99 })]).expect_err("past ten");
+    let line = format!(
+        "  - each[1].max ({}): range",
+        var_name("overlay_flue", "EACH")
+    );
+    assert!(refused.contains(&line), "{refused}");
 }
 
 #[test]

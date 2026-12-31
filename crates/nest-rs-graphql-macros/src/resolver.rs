@@ -455,7 +455,7 @@ fn validate_args<'a>(
                 return None;
             }
             let ident = &pi.ident;
-            let check = validate_argument(&quote!(::nest_rs_graphql), &quote!(&#ident));
+            let check = validate_argument(&quote!(::nest_rs_graphql), &pt.ty, &quote!(&#ident));
             Some(quote! {
                 #check.map_err(::nest_rs_graphql::__private::FieldFailure::from)?;
             })

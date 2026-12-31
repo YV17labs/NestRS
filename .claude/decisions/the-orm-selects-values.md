@@ -183,6 +183,9 @@ it is that `NOT` all the same: inside an `EXISTS`, what a group adds up to is an
 - A page ordered by a text of another collation than the database's sorts the side it comes from: 144 ms
   over two tables of a million rows, against 0.1 ms by the index of one that has the database's. An index
   on the column `COLLATE "default"` closes it.
+- A filter that takes up a page by the last text read compares by the column's own collation, and loses
+  rows where that is not the database's. `expression!("{Song::title} COLLATE \"default\"" as String).gt(last)`
+  compares as the union sorts.
 - Two texts of two collations, compared, are the server's refusal.
 - A union is no side of another, and has no `first`, `exists` or `aggregate`: `.limit(1).all()` and
   `.count()` say the first two.

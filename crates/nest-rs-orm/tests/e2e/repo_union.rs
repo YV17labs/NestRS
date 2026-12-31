@@ -459,6 +459,19 @@ async fn the_pages_of_two_collations_are_the_rows_of_them_all() {
             paged!(titles().union(names()).order_by(Song::title.asc())),
             up
         );
+        // A column of its own collation takes up a page by the order of the union where it says so.
+        let (mut taken, mut last) = (Vec::new(), String::new());
+        loop {
+            let title: Expression<Song, String> =
+                expression!("{Song::title} COLLATE \"default\"" as String);
+            let titles = titles().filter(title.gt(last.as_str()));
+            let both = titles.union_all(names().filter(Film::name.gt(last.as_str())));
+            let page = both.order_by(Song::title.asc()).limit(2).all().await?;
+            let Some(end) = page.last() else { break };
+            last.clone_from(end);
+            taken.extend(page);
+        }
+        assert_eq!(taken, up);
         // What closes an order is a text too.
         let keyed = songs().select((Song::id, Song::title));
         let keyed = keyed.union_all(films().select((Film::id, Film::name)));

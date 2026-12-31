@@ -36,17 +36,22 @@ use crate::repo_rows::{RepoRows, Told};
 #[must_use = "nothing is read until it is awaited"]
 pub struct RepoAggregate<V> {
     rows: RepoRows,
-    told: Told,
+    /// What is asked of them all, and else whether there is one.
+    asked: Option<Criteria>,
     /// What it is of no row, where that is known without asking.
     none: Option<V>,
     read: ReadAs<V>,
+}
+
+fn told(asked: Option<Criteria>) -> Told {
+    asked.map_or(Told::Any, Told::Groups)
 }
 
 impl RepoAggregate<u64> {
     pub(crate) fn count(rows: RepoRows) -> Self {
         Self {
             rows,
-            told: Told::Groups(Criteria::counting()),
+            asked: Some(Criteria::counting()),
             none: Some(0),
             read: ReadAs::new(|row| Ok(row.read::<i64>()?.unsigned_abs())),
         }
@@ -57,7 +62,7 @@ impl RepoAggregate<bool> {
     pub(crate) fn exists(rows: RepoRows) -> Self {
         Self {
             rows,
-            told: Told::Any,
+            asked: None,
             none: Some(false),
             read: ReadAs::new(|row| row.read()),
         }
@@ -69,7 +74,7 @@ impl<V: Send + 'static> RepoAggregate<V> {
     pub(crate) fn of(rows: RepoRows, asked: Criteria, read: ReadAs<V>) -> Self {
         Self {
             rows,
-            told: Told::Groups(asked),
+            asked: Some(asked),
             none: None,
             read,
         }
@@ -78,12 +83,12 @@ impl<V: Send + 'static> RepoAggregate<V> {
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
-        Ok(self.rows.statement(self.told)?.0)
+        Ok(self.rows.statement(told(self.asked))?.0)
     }
 
     async fn run(self) -> Result<V, RepoError> {
         let mut turn = UnitTurn::to_read().await?;
-        let (statement, reaches) = self.rows.statement(self.told)?;
+        let (statement, reaches) = self.rows.statement(told(self.asked))?;
         if let (false, Some(none)) = (reaches, self.none) {
             return Ok(none);
         }
@@ -108,13 +113,10 @@ impl<E, T, R: OneValue<T>> Compared<E, T> for RepoAggregate<R> {
     type Held = R::Held;
 
     fn compared(mut self) -> Expr {
-        let groups = match self.told {
-            Told::Groups(groups) => groups,
-            Told::Rows | Told::Any => {
-                self.rows.asked.one();
-                Criteria::standing()
-            }
-        };
-        self.rows.subquery(Some(Box::new(groups))).value()
+        let asked = self.asked.unwrap_or_else(|| {
+            self.rows.asked.one();
+            Criteria::standing()
+        });
+        self.rows.subquery(Some(Box::new(asked))).value()
     }
 }

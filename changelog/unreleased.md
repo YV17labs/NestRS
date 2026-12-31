@@ -2110,6 +2110,9 @@ A developer runs it on their own machine, like every other provider
 - A second `install_console`, or an `OpenTelemetry::init` beside the console, is refused and
   changes nothing: it left every line filed while another is written discarded for the rest of
   the process, and `tracing`'s level at the refused subscriber's where that was more verbose.
+- That refusal is said whatever the other threads do: with one of them filing its first line at
+  that instant, `install_console` or `OpenTelemetry::init` could answer that its subscriber was
+  installed, where it was not.
 - An `#[inject]` field under a `#[cfg]` leaves its host compiling where the condition is
   false: its initialiser and its entries in the access graph stayed, naming a field no
   longer there.

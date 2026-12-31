@@ -15,6 +15,7 @@ mod promotion;
 mod resource;
 mod squash;
 mod support;
+mod taken_back;
 
 /// `nestrs new` writes the same `migrations`/`seed` crates `g migration`
 /// bootstraps — one implementation, reached without opening the module.

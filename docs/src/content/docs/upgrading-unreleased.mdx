@@ -305,6 +305,25 @@ Left in the `impl`, it is `E0407`.
 
 **What to search for:** `non_transactional`
 
+### Telling a commit nobody waited for
+
+`run_unit` no longer reads `UnhonouredError::IN_DOUBT` off a failed unit's settle.
+Hold an `UnseenCommit` while a caller waits for a `COMMIT`:
+
+```diff lang="rust" title="crates/acme/src/unit.rs"
++let commit = UnseenCommit::sent();
+ let ended = answered.await;
++match ended {
++    Ended::InDoubt => commit.lost(),
++    _ => commit.answered(),
++}
+```
+
+No compile error: without it, a unit cut as its block commits is run again, and writes twice.
+A driver [owes the rest of it](/database/writing-a-driver/#the-unit-of-work) too.
+
+**What to search for:** `IN_DOUBT`
+
 ## 6. Declare a route's reads with its posture
 
 ### Declaring a route's reads

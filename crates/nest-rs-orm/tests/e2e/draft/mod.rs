@@ -24,6 +24,8 @@ pub(crate) struct Bench {
     files: usize,
     /// The schema the last draft was drawn on.
     before: Vec<String>,
+    /// What the app keeps for good.
+    pub(crate) keeping: Vec<String>,
 }
 
 /// What a draft wrote, and what it said.
@@ -37,6 +39,7 @@ impl Bench {
             folder: Folder::new(&[]),
             files: 0,
             before: Vec::new(),
+            keeping: Vec::new(),
         };
         if !first.is_empty() {
             bench.write(&format!(
@@ -121,7 +124,14 @@ impl Bench {
         answers: &[Answer],
     ) -> Result<Outcome, Ended> {
         let scratch = self.scratch().await;
-        drafted(scratch.scratch(), entities, "drafted", answers).await
+        drafted(
+            scratch.scratch(),
+            entities,
+            "drafted",
+            answers,
+            &self.keeping,
+        )
+        .await
     }
 
     /// Another database, the migrations written so far applied to it.
@@ -138,8 +148,9 @@ impl Bench {
     pub(crate) async fn refuses(&self, entities: &[&'static EntityInfo], cases: &[(&str, &str)]) {
         let scratch = self.scratch().await;
         for (answers, why) in cases {
-            let asked = drafted(scratch.scratch(), entities, "drafted", &flags(answers)).await;
-            let ended = asked.expect_err(answers).to_string();
+            let (on, answers, keeping) = (scratch.scratch(), &flags(answers), &self.keeping);
+            let asked = drafted(on, entities, "drafted", answers, keeping).await;
+            let ended = asked.expect_err(why).to_string();
             let said = ended.strip_prefix("nothing was written\n      why        ");
             assert_eq!(said.unwrap_or(&ended), *why);
         }

@@ -337,6 +337,7 @@ mod tests {
 
     const POST: Migration = Migration {
         name: "1_post",
+        unfinished: false,
         outside: false,
         replaces: &[],
         up: Part {

@@ -1053,7 +1053,11 @@ where
         Ok(answered) => return Ended::on(Ok(answered)),
         Err(error) => error,
     };
-    let answers = !matches!(error, ResilienceError::Unsettled { .. }) && fallback_if(&error);
+    let asked = !matches!(
+        error,
+        ResilienceError::Unsettled { .. } | ResilienceError::InDoubt
+    );
+    let answers = asked && fallback_if(&error);
     ended_on::<R, T, E, I>(policy, method, error, answers)
 }
 
@@ -1100,7 +1104,7 @@ where
     match error {
         ResilienceError::Failed(failed) => crate::class::read(failed, O::of(failed)).falls_back(),
         ResilienceError::Refused { .. } => true,
-        ResilienceError::Unsettled { .. } => false,
+        ResilienceError::Unsettled { .. } | ResilienceError::InDoubt => false,
     }
 }
 
@@ -2455,6 +2459,53 @@ mod tests {
             seen.all(),
             [Saw::Opened, Saw::Called { inside: true }, Saw::RolledBack]
         );
+    }
+
+    /// What was written may stand: a fallback would answer that it does not, or do it again.
+    #[tokio::test]
+    async fn a_run_ending_on_a_commit_in_doubt_is_never_handed_to_its_fallback() {
+        fn unasked(_: &ResilienceError<Quote>) -> bool {
+            unreachable!("no filter reads a commit in doubt")
+        }
+
+        async fn unmade(_: ResilienceError<Quote>) -> Answer {
+            unreachable!("no fallback answers over a commit in doubt")
+        }
+
+        let policy = unguarded();
+        let method = const { &QUOTE.with_fallback() };
+        for by_class in [false, true] {
+            let ran = run::<Answer, _, _, _, _, _, _>(
+                &policy,
+                method,
+                judging(ANSWER),
+                || {
+                    drop(nest_rs_database::UnseenCommit::sent());
+                    ready(Err(Quote::Down))
+                },
+                unsaid(),
+            )
+            .await;
+            let ended = match by_class {
+                true => {
+                    let ended = fall_back_by_class(
+                        &policy,
+                        method,
+                        ran,
+                        ProblemProbe::<Answer, Panicking>::new(),
+                    );
+                    Fallback::in_place_of(ended, unmade).await
+                }
+                false => {
+                    let ended = fall_back::<Answer, _, _, _, _, _>(&policy, method, ran, unasked);
+                    Fallback::in_place_of(ended, unmade).await
+                }
+            };
+            assert!(
+                matches!(ended, Err(ResilienceError::InDoubt)),
+                "by class: {by_class}: {ended:?}"
+            );
+        }
     }
 
     async fn panicking(_: ResilienceError<Quote>) -> Answer {

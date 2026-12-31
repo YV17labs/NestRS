@@ -48,7 +48,9 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::advisory_lock::{advisory_lock, try_advisory_lock};
-    pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft};
+    pub use crate::draft::{
+        Answer, Draft, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft,
+    };
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
     pub use crate::insertion::Insertion;

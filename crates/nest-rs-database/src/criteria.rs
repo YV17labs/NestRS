@@ -69,8 +69,8 @@ pub(crate) const LEFT_OUT: &str = "a `None` left a filter out of what this write
                                    which may find more than was meant: say what it is to find, or \
                                    every one, `.filter(Condition::always())`";
 
-const NOT_ANSWERED: &str = "an order of a union goes by a value its first side answers: add it to its \
-                            `.select(…)`";
+pub(crate) const NOT_ANSWERED: &str = "an order of a union goes by a value its first side \
+                                       answers: add it to its `.select(…)`";
 
 const NOT_OF_THE_KEYS: &str = "an order of groups goes by one of their keys as `.group_by(…)` \
                                takes it, by what is computed of columns that are keys, or by what \
@@ -188,7 +188,7 @@ impl Criteria {
         let answered = first.answered();
         if let Some(place) = values(&answered).position(|by| *by == order.by) {
             order.by = Expr::Column(names(&answered)[place]);
-        } else if order.by.is_related() || !are_of(values(&answered), &order.by) {
+        } else if !are_of(values(&answered), &order.by) {
             order.by = Expr::Value(Value::Refused(SqlType::Int, NOT_ANSWERED));
         }
         self.orders.push(order);

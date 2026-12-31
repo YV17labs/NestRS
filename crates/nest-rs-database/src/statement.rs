@@ -146,8 +146,8 @@ impl Reading {
 pub(crate) enum RelatedAt {
     /// In the row itself.
     Joined {
-        /// How many columns it has, which come first, all null where it is absent.
-        columns: usize,
+        /// The place of its column it was found by, null where it is absent.
+        by: usize,
         /// How many values they take, and those of what is read beside it.
         values: usize,
         /// How many of these after it are read beside it, or beside one that is.

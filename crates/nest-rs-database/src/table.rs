@@ -17,7 +17,7 @@ use crate::inventory::{self, Over, Pointed, Pointer};
 use crate::reference::Reference;
 use crate::relation::{Origin, Related};
 use crate::relation_info::RelationInfo;
-use crate::row_filter::{Reaches, RowFilter, live_alone};
+use crate::row_filter::{Reaches, RowFilter, answered_alone, live_alone};
 use crate::sql::{ROW, Row, Selected, Sql, operator, quoted};
 use crate::statement::{Kind, Statement};
 use crate::subquery::Subquery;
@@ -229,7 +229,7 @@ impl Statement {
         } else {
             "SELECT "
         };
-        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, live_alone, head);
+        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, answered_alone, head);
         if counted {
             sql.answers(SqlType::BigInt);
         } else {
@@ -402,14 +402,14 @@ fn beside(
             continue;
         }
         let (target, within) = ((related.target)(), mem::take(&mut related.asked.members));
-        let (near, row) = (sql.row(), sql.another());
+        let (near, row, by) = (sql.row(), sql.another(), target.place(related.far));
         joins.push(Join {
             related,
             near,
             beneath: (from.unwrap_or(0) > 0).then(|| entity.columns[entity.key[0]].name),
             row,
         });
-        sql.joined(target.columns.len(), |sql| {
+        sql.joined(by, |sql| {
             let from = Some(sql.width());
             sql.off(row, |sql| {
                 (0..target.columns.len()).for_each(|place| sql.reads_column(target, place));
@@ -829,22 +829,26 @@ fn shielded(
     sql: &mut Sql,
     write: impl FnOnce(&mut Sql),
 ) {
-    if !reached(entity, filter, "CASE WHEN ", sql) {
-        return sql.without_joined(write);
-    }
-    sql.push(" THEN ");
-    sql.without_joined(write);
-    sql.push(" END");
+    sql.without_joined(|sql| {
+        if !reached(entity, filter, "CASE WHEN ", sql) {
+            return write(sql);
+        }
+        sql.push(" THEN ");
+        write(sql);
+        sql.push(" END");
+    });
 }
 
 /// Write the order of `asked` and how many of the rows `filter` reaches it wants.
 fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql: &mut Sql) {
     asked.write_order(entity.by_key(), sql, |by, sql| {
-        // A row is found live before it is put in an order, which an index of it may be read in.
-        match (by.can_fail(), filter.own.is_always()) {
-            (true, false) => shielded(entity, filter, sql, |sql| by.write(sql)),
-            (true, true) => sql.without_joined(|sql| by.write(sql)),
-            (false, _) => by.write(sql),
+        if !by.can_fail() {
+            by.write(sql);
+        } else if filter.own.is_always() {
+            // A row is found live before it is put in an order, which an index of it may be read in.
+            sql.without_joined(|sql| by.write(sql));
+        } else {
+            shielded(entity, filter, sql, |sql| by.write(sql));
         }
     });
 }
@@ -1160,14 +1164,9 @@ impl Statement {
         sought: Option<(RowFilter, Criteria)>,
         references: &[Reference],
     ) -> Self {
-        let reaches = sought.as_ref().map(|(filter, _)| filter.reaches);
-        let mut sql = Sql::starting(
-            Kind::Read,
-            entity,
-            entity.table.name,
-            reaches.unwrap_or(live_alone),
-            "SELECT ",
-        );
+        let reaches = sought.as_ref();
+        let reaches = reaches.map_or(live_alone as Reaches, |(filter, _)| filter.reaches);
+        let mut sql = Sql::starting(Kind::Read, entity, entity.table.name, reaches, "SELECT ");
         sql.answers(SqlType::Bool);
         if let Some((filter, asked)) = &sought {
             sql.push("EXISTS (SELECT 1");

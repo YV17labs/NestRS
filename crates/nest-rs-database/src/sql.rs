@@ -227,23 +227,19 @@ impl Sql {
         self.write(format_args!("{}", Selected(row, column)));
     }
 
-    /// Say that each row it answers holds one more that a relation reaches, of `columns`, and what
-    /// `beside` says is read beside that one.
-    pub(crate) fn joined(&mut self, columns: usize, beside: impl FnOnce(&mut Self)) {
+    /// Say that each row it answers holds one more that a relation reaches, found by its column at `by`,
+    /// and what `beside` says is read beside that one.
+    pub(crate) fn joined(&mut self, by: usize, beside: impl FnOnce(&mut Self)) {
         let (place, from) = (self.bound.related.len(), self.width());
         self.bound.related.push(RelatedAt::Joined {
-            columns,
+            by,
             values: 0,
             within: 0,
         });
         beside(self);
         let values = self.width() - from;
         let within = self.bound.related.len() - place - 1;
-        self.bound.related[place] = RelatedAt::Joined {
-            columns,
-            values,
-            within,
-        };
+        self.bound.related[place] = RelatedAt::Joined { by, values, within };
     }
 
     /// Say that a statement of its own reads what `related` reaches from the key each row it answers

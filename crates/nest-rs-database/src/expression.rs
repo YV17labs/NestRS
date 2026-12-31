@@ -107,22 +107,6 @@ impl Expr {
         }
     }
 
-    /// Whether it is computed from the rows a relation reaches; a select in it is told apart.
-    pub(crate) fn is_related(&self) -> bool {
-        match self {
-            Self::Related(_) => true,
-            Self::Met(node) => node.is_related(),
-            Self::Caseless(held) | Self::Literal(held) => held.is_related(),
-            Self::Position(list, held) => list.is_related() || held.is_related(),
-            Self::Written(_, slots) | Self::Sure(_, slots) => slots.iter().any(Self::is_related),
-            Self::Value(_)
-            | Self::Column(_)
-            | Self::Virtual(_)
-            | Self::Given(_)
-            | Self::Select(_) => false,
-        }
-    }
-
     /// Whether it is computed from a window, which is over the rows a statement finds.
     pub(crate) fn is_window(&self) -> bool {
         let over = |text: &&str| words(text).any(|word| word.eq_ignore_ascii_case("over"));

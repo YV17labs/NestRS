@@ -246,11 +246,6 @@ impl Node {
         self.holds_one(Expr::can_fail, Subquery::can_fail, Related::can_fail)
     }
 
-    /// Whether it is asked of the rows a relation reaches; a select in it is told apart.
-    pub(crate) fn is_related(&self) -> bool {
-        self.holds_one(Expr::is_related, |_| false, |_| true)
-    }
-
     /// Whether it is asked of a window.
     pub(crate) fn is_window(&self) -> bool {
         self.holds_one(Expr::is_window, |_| false, |_| false)

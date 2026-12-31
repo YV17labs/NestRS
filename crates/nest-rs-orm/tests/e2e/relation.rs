@@ -64,6 +64,14 @@ enum Word {
     Unscoped,
 }
 
+/// Those `caller` may say.
+fn words(caller: &For) -> &'static [Word] {
+    match caller {
+        For::Caller(_) => &[Word::Scoped, Word::Tombstones, Word::Unscoped],
+        _ => &[Word::Unscoped],
+    }
+}
+
 fn posts(word: Word) -> RepoSelect<Post> {
     match word {
         Word::Scoped => Repo::scoped(Read),
@@ -208,12 +216,8 @@ where
     Ok(())
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a model answers what may be missing"
-)]
-fn many(count: u64) -> Option<i64> {
-    Some(i64::try_from(count).expect("a few"))
+fn many(count: u64) -> i64 {
+    i64::try_from(count).expect("a few")
 }
 
 async fn every_value(word: Word) -> Result<(), RepoError> {
@@ -229,19 +233,19 @@ async fn every_value(word: Word) -> Result<(), RepoError> {
         last.limit(2).offset(1)
     }
     holds(word, "how many", Post::comments.count(), |word, post| {
-        Box::pin(async move { Ok(many(on(word, &post).count().await?)) })
+        Box::pin(async move { Ok(Some(many(on(word, &post).count().await?))) })
     })
     .await?;
     let some = Post::comments.filter(pinned()).count();
     holds(word, "how many of some", some, |word, post| {
         Box::pin(async move {
             let pinned = on(word, &post).filter(Comment::pinned_by.is_not_null());
-            Ok(many(pinned.count().await?))
+            Ok(Some(many(pinned.count().await?)))
         })
     })
     .await?;
     holds(word, "how many of a page", page().count(), |word, post| {
-        Box::pin(async move { Ok(many(page_on(word, &post).count().await?)) })
+        Box::pin(async move { Ok(Some(many(page_on(word, &post).count().await?))) })
     })
     .await?;
     let sum = page().aggregate(Comment::id.sum());
@@ -298,7 +302,7 @@ async fn every_value(word: Word) -> Result<(), RepoError> {
                 return Ok(None);
             };
             let siblings = reached::<Post>(word).filter(Post::author_id.eq(author.id));
-            Ok(many(siblings.count().await?))
+            Ok(Some(many(siblings.count().await?)))
         })
     })
     .await?;
@@ -308,7 +312,7 @@ async fn every_value(word: Word) -> Result<(), RepoError> {
             let mut sum = None;
             for comment in on(word, &post).all().await? {
                 let count = many(replies(word, &comment).count().await?);
-                sum = Some(sum.unwrap_or(0) + count.unwrap_or(0));
+                sum = Some(sum.unwrap_or(0) + count);
             }
             Ok(sum)
         })
@@ -334,11 +338,7 @@ async fn a_value_of_a_relation_is_what_a_select_of_its_rows_answers() {
     let mut lab = Lab::holding(BLOG).await;
     lab.execute(REPLIES).await;
     for (place, caller) in CALLERS.into_iter().enumerate() {
-        let words: &[Word] = match caller() {
-            For::Caller(_) => &[Word::Scoped, Word::Tombstones, Word::Unscoped],
-            _ => &[Word::Unscoped],
-        };
-        for word in words {
+        for word in words(&caller()) {
             let held = unit(lab.pool(), caller(), every_value(*word)).await;
             assert!(held.is_ok(), "{place}: {word:?}: {held:?}");
         }
@@ -772,12 +772,8 @@ fn named_any_case() -> Expression<Post, Option<String>> {
 async fn a_value_of_a_row_joined_beside_is_read_off_it() {
     let lab = Lab::holding(BLOG).await;
     for caller in CALLERS {
-        let words: &[Word] = match caller() {
-            For::Caller(_) => &[Word::Scoped, Word::Tombstones, Word::Unscoped],
-            _ => &[Word::Unscoped],
-        };
         let read = unit(lab.pool(), caller(), async {
-            for word in words {
+            for word in words(&caller()) {
                 let named = |asked: &RepoSelect<Post, (Post, Option<Author>)>| {
                     let sent = asked.clone().statement()?;
                     Ok::<_, RepoError>(sent.text().matches("\"author\" AS").count())

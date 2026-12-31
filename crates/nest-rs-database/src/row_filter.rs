@@ -5,9 +5,11 @@ use std::slice;
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::Node;
+use crate::criteria::NOT_ANSWERED;
 use crate::entity::EntityInfo;
 use crate::erased_condition::ErasedCondition;
-use crate::value::Value;
+use crate::expression::Expr;
+use crate::value::{SqlType, Value};
 
 /// Which rows of a table a statement reaches, and what those a write leaves meet: what every
 /// function writing the name of one asks for, so that none is read, joined or written without it.
@@ -177,6 +179,12 @@ impl RowFilter {
         let left = left.unwrap_or_else(|| self.own.clone());
         (self, left)
     }
+}
+
+/// No row: what an order of a union reaches, its sides being done with their rows once they answered.
+pub(crate) fn answered_alone(_: &'static EntityInfo) -> ErasedCondition {
+    let refused = Value::Refused(SqlType::Bool, NOT_ANSWERED);
+    ErasedCondition(Node::Holds(Expr::Value(refused)))
 }
 
 /// Nothing beside being live: what a relation of an unscoped statement reaches, and one of a

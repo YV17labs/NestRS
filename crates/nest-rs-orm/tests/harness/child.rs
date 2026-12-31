@@ -125,6 +125,11 @@ impl Running {
     /// handle it, the main one in an app, where libtest gives a test one of its own. A thread that test
     /// starts takes its name, so it is the first of that name; before it, the main one.
     pub(crate) fn signal(&self, name: &str) {
+        assert!(self.signalled(name), "SIG{name} was delivered");
+    }
+
+    /// The same, and whether it was still there to be sent it.
+    pub(crate) fn signalled(&self, name: &str) -> bool {
         let tasks = std::fs::read_dir(format!("/proc/{}/task", self.0.id())).expect("it runs");
         let named_as_a_test = tasks.map(|task| task.expect("a thread")).filter(|task| {
             let named = std::fs::read_to_string(task.path().join("comm"));
@@ -140,7 +145,7 @@ impl Running {
             .arg(thread.to_string())
             .status()
             .expect("`kill` runs");
-        assert!(sent.success(), "SIG{name} was delivered");
+        sent.success()
     }
 }
 

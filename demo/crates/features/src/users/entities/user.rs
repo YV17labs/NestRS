@@ -1,4 +1,5 @@
 use nest_rs::core::Secret;
+use nest_rs::pipes::Trim;
 use nest_rs::seaorm::expose;
 use sea_orm::entity::prelude::*;
 
@@ -27,9 +28,9 @@ pub struct Model {
     pub id: Uuid,
     #[expose(nullable)]
     pub org_id: Uuid,
-    #[expose(input(create, update), validate(length(min = 1)))]
+    #[expose(input(create, update), pipe(Trim), validate(length(min = 1)))]
     pub name: String,
-    #[expose(input(create, update), validate(email), nullable)]
+    #[expose(input(create, update), pipe(Trim), validate(email), nullable)]
     pub email: String,
     pub role: UserRole,
     pub password_hash: Option<Secret<String>>,
@@ -49,7 +50,18 @@ pub struct Model {
 
 #[cfg(test)]
 mod tests {
+    use nest_rs::pipes::validator::Validate;
+
     use super::*;
+
+    #[test]
+    fn a_name_of_spaces_is_refused_and_a_padded_email_is_the_email() {
+        let sent = serde_json::json!({ "name": "   ", "email": " ada@example.com " });
+        let create: CreateUser = serde_json::from_value(sent).expect("the user decodes");
+        assert_eq!(create.email, "ada@example.com");
+        let refused = create.validate().expect_err("a name of spaces is no name");
+        assert_eq!(refused.field_errors().keys().collect::<Vec<_>>(), [&"name"]);
+    }
 
     #[test]
     fn debug_redacts_the_password_hash() {

@@ -232,6 +232,7 @@ Each field declares what it opens:
 | `#[expose]` | any column | read-only on the wire; with none, hidden from every transport |
 | `#[expose(input(create, update))]` | a scalar column, but the key and [a stamped one](#stamping-timestamps) | in the inputs named, and on the wire: a writable field is always readable |
 | `#[expose(validate(…))]` | a column an input carries | a [`validator`](https://docs.rs/validator) rule on the input's field |
+| `#[expose(pipe(…))]` | a column an input carries | [the pipes](/pipes/#normalizing-a-field) the input's field runs before its rules |
 | `#[expose(default = …)]` | a column no create input carries | the value an insert leaving it unset stores |
 | `#[expose(nullable)]` | a column of a type with no null | a grant on `Read` may withhold it: the field is nullable in every schema |
 | `#[expose(complexity = …)]` | a field or a relation | its [GraphQL cost](/graphql/#scoring-a-field-yourself), read under `graphql` and accepted without it |
@@ -492,13 +493,16 @@ Such an entity exposes no relation, which the build without the flag refuses.
 ## Taking input
 
 `input(create)` and `input(update)` place a field in the generated
-`Create<Name>` and `Update<Name>`, and `validate(...)` copies its rule there:
+`Create<Name>` and `Update<Name>`. `validate(...)` copies its rule there, and `pipe(...)` the
+[pipes](/pipes/#normalizing-a-field) that run before it:
 
-```rust title="crates/features/src/posts/entity.rs"
-#[expose(input(create, update), validate(length(min = 1)))]
-pub title: String,
+```rust title="crates/features/src/users/entities/user.rs"
+use nest_rs::pipes::Trim;
 
-#[expose(input(create, update), validate(email))]
+#[expose(input(create, update), pipe(Trim), validate(length(min = 1)))]
+pub name: String,
+
+#[expose(input(create, update), pipe(Trim), validate(email))]
 pub email: String,
 ```
 
@@ -508,7 +512,7 @@ service never sees an invalid one, by the rules of the
 [`validator`](https://docs.rs/validator) crate: `length`, `email`, `range`,
 `url`. A relation is no input: take its foreign-key column, `org_id`.
 
-A rule on a column no input carries is a compile error, since nothing would check
+A rule or a pipe on a column no input carries is a compile error, since nothing would run
 it. So is `input` on the primary key, which no generated input sets: a key the
 caller chooses is taken by a `CreateModel` of your own.
 

@@ -992,9 +992,9 @@ column reads `null` in their rows. So the column has to be one the wire can answ
 pub id: Uuid,
 #[expose(nullable)]
 pub org_id: Uuid,
-#[expose(input(create, update), validate(length(min = 1)))]
+#[expose(input(create, update), pipe(Trim), validate(length(min = 1)))]
 pub name: String,
-#[expose(input(create, update), validate(email), nullable)]
+#[expose(input(create, update), pipe(Trim), validate(email), nullable)]
 pub email: String,
 ```
 

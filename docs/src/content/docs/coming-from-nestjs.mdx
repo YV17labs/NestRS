@@ -64,6 +64,7 @@ outside the caller's org answers `403`, an absent one `404`.
 | `@Get(':id')`, `@Get('files/*path')` | `#[get("/{id}")]`, `#[get("/files/{*path}")]`, in [path templating](/http/#writing-a-route-template) |
 | `CanActivate` | the `Guard` trait and `#[use_guards(...)]` |
 | DTO and `class-validator` | `#[expose(validate(...))]` on the entity's column |
+| `@Transform(({ value }) => value.trim())` | [`#[pipe(Trim)]`](/pipes/#normalizing-a-field) on the field, `pipe(Trim)` on the column |
 | `@Param('id')`, `@Query()`, `@Body()` | the parameter's type: `Path<Uuid>`, `Query<F>`, `Json<T>` |
 | `@ApiProperty()`, `@Field()` | one `#[expose]` on the column |
 | `@Inject('TOKEN')` | `Arc<dyn Trait>`, the provider listed `as dyn Trait` |
@@ -407,9 +408,9 @@ One line replaces the entity's, `@ApiProperty()`'s and `@Field()`'s copies:
 #[sea_orm(table_name = "user")]
 pub struct Model {
     // …
-    #[expose(input(create, update), validate(length(min = 1)))]
+    #[expose(input(create, update), pipe(Trim), validate(length(min = 1)))]
     pub name: String,
-    #[expose(input(create, update), validate(email), nullable)]
+    #[expose(input(create, update), pipe(Trim), validate(email), nullable)]
     pub email: String,
     pub role: UserRole,
     // …

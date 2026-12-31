@@ -124,7 +124,7 @@ impl Source {
                     "Interceptor" => Role::Interceptor,
                     "ExceptionFilter" => Role::ExceptionFilter,
                     "GlobalPipe" => Role::Pipe,
-                    "Pipe" => Role::ArgumentPipe,
+                    "Pipe" | "FieldPipe" => Role::ArgumentPipe,
                     "Strategy" => Role::Strategy,
                     _ => return None,
                 };

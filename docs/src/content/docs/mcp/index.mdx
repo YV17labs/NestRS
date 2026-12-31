@@ -440,24 +440,24 @@ is the framework's own for that reason, with rmcp's shape and schema.
 
 ### Transforming arguments
 
-A pipe runs over the arguments inside `Parameters`, once they passed their
-rules:
+An argument names [the pipes](/pipes/#normalizing-a-field) that clean it, before its rules
+judge it:
 
-```rust title="crates/features/src/posts/mcp/tool.rs"
-use nest_rs::pipes::Piped;
+```rust title="crates/features/src/posts/dtos/post_slug.rs"
+use nest_rs::core::input;
+use nest_rs::pipes::{Lowercase, Trim};
 
-#[tool(description = "Return a published post's summary, its slug normalized first.")]
-#[public(Read, post::Entity)]
-async fn post_by_slug(
-    &self,
-    Parameters(Piped(args)): Parameters<Piped<NormalizeSlug>>,
-) -> Result<String, ServiceError> {
-    Ok(self.svc.by_slug(&args.slug).await?.summary())
+#[input]
+pub struct PostSlugDto {
+    /// The slug the post is published under.
+    #[pipe(Trim, Lowercase)]
+    #[validate(length(min = 1))]
+    pub slug: String,
 }
 ```
 
-`Parameters<Piped<P>>` is the order the protocol decodes in: the arguments, then
-the [pipe](/pipes/).
+A [pipe of your own](/pipes/#writing-a-pipe) over all the arguments goes inside `Parameters`,
+`Parameters<Piped<P>>`, and runs once they passed their rules.
 
 ### Answering structured content
 

@@ -38,7 +38,7 @@ pub fn held_rules(
             judged.extend(refusals.handle(schema(root, &rule, decorator)));
         }
     }
-    for rule in rules(&item.attrs) {
+    for rule in words(&item.attrs, "validate") {
         if rule.path().is_ident("nest_all_fields") {
             let why = format!(
                 "{decorated}: every field is held to the rules its type declares: take \
@@ -80,7 +80,7 @@ pub fn held_rules(
                 const _: () = if #declared { ::core::panic!(#runs) } else { ::core::panic!(#none) };
             });
         }
-        let rules = rules(&field.attrs);
+        let rules = words(&field.attrs, "validate");
         for rule in &rules {
             refuse_context(rule, &decorated, &mut refusals);
         }
@@ -228,7 +228,7 @@ fn refuse_conditional(attrs: &[Attribute], decorated: &str, refusals: &mut Refus
 fn take_rules(attrs: &mut [Attribute], word: &str) -> Vec<Meta> {
     let mut taken = Vec::new();
     for attr in attrs {
-        let said = rules(std::slice::from_ref(attr));
+        let said = words(std::slice::from_ref(attr), "validate");
         let (named, kept): (Vec<_>, Vec<_>) = said
             .into_iter()
             .partition(|rule| rule.path().is_ident(word));
@@ -240,10 +240,10 @@ fn take_rules(attrs: &mut [Attribute], word: &str) -> Vec<Meta> {
     taken
 }
 
-/// Every rule the `#[validate(…)]` among `attrs` say. What `validator` alone can refuse is left
-/// to it.
-fn rules(attrs: &[Attribute]) -> Vec<Meta> {
-    let said = attrs.iter().filter(|attr| attr.path().is_ident("validate"));
+/// Every word the `#[<named>(…)]` among `attrs` say, a `validate`'s rules. What the derive reading
+/// them alone can refuse is left to it.
+pub(crate) fn words(attrs: &[Attribute], named: &str) -> Vec<Meta> {
+    let said = attrs.iter().filter(|attr| attr.path().is_ident(named));
     let said = said.filter_map(|attr| {
         attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
             .ok()

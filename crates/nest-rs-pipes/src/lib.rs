@@ -4,6 +4,9 @@
 //!   an argument and the handler, bound as [`Piped`] on every edge: `Piped<P>`
 //!   where the edge decodes the argument itself, `Piped<P, Json<T>>` over an
 //!   HTTP extractor.
+//! - **[`FieldPipe`]** — a [`Pipe`] that keeps the value's type and refuses
+//!   nothing, which a field of an `#[input]` names, `#[pipe(Trim)]`, to be
+//!   normalized before its rules run.
 //! - **[`GlobalPipe`]** — a provider registered once for the whole app, run
 //!   after Guards and before the handler — the
 //!   [`LayerKind::Pipe`](nest_rs_core::LayerKind) slot.
@@ -33,7 +36,7 @@ mod validate;
 
 pub use error::PipeError;
 pub use global::{ArgumentKind, GlobalPipe};
-pub use pipe::Pipe;
+pub use pipe::{FieldPipe, Pipe};
 pub use piped::{Decoded, PipeOver, Piped, Source};
 pub use pipes::{
     Lowercase, Parse, ParseArray, ParseBool, ParseFloat, ParseInt, ParseUuid, ParseUuidV3,

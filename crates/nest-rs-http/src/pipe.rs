@@ -90,6 +90,7 @@ mod tests {
 
     use http::{StatusCode, header};
     use nest_rs_pipes::__private::rules::{HeldRules, HeldRun as _};
+    use nest_rs_pipes::Uppercase;
     use serde::{Deserialize, Serialize};
 
     use super::*;
@@ -147,16 +148,6 @@ mod tests {
         assert_eq!(Query(7).into_value(), 7);
         assert_eq!(Form(8).into_value(), 8);
         assert_eq!(Header("abc").into_value(), "abc");
-    }
-
-    struct ToUpper;
-
-    impl Pipe for ToUpper {
-        type In = String;
-        type Out = String;
-        fn transform(input: String) -> std::result::Result<String, PipeError> {
-            Ok(input.to_ascii_uppercase())
-        }
     }
 
     struct AlwaysReject;
@@ -263,7 +254,7 @@ mod tests {
 
     #[test]
     fn piped_pipes_the_extracted_value_and_binds_the_output() {
-        let Piped(shouted) = piped::<ToUpper, _>(Json("hello".to_owned())).expect("happy path");
+        let Piped(shouted) = piped::<Uppercase, _>(Json("hello".to_owned())).expect("happy path");
         assert_eq!(shouted, "HELLO");
     }
 

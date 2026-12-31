@@ -4,14 +4,17 @@
 //! validated there unasked, an optional one when it is given, and so is a
 //! `#[field_resolver]`'s, and one async-graphql carries as a `MaybeUndefined`
 //! or a `Json` for the value it holds, and one behind a pointer async-graphql
-//! decodes.
+//! decodes. A field of an input object is normalized by the pipes it names.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use async_graphql::{InputObject, MaybeUndefined, SimpleObject};
+use async_graphql::{
+    EmptyMutation, EmptySubscription, InputObject, InputObjectType, MaybeUndefined, Schema,
+    SimpleObject,
+};
 use nest_rs_core::{input, module};
 use nest_rs_graphql::{GraphqlModule, operations, resolver};
-use nest_rs_pipes::{ParseArray, Pipe, PipeError, Piped, Trim};
+use nest_rs_pipes::{Lowercase, ParseArray, Pipe, PipeError, Piped, Trim};
 use nest_rs_testing::TestApp;
 use validator::Validate;
 
@@ -45,6 +48,45 @@ struct AuthorInput {
 struct PostInput {
     author: AuthorInput,
     co_authors: Vec<Option<AuthorInput>>,
+}
+
+// No doc comment on either: a schema holds it.
+// Each field normalized by the pipes it names, whatever async-graphql decodes it from.
+#[input]
+#[derive(InputObject)]
+struct SignUpInput {
+    #[pipe(Trim, Lowercase)]
+    #[validate(email)]
+    email: String,
+    #[pipe(Trim)]
+    nickname: Option<String>,
+    #[pipe(Trim)]
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    city: MaybeUndefined<String>,
+    #[pipe(Trim)]
+    #[graphql(default)]
+    tags: Vec<String>,
+}
+
+#[input]
+#[derive(InputObject)]
+struct TeamInput {
+    members: Vec<SignUpInput>,
+}
+
+// The same fields, none naming a pipe.
+#[input]
+#[derive(InputObject)]
+#[graphql(name = "SignUpInput")]
+struct UnpipedInput {
+    email: String,
+    nickname: Option<String>,
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    city: MaybeUndefined<String>,
+    #[graphql(default)]
+    tags: Vec<String>,
 }
 
 #[derive(
@@ -102,6 +144,26 @@ impl PipeResolver {
     #[public]
     async fn posted(&self, input: PostInput) -> async_graphql::Result<String> {
         Ok(input.author.pen_name)
+    }
+
+    /// An input whose fields name their pipes.
+    #[query]
+    #[public]
+    async fn signed_up(&self, input: SignUpInput) -> async_graphql::Result<String> {
+        Ok(format!(
+            "{}|{:?}|{:?}|{}",
+            input.email,
+            input.nickname,
+            input.city,
+            input.tags.join(",")
+        ))
+    }
+
+    /// An input holding others whose fields name their pipes.
+    #[query]
+    #[public]
+    async fn first_member(&self, team: TeamInput) -> Option<String> {
+        team.members.into_iter().next().map(|member| member.email)
     }
 
     /// The same input, optional: validated when it is given.
@@ -309,6 +371,55 @@ async fn a_field_of_an_input_is_held_to_the_rules_of_its_type() {
     );
     let kept = post(["ada", "grace"]).await;
     assert_eq!(kept["data"]["posted"], "ada", "{kept}");
+}
+
+#[tokio::test]
+async fn a_field_naming_a_pipe_is_normalized_from_a_literal_and_from_a_variable() {
+    let app = boot().await;
+    let literal = r#"{ signedUp(input: { email: " Ada@X.com ", nickname: " a ", city: " b ", tags: [" c "] }) }"#;
+    let normalized = r#"ada@x.com|Some("a")|Value("b")|c"#;
+    let answered = crate::graphql_answer(&app, literal).await;
+    assert_eq!(answered["data"]["signedUp"], normalized, "{answered}");
+
+    let asked = serde_json::json!({
+        "query": "query($input: SignUpInput!) { signedUp(input: $input) }",
+        "variables": { "input": {
+            "email": " Ada@X.com ", "nickname": " a ", "city": " b ", "tags": [" c "],
+        } },
+    });
+    let sent = app.http().post("/graphql").body_json(&asked).send().await;
+    let answered = sent.json().await.value().deserialize::<serde_json::Value>();
+    assert_eq!(answered["data"]["signedUp"], normalized, "{answered}");
+
+    let nested = r#"{ firstMember(team: { members: [{ email: " Ada@X.com " }] }) }"#;
+    let answered = crate::graphql_answer(&app, nested).await;
+    assert_eq!(answered["data"]["firstMember"], "ada@x.com", "{answered}");
+
+    let absent = r#"{ signedUp(input: { email: "ada@x.com", nickname: null }) }"#;
+    let answered = crate::graphql_answer(&app, absent).await;
+    let read = "ada@x.com|None|Undefined|";
+    assert_eq!(answered["data"]["signedUp"], read, "{answered}");
+}
+
+#[test]
+fn a_field_naming_a_pipe_keeps_its_place_in_the_schema() {
+    fn written<T: InputObjectType + 'static>() -> String {
+        struct Asked<T>(std::marker::PhantomData<T>);
+
+        #[async_graphql::Object(name = "Query")]
+        impl<T: InputObjectType + 'static> Asked<T> {
+            async fn asked(&self, input: T) -> bool {
+                drop(input);
+                true
+            }
+        }
+
+        let query = Asked::<T>(std::marker::PhantomData);
+        Schema::new(query, EmptyMutation, EmptySubscription).sdl()
+    }
+    let piped = written::<SignUpInput>();
+    assert!(piped.contains("input SignUpInput {"), "{piped}");
+    assert_eq!(piped, written::<UnpipedInput>());
 }
 
 #[tokio::test]

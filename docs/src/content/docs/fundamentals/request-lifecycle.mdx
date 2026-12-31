@@ -46,7 +46,7 @@ in one order, whatever the edge.
 | 4 | **The guard stage** | the global, host and method guards, then the `#[authorize]` class gate; a refusal is answered here |
 | 5 | **Exception filters** | the method's, the host's, then the app's |
 | 6 | **The handler stage** | the interceptors: the app's list, the host's, then the method's |
-| 7 | **The tail** | the global pipes, the rules of every value each decoded argument carries, the per-argument pipes, the handler, then the reply |
+| 7 | **The tail** | the global pipes, the decoding, which runs [each field's pipes](/pipes/#normalizing-a-field), then the rules of every value it carries, the per-argument pipes, the handler, then the reply |
 
 Every layer reads the unit through one [execution
 context](/fundamentals/execution-context/), and every stage logs under one
@@ -138,7 +138,7 @@ and each has its name:
 | See every answer, refusals and `404`s included | an interceptor [at the unit stage](/fundamentals/interceptors/#running-at-the-unit-stage) |
 | Block a request before any handler runs: an API key, a rate limit | a [guard](/guards/#deciding-at-the-http-request-alone) |
 | Attach a value the handler reads | a [guard attaching it](/guards/#attaching-a-value) |
-| Parse or normalize the input | a [pipe](/pipes/) |
+| Parse the input, or normalize it | a [pipe](/pipes/), on the argument or [on a field](/pipes/#normalizing-a-field) |
 | Open a database transaction | nothing to write: importing the binding runs every request as a [unit of work](/database/) |
 | Stamp a correlation id | nothing to write: every unit runs under a [W3C trace](/fundamentals/correlation/), and a hand-stamped id correlates with nothing the logs hold |
 | CORS, TLS, body limits, security headers | the transport, on [`HttpConfig`](/http/#configuration) |

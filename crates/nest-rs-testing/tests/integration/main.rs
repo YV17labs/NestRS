@@ -24,6 +24,7 @@ mod endpoint_guards;
 mod env_cascade;
 mod exception_filters;
 mod fail_secure_boot;
+mod field_pipes;
 mod graphql;
 mod guard_markers;
 mod guards;

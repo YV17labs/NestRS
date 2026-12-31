@@ -69,6 +69,7 @@ before the body: a post the caller may not update answers `403`.
 | a facade, `app()` | an injected field [the boot checks](/fundamentals/providers/#the-access-graph) |
 | middleware | a guard, an interceptor or a pipe, [by role](/fundamentals/request-lifecycle/#where-a-middleware-lands) |
 | `FormRequest` | an [`#[input]` struct](/pipes/#validating-input) taken as `Json<T>` |
+| `prepareForValidation()`, the `TrimStrings` middleware | [`#[pipe(Trim)]`](/pipes/#normalizing-a-field) on each field to normalize |
 | an Eloquent model, `#[Fillable]` or `$fillable` | [an entity](/seaorm/#declaring-an-entity) under `#[expose]`, `input(create, update)` |
 | `#[Hidden]` or `$hidden`, an API resource | no `#[expose]`, or the policy's [`.fields`](/authz/#masking-a-reply) |
 | a global scope | [a grant's `.when`](/authz/#filtering-rows) |
@@ -162,9 +163,11 @@ The rules sit on the type, and the handler takes it:
 
 ```rust title="crates/features/src/posts/dtos/schedule_post.rs"
 use nest_rs::core::input;
+use nest_rs::pipes::Trim;
 
 #[input]
 pub struct SchedulePostDto {
+    #[pipe(Trim)]
     #[validate(length(min = 1, max = 120))]
     pub title: String,
     #[validate(url)]
@@ -208,7 +211,7 @@ One struct declares the table, the inputs and the wire type:
 #[sea_orm(table_name = "post")]
 pub struct Model {
     // …
-    #[expose(input(create, update), validate(length(min = 1, max = 200)))]
+    #[expose(input(create, update), pipe(Trim), validate(length(min = 1, max = 200)))]
     pub title: String,
     // …
     pub deleted_at: Option<DateTimeWithTimeZone>,

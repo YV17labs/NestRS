@@ -1,7 +1,9 @@
 use nest_rs::core::{Secret, input};
+use nest_rs::pipes::Trim;
 
 #[input]
 pub struct LoginDto {
+    #[pipe(Trim)]
     #[validate(email)]
     pub email: String,
     #[validate(length(min = 8, max = 1024))]
@@ -48,11 +50,12 @@ mod tests {
     }
 
     #[test]
-    fn a_login_decodes_the_password_it_was_sent() {
+    fn a_login_decodes_the_password_it_was_sent_and_the_email_without_its_spaces() {
         let login: LoginDto =
-            serde_json::from_str(r#"{"email":"alice@example.com","password":"longenough"}"#)
+            serde_json::from_str(r#"{"email":" alice@example.com ","password":" longenough "}"#)
                 .expect("the login decodes");
-        assert_eq!(login.password.expose_secret(), "longenough");
+        assert_eq!(login.password.expose_secret(), " longenough ");
+        assert_eq!(login.email, "alice@example.com");
     }
 
     #[test]

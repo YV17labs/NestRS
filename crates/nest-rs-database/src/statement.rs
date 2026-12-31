@@ -244,8 +244,10 @@ impl Statement {
         byte.map_or(self.text.len(), |(byte, _)| byte)
     }
 
-    /// `met`, naming the field of the column it points at, or the entity of the table.
+    /// `met`, naming the field of the column it points at, or the entity of the table; and the table
+    /// this is on, where the server named nothing.
     pub(crate) fn located(&self, met: EngineError) -> EngineError {
+        let met = met.on(self.collection);
         let Some((bound, at)) = self.bound.as_ref().zip(met.at) else {
             return met;
         };

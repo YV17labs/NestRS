@@ -65,7 +65,7 @@ async fn a_refusal_says_its_code_and_the_names_of_the_schema_and_no_value() {
         (
             write("DO $$ BEGIN RAISE 'for %', lower('MARKED-ROW'); END $$"),
             ErrorClass::Refused,
-            "database error P0001",
+            "database error P0001 on table \"notes\"",
         ),
         (
             // Cancelled by itself, and only under the bound the pool set.
@@ -75,7 +75,7 @@ async fn a_refusal_says_its_code_and_the_names_of_the_schema_and_no_value() {
                  END IF; END $$",
             ),
             ErrorClass::Cancelled,
-            "database error 57014",
+            "database error 57014 on table \"notes\"",
         ),
         (
             write("SELECT pg_terminate_backend(pg_backend_pid())"),

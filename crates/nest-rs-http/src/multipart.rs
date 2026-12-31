@@ -165,6 +165,10 @@ type Dropped = Arc<Mutex<Option<multer::Field<'static>>>>;
 impl Multipart {
     /// The next part, or `None` past the last; a part not read whole is
     /// skipped once dropped.
+    ///
+    /// The parts are one body, read in its order: the next one asked for while
+    /// the one before is still held is the handler's mistake, and answers the
+    /// opaque `500`.
     pub async fn next_field(&mut self) -> Result<Option<Field>> {
         let part = poll_fn(|cx| {
             ready!(self.poll_skipped(cx))?;
@@ -304,6 +308,8 @@ fn boundary_of<'a>(media: &MediaType<'a>) -> std::result::Result<Cow<'a, str>, B
 fn by_kind(refused: multer::Error) -> MultipartError {
     use multer::Error as Refused;
     let said = match refused {
+        // The one refusal that is the reader's, not the body's.
+        Refused::LockFailure => return MultipartError::PartHeld,
         Refused::UnknownField { .. } => "a part the form does not take",
         Refused::IncompleteFieldData { .. } => "a part's data ends before its boundary",
         Refused::IncompleteHeaders => "a part's headers end before their blank line",
@@ -656,6 +662,22 @@ mod tests {
         assert!(most <= READ_AHEAD + FRAME, "{most} bytes held at once");
         let part = part.expect("parts").expect("a last part");
         assert_eq!(part.bytes().await.expect("a part"), "aaa");
+    }
+
+    /// The reader's own mistake is the server's failure, saying what to write.
+    #[tokio::test]
+    async fn the_next_part_asked_for_while_one_is_held_is_our_500() {
+        let mut form = parts("multipart/form-data; boundary=x", FORM)
+            .await
+            .unwrap();
+        let held = form.next_field().await.unwrap().unwrap();
+        let refused = form.next_field().await.unwrap_err();
+        assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let said = nest_rs_core::error_message(&refused);
+        assert!(said.contains("read it or drop it"), "{said}");
+        drop(held);
+        let file = form.next_field().await.unwrap().unwrap();
+        assert_eq!(file.name(), Some("file"));
     }
 
     /// A stream read past its failure ends, so a reader that polls on never

@@ -25,7 +25,7 @@ use nest_rs_pipes::PipeError;
 use crate::client_ip::ClientOrigin;
 use crate::deadline::RequestDeadline;
 use crate::endpoint::{BoxEndpoint, Endpoint};
-use crate::error::{HttpError, Result, file};
+use crate::error::{HttpError, Result, body_refusal, file};
 use crate::guard_stage::denial_response;
 use crate::location::caller_uri;
 use crate::pipe::pipe_error;
@@ -366,8 +366,8 @@ fn failure_response(failure: &Failure) -> Response {
 }
 
 /// What a failure no layer answered renders: a refusal, a client error the
-/// framework names or a problem in its structured form, anything else the
-/// opaque `500`.
+/// framework names or a problem in its structured form, the request's own body
+/// that could not be read, anything else the opaque `500`.
 fn unanswered(failure: &Failure) -> Response {
     if let Some(denial) = failure.find::<Denial>() {
         return denial_response(denial);
@@ -386,7 +386,7 @@ fn unanswered(failure: &Failure) -> Response {
     if let Some(error) = failure.find::<HttpError>() {
         return error.rendered_ref();
     }
-    ProblemDetails::internal().into_response()
+    body_refusal(failure.error()).unwrap_or_else(|| ProblemDetails::internal().into_response())
 }
 
 #[cfg(test)]

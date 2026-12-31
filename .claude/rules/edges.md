@@ -244,7 +244,12 @@ guard, filter or interceptor loop of its own.
     Postgres cancelled at its bound among them (core's `Withheld` classes it
     once for every edge); a bare `Problem` withholds nothing. It is filed
     where the unit's answer is final, by the status the client is sent, so a
-    failure an exception filter answers `4xx` files nothing. `Problem`, `Code` and `ToProblem` are the
+    failure an exception filter answers `4xx` files nothing. On HTTP the
+    request's own body that could not be read, `/mcp`'s included, is the
+    client's failure: where the route states no status, and the chain it
+    failed with still holds that body's error, it answers `413`, `408` or
+    `400` and files nothing (`http/src/error.rs`, `body_refusal`).
+    `Problem`, `Code` and `ToProblem` are the
     one client-error contract: a `Problem` answers in the edge's standard
     form (a `code` member, `extensions.code`, `data.code` on WebSocket and
     MCP, its RFC 9457 `type` and `title` beside it), never with its detail

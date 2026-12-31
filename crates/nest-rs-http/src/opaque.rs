@@ -50,7 +50,7 @@
 //! A deliberate error a client can act on (a validation rejection, a `404`) is
 //! returned directly, as a `ProblemDetails`.
 
-use crate::error::HttpError;
+use crate::error::{HttpError, body_refusal};
 use crate::problem::ProblemDetails;
 
 /// Turn a failure the client must not read into one it may.
@@ -62,6 +62,10 @@ pub trait Opaque<T> {
     /// Hand the client the opaque `500` — [`ProblemDetails::internal`], its
     /// `code` and no `detail` — keeping the real error for the operator's
     /// line, which the edge files naming the route once it is the answer.
+    ///
+    /// Where what failed is reading the request's own body, streamed into a
+    /// store say, the client broke it and is told so: `413`, `408` or `400`,
+    /// with no line, as an extractor answers it.
     fn opaque(self) -> Result<T, HttpError>;
 }
 
@@ -71,9 +75,14 @@ where
 {
     fn opaque(self) -> Result<T, HttpError> {
         self.map_err(|err| {
-            // The document every undescribed server failure answers, so the shape
-            // gives nothing away.
-            HttpError::from(ProblemDetails::internal()).withholding(nest_rs_core::boxed_error(err))
+            let failure = nest_rs_core::boxed_error(err);
+            let answer = match body_refusal(&*failure) {
+                Some(refusal) => HttpError::from_response(refusal),
+                // The document every undescribed server failure answers, so the
+                // shape gives nothing away.
+                None => HttpError::from(ProblemDetails::internal()),
+            };
+            answer.withholding(failure)
         })
     }
 }

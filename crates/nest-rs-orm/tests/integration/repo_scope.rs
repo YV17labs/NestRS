@@ -232,13 +232,22 @@ async fn what_a_relation_adds_up_fails_where_a_row_of_it_does() {
             of(Line::parent.select(Line::total))?,
             lines().order_by(Line::each.gt(1).desc()).statement()?,
             lines().order_by(Line::total.gt(1).desc()).statement()?,
+            // What integers add up to is cast, which fails past an `i64`.
+            of(Line::within.aggregate(Line::id.sum()))?,
+            of(Line::parent.select(Line::within.aggregate(Line::total.sum())))?,
+            lines()
+                .order_by(Line::within.aggregate(!Line::id.sum().gt(1)).desc())
+                .statement()?,
         ])
     });
     let shielded = asked.await.expect("statements").map(|asked| {
         let text = unqualified(asked.text());
         text.contains(r#"CASE WHEN t1."org_id" = "#)
     });
-    assert_eq!(shielded, [true, true, true, false, false, true, false]);
+    let expected = [
+        true, true, true, false, false, true, false, true, true, true,
+    ];
+    assert_eq!(shielded, expected);
 }
 
 #[expect(dead_code, reason = "its statement is read, never a row")]

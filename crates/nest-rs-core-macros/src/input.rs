@@ -2,7 +2,7 @@
 //! and `JsonSchema` routed through `nest_rs_core`, plus
 //! `#[serde(deny_unknown_fields)]`.
 
-use nest_rs_codegen::__private::{item_shape, worded_rules};
+use nest_rs_codegen::__private::{held_rules, item_shape, worded_rules};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
@@ -60,6 +60,7 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
         return refuse_shape(&item, shape).to_compile_error();
     }
 
+    let root = quote!(::nest_rs_core::__private);
     let mut messages = TokenStream2::new();
     let attrs = item.fields.iter_mut().flat_map(|field| &mut field.attrs);
     for attr in attrs.chain(&mut item.attrs) {
@@ -76,6 +77,11 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
         }
     }
 
+    let validate = match held_rules("input", &root, &mut item) {
+        Ok(validate) => validate,
+        Err(error) => return error.into_compile_error(),
+    };
+
     // A derive expands against the call site's prelude: without each `crate = `
     // override it emits `::serde::` and the DTO's crate must declare serde.
     quote! {
@@ -86,9 +92,14 @@ fn expand(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
             ::nest_rs_core::__private::schemars::JsonSchema,
         )]
         #[serde(crate = "::nest_rs_core::__private::serde", deny_unknown_fields)]
-        #[validate(crate = ::nest_rs_core::__private::validator)]
+        #[validate(
+            crate = ::nest_rs_core::__private::validator,
+            context = ::nest_rs_core::__private::rules::NoContext
+        )]
         #[schemars(crate = "::nest_rs_core::__private::schemars")]
         #item
+
+        #validate
 
         #messages
     }

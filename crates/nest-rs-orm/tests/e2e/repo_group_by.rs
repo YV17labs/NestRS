@@ -1,10 +1,11 @@
 //! Covers `src/repo_group_by.rs`: rows answered group by group.
 
+use nest_rs_authz::{Read, Update};
 use nest_rs_database::__private::{Date, Decimal, Expression, Rows, Statement};
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
 use nest_rs_orm_macros::{condition, expression};
 
-use crate::blog::{For, unit};
+use crate::blog::{For, ability, unit};
 use crate::lab::Lab;
 use crate::repo_aggregate::{PLANS, decimal, sales, seller, set, shopkeeper};
 use crate::sales::{SALES, Sale, Shop, Stage};
@@ -116,8 +117,10 @@ async fn a_group_is_fenced_where_a_row_may_fail_it() {
                     .group_by(Sale::weight)
                     .order_by(share().asc())
                     .statement(),
+                // A sum of integers is cast of the rows it adds up alone.
                 rows.group_by(Sale::stage)
                     .with(Sale::price.sum())
+                    .with(Sale::weight.sum())
                     .statement(),
             ]
         };
@@ -262,6 +265,50 @@ async fn what_a_group_adds_up_to_is_looked_for_in_a_select_as_in_a_list() {
         assert_eq!(having(refund().not_in(none())).await?.len(), 2);
         let some = || sales().filter(Sale::id.gt(0)).select(Sale::refund);
         assert_eq!(having(refund().not_in(some())).await?.len(), 0);
+        Ok(())
+    });
+    read.await.expect("their sales");
+}
+
+/// A lock looks in a select another way, which adds up nothing, and a select that groups inside leaves
+/// the groups around theirs.
+#[tokio::test]
+async fn a_group_looks_in_a_select_wherever_it_stands() {
+    let mut lab = Lab::new().await;
+    lab.execute(SALES).await;
+    let keeper = For::Caller(ability(|rules| {
+        rules.tenant(1).can((Read, Update), Sale);
+    }));
+    let read = unit(lab.pool(), keeper, async {
+        let three = || sales().filter(Sale::id.eq(3)).select(Sale::id);
+        let by_hand = || -> Expression<Rows<Sale>, i64> { expression!("count(*)" as i64) };
+        let count = || Sale::id.count();
+        // Three were sent, and one was packed.
+        for (asked, met) in [
+            (by_hand().is_in(three()), 3),
+            (!by_hand().is_in(three()), 1),
+            (by_hand().not_in(three()), 1),
+            (!by_hand().not_in(three()), 3),
+            (count().is_in(three()), 3),
+            (count().not_in(three()), 1),
+        ] {
+            let of_stage = Sale::stage.is_in(sales().group_by(Sale::stage).having(asked));
+            let locked = sales().filter(of_stage.clone()).for_update().all();
+            assert_eq!(locked.await?.len(), met);
+            let shared = sales().filter(of_stage.clone()).for_share().all();
+            assert_eq!(shared.await?.len(), met);
+            let paid = Repo::<Sale>::update_many(of_stage).set(Sale::paid, true);
+            assert_eq!(paid.await?, met as u64);
+        }
+        let of_a_stage = || {
+            let ids = sales().group_by(Sale::id);
+            ids.having(by_hand().is_in(sales().filter(Sale::id.eq(1)).select(Sale::id)))
+        };
+        let both = sales()
+            .group_by(Sale::stage)
+            .having(Sale::id.max().is_in(of_a_stage()))
+            .having(by_hand().not_in(three()));
+        assert_eq!(both.all().await?, [Stage::Packed]);
         Ok(())
     });
     read.await.expect("their sales");

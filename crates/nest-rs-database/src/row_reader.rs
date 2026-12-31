@@ -95,7 +95,7 @@ impl<'r> RowReader<'r> {
             return Ok(self.apart(read, true)?.pop());
         };
         self.related += 1;
-        // One there is was found by it. What is computed beside one that is not may be no null.
+        // Null where no row is joined, while a value computed beside it may not be.
         if matches!(self.held(by), Some(Value::Null(_))) {
             self.place += values;
             self.related += within;

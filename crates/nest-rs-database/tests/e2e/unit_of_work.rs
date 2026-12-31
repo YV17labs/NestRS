@@ -157,7 +157,7 @@ async fn an_atomic_block_rolls_back_alone_at_every_depth() {
     let database = notes().await;
     let (pool, logs, mut past) = (pool(database.url()), LogCapture::install(), 0);
 
-    unit(&pool, PerUnit, async {
+    let written = unit(&pool, PerUnit, async {
         write(&TAKEN).await?;
         let refused = atomic(async { Ok::<_, Failed>(write(&TAKEN).await?) }).await;
         assert!(matches!(refused, Err(Failed::Engine(_))));
@@ -172,10 +172,12 @@ async fn an_atomic_block_rolls_back_alone_at_every_depth() {
             Ok::<_, Failed>(())
         })
         .await?;
-        atomic(async { Ok::<_, Failed>(()) }).await
+        atomic(async { Ok::<_, Failed>(()) }).await?;
+        Ok::<_, Failed>(UnitTurn::to_read().await?.written())
     })
     .await
     .expect("the unit goes on past a block it answered for");
+    assert_eq!(written, 3, "what no block undid");
     assert_eq!(
         said(&logs, &mut past),
         [

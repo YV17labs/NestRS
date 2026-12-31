@@ -3064,18 +3064,24 @@ answered `Ok`. Correctness decided it: what may have landed is never replayed
   `ErrorData` and an async-graphql `Error` have no place to keep one.
 - **`ResilienceMiddleware` asks it too**: a request whose middleware below ended a
   write of its own in doubt is not sent again.
-- The breaker and an unfiltered fallback read the class as before: the database
-  that lost the answer did fail.
+- The breaker reads the class as before: the database that lost the answer did fail.
+- **No fallback answers it, whatever its filter**: a fallback answers in place of an
+  effect that did not happen, or makes it a second way.
+- **The run ends on `ResilienceError::InDoubt`**, in place of the timeout or the call's
+  own error, so no caller takes it for a `503` to ask again; its line says what the
+  attempt failed on. `Failed` kept could not say it: an attempt its timeout cut has no
+  `Err`. `Unsettled` could not either: nothing stands after one.
+- **An `Ok` stands over a doubt**, as a unit of work's does, and is the run's last.
 
 **Refused:** a class of its own beside `Unsent`. A class says what the dependency
 did, for three readers; this is one reader's, and a written key reads no class.
 
-**Limit, named:** an attempt the policy's own timeout cuts has no `Err` to read, so an
-`idempotent` method is sent again over what its block may have committed, or did: the
-timeout covers the block until its listeners have run, not only while it commits. A
-`Repo` write on the pool in a transaction of its own is the same while it commits.
+What an attempt its timeout cut may have committed, and how it is told:
+`deadline-order.md`, 2026-12-30.
 
-Held by `a_commit_in_doubt_ends_the_run_whatever_a_key_says`,
+Held by `an_attempt_that_left_a_commit_in_doubt_is_the_last_whatever_it_failed_on`,
+`no_key_sends_a_commit_in_doubt_again`,
+`a_run_ending_on_a_commit_in_doubt_is_never_handed_to_its_fallback`,
 `a_commit_in_doubt_below_is_a_failure_never_sent_again` for the middleware,
 `a_call_whose_commit_is_in_doubt_is_never_sent_again` over our own ORM and
 `a_call_whose_blocks_commit_is_in_doubt_is_never_sent_again` over SeaORM.

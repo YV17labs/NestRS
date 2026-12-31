@@ -18,4 +18,5 @@ mod harness;
 mod info;
 mod lint;
 mod new;
+mod process;
 mod scaffold;

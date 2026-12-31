@@ -119,21 +119,20 @@ const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives 
                          write has none";
 
 impl Sql {
-    /// The statement on `collection`, the table of `entity`, that `head` starts, which
-    /// `table.rs` alone writes. A row found by a write that changed while it was waited for is asked
-    /// again beside the row it was joined to, and never the one it points to since: nothing is joined
-    /// to it (`.claude/decisions/the-orm-walks-and-locks.md`). The rows a relation reaches from it are
-    /// held to `reaches`, wherever it says one, but in a select it holds and in a rule.
+    /// The statement on the table of `entity` that `head` starts, which `table.rs` alone writes. A row
+    /// found by a write that changed while it was waited for is asked again beside the row it was
+    /// joined to, and never the one it points to since: nothing is joined to it
+    /// (`.claude/decisions/the-orm-walks-and-locks.md`). The rows a relation reaches from it are held to
+    /// `reaches`, except inside a select it holds, or a rule, which say their own.
     pub(crate) fn starting(
         kind: Kind,
         entity: &'static EntityInfo,
-        collection: &'static str,
         reaches: Reaches,
         head: &'static str,
     ) -> Self {
         Self {
             kind,
-            collection,
+            collection: entity.table.name(),
             text: head.to_owned(),
             bound: Binding::of(entity),
             row: Row::Of(1),
@@ -174,6 +173,11 @@ impl Sql {
             row: self.row,
             at: self.text.len(),
         });
+    }
+
+    /// Say that it answers how many rows it wrote, before anything else.
+    pub(crate) fn tallied(&mut self) {
+        self.bound.tallied = true;
     }
 
     /// How many values each row it answers holds so far.
@@ -381,9 +385,11 @@ impl Sql {
         self.joined = around;
     }
 
-    /// Say that what is asked of the row read here is asked of its groups from now on.
-    pub(crate) fn groups(&mut self) {
-        self.grouped = Some(self.row);
+    /// What `write` writes, what is asked of the row read here being asked of its groups.
+    pub(crate) fn groups(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = self.grouped.replace(self.row);
+        write(self);
+        self.grouped = around;
     }
 
     /// Whether what is written here is asked of a group, and of no row.

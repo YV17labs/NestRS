@@ -8,15 +8,14 @@
 //! flags, never this library.
 
 #![expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "a command-line tool's output is its interface; tracing is for the apps it scaffolds"
-)]
-#![expect(
     clippy::exhaustive_enums,
     reason = "this library is not API: the semver policy covers the `nestrs` commands and flags"
 )]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
+
+// Above every other: its macros stand for std's below it.
+#[macro_use]
+mod print;
 
 pub mod lint;
 
@@ -51,6 +50,7 @@ mod expose;
 mod migration_list;
 mod naming;
 mod port;
+mod process;
 mod repository;
 mod scaffold;
 mod templates;

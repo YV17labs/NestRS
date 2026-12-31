@@ -15,12 +15,14 @@ use nest_rs_core::{
     App, Collecting, ContainerBuilder, ContestedDeclarationError, Continuation, Deadline, Module,
     Registering, RequestContinuation, hooks, injectable, module,
 };
+use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::with_job_executor;
 use nest_rs_database::{
     AtomicBlock, BACKEND_REMEDY, Executor, ExecutorScope, HeldPool, Holds, OpenUnit, OutboxKept,
-    Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, current_executor,
-    current_executor_scope, current_unit_of_work, provide_unit_of_work, run_unit,
+    Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, UnseenCommit,
+    current_executor, current_executor_scope, current_unit_of_work, provide_unit_of_work, run_unit,
 };
+use nest_rs_testing::LogCapture;
 
 const MESSAGE: Unit =
     nest_rs_core::__private::declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");
@@ -340,35 +342,76 @@ async fn a_success_the_binding_could_not_honour_becomes_the_edges_failure() {
     assert_eq!(answered, Err(why));
 }
 
+/// Whatever its rollback met, a failure is what the unit answers, but over a commit its own body
+/// left in doubt, which one line says where the driver has not.
 #[tokio::test]
-async fn a_failure_stands_unless_the_binding_says_its_writes_may_have_landed() {
-    let fail = |answer| async move {
+async fn a_failure_stands_unless_its_body_left_a_commit_in_doubt() {
+    #[derive(Clone, Copy, Debug)]
+    enum Leaves {
+        /// Every commit answered.
+        Nothing,
+        /// One nobody waited for, as its caller was cut.
+        Unseen,
+        /// One whose answer was lost, which its driver said.
+        Lost,
+    }
+
+    type Ran = Result<(), &'static str>;
+
+    async fn unit(answer: Settlement, body: impl Future<Output = Ran> + Send) -> Ran {
         let (binding, _) = Stub::answering(answer);
-        run_unit(
-            Some(&binding),
-            spec(ExecutorScope::Request),
-            async { Err::<(), _>("the handler's own failure") },
-            Result::is_ok,
-            |why| Err(why.reason),
-        )
+        let request = spec(ExecutorScope::Request);
+        run_unit(Some(&binding), request, body, Result::is_ok, |why| {
+            Err(why.reason)
+        })
         .await
+    }
+
+    const OWN: &str = "the handler's own failure";
+    let run = |answer, leaves, body: Ran| {
+        unit(answer, async move {
+            match leaves {
+                Leaves::Nothing => UnseenCommit::sent().answered(),
+                Leaves::Unseen => drop(UnseenCommit::sent()),
+                Leaves::Lost => UnseenCommit::sent().lost(),
+            }
+            tokio::task::yield_now().await;
+            body
+        })
     };
+    let logs = LogCapture::install();
     for answer in [
         Settlement::Settled,
         Settlement::Unhonoured(UnhonouredError::deterministic("rolled back")),
-        Settlement::Unhonoured(UnhonouredError::retryable("the rollback was lost")),
+        Settlement::Unhonoured(UnhonouredError::IN_DOUBT),
     ] {
-        assert_eq!(
-            fail(answer).await,
-            Err("the handler's own failure"),
-            "{answer:?}"
-        );
+        let ran = run(answer, Leaves::Nothing, Err(OWN)).await;
+        assert_eq!(ran, Err(OWN), "{answer:?}");
     }
-    assert_eq!(
-        fail(Settlement::Unhonoured(UnhonouredError::IN_DOUBT)).await,
-        Err(UnhonouredError::IN_DOUBT.reason),
-        "a failed unit whose commit went on past it is in doubt, never retried as a failure",
+    for leaves in [Leaves::Lost, Leaves::Unseen] {
+        let ran = run(Settlement::Settled, leaves, Ok(())).await;
+        assert_eq!(ran, Ok(()), "{leaves:?}: a success is the unit's word");
+    }
+    let ran = run(Settlement::Settled, Leaves::Lost, Err(OWN)).await;
+    assert_eq!(ran, Err(UnhonouredError::IN_DOUBT.reason));
+    assert!(logs.events_at(tracing::Level::ERROR).is_empty());
+    let ran = run(Settlement::Settled, Leaves::Unseen, Err(OWN)).await;
+    assert_eq!(ran, Err(UnhonouredError::IN_DOUBT.reason));
+    let line = logs.expect_one(
+        ORM,
+        "the unit failed over a commit it saw no answer to; its writes may have landed",
     );
+    assert_eq!(line.field("outcome").as_deref(), Some("in_doubt"));
+    assert_eq!(line.field("transport").as_deref(), Some("ws"));
+
+    // Held by its body still as it answers, as a timer holds the work it gave up on.
+    let commit = UnseenCommit::sent();
+    let holding = std::future::poll_fn(move |_| {
+        let _held = &commit;
+        std::task::Poll::Ready(Err(OWN))
+    });
+    let ran = unit(Settlement::Settled, holding).await;
+    assert_eq!(ran, Err(UnhonouredError::IN_DOUBT.reason));
 }
 
 /// A binding refusing what the spec asks — a policy it does not support.

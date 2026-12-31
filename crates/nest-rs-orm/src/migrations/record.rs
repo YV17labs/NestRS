@@ -53,18 +53,27 @@ impl Record {
     }
 }
 
-/// Whose the record `$record` is, where there is one, and whether that is this role's, or one of a
-/// role it was given. The rights of a superuser are not asked, or it would trust anyone's.
-macro_rules! owner {
-    ($record:literal) => {
-        concat!(
-            "\
+/// This role, and each it was given. The rights of a superuser are not asked, or it would trust
+/// what anyone made.
+macro_rules! mine {
+    () => {
+        "\
 WITH RECURSIVE mine (held) AS (
     SELECT oid FROM pg_catalog.pg_roles WHERE rolname OPERATOR(pg_catalog.=) CURRENT_USER
     UNION
     SELECT given.roleid FROM pg_catalog.pg_auth_members given
     JOIN mine ON given.member OPERATOR(pg_catalog.=) mine.held
 )
+"
+    };
+}
+
+/// Whose the record `$record` is, where there is one, and whether that is one of [`mine`].
+macro_rules! owner {
+    ($record:literal) => {
+        concat!(
+            mine!(),
+            "\
 SELECT pg_catalog.pg_get_userbyid(relowner)::pg_catalog.text,
        relowner OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT held FROM mine))
 FROM pg_catalog.pg_class
@@ -168,14 +177,22 @@ SELECT EXISTS (
             AND d.objid OPERATOR(pg_catalog.=) c.oid AND d.deptype OPERATOR(pg_catalog.=) 'e')
 )";
 
-/// Whether another schema than the session's holds a record, which `fresh` would drop unread.
-pub(crate) const OTHER_RECORD: &str = "\
-SELECT EXISTS (
-    SELECT FROM pg_catalog.pg_class
-    WHERE relkind OPERATOR(pg_catalog.=) ANY ('{r,p}')
-      AND relname OPERATOR(pg_catalog.=) 'nestrs_migrations'
-      AND (oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('nestrs_migrations')) IS NOT TRUE
-)";
+/// What reads the environments of each record another schema than the session's holds, null for one
+/// that is not this role's, which would run what its owner left there as this role.
+pub(crate) const OTHER_RECORDS: &str = concat!(
+    mine!(),
+    "\
+SELECT CASE WHEN c.relowner OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT held FROM mine))
+             AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+             AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
+    THEN pg_catalog.format('SELECT DISTINCT pg_catalog.to_jsonb(one.*) OPERATOR(pg_catalog.->>) \
+             ''environment''::pg_catalog.text FROM %I.nestrs_migrations one', n.nspname) END
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+WHERE c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p}')
+  AND c.relname OPERATOR(pg_catalog.=) 'nestrs_migrations'
+  AND (c.oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('nestrs_migrations')) IS NOT TRUE"
+);
 
 pub(crate) type Statement = Query<'static, Postgres, PgArguments>;
 

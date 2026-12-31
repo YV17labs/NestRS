@@ -131,6 +131,11 @@ pub fn module(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `validator` or `schemars` line), plus `#[serde(deny_unknown_fields)]`, so an
 /// unknown field on the wire (e.g. `is_admin: true`) is rejected at parse time.
 ///
+/// Each field is held to its own `#[validate(…)]` rules, then to those its type declares, at any
+/// depth through an `Option`, a list, a map, a pointer and a tuple, and the whole to its `schema`
+/// once they passed: `nested` is refused, and `skip` runs neither. A type that declares rules is
+/// refused where none of them would run, a map's key among others.
+///
 /// Each `#[validate(…)]` rule says what it refuses, quoting a bound the source writes and
 /// never one it reads; `message = "…"` says it otherwise, and `message = t!("…")` in each
 /// language of the app.

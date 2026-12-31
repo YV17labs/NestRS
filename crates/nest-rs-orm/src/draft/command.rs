@@ -5,32 +5,33 @@ use std::path::PathBuf;
 use super::answer::Answer;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Command {
-    /// The name of the first file.
-    pub(super) name: String,
-    /// The folder the files are written in.
-    pub(super) into: PathBuf,
-    pub(super) asks: Asks,
-}
-
-/// What it is to write.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Asks {
-    /// What the entities say and no migration makes, each question answered.
-    Draft(Vec<Answer>),
-    /// What one migration in place of them all is made of.
-    Squash,
+pub(super) enum Command {
+    /// Write what the entities say and no migration makes.
+    Draft {
+        /// The name of the first file.
+        name: String,
+        /// The folder the files are written in.
+        into: PathBuf,
+        answers: Vec<Answer>,
+    },
+    /// Say whether it would write one, and write none.
+    Check,
+    /// Write what one migration in place of them all is made of.
+    Squash { into: PathBuf },
 }
 
 /// What a word it does not take is answered: never quoted, since it may be a URL pasted with its
 /// password.
 pub(super) const TAKES: &str = "draft takes <name> --into <folder> [--squash | [--rename <old>=<new>]… \
                                 [--new <table>]… [--keep <what>]… [--drop <what>]… \
-                                [--reorder <what>]…]";
+                                [--reorder <what>]…], or --check alone";
 
 impl Command {
     pub(super) fn read(words: &[String]) -> Result<Self, &'static str> {
         let (name, flags) = words.split_first().ok_or(TAKES)?;
+        if name == "--check" && flags.is_empty() {
+            return Ok(Self::Check);
+        }
         let (mut into, mut squash, mut answers) = (None, false, Vec::new());
         let mut flags = flags.iter();
         while let Some(flag) = flags.next() {
@@ -54,16 +55,16 @@ impl Command {
         if name.is_empty() || name.starts_with('-') || !name.chars().all(plain) {
             return Err(TAKES);
         }
-        let asks = match (squash, answers.is_empty()) {
-            (false, _) => Asks::Draft(answers),
-            (true, true) => Asks::Squash,
-            (true, false) => return Err(TAKES),
-        };
-        Ok(Self {
-            name: name.clone(),
-            into: into.ok_or(TAKES)?,
-            asks,
-        })
+        let (name, into) = (name.clone(), into.ok_or(TAKES)?);
+        match (squash, answers.is_empty()) {
+            (false, _) => Ok(Self::Draft {
+                name,
+                into,
+                answers,
+            }),
+            (true, true) => Ok(Self::Squash { into }),
+            (true, false) => Err(TAKES),
+        }
     }
 }
 
@@ -100,10 +101,10 @@ mod tests {
             Answer::Reorder("state".into()),
             Answer::New("badge".into()),
         ];
-        let command = Command {
+        let command = Command::Draft {
             name: "add_slug".into(),
             into: "/tmp/a b".into(),
-            asks: Asks::Draft(answers),
+            answers,
         };
         assert_eq!(read, Ok(command));
     }
@@ -111,9 +112,14 @@ mod tests {
     #[test]
     fn a_squash_is_answered_nothing() {
         for words in [["--squash", "--into", "/a"], ["--into", "/a", "--squash"]] {
-            let command = read(&[&["schema"], &words[..]].concat()).expect("it is taken");
-            assert_eq!((command.into, command.asks), ("/a".into(), Asks::Squash));
+            let squash = Command::Squash { into: "/a".into() };
+            assert_eq!(read(&[&["schema"], &words[..]].concat()), Ok(squash));
         }
+    }
+
+    #[test]
+    fn a_check_is_asked_alone() {
+        assert_eq!(read(&["--check"]), Ok(Command::Check));
     }
 
     #[test]
@@ -127,6 +133,8 @@ mod tests {
             &["add_slug", "--into", "/tmp", "--into", "/tmp"],
             &["add_slug", "--into", "/tmp", "--rename", "title"],
             &["add_slug", "--into", "/tmp", "--squash", "--drop", "a"],
+            &["add_slug", "--into", "/tmp", "--check"],
+            &["--check", "--drop", "a"],
             &["add_slug", "--into", "/tmp", "postgres://user:secret@host"],
         ] {
             assert_eq!(read(words), Err(TAKES), "{words:?}");

@@ -146,8 +146,8 @@ macro_rules! orders {
 orders!(Column, Expression);
 
 impl<E> Condition<E> {
-    /// The rows that do not meet it first, one of which it is unknown being none that does:
-    /// `Author::posts.exists().asc()` puts first those of no post.
+    /// The rows that do not meet it first, an unknown among them: `Author::posts.exists().asc()` puts
+    /// first those of no post.
     pub fn asc(self) -> OrderBy<E, Said> {
         OrderBy::new(self.met(), false, "")
     }

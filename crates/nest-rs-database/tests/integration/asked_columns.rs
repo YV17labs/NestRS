@@ -301,8 +301,21 @@ fn a_text_asks_for_the_columns_it_names_by_hand() {
         ),
         (condition!("post.slug = 'a'"), &["post.slug"]),
         (
-            condition!("home_city = 'votes'"),
-            &["post.home_city", "post.votes"],
+            condition!("home_city = 'votes' OR 'it''s a slug, title' = 'b'"),
+            &["post.home_city"],
+        ),
+        (
+            condition!("'a' || slug = 'b' AND \"it's\" < title AND 'c' = home_city"),
+            &["post.slug", "post.title", "post.home_city"],
+        ),
+        // Nor is a type one.
+        (
+            condition!("title::votes = 'a' OR {Post::slug}:: \"title\" = 'b'"),
+            &["post.title", "post.slug"],
+        ),
+        (
+            condition!("(slug::votes).title > 1"),
+            &["post.slug", "post.title"],
         ),
         (condition!("slug_of(home) > 1 AND slugs = my_slug"), &[]),
         (
@@ -388,6 +401,12 @@ fn a_text_asks_the_rows_around_for_what_its_own_have_not() {
     }
     let both = || condition!("title = name");
     assert_eq!(beside(Comment::post, both()), ["post.title"]);
+    // Of each that has it, the row's own too: a lock reads the joined ones apart.
+    let mut asked = Criteria::new();
+    drop(Post::author.lengthen(ReadAs::new(Post::read), &mut asked));
+    asked.filter::<Post>(condition!("id = 1"));
+    let asked = named(&AskedColumns::of(Post::info(), &asked));
+    assert_eq!(asked, ["author.id", "post.id", "post.author_id"]);
     let authored = beside(Comment::post.with(Post::author), both());
     assert_eq!(authored, ["post.title", "author.name"]);
     let apart = beside(Author::posts, condition!("title = name"));

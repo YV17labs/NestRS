@@ -221,10 +221,11 @@ const run = async ({ feature, plan }, from) => {
   if (stopped(plan.stop)) return { ...outcome, status: 'stopped', notes: [plan.stop] }
 
   const tree = `.claude/worktrees/${slug}`
-  const inContainer = `docker exec -w ${MOUNT}/${tree} ${CONTAINER} sh -c 'J=$(( $(nproc) / ${width} )); [ "$J" -ge 2 ] || J=2; export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS="$J" NEXTEST_TEST_THREADS="$J" NEXTEST_STATUS_LEVEL=fail NEXTEST_FINAL_STATUS_LEVEL=fail NEXTEST_HIDE_PROGRESS_BAR=1; <command>'`
+  const target = `/home/vscode/target-${slug}`
+  const inContainer = `docker exec -w ${MOUNT}/${tree} ${CONTAINER} sh -c 'J=$(( $(nproc) / ${width} )); [ "$J" -ge 2 ] || J=2; export CARGO_TARGET_DIR="${target}" CARGO_BUILD_JOBS="$J" NEXTEST_TEST_THREADS="$J" NEXTEST_STATUS_LEVEL=fail NEXTEST_FINAL_STATUS_LEVEL=fail NEXTEST_HIDE_PROGRESS_BAR=1; <command>'`
   const workshop = `Your worktree is ${tree}, on the branch ${branch}: work nowhere else, and leave the main checkout as it is. Every cargo and just command runs as
 ${inContainer}
-(under demo/, from ${MOUNT}/${tree}/demo, so its target stays its own). A command reaching Postgres, Valkey or S3 — an e2e suite, \`just test\`, \`just ci\` — is written \`flock ${LIVE_LOCK} <command>\`.
+(under demo/, from ${MOUNT}/${tree}/demo). A command reaching Postgres, Valkey or S3 — an e2e suite, \`just test\`, \`just ci\` — is written \`flock ${LIVE_LOCK} <command>\`.
 Every commit is signed, since main refuses an unsigned one: after each commit, \`git cat-file commit HEAD\` holds a \`gpgsig\` header. One that does not stops your work, reported with the error, and is never retried unsigned.`
   let behaviour = plan.behaviour
   let docs = plan.docs
@@ -334,7 +335,7 @@ ${behaviour}`, { label: `read:${slug}`, phase: 'Document', schema: FINDINGS, ...
 ${listed(untrue)}`)
   }
 
-  const gate = await build('gate', 'Gate', `Your branch is reviewed and documented. Run the gate: flock ${LIVE_LOCK} just ci${[...plan.files].some(f => source(f).startsWith('demo/')) ? `, then demo's own from ${MOUNT}/${tree}/demo: just lint, then flock ${LIVE_LOCK} just test unit and flock ${LIVE_LOCK} just test e2e (a bare just test there lists its recipes and runs nothing; just lint needs this tree's own nestrs first on PATH, from cargo build -p nest-rs-cli)` : ''}. A red check is this change's: fix its cause, commit, and run the gate again until it is green; report done only then, with each command's summary line. Once green, remove the worktree's target directories (rm -rf target demo/target, in the container), and leave the worktree and its branch.`)
+  const gate = await build('gate', 'Gate', `Your branch is reviewed and documented. Run the gate: flock ${LIVE_LOCK} just ci${[...plan.files].some(f => source(f).startsWith('demo/')) ? `, then demo's own from ${MOUNT}/${tree}/demo: just lint, then flock ${LIVE_LOCK} just test unit and flock ${LIVE_LOCK} just test e2e (a bare just test there lists its recipes and runs nothing; just lint needs this tree's own nestrs first on PATH, from cargo build -p nest-rs-cli)` : ''}. A red check is this change's: fix its cause, commit, and run the gate again until it is green; report done only then, with each command's summary line. Once green, remove the worktree's target directory (rm -rf ${target}, in the container), and leave the worktree and its branch.`)
   if (!gate || !gate.done) return { ...outcome, status: 'red' }
   return { ...outcome, status: 'ready', head: gate.head, left_out: plan.left_out, behaviour }
 }

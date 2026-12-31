@@ -401,6 +401,44 @@ macro_rules! paged {
     }};
 }
 
+/// A side answers what its select does alone: a text where it is one, and else a refusal.
+#[tokio::test]
+async fn a_side_that_answers_no_text_is_refused_as_its_select_is() {
+    let mut lab = Lab::new().await;
+    lab.execute(LIBRARY).await;
+    lab.execute("CREATE TYPE mood AS ENUM ('sad'); CREATE DOMAIN tag AS text")
+        .await;
+    type Computed = fn() -> Expression<Song, String>;
+    let ways: [(&str, bool, Computed); 8] = [
+        ("a text", true, || {
+            expression!("{Song::title} || 'a'" as String)
+        }),
+        ("a varchar", true, || {
+            expression!("{Song::title}::varchar" as String)
+        }),
+        ("one of no type", true, || expression!("'a'" as String)),
+        ("a domain", true, || {
+            expression!("{Song::title}::tag" as String)
+        }),
+        ("a number", false, || expression!("{Song::id}" as String)),
+        ("an enum", false, || expression!("'sad'::mood" as String)),
+        ("bytes", false, || {
+            expression!("{Song::title}::bytea" as String)
+        }),
+        ("a day", false, || {
+            expression!("'2026-01-01'::date" as String)
+        }),
+    ];
+    for (way, answered, text) in ways {
+        let songs = || Repo::<Song>::unscoped().select(text());
+        let alone = unit(lab.pool(), For::Job, songs().all()).await;
+        assert_eq!(alone.is_ok(), answered, "{way}: {alone:?}");
+        let both = songs().union_all(songs()).order_by(text().asc());
+        let both = unit(lab.pool(), For::Job, both.limit(8).all()).await;
+        assert_eq!(both.is_ok(), answered, "{way}: {both:?}");
+    }
+}
+
 /// Each side would sort its texts in an order of its own, and a page hold the first of neither.
 #[tokio::test]
 async fn the_pages_of_two_collations_are_the_rows_of_them_all() {
@@ -422,6 +460,19 @@ async fn the_pages_of_two_collations_are_the_rows_of_them_all() {
             paged!(titles().union(names()).order_by(Song::title.asc())),
             up
         );
+        // A column of its own collation takes up a page by the order of the union where it says so.
+        let (mut taken, mut last) = (Vec::new(), String::new());
+        loop {
+            let title: Expression<Song, String> =
+                expression!("{Song::title} COLLATE \"default\"" as String);
+            let titles = titles().filter(title.gt(last.as_str()));
+            let both = titles.union_all(names().filter(Film::name.gt(last.as_str())));
+            let page = both.order_by(Song::title.asc()).limit(2).all().await?;
+            let Some(end) = page.last() else { break };
+            last.clone_from(end);
+            taken.extend(page);
+        }
+        assert_eq!(taken, up);
         // What closes an order is a text too.
         let keyed = songs().select((Song::id, Song::title));
         let keyed = keyed.union_all(films().select((Film::id, Film::name)));

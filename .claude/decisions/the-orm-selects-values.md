@@ -27,6 +27,7 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
   counted by none, and the one that is missing, deleted or out of reach is `None`, the three alike. It
   goes wherever a value does. A column of the row that `with` joins beside is read off that row.
 - A condition is a value too, whether each row meets it, `false` where it is unknown: what `filter` keeps.
+  It goes wherever one does, `.set(Post::answered, Post::comments.exists())` among them.
 - A computed value of another type than its `as`, or a null one where it says no `Option`, is an
   error that says so.
 - An aggregate is of the rows the select asks for, its bounds included:
@@ -39,7 +40,7 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
   none of them is picked.
 - A group is of the rows whose keys the database finds equal, a null being one. A column neither
   grouped nor added up is a compile error, and an order of groups by a column that is no key is
-  refused before anything is sent.
+  refused before anything is sent. A key goes in the order of a list too, `in_order_of`, whatever it is.
 - The keys an order of groups leaves unnamed close it, so two reads answer one order.
 - A row left out fails no group, whether a rule, a soft delete or the select's own filter leaves it
   out. A key, an aggregate, a `having` or an order that a row can fail is computed over the rows
@@ -135,7 +136,8 @@ time of fifty that read their rows.
 - The select is asked with all it says, its order where a bound follows it alone. A filter of it may be
   `None` in a read: what it answers is then every row it reaches. A write of many refuses to find its rows
   by one, or by a relation, that a `None` left a filter out of: it would write more rows than was meant,
-  or none, and which of the two is not told past a count or a `having`. `Condition::always()` says every one.
+  or none, and which of the two is not told past a count or a `having`. `Condition::always()`
+  in place of the `None` says every one.
 - `.aggregate(one)`, `.count()` and `.exists()` stand wherever a value does, in a comparison, a slot, a
   `having` and a `.set`. Missing where awaiting one answers `None`, and computed once however many rows
   the statement meets.
@@ -199,6 +201,9 @@ it is that `NOT` all the same: inside an `EXISTS`, what a group adds up to is an
 - A page ordered by a text of another collation than the database's sorts the side it comes from: 144 ms
   over two tables of a million rows, against 0.1 ms by the index of one that has the database's. An index
   on the column `COLLATE "default"` closes it.
+- A filter that takes up a page by the last text read compares by the column's own collation, and loses
+  rows where that is not the database's. `expression!("{Song::title} COLLATE \"default\"" as String).gt(last)`
+  compares as the union sorts.
 - Two texts of two collations, compared, are the server's refusal.
 - A union is no side of another, and has no `first`, `exists` or `aggregate`: `.limit(1).all()` and
   `.count()` say the first two.

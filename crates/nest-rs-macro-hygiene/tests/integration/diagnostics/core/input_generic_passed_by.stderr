@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: #[input]: `BTreeMap<Code, T>` holds a value whose rules nothing would run, a map's key or a `Result`'s `Err`: give it a struct of its own that is an `#[input]`, or write `#[validate(skip)]`
+  --> tests/integration/diagnostics/core/input_generic_passed_by.rs:18:18
+   |
+18 |     pub by_code: BTreeMap<Code, T>,
+   |                  ^^^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: #[input]: `Vec<Result<T, Code>>` holds a value whose rules nothing would run, a map's key or a `Result`'s `Err`: give it a struct of its own that is an `#[input]`, or write `#[validate(skip)]`
+  --> tests/integration/diagnostics/core/input_generic_passed_by.rs:19:18
+   |
+19 |     pub answers: Vec<Result<T, Code>>,
+   |                  ^^^ evaluation of `_::_` failed here

@@ -169,6 +169,7 @@ mod proof;
 mod remedy;
 mod request_scope;
 mod row_probe;
+mod rules;
 #[cfg(feature = "logging")]
 mod said_errors;
 mod scope;
@@ -367,6 +368,13 @@ pub mod __private {
     };
     pub use crate::request_scope::AnswerContext;
     pub use crate::row_probe::{CrossesAWire, Holds, RowProbe, RowProbeFallback};
+    pub mod rules {
+        //! What an edge's tail and a generated `Validate` run.
+        pub use crate::rules::{
+            Declared, Declares, DeclaresNone, HeldRules, HeldRun, NoContext, Rules, Said, Through,
+            UNNAMED_LIST, WHOLE, beneath, check_each, said, whole,
+        };
+    }
     #[cfg(feature = "logging")]
     pub use crate::said_errors::SaidErrors;
     pub use crate::secret::reveal_secrets;
@@ -391,7 +399,9 @@ pub mod __private {
         carries, new_unit_context, pending_of, take_pending, withhold_from_reads,
     };
     pub use crate::uri::{is_uri_text, percent_decoded};
-    pub use crate::way_down::{MainCrate, Received, StopSignal, flush_console, main, stop_signal};
+    pub use crate::way_down::{
+        MainCrate, Received, StopSignal, flush_console, joined_stop_signal, main, stop_signal,
+    };
     pub use crate::wiring::BoundKey;
 
     pub use schemars;

@@ -9,7 +9,7 @@ use super::names::Name;
 use super::notes::{commented, fails, note, reads, rewrites};
 use super::piece::{Piece, Undone};
 use super::rehearsal::Reading;
-use super::standing::StandingColumn;
+use super::standing::{StandingColumn, StandingIndex};
 
 /// One column that changes type.
 pub(super) struct Retype {
@@ -92,6 +92,16 @@ pub(super) fn retype(reading: &Reading, table: &Name, entity: &EntityInfo, place
         counted.into_iter().collect::<Vec<_>>()
     };
     let numbered = standing.is_some_and(|column| column.identity) && !integer;
+    let indexes = reading.standing.table(table).into_iter();
+    let indexes = indexes.flat_map(|table| &table.indexes);
+    let at = At {
+        of: &of,
+        column: &column,
+        standing,
+        indexes: indexes
+            .filter(|index| index.columns.contains(&column))
+            .collect(),
+    };
     let mut up = Way::default();
     if numbered {
         up.before.push(format!(
@@ -140,7 +150,8 @@ pub(super) fn retype(reading: &Reading, table: &Name, entity: &EntityInfo, place
         )),
         _ => None,
     };
-    up.notes.extend(told(&of, standing, held, said, does));
+    let rewritten = is_rewritten(standing, held, said);
+    up.notes.extend(at.told(held, said, does, rewritten));
     up.notes.extend(released.map(|released| note(&released)));
     if standing.is_some_and(|column| column.domain) {
         up.notes
@@ -162,8 +173,15 @@ pub(super) fn retype(reading: &Reading, table: &Name, entity: &EntityInfo, place
         Cast::Loses(why) => Err(format!("from {to} to {from}, {why}")),
         _ => {
             let was = sequence.filter(|_| !matches!(does, Cast::Loses(_)));
+            // Its domain takes each value back, and is asked of each.
+            let checked = standing.is_some_and(|column| column.domain_checked);
+            let rewritten = checked || is_rewritten(standing, said, held);
+            let mut notes = at.told(said, held, back, rewritten);
+            if checked {
+                notes.push(fails("a value does not pass the checks of its domain"));
+            }
             Ok(Way {
-                notes: told(&of, standing, said, held, back),
+                notes,
                 before: was.map_or_else(Vec::new, |(_, was)| counted(was)),
                 clauses: changed(from, &using(said.0, held.0, from), renewed.map(literal)),
                 after: again(said, held).into_iter().collect(),
@@ -180,25 +198,47 @@ pub(super) fn retype(reading: &Reading, table: &Name, entity: &EntityInfo, place
     }
 }
 
-/// What a statement that makes each value of `from` one of `to` says: how long it holds the table
-/// `of`, what stops it, and what it cuts.
-fn told(
-    of: &str,
-    column: Option<&StandingColumn>,
-    from: Typed<'_>,
-    to: Typed<'_>,
-    does: Cast,
-) -> Vec<String> {
-    let checked = column.is_some_and(|column| column.checked);
-    let holds = match is_rewritten(column, from, to) {
-        true => Some(rewrites(of)),
-        false => checked.then(|| reads(of)),
-    };
-    let refused = does.may_fail(from, to);
-    let refused = refused.then(|| fails("a value does not fit"));
-    let cut = Cast::cuts(from, to);
-    let cut = cut.then(|| note("the spaces a text ends with, past its length, are cut"));
-    [holds, refused, cut].into_iter().flatten().collect()
+/// Where a type changes: the `column` of the table `of`, and the indexes that hold it.
+struct At<'a> {
+    of: &'a str,
+    column: &'a str,
+    standing: Option<&'a StandingColumn>,
+    indexes: Vec<&'a StandingIndex>,
+}
+
+impl At<'_> {
+    /// What a statement that makes each value of `from` one of `to` says: how long it holds the
+    /// table, what stops it, and what it cuts.
+    fn told(&self, from: Typed<'_>, to: Typed<'_>, does: Cast, is_rewritten: bool) -> Vec<String> {
+        let Self { of, column, .. } = self;
+        let checked = self.standing.is_some_and(|column| column.checked);
+        let holds = match is_rewritten {
+            true => Some(rewrites(of)),
+            false => checked.then(|| reads(of)),
+        };
+        // Two texts equal in one type are not in the other, and an index is of one alone.
+        let loosens = |from, to| matches!(Cast::between(from, to), Cast::Loosens(_));
+        let is_folded = loosens(to, from);
+        let otherwise = is_folded || loosens(from, to);
+        let built = !is_rewritten && otherwise && !self.indexes.is_empty();
+        let built = built.then(|| {
+            note(&format!(
+                "builds each index on {column} again, and no one reads nor writes {of} meanwhile"
+            ))
+        });
+        let refused = does.may_fail(from, to);
+        let refused = refused.then(|| fails("a value does not fit"));
+        let mut indexes = self.indexes.iter();
+        let equal = is_folded && indexes.any(|index| index.unique);
+        let equal = equal.then(|| {
+            let two = format!("a unique index on {column} finds two rows equal again");
+            fails(&two)
+        });
+        let cut = Cast::cuts(from, to);
+        let cut = cut.then(|| note("the spaces a text ends with, past its length, are cut"));
+        let told = [holds, built, refused, equal, cut];
+        told.into_iter().flatten().collect()
+    }
 }
 
 fn is_rewritten(column: Option<&StandingColumn>, from: Typed<'_>, to: Typed<'_>) -> bool {

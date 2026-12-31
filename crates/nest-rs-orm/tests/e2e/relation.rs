@@ -423,6 +423,43 @@ async fn a_write_sets_what_its_caller_may_read_of_a_relation() {
     set.await.expect("titles");
 }
 
+/// Whether a row meets a condition is a value beside another, held to who asks: a column becomes it, is
+/// compared with it, and one written by hand reads it. Each author wrote posts, and the caller reads those
+/// of 3 alone.
+#[tokio::test]
+async fn a_condition_is_set_and_compared_as_what_it_answers() {
+    let lab = Lab::holding(BLOG).await;
+    let caller = For::Caller(ability(|rules| {
+        rules.can((Read, Update), Author);
+        rules.can(Read, Post).when(Post::author_id.eq(3));
+    }));
+    let set = unit(lab.pool(), caller, async {
+        let wrote = || Author::posts.exists();
+        let authors = || Repo::<Author>::scoped(Read);
+        let by_id = |met: Condition<Author>| {
+            let met = authors().filter(met).order_by(Author::id.asc());
+            met.select(Author::id).all()
+        };
+        // `mal`, 5, alone is banned, and 3 alone wrote one they read.
+        assert_eq!(by_id(Author::banned.ne(wrote())).await?, [3, 5]);
+        assert_eq!(by_id(Author::banned.eq(wrote())).await?, [1]);
+        let met = wrote();
+        let by_hand = condition!("{Author::banned} IS DISTINCT FROM {met}");
+        assert_eq!(by_id(by_hand).await?, [3, 5]);
+        // Of who wrote none it is unknown, which is a no.
+        let far = || Author::posts.aggregate(Post::id.max()).gt(0);
+        assert_eq!(by_id(Author::banned.eq(far())).await?, [1]);
+        assert_eq!(by_id(!Author::banned.ne(far())).await?, [1]);
+        let one = Repo::<Author>::update(1).set(Author::banned, wrote());
+        assert!(!one.await?.banned);
+        let many = Repo::<Author>::update_many(Condition::always());
+        many.set(Author::banned, wrote()).await?;
+        assert_eq!(by_id(Author::banned.eq(true)).await?, [3]);
+        Ok(())
+    });
+    set.await.expect("whether each wrote one they read");
+}
+
 /// A row it is asked of in an order that is not sent tells nothing of it.
 #[tokio::test]
 async fn an_order_no_statement_sends_asks_for_no_column() {
@@ -478,9 +515,11 @@ async fn a_write_that_finds_no_row_its_caller_may_see_answers_that_none_is_there
 
 #[tokio::test]
 async fn groups_are_ordered_by_a_relation_whose_key_is_theirs() {
-    let lab = Lab::holding(BLOG).await;
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("UPDATE post SET status = 'published' WHERE id = 110")
+        .await;
     let caller = For::Caller(ability(|rules| {
-        rules.can(Read, (Author, Post));
+        rules.can(Read, (Author, Post, Comment));
     }));
     let read = unit(lab.pool(), caller, async {
         let posts = || Repo::<Post>::scoped(Read).filter(Post::author_id.is_not_null());
@@ -494,13 +533,33 @@ async fn groups_are_ordered_by_a_relation_whose_key_is_theirs() {
         let authors = authors.order_by(Post::author_id.asc().nulls_last());
         let authors = authors.all().await?;
         assert_eq!(authors, [Some(5), Some(3), Some(1), Some(2), Some(4)]);
-        let status = posts().group_by(Post::status);
-        let status = status.order_by(name().asc().nulls_last()).all().await;
-        let why = format!("{:?}", status.expect_err("no key of theirs"));
-        assert!(
-            why.contains("an order of groups goes by one of their keys"),
-            "{why}"
+        // One is put in the order of a list as a column of theirs is.
+        let status = || Comment::post.select(Post::status);
+        let comments = || Repo::<Comment>::scoped(Read);
+        let said = || status().in_order_of([PostStatus::Published, PostStatus::Draft]);
+        let grouped = comments().group_by(status()).order_by(said()).all().await?;
+        let expected = [Some(PostStatus::Published), Some(PostStatus::Draft), None];
+        assert_eq!(grouped, expected);
+        let sides = comments()
+            .select(status())
+            .union(comments().select(status()));
+        assert_eq!(sides.order_by(said()).all().await?, expected);
+        let every_case = || name().ignore_case();
+        let named = posts().group_by(every_case());
+        let named = named.order_by(every_case().in_order_of(["MAL", "Eve"]));
+        let named = named.having(name().max().is_not_null()).all().await?;
+        assert_eq!(
+            named,
+            ["mal", "eve", "ada"].map(|name| Some(name.to_owned()))
         );
+        for by in [name().asc().nulls_last(), name().in_order_of(["mal"])] {
+            let status = posts().group_by(Post::status).order_by(by).all().await;
+            let why = format!("{:?}", status.expect_err("no key of theirs"));
+            assert!(
+                why.contains("an order of groups goes by one of their keys"),
+                "{why}"
+            );
+        }
         // What they add up to, though no key says it.
         let most = posts()
             .group_by(Post::org_id)
@@ -837,13 +896,85 @@ async fn a_row_joined_beside_fails_nothing_its_caller_may_not_reach() {
                     assert!(kept.iter().all(|(_, author)| author.is_some()));
                     let by_some = posts(word).filter(writer().gt(""));
                     let ordered = by_some.clone().order_by(each.clone().asc().nulls_last());
-                    let ordered = ordered.with(Post::author).all().await?;
-                    assert_eq!(ordered.len(), by_some.all().await?.len());
+                    let ordered = ordered.with(Post::author);
+                    assert_eq!(ordered.clone().limit(1).all().await?.len(), 1);
+                    assert_eq!(ordered.all().await?.len(), by_some.all().await?.len());
                 }
                 Ok(())
             });
             let read = read.await;
             assert!(read.is_ok(), "{plan}: {read:?}");
+        }
+    }
+}
+
+/// What the ids of an author's posts add up to.
+fn added_up() -> Expression<Author, Option<i64>> {
+    Author::posts.aggregate(Post::id.sum())
+}
+
+/// The same of the author of a post, asked by it.
+fn added_up_by_its_author() -> Expression<Post, Option<i64>> {
+    Post::author.select(added_up())
+}
+
+/// The server adds integers up in a type past theirs, and fails as it casts the sum.
+#[tokio::test]
+async fn a_sum_past_an_integer_fails_no_row_its_caller_may_not_reach() {
+    let mut lab = Lab::holding(BLOG).await;
+    // `mal`, 5, wrote two whose sum no `i64` holds.
+    lab.execute(
+        "INSERT INTO post (id, org_id, author_id, slug, title, created_at, updated_at)
+         SELECT id, 1, 5, id::text, 'far', now(), now()
+         FROM generate_series(9000000000000000000, 9000000000000000001) id",
+    )
+    .await;
+    let readers: [fn(&mut RowRules<'_>); 2] = [
+        |rules| {
+            let by_hers = Author::posts.has(Post::id.eq(110));
+            rules.can(Read, Author).when(by_hers);
+        },
+        |rules| {
+            rules
+                .can(Read, Author)
+                .when(!Author::posts.has(Post::id.eq(150)));
+        },
+    ];
+    // The second is met by those who wrote none, and each other by those who wrote some.
+    let asked: [fn() -> Condition<Author>; 5] = [
+        || added_up().gt(0),
+        || added_up().is_null(),
+        || Author::posts.aggregate(Post::id.sum().gt(0)).eq(true),
+        || Author::posts.has(added_up_by_its_author().gt(0)),
+        || {
+            Author::posts
+                .aggregate(added_up_by_its_author().max())
+                .gt(0)
+        },
+    ];
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for (reader, rules) in readers.iter().enumerate() {
+            let caller = For::Caller(ability(|of| {
+                of.can(Read, Post);
+                rules(of);
+            }));
+            let read = unit(lab.pool(), caller, async {
+                let authors = || Repo::<Author>::scoped(Read);
+                let writers = authors().filter(Author::posts.exists()).count().await?;
+                let none = authors().count().await? - writers;
+                for (place, condition) in asked.iter().enumerate() {
+                    let met = authors().filter(condition());
+                    let model = if place == 1 { none } else { writers };
+                    assert_eq!(met.clone().count().await?, model, "{place}");
+                    assert_eq!(met.all().await?.len() as u64, model, "{place}");
+                }
+                let most = authors().order_by(added_up().desc().nulls_last()).limit(1);
+                assert_eq!(most.with(Author::latest_post).all().await?.len(), 1);
+                Ok(())
+            });
+            let read = read.await;
+            assert!(read.is_ok(), "{plan}: {reader}: {read:?}");
         }
     }
 }

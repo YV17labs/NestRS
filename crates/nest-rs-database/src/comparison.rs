@@ -104,6 +104,15 @@ impl<E> Compared<E, String> for &&str {
     }
 }
 
+/// Whether a row meets it, no where it is unknown.
+impl<E> Compared<E, bool> for Condition<E> {
+    type Held = bool;
+
+    fn compared(self) -> Expr {
+        self.met()
+    }
+}
+
 /// So that a list of arrays is refused once, for what it lists.
 #[diagnostic::do_not_recommend]
 impl<T: Listed + Whole> Given<Vec<T>> for Vec<T> {

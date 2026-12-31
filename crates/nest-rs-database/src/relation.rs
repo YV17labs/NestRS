@@ -562,7 +562,10 @@ impl Related {
 
     /// Whether asking them of a row may fail.
     pub(crate) fn can_fail(&self) -> bool {
-        self.asked.can_fail() || self.test.as_ref().is_some_and(Node::can_fail)
+        let casts = |member: &Member| member.value().is_some_and(Expr::casts);
+        self.asked.can_fail()
+            || self.asked.members.iter().any(casts)
+            || self.test.as_ref().is_some_and(Node::can_fail)
     }
 }
 

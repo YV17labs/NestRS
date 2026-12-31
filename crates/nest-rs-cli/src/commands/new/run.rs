@@ -17,6 +17,7 @@ use super::workspace;
 use crate::context::{DEFAULT_ENV_PREFIX, NestrsWorkspace};
 use crate::error::{CliError, CliResult};
 use crate::naming::Names;
+use crate::process;
 use crate::scaffold::{Renderer, Scaffold};
 use crate::templates::shared;
 
@@ -145,11 +146,9 @@ pub(crate) fn queue_agent_files(s: &mut Scaffold, base: &Path, r: &Renderer) {
 }
 
 pub(crate) fn run_cargo_check(project_dir: &Path) -> CliResult<()> {
-    let status = Command::new("cargo")
-        .arg("check")
-        .current_dir(project_dir)
-        .status()
-        .map_err(CliError::spawn("cargo"))?;
+    let mut check = Command::new("cargo");
+    check.arg("check").current_dir(project_dir);
+    let status = process::run(&mut check, "cargo")?;
     if !status.success() {
         return Err(CliError::Anyhow(anyhow::anyhow!(
             "cargo check failed in {}",

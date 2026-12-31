@@ -38,6 +38,11 @@ pub(crate) const NOT_ATTEMPTED_AGAIN_PAST_DEADLINE: &str =
 pub(crate) const NOT_ATTEMPTED_AGAIN_UNSETTLED: &str =
     "an attempt's savepoint could not be settled; not attempted again";
 
+/// A run ended on its attempt, failed over a commit in doubt. Its `error` is what
+/// that attempt failed on, which its caller is not told.
+pub(crate) const NOT_ATTEMPTED_AGAIN_IN_DOUBT: &str =
+    "an attempt's commit is in doubt; not attempted again";
+
 /// An attempt waiting for the token of the rate it reserved.
 pub(crate) const WAITING_FOR_TOKEN: &str = "rate limit reached; waiting for a token";
 
@@ -300,6 +305,19 @@ impl Teller {
             method = name(method),
             error = told(cause).as_str(),
             "{NOT_ATTEMPTED_AGAIN_UNSETTLED}",
+        );
+    }
+
+    /// The line of a run of `method` ended on its attempt, failed on `error` over a
+    /// commit in doubt.
+    pub(crate) fn in_doubt(&self, method: Option<&ResilientMethod>, error: &str) {
+        tracing::debug!(
+            target: TARGET,
+            instance = self.named(),
+            host = host(method).as_deref(),
+            method = name(method),
+            error,
+            "{NOT_ATTEMPTED_AGAIN_IN_DOUBT}",
         );
     }
 

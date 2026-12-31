@@ -4,6 +4,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt, stream};
 use nest_rs::core::{error_message, injectable};
+use nest_rs::http::UploadedFile;
 use nest_rs::queue::Jobs;
 use nest_rs::redis::RedisConnection;
 use nest_rs::storage::{Put, Storage, StorageError};
@@ -15,7 +16,7 @@ use super::{PresignedUrlDto, TranscodeProgressDto, TranscodeState, Transcodes};
 
 const PRESIGN_TTL: Duration = Duration::from_secs(15 * 60);
 
-const AUDIO_CONTENT_TYPE: &str = "audio/mpeg";
+pub(super) const AUDIO_CONTENT_TYPE: &str = "audio/mpeg";
 
 const TRANSCODE_POLL_ATTEMPTS: u32 = 20;
 const TRANSCODE_POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -103,13 +104,10 @@ impl AudioService {
         Ok(recorded)
     }
 
-    pub async fn store_upload(
-        &self,
-        part: impl Stream<Item = std::io::Result<Bytes>> + Send,
-    ) -> Result<PresignedUrlDto, AudioError> {
+    pub async fn store_upload(&self, file: UploadedFile) -> Result<PresignedUrlDto, AudioError> {
         let key = Uuid::now_v7().to_string();
         self.storage
-            .put_stream(&key, &Put::new(AUDIO_CONTENT_TYPE), part)
+            .put_stream(&key, &Put::new(file.content_type()), file)
             .await?;
         let download = self.storage.presign_get(&key, PRESIGN_TTL).await?;
         tracing::debug!(target: crate::audio::TARGET, key, "stored direct multipart upload");

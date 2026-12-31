@@ -215,7 +215,7 @@ async fn audio_upload_transcode_and_result_round_trips_through_real_storage() {
         "the URL binds the audio type"
     );
 
-    let payload = b"nestrs audio A4 e2e \xf0\x9f\x8e\xb5 payload".to_vec();
+    let payload = b"ID3\x04nestrs audio A4 e2e \xf0\x9f\x8e\xb5 payload".to_vec();
     let put = ticket["headers"]
         .as_object()
         .expect("the headers to send")
@@ -276,6 +276,28 @@ async fn audio_upload_transcode_and_result_round_trips_through_real_storage() {
 }
 
 #[tokio::test]
+async fn a_page_uploaded_as_audio_is_415_and_nothing_is_stored() {
+    let app = boot().await;
+    let bearer = sign(&app, ORG_ID, Role::Admin);
+    let logs = LogCapture::install();
+
+    let page = TestFormField::bytes("<script>alert(1)</script>")
+        .name("file")
+        .filename("song.mp3")
+        .content_type("audio/mpeg");
+    let refused = app
+        .http()
+        .post("/audio/uploads/direct")
+        .header(header::AUTHORIZATION, &bearer)
+        .multipart(TestForm::new().field(page))
+        .send()
+        .await;
+
+    refused.assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    logs.expect_none(features::audio::TARGET, "stored direct multipart upload");
+}
+
+#[tokio::test]
 async fn an_upload_cut_before_its_end_is_the_clients_400_and_no_failure_of_ours() {
     let app = boot().await;
     let bearer = sign(&app, ORG_ID, Role::Admin);
@@ -316,7 +338,7 @@ async fn audio_multipart_upload_and_streamed_download_round_trip() {
 
     let bearer = sign(&app, ORG_ID, Role::Admin);
     let filename = "../../escape.mp3";
-    let payload = b"nestrs multipart + streaming payload \xf0\x9f\x8e\xa7".to_vec();
+    let payload = b"ID3\x04nestrs multipart + streaming payload \xf0\x9f\x8e\xa7".to_vec();
 
     let form = TestForm::new().field(
         TestFormField::bytes(payload.clone())

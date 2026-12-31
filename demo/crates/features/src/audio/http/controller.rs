@@ -10,7 +10,6 @@ use nest_rs::http::{
 };
 use nest_rs::throttler::{Throttle, ThrottlerGuard};
 
-use super::uploaded_audio::UploadedAudio;
 use crate::audio::{
     AudioService, DirectUploadDto, PresignedUrlDto, StreamResumeDto, TranscodeDto, TranscodeState,
     Transcoding,
@@ -74,16 +73,10 @@ impl AudioController {
                        response carries the object key the server minted plus a presigned GET \
                        URL. The part's filename is never read: no client names a storage key. \
                        Requires a bearer JWT granted the `audio:transcode` scope and the admin \
-                       capability.",
-        multipart = DirectUploadDto
+                       capability."
     )]
-    async fn upload_direct(&self, upload: UploadedAudio) -> Result<Json<PresignedUrlDto>> {
-        Ok(Json(
-            self.svc
-                .store_upload(upload.part.into_byte_stream())
-                .await
-                .opaque()?,
-        ))
+    async fn upload_direct(&self, upload: DirectUploadDto) -> Result<Json<PresignedUrlDto>> {
+        Ok(Json(self.svc.store_upload(upload.file).await.opaque()?))
     }
 
     #[get("/download")]

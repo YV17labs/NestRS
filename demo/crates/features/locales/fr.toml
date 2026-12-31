@@ -1,6 +1,3 @@
-[audio]
-no_file = "le corps multipart n’a pas de partie `file`"
-
 [posts]
 already_published = "L’article %{id} est déjà publié."
 author_only = "écrire un article demande un jeton qui nomme un utilisateur"

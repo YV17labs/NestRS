@@ -50,9 +50,11 @@
         "type": "object"
       },
       "DirectUploadDto": {
+        "additionalProperties": false,
         "properties": {
           "file": {
             "format": "binary",
+            "maxLength": 52428800,
             "type": "string"
           }
         },
@@ -1133,6 +1135,11 @@
         "requestBody": {
           "content": {
             "multipart/form-data": {
+              "encoding": {
+                "file": {
+                  "contentType": "audio/mpeg"
+                }
+              },
               "schema": {
                 "$ref": "#/components/schemas/DirectUploadDto"
               }

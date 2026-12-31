@@ -332,11 +332,15 @@ async fn a_write_of_many_goes_by_no_filter_left_out() {
                 let title = Repo::<Post>::update_many(asked()).set(Post::title, "B");
                 let read = Repo::<Post>::scoped(Read).filter(asked()).statement()?;
                 assert_eq!(refusals(&read), [""; 0], "{said}");
+                // Which of them it writes goes by an order too.
+                let first = Repo::<Post>::delete_many(Condition::always());
+                let first = first.order_by(asked().desc()).limit(1);
                 Ok([
                     title.statement()?.expect("its rows"),
                     Repo::<Post>::delete_many(asked()).statement()?,
                     Repo::<Post>::soft_delete_many(asked()).statement()?,
                     Repo::<Post>::restore_many(asked()).statement()?,
+                    first.statement()?,
                 ])
             });
             for sent in sent.await.expect("statements") {

@@ -27,7 +27,7 @@ from [Entities](/database/entities/).
 | `graphql` | Does it appear in the schema, or is it HTTP-only? | [GraphQL](/graphql/) |
 | `timestamps` | Should `created_at` / `updated_at` be maintained for you? | [Lifecycle columns](/database/lifecycle/) |
 | `soft_delete` | Does `DELETE` tombstone the row instead of erasing it? | [Lifecycle columns](/database/lifecycle/#soft-delete-and-timestamps) |
-| `complex` | Does the wire type need a hand-written `#[ComplexObject]` field resolver? | [Field resolvers](/graphql/field-resolvers/) |
+| `complex` | Does the wire type need a field of your own? Write a `#[field_resolver]`: a `#[ComplexObject]` written by hand [asks no one's grants](/security/authorization/response-masking/#what-stays-the-bodys-own-line) | [Field resolvers](/graphql/field-resolvers/) |
 
 ## On each field
 

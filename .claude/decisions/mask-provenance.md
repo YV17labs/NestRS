@@ -738,3 +738,47 @@ the spelling.
 **Left, review's:** a DTO's field, an app's own generic wrapper, the item of an app's own
 stream trait (`impl RowStream`), a map's key, and what stands past the sixteenth type. A type of the app's says nothing of what it holds until a
 decorator is written on it.
+
+## 2026-12-31 — a row reached by another action is asked who may read it
+
+Security. *Loaded* took a rule the row cannot decide as SQL had counted it, and the SQL of
+`scoped(Update)`, `scoped(Delete)`, `access` and `Repo::update` had applied their own action's
+rules. Since 2026-11-08 a reply reads `Read`'s grants whatever its posture's action, so under a
+relational `Read` rule `#[crud]`'s update, and every service answering a row it changed, showed the
+row to a caller a read refused it.
+
+**Decided: `Repo` asks.** Of the rows such a statement answered, those whose columns leave `Read`
+undecided are asked by their keys, in one statement for each 500, held to `Read`'s condition. The
+ones it does not answer are kept beside the unit's executor (`WithheldRows`), and `judge` refuses
+them. The last statement that reached a row is believed: a read held to `Read` shows it again.
+
+- **Only a "no" is kept.** A proof asked of every row would refuse `unscoped`, a cache and a row
+  built by hand, which apps answer today, and a patch breaks no app.
+- **Beside the executor, not in the ability.** A graphql-ws socket holds one ability for its whole
+  life, where a note would outlive its statement. The executor's value crosses to a body, a batch
+  and a commit, and to nothing else.
+- **A statement of its own.** A column more on the row's own statement would be the app's
+  `Model`'s.
+- **Inside `Repo`**, by every way a row is reached: a check in `#[crud]`'s handler would leave each
+  service its own.
+
+**Refused:**
+
+- **`Read`'s rules added to `scoped(Update)`**: a caller who may write what he may not read would no
+  longer find it, though he is answered nothing.
+- **Asking where the reply is built**: `From<&Model>` waits for nothing.
+
+**Left, and told**
+
+- **A creation's reply** is judged as before. Asked right after the `INSERT`, it would refuse the
+  common shape that creates a row and then adds the membership its reading goes by.
+- **A row a later write of the unit makes readable** is refused until `Repo` reads it again.
+- **A note names a row by its key, not by its version**: a copy read before an update that made
+  the row readable is shown from then on, even where a block undid that update.
+- **What no statement of `Repo` asked about** counts as admitted: `unscoped`, a row built by hand or
+  kept, one read under another ability, a job's, one exposed on a task spawned from the unit, and
+  one of an entity with no primary key, which no statement can name.
+- **A hand-written `#[ComplexObject]`, `Debug` and `__typename`** ask no judgement. Closing them
+  takes GraphQL impls of our own in place of async-graphql's derive.
+- **A unit's notes are not bounded**, one for each unreadable row the app itself reached: a bound
+  would show what it forgot.

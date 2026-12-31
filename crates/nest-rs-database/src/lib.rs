@@ -65,6 +65,7 @@ mod error;
 mod executor;
 mod outbox;
 mod unit;
+mod withheld;
 
 pub use atomic::{AtomicBlock, atomic};
 pub use error::{AtomicError, OutboxError, Unhonoured};
@@ -84,7 +85,8 @@ pub mod __private {
 
     pub use crate::error::{is_in_doubt, said_above_doubt};
     pub use crate::executor::{
-        installed_scope, with_executor, with_job_executor, with_request_executor,
+        installed_scope, with_executor, with_job_executor, with_request_executor, withheld_rows,
     };
     pub use crate::unit::run_unit_bounded;
+    pub use crate::withheld::{AskedRow, WithheldRows};
 }

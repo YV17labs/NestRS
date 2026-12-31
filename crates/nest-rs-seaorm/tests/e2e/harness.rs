@@ -5,6 +5,10 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use nest_rs_authz::__private::install_ability;
+use nest_rs_authz::{Ability, AbilityBuilder};
+use nest_rs_database::__private::with_request_executor;
+use nest_rs_seaorm::__private::SeaOrmExecutor;
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbErr};
 use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager};
 
@@ -28,6 +32,22 @@ pub(crate) async fn connect() -> DatabaseConnection {
     Database::connect(options(url()))
         .await
         .unwrap_or_else(|err| panic!("connect to the suite's Postgres: {err}"))
+}
+
+pub(crate) fn granting(grants: impl FnOnce(&mut AbilityBuilder)) -> Ability {
+    let mut b = AbilityBuilder::new();
+    grants(&mut b);
+    b.build().expect("valid test ability")
+}
+
+/// `work`, in a request unit on the pool under `ability`.
+pub(crate) async fn under<T>(
+    conn: &DatabaseConnection,
+    ability: impl Into<Arc<Ability>>,
+    work: impl Future<Output = T>,
+) -> T {
+    let pool = SeaOrmExecutor::Pool(conn.clone()).into();
+    with_request_executor(pool, install_ability(ability.into(), work)).await
 }
 
 pub(crate) async fn connect_arc() -> Arc<DatabaseConnection> {

@@ -37,6 +37,7 @@ mod route_site;
 mod routes;
 mod security_headers;
 mod server;
+mod site;
 mod sse;
 mod tls;
 mod trace_context;

@@ -226,27 +226,16 @@ async fn seed(open: bool) -> Uuid {
     paper.insert(&conn).await.expect("seed a paper").id
 }
 
-async fn answer(app: &TestApp, role: &str, query: String) -> Value {
-    app.http()
-        .post("/graphql")
-        .header("x-role", role)
-        .body_json(&json!({ "query": query }))
-        .send()
-        .await
-        .json()
-        .await
-        .value()
-        .deserialize()
-}
-
-/// What `updatePaper` answers `role` of the paper `id`.
-async fn updated(app: &TestApp, role: &str, id: Uuid) -> Value {
-    let query = format!(
-        r#"mutation {{ updatePaper(id: "{id}", input: {{ title: "second" }}) {{ title memo source }} }}"#
-    );
-    let body = answer(app, role, query).await;
-    assert!(body.get("errors").is_none(), "{role}: {body}");
-    body["data"]["updatePaper"].clone()
+/// What `field` answers `role` of a paper: its columns, or the code it is refused by.
+async fn shown(app: &TestApp, role: &str, kind: &str, field: &str) -> Value {
+    let query = format!("{kind} {{ paper: {field} {{ title memo source }} }}");
+    let answer = app.http().post("/graphql").header("x-role", role);
+    let answer = answer.body_json(&json!({ "query": query })).send().await;
+    let body: Value = answer.json().await.value().deserialize();
+    match &body["errors"][0]["extensions"]["code"] {
+        Value::Null => body["data"]["paper"].clone(),
+        refused => refused.clone(),
+    }
 }
 
 #[tokio::test]
@@ -255,22 +244,23 @@ async fn an_update_s_reply_under_two_policies_shows_what_a_read_under_both_shows
         .await
         .expect("a resolver naming a further policy boots");
 
+    let drafts = json!({ "title": "second", "memo": "a memo", "source": "a source" });
+    let folders = json!({ "title": "second", "memo": "a memo", "source": null });
+    let both = json!({ "title": "second", "memo": null, "source": null });
+    let forbidden = json!(code::FORBIDDEN.as_str());
     for open in [true, false] {
         let id = seed(open).await;
-        let drafts = json!({ "title": "second", "memo": "a memo", "source": "a source" });
-        let folders = json!({ "title": "second", "memo": "a memo", "source": null });
-        assert_eq!(updated(&app, "drafts", id).await, drafts, "open: {open}");
-        assert_eq!(updated(&app, "folders", id).await, folders, "open: {open}");
-        let both = json!({ "title": "second", "memo": null, "source": null });
-        assert_eq!(updated(&app, "both", id).await, both, "open: {open}");
-
-        let read = format!(r#"{{ paper(id: "{id}") {{ title memo source }} }}"#);
-        let read = answer(&app, "both", read).await;
-        if open {
-            assert_eq!(read["data"]["paper"], both);
-        } else {
-            let refused = &read["errors"][0]["extensions"]["code"];
-            assert_eq!(*refused, code::FORBIDDEN.as_str(), "a read asks the folder");
+        let update = format!(r#"updatePaper(id: "{id}", input: {{ title: "second" }})"#);
+        let read = format!(r#"paper(id: "{id}")"#);
+        let where_open = |paper| if open { paper } else { &forbidden };
+        for (role, kind, field, answer) in [
+            ("drafts", "mutation", &update, &drafts),
+            ("folders", "mutation", &update, where_open(&folders)),
+            ("both", "mutation", &update, where_open(&both)),
+            ("both", "query", &read, where_open(&both)),
+        ] {
+            let shown = shown(&app, role, kind, field).await;
+            assert_eq!(shown, *answer, "{kind} by {role}, open: {open}");
         }
     }
 }

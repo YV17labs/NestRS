@@ -14,6 +14,7 @@ use tokio::time::Instant;
 
 use crate::error::Unhonoured;
 use crate::executor::{Executor, ExecutorScope, install_unit};
+use crate::withheld::WithheldRows;
 
 /// What one unit of work is, as the edge running it declares it.
 ///
@@ -355,8 +356,14 @@ where
         unit: spec.unit,
     };
     let deadline = spec.deadline;
-    let ran = install_unit(open.executor(), spec.scope, bound, body);
-    Either::Right(ran.then(move |outcome| settle(open, outcome, ok, unhonoured, deadline)))
+    let withheld = Arc::<WithheldRows>::default();
+    let learnt = Arc::clone(&withheld);
+    let ran = install_unit(open.executor(), spec.scope, bound, learnt, body);
+    Either::Right(ran.then(move |outcome| async move {
+        let settled = settle(open, outcome, ok, unhonoured, deadline).await;
+        withheld.settle(ok(&settled));
+        settled
+    }))
 }
 
 /// [`run_unit`] for a unit no edge deadline bounds — a queue attempt, a

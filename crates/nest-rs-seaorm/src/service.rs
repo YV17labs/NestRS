@@ -401,7 +401,7 @@ where
     {
         let entity = Self::entity_name();
         if let Some(model) = Repo::<Self::Entity>::unscoped_by_id(id)
-            .within(ability_scope::<Self::Entity>(action))
+            .held_to(action, ability_scope::<Self::Entity>(action))
             .one()
             .await?
         {

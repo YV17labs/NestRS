@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use crate::error::AtomicError;
-use crate::executor::{Executor, current_executor, with_executor};
+use crate::executor::{Executor, current_executor, with_block};
+use crate::withheld::WithheldRows;
 
 /// Run `work` atomically: inside a savepoint of the ambient transaction, or in
 /// a transaction of its own when the ambient executor holds none. `Ok` keeps
@@ -95,11 +96,13 @@ enum Atomic<'a, F, T, E> {
     Running {
         work: Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>,
         block: Arc<dyn AtomicBlock>,
+        withheld: Arc<WithheldRows>,
     },
     /// The work ended; the block settles before its result is handed back.
     Settling {
         settle: Pin<Box<dyn Future<Output = Result<(), AtomicError>> + Send>>,
         ended: Ended<T, E>,
+        withheld: Arc<WithheldRows>,
     },
     Done,
 }
@@ -132,17 +135,27 @@ where
                         return Poll::Ready(Err(AtomicError::Unsupported.into()));
                     };
                     let installed: Arc<dyn Executor> = block.clone();
+                    let withheld = Arc::<WithheldRows>::default();
                     *this = Atomic::Running {
-                        work: Box::pin(with_executor(installed, work)),
+                        work: Box::pin(with_block(installed, Arc::clone(&withheld), work)),
                         block,
+                        withheld,
                     };
                 }
-                Atomic::Running { mut work, block } => {
+                Atomic::Running {
+                    mut work,
+                    block,
+                    withheld,
+                } => {
                     // Caught to settle the block, then resumed as it was: a
                     // unit around this one still contains and reports it.
                     let ended = match catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx))) {
                         Ok(Poll::Pending) => {
-                            *this = Atomic::Running { work, block };
+                            *this = Atomic::Running {
+                                work,
+                                block,
+                                withheld,
+                            };
                             return Poll::Pending;
                         }
                         Ok(Poll::Ready(result)) => Ended::Returned(result),
@@ -153,13 +166,23 @@ where
                     *this = Atomic::Settling {
                         settle: block.settle(ok),
                         ended,
+                        withheld,
                     };
                 }
-                Atomic::Settling { mut settle, ended } => {
+                Atomic::Settling {
+                    mut settle,
+                    ended,
+                    withheld,
+                } => {
                     let Poll::Ready(settled) = settle.as_mut().poll(cx) else {
-                        *this = Atomic::Settling { settle, ended };
+                        *this = Atomic::Settling {
+                            settle,
+                            ended,
+                            withheld,
+                        };
                         return Poll::Pending;
                     };
+                    withheld.settle(settled.is_ok() && matches!(ended, Ended::Returned(Ok(_))));
                     return match ended {
                         Ended::Panicked(payload) => resume_unwind(payload),
                         Ended::Returned(result) => Poll::Ready(match settled {
@@ -176,11 +199,13 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::any::TypeId;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
-    use crate::executor::{with_job_executor, with_request_executor};
+    use crate::executor::{with_job_executor, with_request_executor, withheld_rows};
+    use crate::withheld::AskedRow;
     use crate::{ExecutorScope, current_executor_scope};
 
     #[derive(Debug)]
@@ -385,6 +410,44 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(settlements.seen(), [true]);
+    }
+
+    /// A refusal is lost with no block, however it ends, and a grant is no one's until one is kept.
+    #[tokio::test]
+    async fn a_refusal_heard_in_a_block_is_known_at_once_and_a_grant_once_it_is_kept() {
+        let asked = |key: &str| AskedRow {
+            ability: 1,
+            entity: TypeId::of::<()>(),
+            key: key.to_owned(),
+        };
+        let learnt = || withheld_rows().expect("a unit runs here");
+        for (answer, result, kept) in [
+            (settles as fn() -> _, Ok(()), true),
+            (settles, Err(Failure::Work), false),
+            (refuses, Ok(()), false),
+        ] {
+            let (unit, _) = Unit::new(answer);
+            with_request_executor(unit, async {
+                let unit = learnt();
+                unit.keep(asked("opened"), false);
+                let block = atomic(async {
+                    learnt().keep(asked("opened"), true);
+                    learnt().keep(asked("closed"), false);
+                    assert!(!learnt().holds(&asked("opened")));
+                    assert!(unit.holds(&asked("opened")));
+                    assert!(learnt().holds(&asked("closed")));
+                    assert!(unit.holds(&asked("closed")));
+                    // Read beside the block, as the row stood before it.
+                    unit.keep(asked("closed"), true);
+                    assert!(learnt().holds(&asked("closed")));
+                    result
+                });
+                assert_eq!(block.await.is_ok(), kept);
+                assert_eq!(unit.holds(&asked("opened")), !kept);
+                assert_eq!(unit.holds(&asked("closed")), kept);
+            })
+            .await;
+        }
     }
 
     #[tokio::test]

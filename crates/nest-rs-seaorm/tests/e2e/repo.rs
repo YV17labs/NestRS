@@ -13,11 +13,8 @@
 
 use std::sync::Arc;
 
-use nest_rs_authz::__private::install_ability;
 use nest_rs_authz::{Ability, AbilityBuilder, Action, with_ability};
-use nest_rs_database::__private::with_request_executor;
 use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, atomic, run_unit};
-use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{Insertion, Repo, RepoError, SeaOrmConfig, SeaOrmUnitOfWork};
 use nest_rs_testing::EphemeralDatabase;
 use sea_orm::prelude::Uuid;
@@ -26,7 +23,7 @@ use sea_orm::{
     IntoActiveModel, PaginatorTrait, QueryFilter, Set, Value,
 };
 
-use crate::harness::{ProbeMigrator, ProbeTables};
+use crate::harness::{ProbeMigrator, ProbeTables, granting, under};
 
 mod account {
     use sea_orm::entity::prelude::*;
@@ -486,21 +483,6 @@ async fn an_update_setting_nothing_hides_a_tombstone_from_a_job_too() {
     .expect("the unit commits");
 
     assert!(matches!(met, Err(RepoError::NotFound)), "{met:?}");
-}
-
-/// `work`, in a request unit on the pool under `ability`.
-async fn under<T>(conn: &DatabaseConnection, ability: Ability, work: impl Future<Output = T>) -> T {
-    with_request_executor(
-        SeaOrmExecutor::Pool(conn.clone()).into(),
-        install_ability(Arc::new(ability), work),
-    )
-    .await
-}
-
-fn granting(grants: impl FnOnce(&mut AbilityBuilder)) -> Ability {
-    let mut b = AbilityBuilder::new();
-    grants(&mut b);
-    b.build().expect("valid test ability")
 }
 
 async fn an_article(conn: &DatabaseConnection, org_id: Uuid) -> article::Model {

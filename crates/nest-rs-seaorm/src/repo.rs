@@ -1,5 +1,6 @@
 use std::any::TypeId;
 use std::marker::PhantomData;
+use std::slice;
 
 use nest_rs_authz::__private::{
     columns_read, condition_as_written, is_outside, visitors_read_unnamed,
@@ -21,6 +22,7 @@ use crate::contained::contained_values;
 use crate::error::{RepoError, write_refused};
 use crate::executor::{SeaOrmExecutor, current_executor};
 use crate::insertion::Insertion;
+use crate::readable::{Reached, kept_for_replies};
 use crate::select::RepoSelect;
 use crate::soft_delete::{live_condition_of, tombstone_column};
 
@@ -267,7 +269,8 @@ impl<E: EntityTrait> Repo<E> {
     pub async fn find_by_id(
         id: <E::PrimaryKey as PrimaryKeyTrait>::ValueType,
     ) -> Result<Option<E::Model>, RepoError> {
-        RepoSelect::new(E::find_by_id(id).filter(scope_for::<E>(Action::Read)))
+        RepoSelect::new(E::find_by_id(id))
+            .held_to(Action::Read, scope_for::<E>(Action::Read))
             .one()
             .await
     }
@@ -275,8 +278,13 @@ impl<E: EntityTrait> Repo<E> {
     /// The rows the caller may `action` ([`scope_for`]), for a custom query:
     /// chain the select's filters, orders and limits, then run it on the ambient
     /// executor.
+    ///
+    /// A reply shows a row found for another action only where the caller may
+    /// [`Read`](Action::Read) it: where its columns do not say, one statement more asks,
+    /// for each 500 rows, by their keys. Those rules are the ones this was called under: run
+    /// inside [`with_ability`](nest_rs_authz::with_ability), it asks.
     pub fn scoped(action: Action) -> RepoSelect<E> {
-        RepoSelect::new(E::find().filter(scope_for::<E>(action)))
+        RepoSelect::new(E::find()).held_to(action, scope_for::<E>(action))
     }
 
     /// The rows the caller may `action` **with their soft-deleted rows**, which
@@ -289,7 +297,7 @@ impl<E: EntityTrait> Repo<E> {
     /// one, since [`update`](Self::update) hides it too; a restore write is
     /// planned for 7.x.
     pub fn with_tombstones(action: Action) -> RepoSelect<E> {
-        RepoSelect::new(E::find().filter(ability_scope::<E>(action)))
+        RepoSelect::new(E::find()).held_to(action, ability_scope::<E>(action))
     }
 
     /// Whether the caller may `action` this row, decided in SQL: one query on
@@ -502,7 +510,9 @@ impl<E: EntityTrait> Repo<E> {
         A: ActiveModelTrait<Entity = E> + ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<A>,
     {
-        Self::scoped_save(active, None).await
+        let row = Self::scoped_save(active, None).await?;
+        kept_for_replies::<E>(Reached::Otherwise, slice::from_ref(&row)).await?;
+        Ok(row)
     }
 
     /// The scope filter forces sea-orm's `Update::one`, which does not run

@@ -1022,6 +1022,8 @@ fn same_column<C: IdenStatic>(a: &C, b: &C) -> bool {
 pub(crate) struct Verdict {
     pub(crate) allowed: bool,
     pub(crate) fields: FieldSet,
+    /// Whether a rule the model cannot decide settles `allowed`.
+    pub(crate) undecided: bool,
 }
 
 /// The rules of one action a model meets, or may.
@@ -1079,6 +1081,7 @@ impl Met {
 
     fn verdict(self, provenance: Provenance) -> Verdict {
         let nothing = || FieldSet::Only(HashSet::new());
+        let undecided = self.undecided();
         let granted = self.decided.is_some();
         let (allowed, fields) = match provenance {
             // The row passed `(OR grants) AND NOT (OR denials)` in SQL, so when
@@ -1096,6 +1099,7 @@ impl Met {
         Verdict {
             allowed: allowed && !self.denied,
             fields,
+            undecided,
         }
     }
 }

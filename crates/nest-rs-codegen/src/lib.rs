@@ -163,7 +163,7 @@ pub mod __private {
         HandlerDeclaration, HandlerSite, HostMeta, SitePosture, declared_handler, handler_const,
         handler_ref, host_meta_fn, reject_meta_on_operations, site_const_ident, take_meta,
     };
-    pub use crate::migration::{MigrationDown, MigrationFile, MigrationPart};
+    pub use crate::migration::{MigrationDown, MigrationFile, MigrationPart, unfinished_variable};
     pub use crate::mount::{MountPath, reject_path};
     pub use crate::on_event::{ON_EVENT_GRAMMAR, OnEventArgs, parse_on_event_args};
     pub use crate::pair::{

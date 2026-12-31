@@ -307,6 +307,17 @@ async fn the_input_that_ends_and_the_signal_write_nothing() {
     assert_eq!(drafts.files(), []);
 }
 
+#[tokio::test]
+async fn nothing_is_drafted_over_a_list_with_a_line_left_to_write() {
+    let drafts = Drafts::over(&[("1_post", "-- to write: it\n")]).await;
+    let printed = drafts.run("add_slug", 1);
+    assert!(
+        printed.contains("`1_post` still has a line to write"),
+        "{printed}"
+    );
+    assert_eq!(drafts.files(), []);
+}
+
 /// It did all it had to but write, and says it on a pipe that is full: the signal comes while it waits
 /// to be read.
 #[tokio::test]

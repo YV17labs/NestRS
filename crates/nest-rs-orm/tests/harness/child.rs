@@ -186,7 +186,7 @@ async fn command(list: &'static [Migration], words: Vec<String>, waits: Waits) -
     run_migrate(list, &words, waits).await
 }
 
-/// What `migrations!` compiles, read from `folder` by the same reader.
+/// What `migrations!` compiles under its variable, read from `folder` by the same reader.
 pub(crate) fn compiled(folder: &Path) -> &'static [Migration] {
     let mut files: Vec<_> = std::fs::read_dir(folder)
         .expect("the folder")
@@ -197,9 +197,14 @@ pub(crate) fn compiled(folder: &Path) -> &'static [Migration] {
         .iter()
         .map(|path| {
             let text = std::fs::read_to_string(path).expect("a file");
+            let name = leaked(path.file_stem().expect("a name").to_string_lossy());
+            if MigrationFile::is_unfinished(&text) {
+                return Migration::unfinished(name);
+            }
             let file = MigrationFile::read(&text).expect("a migration");
             Migration {
-                name: leaked(path.file_stem().expect("a name").to_string_lossy()),
+                name,
+                unfinished: false,
                 outside: file.outside,
                 replaces: file
                     .replaces

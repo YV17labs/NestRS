@@ -11,15 +11,27 @@ use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::{LitStr, Token};
 
-pub(crate) fn migrations(input: TokenStream, folder: &Path) -> TokenStream {
-    read(input, folder).unwrap_or_else(|refused| {
+/// The list `input` names, each file read in `folder`. One with a line left to write is refused, but
+/// where `variable` is set: it `lists_unfinished` then.
+pub(crate) fn migrations(
+    input: TokenStream,
+    folder: &Path,
+    variable: &str,
+    lists_unfinished: bool,
+) -> TokenStream {
+    read(input, folder, variable, lists_unfinished).unwrap_or_else(|refused| {
         let refused = refused.to_compile_error();
         // The call site keeps its type, so nothing but the refusals is said.
         quote! { { #refused &[] } }
     })
 }
 
-fn read(input: TokenStream, folder: &Path) -> syn::Result<TokenStream> {
+fn read(
+    input: TokenStream,
+    folder: &Path,
+    variable: &str,
+    lists_unfinished: bool,
+) -> syn::Result<TokenStream> {
     let listed = Punctuated::<LitStr, Token![,]>::parse_terminated.parse2(input)?;
     let mut refusals = Refusals::default();
     let (mut files, mut migrations) = (Vec::new(), Vec::new());
@@ -45,13 +57,16 @@ fn read(input: TokenStream, folder: &Path) -> syn::Result<TokenStream> {
         let read = if name.chars().all(plain) {
             std::fs::read_to_string(&path)
                 .map_err(|error| format!("is not read from `sql/{name}.sql`: {error}"))
-                .and_then(|text| MigrationFile::read(&text))
+                .and_then(|text| match MigrationFile::is_unfinished(&text) {
+                    true if lists_unfinished => Ok(None),
+                    _ => MigrationFile::read(&text).map(Some),
+                })
         } else {
             Err("is no name for a migration: letters, digits, `_` and `-` alone".to_owned())
         };
         match read {
             Ok(file) => {
-                for one in &file.replaces {
+                for one in file.iter().flat_map(|file| &file.replaces) {
                     if names.contains(one) {
                         refuse(format!(
                             "replaces `{one}`, which is listed: take it off the list"
@@ -61,7 +76,8 @@ fn read(input: TokenStream, folder: &Path) -> syn::Result<TokenStream> {
                     }
                 }
                 files.push(path.to_string_lossy().into_owned());
-                migrations.push(migration(&name, &file));
+                migrations
+                    .push(file.map_or_else(|| unfinished(&name), |file| migration(&name, &file)));
             }
             Err(why) => refuse(why),
         }
@@ -75,9 +91,16 @@ fn read(input: TokenStream, folder: &Path) -> syn::Result<TokenStream> {
         {
             // Rebuilds the crate when a file changes.
             const _: &[&[u8]] = &[#(::core::include_bytes!(#files)),*];
+            // And when it is compiled under the variable, or no more.
+            const _: ::core::option::Option<&str> = ::core::option_env!(#variable);
             &[#(#migrations),*]
         }
     })
+}
+
+/// One that only `status` speaks of.
+fn unfinished(name: &str) -> TokenStream {
+    quote! { ::nest_rs_orm::__private::Migration::unfinished(#name) }
 }
 
 fn migration(name: &str, file: &MigrationFile) -> TokenStream {
@@ -94,6 +117,7 @@ fn migration(name: &str, file: &MigrationFile) -> TokenStream {
     quote! {
         ::nest_rs_orm::__private::Migration {
             name: #name,
+            unfinished: false,
             outside: #outside,
             replaces: &[#(#replaces),*],
             up: #up,
@@ -139,14 +163,19 @@ mod tests {
 
     /// Each refusal of `list`, with the text it is reported at.
     fn refused(list: &str, folder: &tempfile::TempDir) -> Vec<(String, String)> {
-        read(list.parse().expect("tokens"), folder.path())
-            .expect_err("a refused list")
-            .into_iter()
-            .map(|one| {
-                let at = one.span().source_text().expect("a place in the list");
-                (at, one.to_string())
-            })
-            .collect()
+        read(
+            list.parse().expect("tokens"),
+            folder.path(),
+            "LISTED",
+            false,
+        )
+        .expect_err("a refused list")
+        .into_iter()
+        .map(|one| {
+            let at = one.span().source_text().expect("a place in the list");
+            (at, one.to_string())
+        })
+        .collect()
     }
 
     #[test]
@@ -193,7 +222,12 @@ mod tests {
             ]
         );
         write(&folder, "c", &standing(&["y"]));
-        let expanded = read(r#""c""#.parse().expect("tokens"), folder.path());
+        let expanded = read(
+            r#""c""#.parse().expect("tokens"),
+            folder.path(),
+            "LISTED",
+            false,
+        );
         let expanded = expanded.expect("a list").to_string();
         assert!(expanded.contains(r#"replaces : & ["y"] ,"#), "{expanded}");
     }
@@ -216,7 +250,7 @@ mod tests {
 
     #[test]
     fn a_refused_list_expands_to_its_refusals_and_an_empty_list() {
-        let expanded = migrations(quote! { "a" }, folder(&[]).path());
+        let expanded = migrations(quote! { "a" }, folder(&[]).path(), "LISTED", false);
         let block: syn::Block = syn::parse2(expanded).expect("a block");
         assert_eq!(block.stmts.len(), 2);
         let last = block.stmts.last();
@@ -224,16 +258,41 @@ mod tests {
     }
 
     #[test]
+    fn a_line_left_to_write_is_listed_where_the_variable_is_set_and_refused_elsewhere() {
+        let folder = folder(&["b"]);
+        write(&folder, "a", "-- to write: it\n\n-- down\n");
+        assert_eq!(
+            refused(r#""a", "b""#, &folder),
+            [(
+                r#""a""#.to_owned(),
+                "migration `a` still has a line to write, line 1: it".to_owned()
+            )]
+        );
+        let expanded = migrations(quote! { "a", "b" }, folder.path(), "LISTED", true).to_string();
+        assert!(expanded.contains(r#"unfinished ("a")"#), "{expanded}");
+        assert!(expanded.contains(r#"name : "b""#), "{expanded}");
+        // Cargo builds it again once the variable is gone.
+        assert!(
+            expanded.contains(r#"option_env ! ("LISTED")"#),
+            "{expanded}"
+        );
+        // It stands for a file with a line to write, and for no other that is no migration.
+        write(&folder, "a", "SELECT 1;");
+        let other = migrations(quote! { "a", "b" }, folder.path(), "LISTED", true).to_string();
+        assert!(other.contains("does not say how it is undone"), "{other}");
+    }
+
+    #[test]
     fn the_crate_is_rebuilt_when_any_file_changes() {
         let folder = folder(&["a", "b"]);
-        let expanded = migrations(quote! { "a", "b", }, folder.path()).to_string();
+        let expanded = migrations(quote! { "a", "b", }, folder.path(), "LISTED", false).to_string();
         assert_eq!(expanded.matches("include_bytes !").count(), 2, "{expanded}");
         for name in ["a.sql", "b.sql"] {
             let path = folder.path().join(name);
             assert!(expanded.contains(&format!("{path:?}")), "{expanded}");
         }
         assert_eq!(
-            migrations(TokenStream::new(), folder.path()).to_string(),
+            migrations(TokenStream::new(), folder.path(), "LISTED", false).to_string(),
             "& []"
         );
     }

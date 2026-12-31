@@ -93,9 +93,7 @@ fn weaken_entity_tag(headers: &mut HeaderMap) {
 /// would hold back until its buffer fills.
 fn compressible(resp: &Response) -> bool {
     let status = resp.status();
-    let bodiless = status.is_informational()
-        || status == StatusCode::NO_CONTENT
-        || status == StatusCode::NOT_MODIFIED;
+    let bodiless = status.is_informational() || crate::response_body::defines_no_content(status);
     let partial =
         status == StatusCode::PARTIAL_CONTENT || resp.headers().contains_key(CONTENT_RANGE);
     let event_stream = resp

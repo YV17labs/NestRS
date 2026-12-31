@@ -25,13 +25,15 @@ use super::row_seed::RowSeed;
 ///
 /// No two rows of one test, nor of one command, have the same `email`, `user_name` or `slug`: each ends
 /// by the number of its row, after the name of its seeder in one, `jane.doe.posts.0@example.com`: one of
-/// more than 32 letters is cut, and ends by a digest of it whole.
+/// more than 32 letters is cut, and ends by a digest of it whole. A row has one of
+/// each, whatever else its definition makes up.
 /// Nothing made up reaches anyone: a mail goes to `example.com`, a telephone is of the range kept for
 /// fiction, an address of those kept for documentation. A range that goes down is its start alone.
 ///
 /// Each type of column has a word that fills it, but a `#[column_group]` and a document, which are the
 /// app's own structs.
 pub struct Fake {
+    seed: [u8; 32],
     values: ChaCha8Rng,
     serial: u64,
     /// The seeder that makes the row, where one does.
@@ -53,6 +55,7 @@ const AREAS: [u16; 6] = [202, 303, 415, 512, 617, 808];
 impl Fake {
     pub(super) fn of(row: &RowSeed) -> Self {
         Self {
+            seed: row.bytes,
             values: ChaCha8Rng::from_seed(row.bytes),
             serial: row.serial,
             seeder: row.seeder,
@@ -76,20 +79,17 @@ impl Fake {
 
     /// `jane.doe.0@example.com`.
     pub fn email(&mut self) -> String {
-        let words = [self.first_name(), self.last_name()];
-        format!("{}@example.com", self.marked(&words, '.'))
+        format!("{}@example.com", self.marked(1, '.'))
     }
 
     /// `jane_doe_0`.
     pub fn user_name(&mut self) -> String {
-        let words = [self.first_name(), self.last_name()];
-        self.marked(&words, '_')
+        self.marked(1, '_')
     }
 
     /// `quick-brown-fox-0`.
     pub fn slug(&mut self) -> String {
-        let words = [self.word(), self.word(), self.word()];
-        self.marked(&words, '-')
+        self.marked(2, '-')
     }
 
     /// `+12025550123`.
@@ -158,7 +158,7 @@ impl Fake {
 
     /// `https://example.com/quick-brown-fox-0`.
     pub fn url(&mut self) -> String {
-        format!("https://example.com/{}", self.slug())
+        format!("https://example.com/{}", self.marked(2, '-'))
     }
 
     /// A whole number `among` these, both ends included: `number(1..=100)`.
@@ -228,7 +228,8 @@ impl Fake {
     }
 
     /// The number of the row: its place in its call, a million for each call its test or its seeder
-    /// made on the table before. Two seeders of one table give the same ones.
+    /// made on the table before. Two seeders of one table give the same ones: in a unique column, the
+    /// second takes the rows of the first for its own.
     pub fn serial(&mut self) -> i64 {
         self.serial.try_into().unwrap_or(i64::MAX)
     }
@@ -250,8 +251,19 @@ impl Fake {
         first + Duration::from_secs(self.drawn(0..=past).unsigned_abs())
     }
 
-    /// `words`, in letters `a` to `z`, then what no other row ends by, `between` them.
-    fn marked(&self, words: &[String], between: char) -> String {
+    /// A name or words, in letters `a` to `z`, then what no other row ends by, `between` them. They come
+    /// from a `stream` of their own, that a value more in the definition moves none.
+    fn marked(&self, stream: u64, between: char) -> String {
+        let mut values = ChaCha8Rng::from_seed(self.seed);
+        values.set_stream(stream);
+        let mut word = || Word().fake_with_rng(&mut values);
+        let words: Vec<String> = match stream {
+            1 => vec![
+                FirstName().fake_with_rng(&mut values),
+                LastName().fake_with_rng(&mut values),
+            ],
+            _ => vec![word(), word(), word()],
+        };
         let mark = match self.seeder {
             Some(seeder) => {
                 let seeder = shortened(seeder).replace('_', &between.to_string());
@@ -338,8 +350,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_long_name_of_a_seeder_is_shortened_and_still_its_own() {
-        let long = "posts_of_the_blog_that_every_one_of_the_editors_of_the_press_reads";
-        let longer = "posts_of_the_blog_that_every_one_of_the_editors_of_the_press_reads_twice";
+        let long = "posts_of_the_blogs_that_every_one_of_the_editors_of_the_press_reads";
+        let longer = "posts_of_the_blogs_that_every_one_of_the_editors_of_the_press_reads_twice";
         let accented = "fêtes";
         let mut held = HashSet::new();
         for seeder in [long, longer, accented, long] {
@@ -354,6 +366,19 @@ mod tests {
             }
         }
         assert_eq!(held.len(), 3 * 3, "the same again for the same: {held:?}");
+    }
+
+    #[test]
+    fn a_value_more_moves_no_name_of_its_own() {
+        let call = Call::on("user");
+        let fake = || Fake::of(&call.row(3));
+        let own: [fn(&mut Fake) -> String; 4] =
+            [Fake::email, Fake::user_name, Fake::slug, Fake::url];
+        for (place, name) in own.iter().enumerate() {
+            let mut more = fake();
+            more.sentence();
+            assert_eq!(name(&mut more), name(&mut fake()), "{place}");
+        }
     }
 
     #[test]

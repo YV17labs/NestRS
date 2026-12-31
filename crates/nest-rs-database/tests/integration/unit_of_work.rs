@@ -13,7 +13,7 @@ use nest_rs_core::operation_log::{Kind, Unit};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, Lease, Pooler,
-    Statement, UnitTurn, with_executor,
+    Statement, UnitTurn, run_unit_bounded, with_executor,
 };
 use nest_rs_database::{
     AtomicBlock, AtomicError, Executor, ExecutorScope, HeldPool, Holds, OutboxKept,
@@ -70,7 +70,7 @@ pub(crate) async fn write_alone() -> Result<(), EngineError> {
 }
 
 /// Whether `peer` was sent `statement`.
-fn sent(peer: &PostgresPeer, statement: &str) -> bool {
+pub(crate) fn sent(peer: &PostgresPeer, statement: &str) -> bool {
     let heard = peer.heard();
     heard
         .iter()
@@ -284,7 +284,7 @@ async fn a_commit_is_judged_by_the_commands_the_server_completed_and_never_by_a_
 }
 
 /// What `ASKED` answers in the unit running here.
-async fn asked() -> Result<u64, EngineError> {
+pub(crate) async fn asked() -> Result<u64, EngineError> {
     let mut turn = UnitTurn::to_read().await?;
     turn.lease().await?.run(&ASKED).await
 }
@@ -761,7 +761,7 @@ async fn a_pool_closes_once_a_commit_and_all_it_held_have_ended() {
     }
     let panicked = "after-commit work panicked; the transaction had already committed";
     assert_eq!(logs.find(ORM, panicked).len(), 2);
-    logs.expect_one(ORM, "after-commit work outlived the unit's deadline");
+    logs.expect_one(ORM, "after-commit work outlived the time its caller had");
 }
 
 /// A block that is a transaction of its own: nothing says whether what it wrote stands, so nothing
@@ -901,12 +901,26 @@ async fn a_unit_on_the_pool_cut_as_a_block_of_its_commits_is_in_doubt() {
     }
 }
 
-/// Its caller given up on once its `COMMIT` was answered, or where it had none to send, it left
-/// nothing in doubt.
+/// A body that gives up on its block itself is not told what the block did, which stands: its unit
+/// failing then is in doubt, whether the block wrote or held work alone.
 #[tokio::test]
-async fn a_unit_cut_while_what_its_block_held_runs_is_in_no_doubt() {
-    // Cut as what it held runs, or before the task that runs it was scheduled.
-    for (writes, at_once) in [(true, false), (false, false), (false, true)] {
+async fn a_unit_that_gave_up_on_its_block_is_in_doubt_until_the_block_answers() {
+    #[derive(Clone, Copy, Debug)]
+    enum GivenUp {
+        /// Before the task that commits it was scheduled.
+        AtOnce,
+        /// Before it heard its answer, as at a deadline.
+        Unanswered,
+        /// Once it did, while what it held runs.
+        Waiting,
+    }
+
+    for (writes, given_up) in [
+        (true, GivenUp::Unanswered),
+        (true, GivenUp::Waiting),
+        (false, GivenUp::Unanswered),
+        (false, GivenUp::AtOnce),
+    ] {
         let peer = PostgresPeer::start().await;
         let told = unit(peer.pool(), TransactionPolicy::Pool, async move {
             let started = Arc::new(Notify::new());
@@ -923,24 +937,117 @@ async fn a_unit_cut_while_what_its_block_held_runs_is_in_no_doubt() {
                 Ok::<_, AtomicError>(())
             });
             let mut block = pin!(block);
-            if at_once {
-                assert!(poll!(block.as_mut()).is_pending());
-            } else {
-                tokio::select! {
-                    // Before the block hears its answer, as a deadline may be.
+            match given_up {
+                GivenUp::AtOnce => assert!(poll!(block.as_mut()).is_pending()),
+                GivenUp::Unanswered => tokio::select! {
                     biased;
                     () = started.notified() => {}
                     settled = block => panic!("what it held never ends: {settled:?}"),
-                }
+                },
+                GivenUp::Waiting => tokio::select! {
+                    biased;
+                    settled = block => panic!("what it held never ends: {settled:?}"),
+                    () = started.notified() => {}
+                },
             }
             false
         });
         assert_eq!(
             told.await,
-            Ok(false),
-            "writes: {writes}, at once: {at_once}"
+            Err(UnhonouredError::IN_DOUBT),
+            "writes: {writes}, given up: {given_up:?}"
         );
     }
+    let peer = PostgresPeer::start().await;
+    let told = unit(peer.pool(), TransactionPolicy::Pool, async {
+        let block = atomic(async {
+            write().await;
+            after_commit(async {}).await;
+            Ok::<_, AtomicError>(())
+        });
+        block.await.is_err()
+    });
+    assert_eq!(
+        told.await,
+        Ok(false),
+        "told of its commit, it fails as it says"
+    );
+}
+
+/// A block on the pool answers what it committed as its unit's time ends, in place of being cut
+/// there: a unit whose own timeout is its deadline, a job's, succeeds.
+#[tokio::test]
+async fn a_block_answers_as_its_units_time_ends_while_what_it_held_runs() {
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
+    let peer = PostgresPeer::start().await;
+    let binding: Arc<dyn UnitOfWork> = Arc::new(DatabaseUnitOfWork::new(peer.pool()));
+    let (ran, mut runs) = oneshot::channel();
+    let started = Arc::new(Notify::new());
+    let running = Arc::clone(&started);
+    let unit = tokio::spawn(async move {
+        run_unit_bounded(
+            Some(&binding),
+            UnitSpec::new(MESSAGE, ExecutorScope::Job, TransactionPolicy::Pool),
+            Instant::now() + Duration::from_secs(1),
+            async {
+                let block = atomic(async {
+                    write().await;
+                    let held = async move {
+                        running.notify_one();
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        ran.send(()).expect("it is waited for");
+                    };
+                    after_commit(held).await;
+                    Ok::<_, AtomicError>("posted")
+                });
+                block.await.map_err(|met| met.to_string())
+            },
+            Result::is_ok,
+            |why| Err(why.to_string()),
+            || Err("the job timed out".to_owned()),
+        )
+        .await
+    });
+    started.notified().await;
+    let waited = clock.advance_until(|| unit.is_finished()).await;
+    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    assert_eq!(unit.await.expect("a unit that ends"), Ok("posted"));
+    runs.try_recv().expect_err("it runs on");
+    logs.expect_one(ORM, "after-commit work outlived the time its caller had");
+    clock.advance_until(|| runs.try_recv().is_ok()).await;
+}
+
+/// The doubt a unit leaves is of what is around it, and of nothing beside it.
+#[tokio::test]
+async fn a_doubt_is_told_around_the_unit_that_left_it_and_never_beside_it() {
+    let doubted = async |around: bool| {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.replies = vec![("COMMIT", Reply::Lost)]);
+        let pool = peer.pool();
+        let posting = || {
+            unit(pool.clone(), TransactionPolicy::PerUnit, async {
+                write().await;
+                true
+            })
+        };
+        if around {
+            let within = async {
+                let told = posting().await;
+                assert_eq!(told, Err(UnhonouredError::IN_DOUBT));
+                false
+            };
+            return unit(pool.clone(), TransactionPolicy::Pool, within).await;
+        }
+        let beside = unit(pool.clone(), TransactionPolicy::Pool, async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            false
+        });
+        let (told, beside) = tokio::join!(posting(), beside);
+        assert_eq!(told, Err(UnhonouredError::IN_DOUBT));
+        beside
+    };
+    assert_eq!(doubted(true).await, Err(UnhonouredError::IN_DOUBT));
+    assert_eq!(doubted(false).await, Ok(false));
 }
 
 #[tokio::test]

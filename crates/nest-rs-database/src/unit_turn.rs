@@ -11,6 +11,7 @@ use crate::lease::Lease;
 use crate::target::ORM;
 use crate::unit_pool::UnitPool;
 use crate::unit_transaction::{Installed, Stands, UnitTransaction};
+use crate::unseen_commit::UnseenCommit;
 
 const NO_UNIT: &str = "a statement runs on the executor of the unit of work its edge runs it in \
                        (a request, a message, an operation, an attempt, a tick, a listener's \
@@ -141,14 +142,11 @@ impl Drop for UnitTurn {
             On::Transaction { stands, .. } if self.writing => stands.condemn(false),
             On::Transaction { .. } => {}
             // Whoever took the turn: a read may write too, by a function its SQL calls.
-            On::Pool { pool, lease } => {
-                if let Some(said) = lease.as_ref().and_then(|lease| lease.doubt()) {
-                    match said {
-                        true => pool.unseen().said(),
-                        false => pool.unseen().sent(),
-                    }
-                }
-            }
+            On::Pool { lease, .. } => match lease.as_ref().and_then(|lease| lease.doubt()) {
+                Some(true) => UnseenCommit::sent().lost(),
+                Some(false) => drop(UnseenCommit::sent()),
+                None => {}
+            },
         }
     }
 }

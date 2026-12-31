@@ -59,8 +59,12 @@ use crate::executor::{Executor, atomic_block, with_executor};
 /// [`AtomicError::Poisoned`] — and the unit around that block commits what it
 /// wrote beside it. Dropped sooner, it leaves what it sits in as it was. A block
 /// of its own on a pool unit dropped while it commits leaves the `COMMIT` to
-/// finish on its driver's task, and a unit whose body failed without seeing its
-/// answer is in doubt ([`UnhonouredError::IN_DOUBT`](crate::UnhonouredError::IN_DOUBT)).
+/// finish on its driver's task, and a unit whose body then fails is in doubt
+/// ([`UnhonouredError::IN_DOUBT`](crate::UnhonouredError::IN_DOUBT)), as is the
+/// attempt of a resilience policy it ran in. Over the framework's own ORM, a
+/// block that only read and held no work leaves no doubt. Once that `COMMIT` is
+/// answered the block waits for the work it held as long as its caller has time,
+/// then answers it ([`wait_for_held_work`](crate::wait_for_held_work)).
 pub fn atomic<'a, T, E, F>(work: F) -> impl Future<Output = Result<T, E>> + Send + 'a
 where
     F: Future<Output = Result<T, E>> + Send + 'a,

@@ -240,7 +240,9 @@ impl<I: Instance> ResiliencePolicy<I> {
     /// run nested in another run's attempt or in an atomic block, that
     /// attempt's savepoint or that block alone, which is rolled back while
     /// the unit goes on to commit. A savepoint the database cannot settle
-    /// ends the run on [`ResilienceError::Unsettled`].
+    /// ends the run on [`ResilienceError::Unsettled`], and an attempt that
+    /// failed over a commit nothing confirmed to it on
+    /// [`ResilienceError::InDoubt`].
     ///
     /// An attempt's wait for its unit counts against its bound: of two such
     /// calls joined in one transaction, the second's first statement waits

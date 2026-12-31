@@ -99,8 +99,10 @@ A rule the row cannot decide — a relation, two value types only the database
 compares — counts as the last statement of `Repo` that reached the row found it. One
 held to `Read` admitted it. After any other, `scoped(Update)`, `access` or
 `Repo::update`, `Repo` asks the database which of its rows the caller may read, in
-one statement of their keys, and the others are refused. When no decided grant
-matches, the row keeps the columns every undecided one permits.
+one statement of their keys, and the others are refused. `#[crud]`'s update asks again once
+your service returned, so what it wrote after the row counts, and a row it removed is
+answered as `Repo` last found it. When no decided grant matches, the row keeps the columns
+every undecided one permits.
 
 A row `Repo` did not ask about counts as admitted:
 
@@ -156,8 +158,9 @@ column, its key included; and elsewhere the reply is refused, `403` on HTTP and
 `FORBIDDEN` on the other edges — a write-only caller's write answers its key on GraphQL
 and nothing on HTTP. The refusal undoes the write, unless an HTTP route sets the status
 itself: under `Created`, `#[http_code]` or a `(StatusCode, Json)`, the reply keeps that
-status, the refusal as its body, and the write stands. A list a body built by hand
-holding such a row fails the whole reply closed; a `Repo` read never hands it one.
+status, the refusal as its body, and the write stands. The headers the route wrote are
+not sent. A list a body built by hand holding such a row fails the whole reply closed; a
+`Repo` read never hands it one.
 
 ## A row answers the caller who judged it
 

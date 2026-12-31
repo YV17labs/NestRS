@@ -8,7 +8,7 @@ use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
-use crate::criteria::Criteria;
+use crate::criteria::{Criteria, Member};
 use crate::declared::Declared;
 use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::expression::{Expr, Expression};
@@ -454,7 +454,10 @@ impl Related {
 
     /// Whether asking them of a row may fail.
     pub(crate) fn can_fail(&self) -> bool {
-        self.asked.can_fail() || self.test.as_ref().is_some_and(Node::can_fail)
+        let casts = |member: &Member| member.value().is_some_and(Expr::casts);
+        self.asked.can_fail()
+            || self.asked.members.iter().any(casts)
+            || self.test.as_ref().is_some_and(Node::can_fail)
     }
 }
 

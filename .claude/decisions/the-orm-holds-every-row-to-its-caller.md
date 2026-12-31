@@ -53,7 +53,8 @@ of its builders and of `RowRules` says how each is written.
   and in an order; what cannot is a closed list, `Node::can_fail`, whose `match` a new kind of
   condition must enter. A virtual column can, since PostgreSQL 18 computes it as it reads it, and one
   its table stores cannot: the entity says which, `#[column(generated = virtual)]` or
-  `#[column(generated)]`, and the boot holds it to the table. What a group computes is fenced in its
+  `#[column(generated)]`, and the boot holds it to the table. So can what a relation adds up of integers,
+  which is cast to an `i64`. What a group computes is fenced in its
   place, and so is what a select inside a statement answers (`the-orm-selects-values.md`).
 - A deleted row fails nothing either, whoever asks, an unscoped statement as one whose grant asks
   nothing: a filter's `CASE` holds that the row is live. An index of the live rows on what the filter

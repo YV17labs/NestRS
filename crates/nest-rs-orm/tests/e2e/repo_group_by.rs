@@ -116,8 +116,10 @@ async fn a_group_is_fenced_where_a_row_may_fail_it() {
                     .group_by(Sale::weight)
                     .order_by(share().asc())
                     .statement(),
+                // A sum of integers is cast of the rows it adds up alone.
                 rows.group_by(Sale::stage)
                     .with(Sale::price.sum())
+                    .with(Sale::weight.sum())
                     .statement(),
             ]
         };

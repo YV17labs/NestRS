@@ -848,6 +848,77 @@ async fn a_row_joined_beside_fails_nothing_its_caller_may_not_reach() {
     }
 }
 
+/// What the ids of an author's posts add up to.
+fn added_up() -> Expression<Author, Option<i64>> {
+    Author::posts.aggregate(Post::id.sum())
+}
+
+/// The same of the author of a post, asked by it.
+fn added_up_by_its_author() -> Expression<Post, Option<i64>> {
+    Post::author.select(added_up())
+}
+
+/// The server adds integers up in a type past theirs, and fails as it casts the sum.
+#[tokio::test]
+async fn a_sum_past_an_integer_fails_no_row_its_caller_may_not_reach() {
+    let mut lab = Lab::holding(BLOG).await;
+    // `mal`, 5, wrote two whose sum no `i64` holds.
+    lab.execute(
+        "INSERT INTO post (id, org_id, author_id, slug, title, created_at, updated_at)
+         SELECT id, 1, 5, id::text, 'far', now(), now()
+         FROM generate_series(9000000000000000000, 9000000000000000001) id",
+    )
+    .await;
+    let readers: [fn(&mut RowRules<'_>); 2] = [
+        |rules| {
+            let by_hers = Author::posts.has(Post::id.eq(110));
+            rules.can(Read, Author).when(by_hers);
+        },
+        |rules| {
+            rules
+                .can(Read, Author)
+                .when(!Author::posts.has(Post::id.eq(150)));
+        },
+    ];
+    // The second is met by those who wrote none, and each other by those who wrote some.
+    let asked: [fn() -> Condition<Author>; 5] = [
+        || added_up().gt(0),
+        || added_up().is_null(),
+        || Author::posts.aggregate(Post::id.sum().gt(0)).eq(true),
+        || Author::posts.has(added_up_by_its_author().gt(0)),
+        || {
+            Author::posts
+                .aggregate(added_up_by_its_author().max())
+                .gt(0)
+        },
+    ];
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for (reader, rules) in readers.iter().enumerate() {
+            let caller = For::Caller(ability(|of| {
+                of.can(Read, Post);
+                rules(of);
+            }));
+            let read = unit(lab.pool(), caller, async {
+                let authors = || Repo::<Author>::scoped(Read);
+                let writers = authors().filter(Author::posts.exists()).count().await?;
+                let none = authors().count().await? - writers;
+                for (place, condition) in asked.iter().enumerate() {
+                    let met = authors().filter(condition());
+                    let model = if place == 1 { none } else { writers };
+                    assert_eq!(met.clone().count().await?, model, "{place}");
+                    assert_eq!(met.all().await?.len() as u64, model, "{place}");
+                }
+                let most = authors().order_by(added_up().desc().nulls_last()).limit(1);
+                assert_eq!(most.with(Author::latest_post).all().await?.len(), 1);
+                Ok(())
+            });
+            let read = read.await;
+            assert!(read.is_ok(), "{plan}: {reader}: {read:?}");
+        }
+    }
+}
+
 /// A row is joined to one, and to that one alone: another is asked of its own.
 #[tokio::test]
 async fn a_value_is_read_off_the_row_joined_to_its_own() {

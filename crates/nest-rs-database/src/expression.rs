@@ -10,6 +10,7 @@ use crate::condition::Node;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::order::Nulls;
 use crate::relation::Related;
+use crate::rows::SUM_OF_INTEGERS;
 use crate::sql::Sql;
 use crate::subquery::Subquery;
 use crate::table;
@@ -107,9 +108,23 @@ impl Expr {
         }
     }
 
+    /// Whether it holds a sum of integers, whose cast fails past an `i64`: a relation is added up for each
+    /// row, before its reader is asked, while a select adds up those it reaches alone.
+    pub(crate) fn casts(&self) -> bool {
+        self.says(|texts| texts == SUM_OF_INTEGERS)
+    }
+
     /// Whether it is computed from a window, which is over the rows a statement finds.
     pub(crate) fn is_window(&self) -> bool {
-        let over = |text: &&str| words(text).any(|word| word.eq_ignore_ascii_case("over"));
+        self.says(|texts| {
+            let mut words = texts.iter().flat_map(|text| words(text));
+            words.any(|word| word.eq_ignore_ascii_case("over"))
+        })
+    }
+
+    /// Whether the texts of a value it is computed from are `said`, those of a select and of a relation
+    /// aside.
+    pub(crate) fn says(&self, said: fn(&[&'static str]) -> bool) -> bool {
         match self {
             Self::Value(_)
             | Self::Column(_)
@@ -117,12 +132,12 @@ impl Expr {
             | Self::Given(_)
             | Self::Select(_)
             | Self::Related(_) => false,
-            Self::Met(node) => node.is_window(),
-            Self::Caseless(held) | Self::Literal(held) => held.is_window(),
-            Self::Position(list, held) => list.is_window() || held.is_window(),
+            Self::Caseless(held) | Self::Literal(held) => held.says(said),
+            Self::Position(list, held) => list.says(said) || held.says(said),
             Self::Written(texts, slots) | Self::Sure(texts, slots) => {
-                texts.iter().any(over) || slots.iter().any(Self::is_window)
+                said(texts) || slots.iter().any(|slot| slot.says(said))
             }
+            Self::Met(node) => node.says(said),
         }
     }
 

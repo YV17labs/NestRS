@@ -243,20 +243,20 @@ impl Node {
 
     /// Whether asking it of a row may fail, which would tell of one its caller may not read.
     pub(crate) fn can_fail(&self) -> bool {
-        self.holds_one(Expr::can_fail, Subquery::can_fail, Related::can_fail)
+        self.holds_one(&Expr::can_fail, &Subquery::can_fail, &Related::can_fail)
     }
 
-    /// Whether it is asked of a window.
-    pub(crate) fn is_window(&self) -> bool {
-        self.holds_one(Expr::is_window, |_| false, |_| false)
+    /// Whether one of its values is `said`, as [`Expr::says`] tells it.
+    pub(crate) fn says(&self, said: fn(&[&'static str]) -> bool) -> bool {
+        self.holds_one(&|value| value.says(said), &|_| false, &|_| false)
     }
 
     /// Whether one of the values, of the selects or of the relations it holds is what is said of it.
     fn holds_one(
         &self,
-        value: fn(&Expr) -> bool,
-        select: fn(&Subquery) -> bool,
-        related: fn(&Related) -> bool,
+        value: &impl Fn(&Expr) -> bool,
+        select: &impl Fn(&Subquery) -> bool,
+        related: &impl Fn(&Related) -> bool,
     ) -> bool {
         match self {
             Self::Compare(left, _, right) | Self::Distinct(left, right) => {

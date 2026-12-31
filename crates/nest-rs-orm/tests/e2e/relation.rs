@@ -552,13 +552,14 @@ async fn groups_are_ordered_by_a_relation_whose_key_is_theirs() {
             named,
             ["mal", "eve", "ada"].map(|name| Some(name.to_owned()))
         );
-        let status = posts().group_by(Post::status);
-        let status = status.order_by(name().asc().nulls_last()).all().await;
-        let why = format!("{:?}", status.expect_err("no key of theirs"));
-        assert!(
-            why.contains("an order of groups goes by one of their keys"),
-            "{why}"
-        );
+        for by in [name().asc().nulls_last(), name().in_order_of(["mal"])] {
+            let status = posts().group_by(Post::status).order_by(by).all().await;
+            let why = format!("{:?}", status.expect_err("no key of theirs"));
+            assert!(
+                why.contains("an order of groups goes by one of their keys"),
+                "{why}"
+            );
+        }
         // What they add up to, though no key says it.
         let most = posts()
             .group_by(Post::org_id)

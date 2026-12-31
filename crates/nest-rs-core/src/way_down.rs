@@ -256,8 +256,8 @@ struct Signals {
 impl Signals {
     /// Installed where they are created: a signal before a task first polls
     /// them would meet the OS default action and kill the process silently.
-    fn install() -> Option<Self> {
-        Self::open()
+    fn install(open: impl FnOnce() -> std::io::Result<Self>) -> Option<Self> {
+        open()
             .inspect_err(|error| {
                 tracing::warn!(
                     target: crate::target::APP,
@@ -271,8 +271,17 @@ impl Signals {
 
     #[cfg(unix)]
     fn open() -> std::io::Result<Self> {
-        use signal_hook::consts::{SIGINT, SIGTERM};
         use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    /// The same, and [`GIVEN`] set by each: the process's own, which a command asks for.
+    #[cfg(unix)]
+    fn open_flagged() -> std::io::Result<Self> {
+        use signal_hook::consts::{SIGINT, SIGTERM};
         for (signal, of) in [
             (SIGINT, Received::Interrupt),
             (SIGTERM, Received::Terminate),
@@ -280,10 +289,12 @@ impl Signals {
             let code = usize::from(of.exit_code());
             signal_hook::flag::register_usize(signal, Arc::clone(&GIVEN), code)?;
         }
-        Ok(Self {
-            interrupt: signal(SignalKind::interrupt())?,
-            terminate: signal(SignalKind::terminate())?,
-        })
+        Self::open()
+    }
+
+    #[cfg(not(unix))]
+    fn open_flagged() -> std::io::Result<Self> {
+        Self::open()
     }
 
     #[cfg(not(unix))]
@@ -431,7 +442,7 @@ impl Drop for Watching {
 /// runs: the first drains the apps and is handed to the commands — or exits at
 /// once when neither was left to hear it — and the next exits at once.
 fn watch_process() -> Option<Watching> {
-    let mut signals = Signals::install()?;
+    let mut signals = Signals::install(Signals::open_flagged)?;
     locked(&PROCESS).watched = true;
     tokio::spawn(async move {
         let first = signals.next().await;
@@ -457,7 +468,7 @@ fn watch_process() -> Option<Watching> {
 /// Watch the process's signals for one app's run, outside `#[nest_rs::main]`:
 /// the first drains it, unless it already is; the next exits at once.
 pub(crate) fn watch_app(lifecycle: &Arc<AppLifecycle>) {
-    let Some(mut signals) = Signals::install() else {
+    let Some(mut signals) = Signals::install(Signals::open) else {
         return;
     };
     let app = Arc::downgrade(lifecycle);

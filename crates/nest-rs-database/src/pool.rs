@@ -8,9 +8,9 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use nest_rs_config::ConfigError;
 use nest_rs_core::connection_pool::{self, ConnectionPool, PoolConnections};
-use nest_rs_core::{SHUTDOWN_SETTLE_TIMEOUT, within};
+use nest_rs_core::{SHUTDOWN_SETTLE_TIMEOUT, error_message, within};
 use tokio::runtime::Handle;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -23,11 +23,15 @@ use crate::lease::Lease;
 use crate::target::DATABASE;
 
 /// How long after its last answer a connection is lent without being asked whether
-/// it still answers, and how long it is given to say so.
+/// it still answers, how long it is given to say so, and how long a dial goes on once
+/// its caller is gone.
 const ASK: Duration = Duration::from_secs(1);
 /// How long a connection stays unused, and how long it lives: sqlx's own defaults.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
+
+/// A place in the pool, free once all that share it are done: a caller, and the dial made for it.
+pub(crate) type Place = Arc<OwnedSemaphorePermit>;
 
 /// The pool of connections to an app's database.
 ///
@@ -76,18 +80,64 @@ impl Shared {
         let began = Instant::now();
         let place = self.place(wait).await?;
         let left = wait.saturating_sub(began.elapsed());
-        let (connection, untried) = retried(left, || self.connection()).await?;
-        Ok(Lease::new(Arc::clone(self), connection, untried, place))
+        retried(left, || self.lent_on(Arc::clone(&place))).await
     }
 
-    async fn place(&self, wait: Duration) -> Result<OwnedSemaphorePermit, EngineError> {
+    /// One attempt at a lease on `place`: an idle connection that just answered, or one a task asks
+    /// or dials. That task goes on where its caller leaves, and what it opens then goes back to the
+    /// pool for the next caller; a second later it stops, and frees the place a server that hangs
+    /// would keep. Nothing of the caller's unit crosses, its span included, which would stay open
+    /// for as long.
+    async fn lent_on(self: &Arc<Self>, place: Place) -> Result<Lease, EngineError> {
+        let used = self.idle().pop_if(|last| last.unused_for() < ASK);
+        if let Some(connection) = used {
+            return Ok(Lease::new(Arc::clone(self), connection, true, place));
+        }
+        let (mut tell, told) = oneshot::channel();
+        let pool = Arc::clone(self);
+        tokio::spawn(async move {
+            let abandoned = async {
+                tell.closed().await;
+                tokio::time::sleep(ASK).await;
+            };
+            let opened = tokio::select! {
+                biased;
+                opened = pool.until_closed(pool.connection()) => opened,
+                () = abandoned => return,
+            };
+            let lent = opened.map(|(connection, untried)| {
+                // Its drop gives the connection back where nobody takes it.
+                Lease::new(Arc::clone(&pool), connection, untried, place)
+            });
+            // A caller that waited its whole time was told so, and one at a close of the close.
+            if let Err(Err(met)) = tell.send(lent)
+                && !matches!(met.class(), ErrorClass::Closed | ErrorClass::Unanswered)
+            {
+                tracing::warn!(
+                    target: DATABASE,
+                    endpoint = pool.dialer.address().endpoint(),
+                    error = %error_message(&met),
+                    "database connection not opened, its caller gone",
+                );
+            }
+        });
+        // Never told where its runtime ends.
+        told.await
+            .unwrap_or_else(|_ended| Err(EngineError::closed()))
+    }
+
+    async fn place(&self, wait: Duration) -> Result<Place, EngineError> {
         let place = within(wait, Arc::clone(&self.places).acquire_owned()).await;
-        place.ok().and_then(Result::ok).ok_or_else(|| {
-            EngineError::met(
-                ErrorClass::Exhausted,
-                "no connection came free within the connect timeout",
-            )
-        })
+        place
+            .ok()
+            .and_then(Result::ok)
+            .map(Arc::new)
+            .ok_or_else(|| {
+                EngineError::met(
+                    ErrorClass::Exhausted,
+                    "no connection came free within the connect timeout",
+                )
+            })
     }
 
     /// An idle connection, `true` beside it, or one dialled where none answers: another
@@ -106,7 +156,7 @@ impl Shared {
 
     /// Take back what a lease held. One leaves for it where its time has come, its
     /// place kept until its goodbye is said.
-    pub(crate) fn give_back(&self, connection: Connection, place: OwnedSemaphorePermit) {
+    pub(crate) fn give_back(&self, connection: Connection, place: Place) {
         let mut idle = self.idle();
         let leaving = if self.closing.is_cancelled() || connection.age() >= LIFETIME {
             Some(connection)
@@ -216,7 +266,8 @@ impl DatabasePool {
     }
 
     /// Whether the database answers, in one attempt: what refuses it is said at once, where a
-    /// lease waits for it to clear.
+    /// lease waits for it to clear. Its dial ends with it: a probe cut on a server that hangs holds
+    /// no place against the next one.
     pub(crate) async fn check(&self) -> Result<(), EngineError> {
         let pool = &self.0;
         let answered = async {

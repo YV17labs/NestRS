@@ -1929,6 +1929,9 @@ A developer runs it on their own machine, like every other provider
 - A commit in doubt inside a unit on the pool files one `error` line, where the unit repeated
   the commit's own. A dead-lettered job's says `its commit was not confirmed`, where `did not
   answer in time` was untrue of a connection lost at once. Also fixed on 7.x after 7.2.0.
+- Under timeouts shorter than a dial, the pool of our own ORM fills: a dial goes on for the pool
+  one second after its caller is cut, where each caller dialled again and left nothing. What
+  refuses a dial nobody waits for is said at `warn`. SeaORM's pool is sqlx's, and is as it was.
 - What a factory opened closes before all it declared it reads, and what a listed provider
   opened before all it injects, whatever the order of `imports`: a client could find its pool
   closed.
@@ -1987,6 +1990,11 @@ A developer runs it on their own machine, like every other provider
   is answered the opaque `500`, its unit of work rolled back and the refusal
   filed at `error`, where hyper wrote a bare `500` over it on HTTP/1, hung the
   stream on HTTP/2, and the unit committed.
+  ([Fixing the status on the route](https://nestrs.dev/main/http/#fixing-the-status-on-the-route))
+- A `204`, a `205` and a `304` hold no body, whatever their route wrote. Over HTTP/2 the body went
+  out with its `Content-Length`: a client such as curl refused the stream of a `#[http_code(204)]`
+  route returning a value, though its unit of work had committed. HTTP/1 sent the body of a `205`.
+  The access line counts `0` for each. Also fixed on 7.x after 7.2.0.
   ([Fixing the status on the route](https://nestrs.dev/main/http/#fixing-the-status-on-the-route))
 - A text redacted against the chain it was built from no longer says a
   driver's sentence twice: where a `SafeLink`'s sentence goes on from its
@@ -2150,6 +2158,9 @@ A developer runs it on their own machine, like every other provider
 - A second `install_console`, or an `OpenTelemetry::init` beside the console, is refused and
   changes nothing: it left every line filed while another is written discarded for the rest of
   the process, and `tracing`'s level at the refused subscriber's where that was more verbose.
+- That refusal is said whatever the other threads do: with one of them filing its first line at
+  that instant, `install_console` or `OpenTelemetry::init` could answer that its subscriber was
+  installed, where it was not.
 - An `#[inject]` field under a `#[cfg]` leaves its host compiling where the condition is
   false: its initialiser and its entries in the access graph stayed, naming a field no
   longer there.

@@ -88,6 +88,30 @@
   > release ping be bounded (by `acquire_timeout`, or an option of its own), or
   > a connection dropped mid-query be closed rather than pinged?
 
+## A connection being opened closes with the caller that asked for it
+
+- **Seen** — 0.9.1, and `main` on 2026-12-31: `acquire` opens the connection in its caller's own
+  future (`sqlx-core/src/pool/inner.rs:259-410`), and dropping that future drops the
+  half-open connection. Read in the source, not run.
+- **Effect** — under timeouts shorter than a dial, a cold pool never opens one: each caller dials,
+  is cut, and leaves nothing to the next.
+- **Our side** — our own pool opens it on a task that holds its place
+  (`crates/nest-rs-database/src/pool.rs`, `lent_on`). SeaORM's driver runs on sqlx's pool and has
+  the gap past the one connection its boot opens; `min_connections` above zero has a task of
+  sqlx's open them apart from any caller.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — no code of ours changes. Minutes.
+- **Ticket** —
+
+  > **Dropping `Pool::acquire` while it connects loses the connection**
+  >
+  > `PoolInner::acquire` connects in its caller's future. Where callers time out sooner than a
+  > connect takes (TCP, TLS and the login), each drops a half-open connection, and a pool with
+  > none idle never gets one. Could the connect run on a task that holds the permit, its
+  > connection going to the idle queue where nobody waits for it any more, as bb8 and HikariCP
+  > do?
+
 ## A connection's options start from libpq's variables, and four cannot be unset
 
 - **Seen** — 0.9.1: every constructor of `PgConnectOptions` reads the `PG*` variables

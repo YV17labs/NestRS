@@ -26,6 +26,8 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
+use http::StatusCode;
+use http::header::CONTENT_LENGTH;
 use http_body::{Body as HttpBody, Frame, SizeHint};
 use http_body_util::combinators::BoxBody;
 use tokio_util::sync::WaitForCancellationFutureOwned;
@@ -63,6 +65,29 @@ pub(crate) fn continue_body(mut resp: Response) -> Response {
     resp.set_body(body);
     if streams && let Some(carried) = RequestContinuation::capture(Continuation::Body) {
         resp.extensions_mut().insert(BodyContinuation(carried));
+    }
+    resp
+}
+
+/// Whether an answer of `status` holds no content, whatever its route wrote (RFC 9110 §15.3.5,
+/// §15.3.6 and §15.4.5).
+pub(crate) fn defines_no_content(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT | StatusCode::NOT_MODIFIED
+    )
+}
+
+/// `resp` without the content its status defines none of, nor its length, but a `304`'s, which
+/// states its `200`'s (RFC 9110 §8.6). hyper drops them over HTTP/1 and sends them over HTTP/2,
+/// where a client refuses the stream (`.claude/upstream/hyper.md`).
+pub(crate) fn without_content(mut resp: Response) -> Response {
+    let status = resp.status();
+    if defines_no_content(status) {
+        resp.set_body(Body::empty());
+        if status != StatusCode::NOT_MODIFIED {
+            resp.headers_mut().remove(CONTENT_LENGTH);
+        }
     }
     resp
 }

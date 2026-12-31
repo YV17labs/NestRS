@@ -120,7 +120,7 @@ fn is_withheld<E: EntityTrait>(ability: &Ability, model: &E::Model) -> bool {
     })
 }
 
-/// Which ability `ability` is, [`Ability::id`] for the crates asking under it.
+/// Which ability `ability` is, as an [`AskedRow`] names it.
 pub fn ability_id(ability: &Ability) -> u64 {
     ability.id()
 }

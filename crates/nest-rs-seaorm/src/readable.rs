@@ -22,10 +22,8 @@ const ROWS_ASKED: usize = 500;
 pub(crate) enum Reached {
     /// It was held to the `Read` rules of the ability of this id.
     ToRead(u64),
-    /// It was held to other rules, or to those of nobody.
+    /// It was held to other rules, or wrote the row.
     Otherwise,
-    /// It wrote the row, which stands as it left it unless its block is undone.
-    ByWriting,
 }
 
 impl Reached {
@@ -51,7 +49,6 @@ pub(crate) fn kept_for_replies<E: EntityTrait>(
     rows: &[E::Model],
 ) -> impl Future<Output = Result<(), RepoError>> + Send + use<E> {
     let unit = current_ability().zip(withheld_rows());
-    let written = matches!(reached, Reached::ByWriting);
     let asked = match (&unit, reached) {
         (None, _) => Vec::new(),
         (Some((ability, withheld)), Reached::ToRead(by)) if by == ability_id(ability) => {
@@ -80,21 +77,11 @@ pub(crate) fn kept_for_replies<E: EntityTrait>(
                 .collect();
             for row in rows {
                 let found = readable.contains(&row);
-                if found || written {
-                    withheld.keep(row, found);
-                } else {
-                    withheld.refuse(row);
-                }
+                withheld.keep(row, found);
             }
         }
         Ok(())
     }
-}
-
-/// Keeps for the reply of a creation whether its caller may read `row`, once the service that
-/// inserted it wrote all it writes beside it.
-pub async fn created_for_replies<E: EntityTrait>(row: &E::Model) -> Result<(), RepoError> {
-    kept_for_replies::<E>(Reached::Otherwise, std::slice::from_ref(row)).await
 }
 
 /// Those of `rows` whose own columns do not say who reads them, [`ROWS_ASKED`] at a time, beside

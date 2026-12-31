@@ -1,7 +1,6 @@
 //! Covers `src/readable.rs` against Postgres: a row reached by another action than `Read` is
 //! shown to a caller who may read it and to no other, where a rule its own columns do not decide
-//! says so, and a rule they decide costs no statement. A creation's reply is asked once its
-//! service wrote all it writes beside the row, and what a block that is undone wrote is forgotten.
+//! says so, and a rule they decide costs no statement.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,19 +8,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use nest_rs_authz::{
     Ability, AbilityBuilder, AbilityFactory, AbilityGuard, Action, Predicate, with_ability,
 };
-use nest_rs_core::{TaskContext, async_trait, code, injectable, module};
+use nest_rs_core::{TaskContext, injectable, module};
 use nest_rs_database::atomic;
-use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
-use nest_rs_http::{EndpointGuards, controller};
+use nest_rs_http::{controller, crud};
 use nest_rs_seaorm::{
-    Access, Creatable, CreateModel, CrudService, Repo, RepoError, SeaOrmDatabaseModule, Updatable,
-    expose,
+    Access, CrudService, Repo, RepoError, SeaOrmDatabaseModule, Updatable, expose,
 };
 use nest_rs_testing::{EphemeralDatabase, TestApp};
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::Condition;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
-use serde_json::{Value, json};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Set};
+use serde_json::json;
 
 use crate::Anyone;
 use crate::always_authenticated::AlwaysAuthenticated;
@@ -48,16 +45,15 @@ mod paper {
     use super::expose;
     use sea_orm::entity::prelude::*;
 
-    #[expose(name = "Paper", graphql)]
+    #[expose(name = "Paper")]
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
     #[sea_orm(table_name = "papers")]
     pub(super) struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         #[expose]
         pub id: Uuid,
-        #[expose(input(create))]
         pub folder_id: Uuid,
-        #[expose(input(create, update))]
+        #[expose(input(update))]
         pub title: String,
     }
 
@@ -251,24 +247,6 @@ struct PapersService;
 
 impl CrudService for PapersService {
     type Entity = paper::Entity;
-}
-
-/// Files a paper, and opens its folder where it is titled so.
-#[async_trait]
-impl Creatable for PapersService {
-    type Create = paper::CreatePaper;
-
-    async fn create(&self, input: Self::Create) -> Result<paper::Model, RepoError> {
-        let paper = self.create_from_active(input.into_active_model()).await?;
-        if paper.title == "opening" {
-            let folder = folder::ActiveModel {
-                id: Set(paper.folder_id),
-                open: Set(true),
-            };
-            Repo::<folder::Entity>::update(folder).await?;
-        }
-        Ok(paper)
-    }
 }
 
 impl Updatable for PapersService {
@@ -546,15 +524,16 @@ async fn a_row_is_asked_by_the_key_it_holds() {
     .await;
 }
 
-/// `paper` put in `folder` in a block, kept or undone.
-async fn moved(paper: Uuid, folder: Uuid, kept: bool) {
+/// `paper` put in `folder` in a block, kept or undone, and the row as the block wrote it.
+async fn moved(paper: Uuid, folder: Uuid, kept: bool) -> paper::Model {
+    let mut written = None;
     let block = atomic(async {
         let moved = paper::ActiveModel {
             id: Set(paper),
             folder_id: Set(folder),
             ..Default::default()
         };
-        Repo::<paper::Entity>::update(moved).await?;
+        written = Some(Repo::<paper::Entity>::update(moved).await?);
         if kept {
             Ok(())
         } else {
@@ -562,31 +541,41 @@ async fn moved(paper: Uuid, folder: Uuid, kept: bool) {
         }
     });
     assert_eq!(block.await.is_ok(), kept);
+    written.expect("the block ran")
 }
 
-/// What the database said of a row its block then gave back says nothing of the row that stands.
+/// A refusal a block heard outlives it, whether it is kept or undone, as a dry run is: the row it
+/// wrote can be answered, and so can the copy read before it. A read of the row that stands takes
+/// the refusal back.
 #[tokio::test]
-async fn what_an_undone_block_did_to_a_row_is_forgotten_and_what_a_kept_one_did_is_not() {
+async fn a_row_a_block_was_refused_stays_so_until_it_is_read_again() {
     let (_own, conn) = database().await;
     let [ability, _] = by_folder();
     let folders = [seed(&conn, true, 0).await.0, seed(&conn, false, 0).await.0];
-    for (from, to) in [(true, false), (false, true)] {
-        for kept in [true, false] {
-            let place = |open: bool| folders[usize::from(!open)];
-            let paper = paper::ActiveModel {
-                id: Set(Uuid::now_v7()),
-                folder_id: Set(place(from)),
-                title: Set("first".into()),
-            };
-            let id = paper.insert(&conn).await.expect("a paper").id;
-            under(&conn, ability.clone(), async {
-                let row = reached(0, id).await.expect("a read").expect("the paper");
-                assert_eq!(shown(&row), from);
-                moved(id, place(to), kept).await;
-                let stands = if kept { to } else { from };
-                assert_eq!(shown(&row), stands, "from open {from}, kept {kept}");
-            })
-            .await;
+    for from in [true, false] {
+        for to in [true, false] {
+            for kept in [true, false] {
+                let place = |open: bool| folders[usize::from(!open)];
+                let paper = paper::ActiveModel {
+                    id: Set(Uuid::now_v7()),
+                    folder_id: Set(place(from)),
+                    title: Set("first".into()),
+                };
+                let id = paper.insert(&conn).await.expect("a paper").id;
+                under(&conn, ability.clone(), async {
+                    let case = format!("from open {from} to open {to}, kept {kept}");
+                    let row = reached(0, id).await.expect("a read").expect("the paper");
+                    assert_eq!(shown(&row), from, "{case}");
+                    let written = moved(id, place(to), kept).await;
+                    let known = to && (kept || from);
+                    assert_eq!((shown(&row), shown(&written)), (known, known), "{case}");
+                    let read = Repo::<paper::Entity>::find_by_id(id).await;
+                    let stands = read.expect("a read").is_some();
+                    assert_eq!(stands, if kept { to } else { from }, "{case}");
+                    assert_eq!(shown(&row), stands, "{case}");
+                })
+                .await;
+            }
         }
     }
 }
@@ -659,31 +648,17 @@ struct PapersController {
     svc: Arc<PapersService>,
 }
 
-#[nest_rs_http::crud(service = PapersService, ops = [create, update])]
+#[crud(service = PapersService, ops = [update])]
 impl PapersController {}
 
-#[resolver]
-struct PapersResolver {
-    #[inject]
-    svc: Arc<PapersService>,
-}
-
-#[nest_rs_graphql::crud(service = PapersService, ops = [create, get])]
-impl PapersResolver {}
-
 #[module(
-    imports = [
-        SeaOrmDatabaseModule,
-        GraphqlModule::for_root(GraphqlConfig::default()),
-    ],
+    imports = [SeaOrmDatabaseModule],
     providers = [
         PapersService,
         PapersPolicy,
         AbilityGuard<PapersPolicy>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<PapersPolicy>)>,
         PapersController,
-        PapersResolver,
     ],
 )]
 struct PapersModule;
@@ -701,50 +676,5 @@ async fn an_update_answers_who_may_read_the_row_and_refuses_any_other_leaving_it
         assert_eq!(answer.status().as_u16(), status);
         let kept = paper::Entity::find_by_id(papers[0]).one(&*conn).await;
         assert_eq!(kept.expect("a read").expect("the paper").title, title);
-    }
-}
-
-/// The reply of a creation is asked once the service returned: what it wrote beside the row counts.
-#[tokio::test]
-async fn a_creation_answers_who_may_read_the_row_and_refuses_any_other() {
-    let app = TestApp::builder().module::<PapersModule>();
-    let app = app.ephemeral_database::<ProbeMigrator<Papers>>();
-    let app = app.build().await.expect("boots");
-    let conn = app.container().get::<DatabaseConnection>().expect("a pool");
-    for (open, title, readable) in [
-        (true, "first", true),
-        (false, "first", false),
-        (false, "opening", true),
-    ] {
-        let (folder, _) = seed(&conn, open, 0).await;
-        let sent = app.http().post("/papers");
-        let sent = sent.body_json(&json!({ "folder_id": folder, "title": title }));
-        let answer = sent.send().await;
-        let status = answer.0.status().as_u16();
-        let body: Value = answer.json().await.value().deserialize();
-        let filed = paper::Entity::find().filter(paper::Column::FolderId.eq(folder));
-        let filed = filed.all(&*conn).await.expect("a read").len();
-        if readable {
-            assert_eq!((status, filed), (201, 1));
-            assert_eq!(body["title"], title);
-        } else {
-            // A wrapper's own status is the reply's, refused or not: the row stands.
-            assert_eq!((status, filed), (201, 1));
-            assert_eq!(body["status"], 403, "{body}");
-            assert!(body.get("title").is_none_or(|told| told != title), "{body}");
-        }
-
-        let (folder, _) = seed(&conn, open, 0).await;
-        let create = format!(r#"createPaper(input: {{ folderId: "{folder}", title: "{title}" }})"#);
-        let query = format!("mutation {{ paper: {create} {{ title }} }}");
-        let sent = app.http().post("/graphql");
-        let answer = sent.body_json(&json!({ "query": query })).send().await;
-        let body: Value = answer.json().await.value().deserialize();
-        if readable {
-            assert_eq!(body["data"]["paper"]["title"], title, "{body}");
-        } else {
-            let refused = &body["errors"][0]["extensions"]["code"];
-            assert_eq!(refused, code::FORBIDDEN.as_str(), "{body}");
-        }
     }
 }

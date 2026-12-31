@@ -356,14 +356,12 @@ where
         unit: spec.unit,
     };
     let deadline = spec.deadline;
-    // What stands whatever the unit answers is told to the unit it runs in at once.
-    let withheld = (spec.policy != TransactionPolicy::Pool).then(Arc::<WithheldRows>::default);
-    let ran = install_unit(open.executor(), spec.scope, bound, withheld.clone(), body);
+    let withheld = Arc::<WithheldRows>::default();
+    let learnt = Arc::clone(&withheld);
+    let ran = install_unit(open.executor(), spec.scope, bound, learnt, body);
     Either::Right(ran.then(move |outcome| async move {
         let settled = settle(open, outcome, ok, unhonoured, deadline).await;
-        if let Some(withheld) = withheld {
-            withheld.settle(ok(&settled));
-        }
+        withheld.settle(ok(&settled));
         settled
     }))
 }

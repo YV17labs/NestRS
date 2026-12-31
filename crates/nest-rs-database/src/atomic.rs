@@ -412,12 +412,13 @@ mod tests {
         assert_eq!(settlements.seen(), [true]);
     }
 
+    /// A refusal is lost with no block, however it ends, and a grant is no one's until one is kept.
     #[tokio::test]
-    async fn what_a_block_wrote_of_a_row_is_known_once_it_is_kept() {
-        let asked = || AskedRow {
+    async fn a_refusal_heard_in_a_block_is_known_at_once_and_a_grant_once_it_is_kept() {
+        let asked = |key: &str| AskedRow {
             ability: 1,
             entity: TypeId::of::<()>(),
-            key: "a row".to_owned(),
+            key: key.to_owned(),
         };
         let learnt = || withheld_rows().expect("a unit runs here");
         for (answer, result, kept) in [
@@ -427,13 +428,23 @@ mod tests {
         ] {
             let (unit, _) = Unit::new(answer);
             with_request_executor(unit, async {
+                let unit = learnt();
+                unit.keep(asked("opened"), false);
                 let block = atomic(async {
-                    learnt().keep(asked(), false);
-                    assert!(learnt().holds(&asked()));
+                    learnt().keep(asked("opened"), true);
+                    learnt().keep(asked("closed"), false);
+                    assert!(!learnt().holds(&asked("opened")));
+                    assert!(unit.holds(&asked("opened")));
+                    assert!(learnt().holds(&asked("closed")));
+                    assert!(unit.holds(&asked("closed")));
+                    // Read beside the block, as the row stood before it.
+                    unit.keep(asked("closed"), true);
+                    assert!(learnt().holds(&asked("closed")));
                     result
                 });
                 assert_eq!(block.await.is_ok(), kept);
-                assert_eq!(learnt().holds(&asked()), kept);
+                assert_eq!(unit.holds(&asked("opened")), !kept);
+                assert_eq!(unit.holds(&asked("closed")), kept);
             })
             .await;
         }

@@ -205,17 +205,6 @@ enum Handle {
     Left,
 }
 
-impl Handle {
-    /// The same, its pool opened under the scope it now runs under.
-    fn opened_anew(&self) -> Self {
-        match self {
-            Handle::Installed(executor) => Handle::Installed(Arc::clone(executor)),
-            Handle::Pool(_) => Handle::Pool(OnceLock::new()),
-            Handle::Left => Handle::Left,
-        }
-    }
-}
-
 impl AmbientExecutor {
     fn executor(&self) -> Option<Arc<dyn Executor>> {
         match &self.executor {
@@ -240,10 +229,7 @@ impl AmbientValue for AmbientExecutor {
     /// row its unit read: what that unit learnt of its rows crosses alone.
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
         match into {
-            Continuation::Body
-            | Continuation::Batch
-            | Continuation::Commit
-            | Continuation::Task
+            Continuation::Body | Continuation::Batch | Continuation::Commit
                 if matches!(self.executor, Handle::Left) =>
             {
                 Some(self)
@@ -267,27 +253,22 @@ impl AmbientValue for AmbientExecutor {
     }
 
     /// Re-entered inside another unit, a capture runs under no wider scope
-    /// than that unit's: a job's capture inside a request runs as the request. A task's
-    /// runs on that unit's executor.
+    /// than that unit's: a job's capture inside a request runs as the request.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
-        let running = running();
-        if let (Handle::Left, Some(running)) = (&self.executor, &running) {
-            return Some(Arc::new(Self {
-                executor: running.executor.opened_anew(),
-                scope: running.scope,
-                bound: running.bound.clone(),
-                withheld: Arc::clone(&self.withheld),
-            }));
-        }
         let Some(scope) = self.scope else {
             return Some(self);
         };
-        let installed = within(running.as_deref(), scope);
+        let installed = within(running().as_deref(), scope);
         if installed == scope {
             return Some(self);
         }
         Some(Arc::new(Self {
-            executor: self.executor.opened_anew(),
+            executor: match &self.executor {
+                Handle::Installed(executor) => Handle::Installed(Arc::clone(executor)),
+                // Its pool opens under the scope it now runs under.
+                Handle::Pool(_) => Handle::Pool(OnceLock::new()),
+                Handle::Left => Handle::Left,
+            },
             scope: Some(installed),
             bound: self.bound.clone(),
             withheld: Arc::clone(&self.withheld),
@@ -429,25 +410,23 @@ fn install<F: Future>(
 }
 
 /// Install a unit's `executor` under `scope`, with the binding that opened it,
-/// never wider than the unit it opens in, as [`install`]. One that can be undone keeps what it
-/// learns in `withheld`.
+/// never wider than the unit it opens in, as [`install`]. What it learns of its rows is
+/// kept in `withheld`.
 pub(crate) fn install_unit<F: Future>(
     executor: Arc<dyn Executor>,
     scope: ExecutorScope,
     bound: Bound,
-    withheld: Option<Arc<WithheldRows>>,
+    withheld: Arc<WithheldRows>,
     fut: F,
 ) -> impl Future<Output = F::Output> {
     nest_rs_core::__private::with_ambient_from(
         move || {
             let running = running();
-            if let Some(withheld) = &withheld {
-                withheld.open_in(withheld_rows());
-            }
+            withheld.open_in(withheld_rows());
             Arc::new(AmbientExecutor {
                 executor: Handle::Installed(executor),
                 scope: Some(within(running.as_deref(), scope)),
-                withheld: withheld.or_else(withheld_rows).unwrap_or_default(),
+                withheld,
                 bound: Some(bound),
             })
         },

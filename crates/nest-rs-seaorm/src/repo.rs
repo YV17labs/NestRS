@@ -511,7 +511,7 @@ impl<E: EntityTrait> Repo<E> {
         E::Model: IntoActiveModel<A>,
     {
         let row = Self::scoped_save(active, None).await?;
-        kept_for_replies::<E>(Reached::ByWriting, slice::from_ref(&row)).await?;
+        kept_for_replies::<E>(Reached::Otherwise, slice::from_ref(&row)).await?;
         Ok(row)
     }
 

@@ -266,7 +266,7 @@ async fn what_a_unit_learns_of_its_rows_is_known_wherever_it_continues_and_to_no
     unit(&binding, request, async {
         let handle = || current_executor().expect("the unit's executor");
         assert!(!known().await);
-        learnt().refuse(asked("closed"));
+        learnt().keep(asked("closed"), false);
         assert!(with_executor(handle(), known()).await);
         assert!(with_job_executor(handle(), known()).await);
         assert!(unit(&binding, request, known()).await);
@@ -285,28 +285,41 @@ async fn what_a_unit_learns_of_its_rows_is_known_wherever_it_continues_and_to_no
     .await;
     assert!(!unit(&binding, request, known()).await);
 
-    // A capture runs as the request it is re-entered in, and keeps what its own unit learnt.
-    for (scope, into) in [
-        (ExecutorScope::Job, Continuation::Body),
-        (request, Continuation::Task),
+    // A capture runs as the request it is re-entered in, and keeps what its own unit learnt. A
+    // task's is lent no executor there: it opens a unit of its own.
+    for (scope, into, runs) in [
+        (ExecutorScope::Job, Continuation::Body, true),
+        (request, Continuation::Task, false),
     ] {
         let mut carried = None;
         unit(&binding, scope, async {
-            learnt().refuse(asked("closed"));
+            learnt().keep(asked("closed"), false);
             carried = Some(captured(into));
             true
         })
         .await;
         let carried = carried.expect("a capture");
+        if !runs {
+            let job = async { current_executor_scope() == Some(ExecutorScope::Job) };
+            let opened = unit(&binding, ExecutorScope::Job, async {
+                job.await && known().await
+            });
+            assert!(
+                carried.scope(opened).await,
+                "a unit a task opens is in no other"
+            );
+        }
         let reentered = carried.scope(async {
-            assert_eq!(current_executor_scope(), Some(request));
-            known().await && current_executor().is_some() && current_unit_of_work().is_some()
+            assert_eq!(current_executor_scope(), runs.then_some(request));
+            assert_eq!(current_executor().is_some(), runs);
+            assert_eq!(current_unit_of_work().is_some(), runs);
+            known().await
         });
         assert!(unit(&binding, request, reentered).await, "{into:?}");
     }
 }
 
-/// What a unit wrote inside another says nothing of a row once it is undone; what it read does.
+/// A unit inside another is a block of it: its refusals are both's at once, its grants once kept.
 #[tokio::test]
 async fn what_a_unit_inside_learns_is_the_outers_once_it_is_kept() {
     let request = ExecutorScope::Request;
@@ -318,22 +331,20 @@ async fn what_a_unit_inside_learns_is_the_outers_once_it_is_kept() {
         let (outer, _) = Stub::answering(Settlement::Settled);
         let (inner, _) = Stub::answering(answer);
         unit(&outer, request, async {
-            learnt().refuse(asked("was closed"));
+            learnt().keep(asked("was closed"), false);
             let mut left = None;
             unit(&inner, request, async {
                 learnt().keep(asked("was closed"), true);
-                learnt().keep(asked("closed by the write"), false);
-                learnt().refuse(asked("read closed"));
+                learnt().keep(asked("closed"), false);
                 assert!(!learnt().holds(&asked("was closed")));
-                assert!(learnt().holds(&asked("closed by the write")));
+                assert!(learnt().holds(&asked("closed")));
                 left = Some(learnt());
                 ok
             })
             .await;
             for rows in [learnt(), left.expect("the inner unit's")] {
                 assert_eq!(rows.holds(&asked("was closed")), !kept);
-                assert_eq!(rows.holds(&asked("closed by the write")), kept);
-                assert!(rows.holds(&asked("read closed")));
+                assert!(rows.holds(&asked("closed")));
                 assert!(!rows.is_empty());
             }
             true

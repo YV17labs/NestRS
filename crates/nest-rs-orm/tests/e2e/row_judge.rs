@@ -10,6 +10,7 @@ use nest_rs_authz::{Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_core::__private::as_pushed;
 use nest_rs_core::{Continuation, RequestContinuation};
 use nest_rs_database::__private::Entity;
+use nest_rs_database::atomic;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, Upsertion};
 use nest_rs_orm_macros::condition;
 
@@ -377,7 +378,8 @@ async fn a_row_is_known_to_the_caller_it_was_read_for_in_the_unit_that_read_it()
             let unasked = unasked.expect("a post");
             let read = install_ability(Arc::clone(&caller), async {
                 assert!(!shown(&unasked), "{of}: a row read whoever asks");
-                let read = Repo::<Post>::scoped(Read).find_by_id(110).await?;
+                // A block of the unit learns for it.
+                let read = atomic(Repo::<Post>::scoped(Read).find_by_id(110)).await?;
                 assert!(shown(&unasked), "{of}: the same, read again");
                 let goes_on = GOES_ON.map(|(into, _)| RequestContinuation::capture(into));
                 Ok::<_, RepoError>((read.expect("one of theirs"), goes_on))

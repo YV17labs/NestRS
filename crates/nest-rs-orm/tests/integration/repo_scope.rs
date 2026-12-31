@@ -369,6 +369,9 @@ async fn a_row_says_whether_its_caller_reads_it_where_nothing_else_does() {
         }))
     };
     let by_relation = || Post::author.has(Author::banned.eq(false));
+    let managing = For::Caller(ability(|rules| {
+        rules.can(Manage, Post).when(by_relation());
+    }));
     let to_change = || Repo::<Post>::scoped(Update);
     let said = |place: u8| {
         format!(
@@ -380,6 +383,7 @@ async fn a_row_says_whether_its_caller_reads_it_where_nothing_else_does() {
     for (of, select, expected) in [
         (caller(by_relation), to_change(), told),
         (caller(by_relation), Repo::scoped(Read), ""),
+        (managing, Repo::scoped(Manage), ""),
         // It asks of the row more than its key, so of those they read alone.
         (
             caller(by_relation),

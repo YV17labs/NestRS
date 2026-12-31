@@ -110,7 +110,12 @@ impl SeatsService {
             let svc = Arc::clone(&svc);
             async move {
                 match read {
-                    true => svc.find(id).await.expect("the server answers").expose(),
+                    true => {
+                        let seat = svc.find(id).await.expect("the server answers");
+                        // What it read is known still, polled again.
+                        tokio::task::yield_now().await;
+                        seat.expose()
+                    }
                     false => svc.kept().expose(),
                 }
             }
@@ -162,6 +167,20 @@ impl SeatsResolver {
     #[authorize(Read, Seat)]
     async fn twice(&self, id: i64) -> impl Stream<Item = Option<ExposedSeat>> {
         self.svc.twice(id)
+    }
+
+    /// The one its opening read, or the last one kept.
+    #[subscription]
+    #[authorize(Read, Seat)]
+    async fn opened(
+        &self,
+        id: Option<i64>,
+    ) -> Result<impl Stream<Item = Option<ExposedSeat>>, RepoError> {
+        let seat = match id {
+            Some(id) => self.svc.find(id).await?,
+            None => self.svc.kept(),
+        };
+        Ok(stream::iter([seat.expose()]))
     }
 }
 
@@ -268,4 +287,9 @@ async fn an_answer_over_a_socket_knows_what_was_read_for_it_alone() {
     // The second is read for no item, and one its subscriber may not read is not sent.
     let items = answers(&mut socket, "subscription { twice(id: 10) { id } }").await;
     assert_eq!(items, [json!({ "data": { "twice": { "id": 10 } } })]);
+
+    let read = answers(&mut socket, "subscription { opened(id: 10) { id } }").await;
+    assert_eq!(read, [json!({ "data": { "opened": { "id": 10 } } })]);
+    let kept = answers(&mut socket, "subscription { opened { id } }").await;
+    assert!(kept.is_empty(), "read for another opening: {kept:?}");
 }

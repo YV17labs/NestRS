@@ -302,6 +302,7 @@ async fn a_row_answers_alike_whatever_an_app_makes_of_it() {
         (answer.data.into_json().expect("an answer is JSON"), codes)
     };
     let all = "{ found { ... on Piece { id title } ... on Ticket { priceWithTax } } }";
+    let named = "{ found { ... on Piece { __typename } ... on Ticket { __typename } } }";
     let shared = "{ numbered { id } }";
     let kinds = "{ numbered { ... on Ticket { price } } }";
     let beside = "{ bill { id priceWithTax paid } }";
@@ -309,6 +310,10 @@ async fn a_row_answers_alike_whatever_an_app_makes_of_it() {
         (
             all,
             json!({ "found": [{ "id": 7, "title": "Q3" }, { "priceWithTax": 48 }] }),
+        ),
+        (
+            named,
+            json!({ "found": [{ "__typename": "Piece" }, { "__typename": "Ticket" }] }),
         ),
         (shared, json!({ "numbered": [{ "id": 7 }] })),
         (kinds, json!({ "numbered": [{ "price": 40 }] })),
@@ -331,7 +336,7 @@ async fn a_row_answers_alike_whatever_an_app_makes_of_it() {
             "{asked}: {codes:?}"
         );
         let read = read.to_string();
-        for value in ["7", "Q3", "40", "48"] {
+        for value in ["7", "Q3", "40", "48", "Piece", "Ticket"] {
             assert!(!read.contains(value), "{asked}: {read}");
         }
     }

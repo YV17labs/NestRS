@@ -145,7 +145,7 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   grows without end is a page of its own.
 
 **What it costs.** In release on the dev container, 100 rows of ten columns, six of them exposed, the
-best of 2,000 runs. No statement is sent.
+best of 2,000 runs.
 
 | Read under | `.expose()` | Written as JSON |
 |---|---|---|
@@ -153,7 +153,10 @@ best of 2,000 runs. No statement is sent.
 | a grant of everything | 2.4 us | 13.8 |
 | a tenant's | 5.7 us | 13.8 |
 | two grants, one of columns, and a denial | 16.6 us | 10.6 |
-| a grant by a relation | 2.5 us | 14.0 |
+
+Where the row does not tell the rules, a grant by a relation, those 100 rows take 14 us more to be
+shown and 14 us more to be read than while they were believed, a key and a verdict kept for each;
+under a tenant's, nothing more, and a write shows no difference beside its round trip.
 
 An entity of forty columns takes 35 ms more to build in debug where it exposes nothing, 55 where it
 exposes them all and 310 where it is a GraphQL object, a resolver for each column, on a machine that

@@ -65,10 +65,10 @@ async fn each_column_is_one_list_whatever_the_number_of_rows() {
         unqualified(two.text()),
         concat!(
             r#"MERGE INTO "label" AS t1 USING ROWS FROM (unnest($1::int8[]), unnest($2::text[]), "#,
-            "unnest($3::int4[]), unnest($4::int4[])) AS nestrs_new (place, c1, f2, l2) ON false ",
-            r#"WHEN NOT MATCHED THEN INSERT ("name", "words") VALUES (nestrs_new.c1, "#,
-            "($5::text[])[nestrs_new.f2:nestrs_new.l2]) RETURNING t1.\"id\", t1.\"name\", ",
-            "t1.\"words\", t1.\"position\", nestrs_new.place"
+            "unnest($3::int4[]), unnest($4::int4[])) AS nestrs_new (nestrs_place, nestrs_c1, nestrs_f2, nestrs_l2) ON false ",
+            r#"WHEN NOT MATCHED THEN INSERT ("name", "words") VALUES (nestrs_new.nestrs_c1, "#,
+            "($5::text[])[nestrs_new.nestrs_f2:nestrs_new.nestrs_l2]) RETURNING t1.\"id\", t1.\"name\", ",
+            "t1.\"words\", t1.\"position\", nestrs_new.nestrs_place"
         )
     );
     // The places, then where the words of each start and end, none being nowhere.
@@ -105,14 +105,14 @@ async fn the_keys_of_all_of_them_are_asked_for_once_each() {
             r#"MERGE INTO "post" AS t1 USING (SELECT * FROM ROWS FROM (unnest($1::int8[]), "#,
             "unnest($2::int8[]), unnest($3::int8[]), unnest($4::text[]), unnest($5::text[]), ",
             "unnest($6::timestamptz[]), unnest($7::timestamptz[])) ",
-            "AS nestrs_new (place, c1, c2, c3, c4, c6, c7) WHERE NOT EXISTS (SELECT 1 FROM ",
-            "ROWS FROM (unnest($8::int8[])) AS nestrs_from (key) WHERE NOT EXISTS ",
-            r#"(SELECT 1 FROM "author" AS t2 WHERE t2."id" = nestrs_from.key "#,
+            "AS nestrs_new (nestrs_place, nestrs_c1, nestrs_c2, nestrs_c3, nestrs_c4, nestrs_c6, nestrs_c7) WHERE NOT EXISTS (SELECT 1 FROM ",
+            "ROWS FROM (unnest($8::int8[])) AS nestrs_from (nestrs_key) WHERE NOT EXISTS ",
+            r#"(SELECT 1 FROM "author" AS t2 WHERE t2."id" = nestrs_from.nestrs_key "#,
             r#"AND t2."deleted_at" IS NULL AND t2."org_id" = $9::int8 FOR KEY SHARE) IS TRUE)"#
         )
     );
     assert!(
-        rest.contains("nestrs_new.place, ((t1.\"org_id\" = $10"),
+        rest.contains("nestrs_new.nestrs_place, ((t1.\"org_id\" = $10"),
         "{rest}"
     );
     assert_eq!(
@@ -302,8 +302,8 @@ async fn the_rows_already_there_are_met_by_the_values_of_their_keys() {
         panic!("two statements, twice");
     };
     let inserts = concat!(
-        r#"INSERT INTO "tag" AS t1 ("name", "uses") SELECT nestrs_new.c1, nestrs_new.c2 "#,
-        "FROM ROWS FROM (unnest($1::text[]), unnest($2::int8[])) AS nestrs_new (c1, c2) ",
+        r#"INSERT INTO "tag" AS t1 ("name", "uses") SELECT nestrs_new.nestrs_c1, nestrs_new.nestrs_c2 "#,
+        "FROM ROWS FROM (unnest($1::text[]), unnest($2::int8[])) AS nestrs_new (nestrs_c1, nestrs_c2) ",
         r#"ON CONFLICT ("name") WHERE t1."deleted_at" IS NULL "#,
     );
     let answers = r#"t1."id", t1."name", t1."uses", t1."deleted_at""#;
@@ -312,8 +312,8 @@ async fn the_rows_already_there_are_met_by_the_values_of_their_keys() {
         format!("{inserts}DO NOTHING RETURNING {answers}")
     );
     let reads = format!(
-        "SELECT {answers}, nestrs_met.place FROM ROWS FROM (unnest($1::int8[]), unnest($2::text[])) \
-         AS nestrs_met (place, k0) JOIN \"tag\" AS t1 ON t1.\"name\" = nestrs_met.k0 \
+        "SELECT {answers}, nestrs_met.nestrs_place FROM ROWS FROM (unnest($1::int8[]), unnest($2::text[])) \
+         AS nestrs_met (nestrs_place, nestrs_k0) JOIN \"tag\" AS t1 ON t1.\"name\" = nestrs_met.nestrs_k0 \
          WHERE t1.\"deleted_at\" IS NULL"
     );
     assert_eq!(unqualified(read.text()), reads);

@@ -21,7 +21,8 @@ use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
 use crate::blog::{
-    Author, Comment, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unknown,
+    Author, Comment, Failed, For, NewPost, Post, PostStatus, Vote, ability, forbidden, unit,
+    unknown,
 };
 use crate::lab::Lab;
 use crate::repo_aggregate::{PLANS, set};
@@ -223,6 +224,9 @@ const POSTS: &[i64] = &[100, 110, 120, 130, 140, 150];
 
 /// Those of someone's.
 const POSTS_BY: &[i64] = &[110, 120, 130, 140, 150];
+
+/// Those of someone who stands, of either org.
+const POSTS_BY_LIVE: &[i64] = &[110, 130, 150];
 
 #[tokio::test]
 async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
@@ -435,6 +439,117 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             "to delete",
             Repo::<Post>::scoped(Delete),
             (2, &[110, 111, 130, 131]),
+        )
+        .await,
+        // `ada` and `mal` are its authors: `bob`, by whom is 120, is deleted, and `eve`, by whom is
+        // 130, of org 2.
+        read(
+            &lab,
+            "one of a select",
+            posts().filter(Post::author_id.is_in(authors().select(Author::id))),
+            (4, &[110, 150]),
+        )
+        .await,
+        // Asked twice, for a post of nobody is none of no author alone: `bob` and `eve` are out of
+        // reach, so it is.
+        read(
+            &lab,
+            "none of a select",
+            posts().filter(
+                Post::author_id.not_in(
+                    authors()
+                        .filter(Author::id.is_in([2, 3]))
+                        .select(Author::id),
+                ),
+            ),
+            (6, POSTS),
+        )
+        .await,
+        read(
+            &lab,
+            "one of a select, and never null",
+            Repo::<Comment>::scoped(Read).filter(
+                Comment::post_id.is_in(posts().filter(any_of([110, 111, 210])).select(Post::id)),
+            ),
+            (4, &[1100]),
+        )
+        .await,
+        read(
+            &lab,
+            "none of a select, and never null",
+            Repo::<Comment>::scoped(Read)
+                .filter(Comment::id.lt(1300) | Comment::id.eq(2100))
+                .filter(Comment::post_id.not_in(posts().filter(!any_of([110])).select(Post::id))),
+            (4, &[1010, 1100, 1110, 1210, 2100]),
+        )
+        .await,
+        read(
+            &lab,
+            "one of the groups of a select",
+            posts().filter(Post::author_id.is_in(authors().group_by(Author::id))),
+            (4, &[110, 150]),
+        )
+        .await,
+        read(
+            &lab,
+            "the value of a select",
+            posts().filter(
+                Post::author_id.eq(authors()
+                    .filter(Author::id.gt(1))
+                    .aggregate(Author::id.min())),
+            ),
+            (4, &[150]),
+        )
+        .await,
+        read(
+            &lab,
+            "how many a select answers",
+            posts().filter(Post::author_id.lt(authors().count())),
+            (4, &[110]),
+        )
+        .await,
+        read(
+            &lab,
+            "whether a select answers one",
+            authors().filter(Author::banned.eq(posts().filter(any_of([111, 210])).exists())),
+            (4, &[1]),
+        )
+        .await,
+        read(
+            &lab,
+            "of everyone's, one of a caller's select",
+            every().filter(Post::author_id.is_in(authors().select(Author::id))),
+            (3, &[]),
+        )
+        .await,
+        read(
+            &lab,
+            "of a caller's, one of everyone's select",
+            posts().filter(Post::author_id.is_in(Repo::<Author>::unscoped().select(Author::id))),
+            (3, POSTS_BY_LIVE),
+        )
+        .await,
+        read(
+            &lab,
+            "of a caller's, one of a select with the deleted",
+            posts().filter(
+                Post::author_id.is_in(Repo::<Author>::with_tombstones(Read).select(Author::id)),
+            ),
+            (3, &[110, 120, 150]),
+        )
+        .await,
+        stated(
+            &lab,
+            "a union",
+            || {
+                let last = posts().order_by(Post::id.desc()).limit(1).select(Post::id);
+                let sides = posts().filter(any_of([110, 111, 210])).select(Post::id);
+                sides
+                    .union_all(last)
+                    .union(authors().select(Author::id))
+                    .statement()
+            },
+            (6, &[1, 110, 150, 5]),
         )
         .await,
         read(&lab, "unscoped", every(), (1, &[])).await,
@@ -908,6 +1023,49 @@ async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
     assert_eq!(write.await.expect("writes"), [4, 1, 4, 8, 8]);
 }
 
+#[tokio::test]
+async fn a_row_its_caller_may_not_reach_fails_no_select_they_ask() {
+    let mut lab = Lab::holding(BLOG).await;
+    let own = || For::Caller(ability(of_its_authors));
+    // 130 and 131 again, by what is computed of them.
+    let share = || expression!("1 / (({Post::id} - 130) * ({Post::id} - 131))" as i64);
+    let posts = || Repo::<Post>::scoped(Read);
+    let ways: [&dyn Fn() -> Condition<Comment>; 9] = [
+        &|| Comment::post_id.is_in(posts().filter(failing()).select(Post::id)),
+        &|| Comment::pinned_by.not_in(posts().filter(failing()).select(Post::id)),
+        &|| Comment::id.is_in(posts().select(share())),
+        &|| Comment::id.not_in(posts().select(share())),
+        &|| Comment::pinned_by.is_in(posts().select(share())),
+        &|| Comment::pinned_by.eq(1) & Comment::pinned_by.not_in(posts().select(share())),
+        &|| Comment::id.is_in(posts().group_by(share())),
+        &|| Comment::id.is_in(posts().group_by(Post::id).having(share().max().lt(9))),
+        &|| Comment::id.is_in(posts().order_by(share().desc()).limit(2).select(Post::id)),
+    ];
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for (way, asked) in ways.iter().enumerate() {
+            let read = Repo::<Comment>::scoped(Read).filter(asked());
+            let read = unit(lab.pool(), own(), async {
+                let found = read.clone().all().await?.len();
+                Ok((found, read.for_update().all().await?.len()))
+            });
+            let read = read.await;
+            assert!(
+                matches!(read, Ok((found, locked)) if found == locked),
+                "{plan}: {way}: {read:?}"
+            );
+        }
+        // Nor what is looked for in one.
+        for asked in [
+            share().is_in(posts().select(Post::id)),
+            !share().is_in(posts().select(Post::author_id)),
+        ] {
+            let read = unit(lab.pool(), own(), posts().filter(asked).all()).await;
+            assert!(read.is_ok(), "{plan}: {read:?}");
+        }
+    }
+}
+
 /// Another reading of `post`, with what the server computes as it reads a row.
 #[expect(dead_code, reason = "a few of its fields are asked of")]
 #[entity(table = "post")]
@@ -918,7 +1076,7 @@ struct Weighed {
     author_id: Option<i64>,
     author: BelongsTo<Author>,
     title: String,
-    #[column(generated)]
+    #[column(generated = virtual)]
     weight: i64,
     deleted_at: Option<Timestamp>,
 }
@@ -943,6 +1101,109 @@ async fn a_generated_column_that_fails_on_a_row_its_caller_may_not_reach_fails_n
         Ok((posts.len(), changed.limit(1).await?))
     });
     assert_eq!(asked.await.expect("answers"), (4, 1));
+}
+
+/// Another reading of `comment`, on a post that weighs what the server computes.
+#[expect(dead_code, reason = "a few of its fields are asked of")]
+#[entity(table = "comment")]
+struct Noted {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    post_id: i64,
+    #[relation(on_delete = cascade)]
+    post: BelongsTo<Weighed>,
+    reply_to: Option<i64>,
+    #[relation(key = reply_to, on_delete = cascade)]
+    replied: BelongsTo<Noted>,
+    deleted_at: Option<Timestamp>,
+}
+
+/// Joined to another, a row is computed before what holds it to its reader is asked.
+#[tokio::test]
+async fn a_generated_column_fails_no_row_read_beside_another() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "ALTER TABLE post ADD weight bigint
+             GENERATED ALWAYS AS (coalesce(1 / ((id - 130) * (id - 131)), 0)) VIRTUAL;
+         INSERT INTO author (id, org_id, name) SELECT id, 1 + id % 2, 'one'
+             FROM generate_series(1000, 1099) AS id;
+         INSERT INTO post (id, org_id, author_id, slug, title, created_at, updated_at)
+             SELECT id, 1, 1000 + id % 100, id, 'One', now(), now()
+             FROM generate_series(1000, 1999) AS id;
+         INSERT INTO comment (id, org_id, post_id, reply_to, body)
+             SELECT id, 1, id / 10, nullif(id - 10, 9990), 'one'
+             FROM generate_series(10000, 19999, 10) AS id;
+         ANALYZE",
+    )
+    .await;
+    let by_relation = || Weighed::author.has(Author::org_id.eq(1));
+    let by_select = || {
+        let ours = Repo::<Author>::unscoped().filter(Author::org_id.eq(1));
+        Weighed::author_id.is_in(ours.select(Author::id))
+    };
+    let policies: [&dyn Fn() -> Condition<Weighed>; 2] = [&by_relation, &by_select];
+    let mut failed = Vec::new();
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for (asks, when) in policies.iter().enumerate() {
+            let own = || {
+                For::Caller(ability(|rules| {
+                    rules.can(Read, (Author, Noted));
+                    rules.can((Read, Update), Weighed).when(when());
+                }))
+            };
+            let notes = || Repo::<Noted>::scoped(Read);
+            let posts = || Repo::<Weighed>::scoped(Read);
+            let ways: Vec<(&str, Asking)> = vec![
+                ("beside", all_of(notes().with(Noted::post))),
+                (
+                    "beside one beside",
+                    all_of(notes().with(Noted::replied.with(Noted::post))),
+                ),
+                (
+                    "beside a value",
+                    all_of(notes().select(Noted::id).with(Noted::post)),
+                ),
+                (
+                    "beside one locked",
+                    sent(notes().with(Noted::post).for_update().all()),
+                ),
+                (
+                    "for rows read",
+                    Box::pin(async move {
+                        let read = notes().all().await?;
+                        Repo::<Noted>::load(read, Noted::post).await.map(drop)
+                    }),
+                ),
+                (
+                    "a side of a union",
+                    sent(posts().union(posts()).order_by(Weighed::weight.asc()).all()),
+                ),
+                ("locked", sent(posts().for_update().all())),
+                (
+                    "written",
+                    sent(Repo::<Weighed>::update(110).set(Weighed::title, "New")),
+                ),
+            ];
+            for (said, way) in ways {
+                let read = unit(lab.pool(), own(), way).await;
+                if let Err(why) = read {
+                    failed.push(format!("{plan}: {asks}: {said}: {why:?}"));
+                }
+            }
+        }
+        // Whoever reads, a row no one asked for.
+        let read = unit(lab.pool(), For::Job, async {
+            let others = Noted::post.filter(Weighed::author_id.ne(3));
+            Repo::<Noted>::unscoped().with(others).all().await
+        });
+        match read.await {
+            Ok(read) => assert!(read.iter().any(|(_, post)| post.is_some())),
+            Err(why) => failed.push(format!("{plan}: everyone's: {why:?}")),
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
 }
 
 /// The server puts the rows of a table in an order before it joins them, where it finds that cheap.
@@ -1340,9 +1601,41 @@ fn half_told() -> Ability {
         org.can(Read, Post).when(Post::author_id.eq(1));
         org.can(Read, Author).fields((Author::id, Author::name));
         org.can(Read, Comment).fields((Comment::id, Comment::body));
+        org.can(Read, Note).fields((Note::id, Note::post_id));
+        org.can(Read, Sheet);
         org.can((Create, Update, Delete), Post)
             .when(Post::author_id.eq(1));
     })
+}
+
+/// A comment, whose org its caller may not read.
+#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
+#[entity(table = "comment")]
+struct Note {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    post_id: i64,
+    #[relation(key = post_id, on_delete = cascade)]
+    sheet: BelongsTo<Sheet>,
+    deleted_at: Option<Timestamp>,
+}
+
+/// The post it is on, whose org they read.
+#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
+#[entity(table = "post")]
+struct Sheet {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    author_id: Option<i64>,
+    author: BelongsTo<Author>,
+    deleted_at: Option<Timestamp>,
+}
+
+/// Written by hand of the row a lock takes, beside another that has the same.
+fn of_the_org() -> Condition<Note> {
+    condition!("org_id = 1")
 }
 
 fn rows<E: Entity>(everyone: bool) -> RepoSelect<E> {
@@ -1459,6 +1752,19 @@ const WAYS: &[Way] = &[
         SLUG,
     ),
     (
+        "a text on a row it points to",
+        |every| all_of(rows(every).filter(Post::author.has(condition!("slug = 'p1'")))),
+        SLUG,
+    ),
+    (
+        "a text on everyone's rows in a select",
+        |every| {
+            let named = Repo::<Author>::unscoped().filter(condition!("slug = 'p1'"));
+            all_of(rows(every).filter(Post::author_id.is_in(named.select(Author::id))))
+        },
+        SLUG,
+    ),
+    (
         "chosen values",
         |every| all_of(rows::<Post>(every).select((Post::id, Post::slug))),
         SLUG,
@@ -1508,6 +1814,54 @@ const WAYS: &[Way] = &[
             sent(rows::<Author>(every).with(named).for_update().all())
         },
         SLUG,
+    ),
+    (
+        "a text on a row locked",
+        |every| {
+            let notes = rows(every).with(Note::sheet).filter(of_the_org());
+            sent(notes.for_update().all())
+        },
+        &["org_id"],
+    ),
+    (
+        "a text on a row shared",
+        |every| {
+            let notes = rows(every).filter(of_the_org()).with(Note::sheet);
+            sent(notes.for_share().find_by_id(1))
+        },
+        &["org_id"],
+    ),
+    (
+        "a text on a row locked, of which a value is answered",
+        |every| {
+            let notes = rows::<Note>(every).select(Note::id).with(Note::sheet);
+            sent(notes.filter(of_the_org()).for_update().all())
+        },
+        &["org_id"],
+    ),
+    (
+        "a text in the order rows are locked in",
+        |every| {
+            let by = expression!("org_id + 1" as i64);
+            let notes = rows::<Note>(every).with(Note::sheet).order_by(by.asc());
+            sent(notes.for_update().all())
+        },
+        &["org_id"],
+    ),
+    (
+        "a text on a row locked, beside a relation of a relation",
+        |every| {
+            let sheet = Note::sheet.with(Sheet::author);
+            sent(
+                rows(every)
+                    .with(sheet)
+                    .filter(of_the_org())
+                    .for_update()
+                    .all(),
+            )
+        },
+        // The note's, and that of the author of its post.
+        &["org_id", "org_id"],
     ),
     (
         "what is counted",
@@ -1658,6 +2012,127 @@ const WAYS: &[Way] = &[
             all_of(rows::<Comment>(every).filter(of_ada))
         },
         &["post_id", "slug", "banned"],
+    ),
+    (
+        "what a select in a condition finds",
+        |every| {
+            let named = rows(every).filter(by_slug()).select(Post::id);
+            all_of(rows::<Comment>(every).filter(Comment::id.is_in(named)))
+        },
+        SLUG,
+    ),
+    (
+        "what a select in a condition answers",
+        |every| {
+            let slugs = rows::<Post>(every).select(Post::slug);
+            all_of(rows::<Author>(every).filter(Author::name.not_in(slugs)))
+        },
+        SLUG,
+    ),
+    (
+        "what is compared with a select",
+        |every| {
+            let names = rows::<Author>(every).select(Author::name);
+            all_of(rows::<Post>(every).filter(Post::slug.is_in(names)))
+        },
+        SLUG,
+    ),
+    (
+        "the order of a select in a condition",
+        |every| {
+            let last = rows::<Post>(every).order_by(Post::slug.desc()).limit(3);
+            all_of(rows::<Author>(every).filter(Author::id.is_in(last.select(Post::author_id))))
+        },
+        SLUG,
+    ),
+    (
+        "the groups of a select in a condition",
+        |every| {
+            let groups = rows::<Post>(every).group_by(Post::author_id);
+            let groups = groups.having(Post::slug.max().gt("a"));
+            all_of(rows::<Author>(every).filter(Author::id.is_in(groups)))
+        },
+        SLUG,
+    ),
+    (
+        "a value of a select",
+        |every| {
+            let last = rows::<Post>(every).aggregate(Post::slug.max());
+            all_of(rows::<Author>(every).filter(Author::name.gt(last)))
+        },
+        SLUG,
+    ),
+    (
+        "a select of a select",
+        |every| {
+            let named = rows(every).filter(by_slug()).select(Post::id);
+            let said = rows::<Comment>(every).filter(Comment::id.is_in(named));
+            all_of(rows::<Author>(every).filter(Author::id.is_in(said.select(Comment::id))))
+        },
+        SLUG,
+    ),
+    (
+        "a select a relation asks",
+        |every| {
+            let named = rows(every).filter(by_slug()).select(Post::id);
+            all_of(rows::<Author>(every).with(Author::posts.filter(Post::id.is_in(named))))
+        },
+        SLUG,
+    ),
+    (
+        "which groups, by a select",
+        |every| {
+            let last = rows::<Post>(every).aggregate(Post::slug.max());
+            groups(
+                rows(every)
+                    .group_by(Post::title)
+                    .having(Post::title.max().lt(last)),
+            )
+        },
+        SLUG,
+    ),
+    (
+        "what an update sets by a select",
+        |every| {
+            let banned = rows::<Author>(every).filter(Author::banned.eq(true));
+            asked!(
+                every,
+                Post,
+                update(110).set(Post::author_id, banned.aggregate(Author::id.max()))
+            )
+        },
+        &["banned"],
+    ),
+    (
+        "what an update of many finds by a select",
+        |every| {
+            let named = rows::<Post>(every).select(Post::slug);
+            asked!(
+                every,
+                Post,
+                update_many(Post::title.is_in(named)).set(Post::title, "a")
+            )
+        },
+        SLUG,
+    ),
+    (
+        "what an erasure finds by a select",
+        |every| {
+            let named = rows::<Post>(every).select(Post::slug);
+            asked!(every, Post, delete_many(Post::title.is_in(named)))
+        },
+        SLUG,
+    ),
+    (
+        "what an insert sets by a select",
+        |every| {
+            let banned = rows::<Author>(every).filter(Author::banned.eq(true));
+            met!(
+                every,
+                "sel".set(Post::author_id, banned.aggregate(Author::id.max()))
+            )
+        },
+        &["banned"],
     ),
     (
         "what an update finds",
@@ -1840,7 +2315,35 @@ const ASKED_OF_LIVE_ROWS: &[Ask] = &[
     ("a soft delete of many", |every| {
         asked!(every, Post, soft_delete_many(before_the_last()))
     }),
+    ("a select in a filter", |every| {
+        all_of(rows(every).filter(Comment::post_id.is_in(ids_before_the_last(every))))
+    }),
+    ("a select none is in", |every| {
+        all_of(rows(every).filter(Comment::pinned_by.not_in(ids_before_the_last(every))))
+    }),
+    ("a value in a filter", |every| {
+        let last = rows(every).filter(before_the_last());
+        let last = last.aggregate(Post::id.max());
+        all_of(rows(every).filter(Comment::post_id.eq(last)))
+    }),
+    ("a select beside a lock", |every| {
+        let asked = Comment::pinned_by.is_in(ids_before_the_last(every));
+        sent(rows(every).filter(asked).for_update().all())
+    }),
+    ("a select in an update", |every| {
+        let asked = Comment::post_id.is_in(ids_before_the_last(every));
+        asked!(every, Comment, update_many(asked).set(Comment::body, "New"))
+    }),
+    ("a side of a union", |every| {
+        let side = || rows(every).filter(before_the_last());
+        let both = side().union_all(side()).order_by(Post::id.asc());
+        sent(both.limit(3).all())
+    }),
 ];
+
+fn ids_before_the_last(everyone: bool) -> RepoSelect<Post, i64> {
+    rows(everyone).filter(before_the_last()).select(Post::id)
+}
 
 /// The server asks an index's own expression of each row of a page it was too coarse to tell apart,
 /// before it asks whether the row is one the index is of (`.claude/upstream/postgresql.md`).
@@ -1861,12 +2364,14 @@ async fn a_deleted_row_fails_nothing_asked_of_the_live_ones() {
             rules.can(Manage, (Author, Post, Comment));
         }))
     };
-    // What a rule asks through a relation is asked of the live rows too, whosever they are.
+    // What a rule asks by a relation or a select is asked of the live rows too, whosever they are.
     let ruled = || {
         For::Caller(ability(|rules| {
-            let posted = || Author::posts.has(before_the_last());
-            rules.can(Read, Author).when(posted());
-            rules.can(Update, Author).from(posted());
+            let posted = Author::posts.has(before_the_last());
+            rules.can(Read, Author).when(posted);
+            let posts = Repo::<Post>::unscoped().filter(before_the_last());
+            let posted = Author::id.is_in(posts.select(Post::author_id));
+            rules.can(Update, Author).from(posted);
         }))
     };
     let mut failed = Vec::new();
@@ -1921,6 +2426,333 @@ async fn a_column_a_grant_leaves_out_is_asked_for_by_no_statement() {
     }
 }
 
+/// What everyone's rows ask of a caller's: what that caller is refused is refused there too.
+#[tokio::test]
+async fn a_statement_of_everyones_rows_asks_a_caller_only_what_they_may_ask() {
+    type Last = nest_rs_orm::__private::RepoAggregate<Option<String>>;
+    type OfOther = fn(RepoSelect<Post, String>, Last) -> Asking;
+    let last = || Repo::<Post>::scoped(Read).aggregate(Post::slug.max());
+    let slugs = || Repo::<Post>::scoped(Read).select(Post::slug);
+    let ways: Vec<(&str, OfOther)> = vec![
+        ("a filter", |slugs, _| {
+            all_of(rows::<Author>(true).filter(Author::name.is_in(slugs)))
+        }),
+        ("a value", |_, last| {
+            all_of(rows::<Author>(true).filter(Author::name.eq(last)))
+        }),
+        ("an update", |_, last| {
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(Repo::<Post>::unscoped().update(110).set(Post::title, last))
+        }),
+        ("an update of many", |slugs, _| {
+            sent(
+                Repo::<Post>::unscoped()
+                    .update_many(Post::title.is_in(slugs))
+                    .set(Post::title, "a"),
+            )
+        }),
+        ("a soft delete", |slugs, _| {
+            sent(Repo::<Post>::unscoped().soft_delete_many(Post::title.is_in(slugs)))
+        }),
+        ("an erasure", |slugs, _| {
+            sent(Repo::<Post>::unscoped().delete_many(Post::title.is_in(slugs)))
+        }),
+        ("an insert", |_, last| {
+            let new = NewPost {
+                slug: "sel".into(),
+                title: "New".into(),
+            };
+            let new = Repo::<Post>::unscoped().insert(new).set(Post::org_id, 1);
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(new.set(Post::author_id, 1).set(Post::title, last))
+        }),
+        ("an upsert", |_, last| {
+            let new = NewPost {
+                slug: "sel".into(),
+                title: "New".into(),
+            };
+            let new = Repo::<Post>::unscoped().insert(new).set(Post::org_id, 1);
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(
+                new.set(Post::author_id, 1)
+                    .or_update(Post::slug)
+                    .set(Post::title, last),
+            )
+        }),
+        ("an insert of many", |_, last| {
+            let new = |slug: &str| NewPost {
+                slug: slug.into(),
+                title: "New".into(),
+            };
+            let new = Repo::<Post>::unscoped().insert_many([new("sel"), new("sem")]);
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(
+                new.set(Post::org_id, 1)
+                    .set(Post::author_id, 1)
+                    .set(Post::title, last),
+            )
+        }),
+        ("an upsert of many", |_, last| {
+            let new = |slug: &str| NewPost {
+                slug: slug.into(),
+                title: "New".into(),
+            };
+            let new = Repo::<Post>::unscoped().insert_many([new("sel"), new("sem")]);
+            let new = new.set(Post::org_id, 1).set(Post::author_id, 1);
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(new.or_update(Post::slug).set(Post::title, last))
+        }),
+        ("a relation loaded", |slugs, _| {
+            let author = Author {
+                id: 1,
+                org_id: 1,
+                name: "ada".into(),
+                banned: false,
+                deleted_at: None,
+            };
+            sent(
+                Repo::<Author>::unscoped()
+                    .load(author, Author::posts.filter(Post::title.is_in(slugs))),
+            )
+        }),
+    ];
+    for (said, way) in &ways {
+        let asked = unit(nowhere(), For::Caller(half_told()), way(slugs(), last())).await;
+        let Err(Failed::Repo(refused)) = asked else {
+            panic!("{said}: {asked:?}");
+        };
+        assert_eq!(forbidden::<()>(Err(refused)), ["slug"], "{said}");
+        let job = unit(nowhere(), For::Job, way(slugs(), last())).await;
+        let job = format!("{job:?}");
+        assert!(job.contains("a job works for no one"), "{said}: {job}");
+    }
+    // One that asks no column says whose it is all the same.
+    let counted = async {
+        let many = Repo::<Post>::scoped(Read).count();
+        Repo::<Author>::unscoped()
+            .filter(Author::id.lt(many))
+            .all()
+            .await
+            .map(drop)
+    };
+    let job = format!("{:?}", unit(nowhere(), For::Job, counted).await);
+    assert!(job.contains("a job works for no one"), "{job}");
+    // One no guard gave an ability reads none.
+    let lab = Lab::holding(BLOG).await;
+    let none = unit(lab.pool(), For::Nobody, async {
+        let every = || Repo::<Post>::unscoped().limit(None);
+        let own = || Repo::<Author>::scoped(Read).select(Author::id);
+        let one = every().filter(Post::author_id.is_in(own())).count().await?;
+        let other = every()
+            .filter(Post::author_id.not_in(own()))
+            .count()
+            .await?;
+        Ok((one, other, every().count().await?))
+    });
+    let (one, other, every) = none.await.expect("answers");
+    assert_eq!((one, other), (0, every));
+}
+
+/// One who may do all to the posts of org 1 that meet `when`.
+fn opened(when: Condition<Post>) -> Ability {
+    ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, Author);
+        org.can(Manage, Post).when(when);
+    })
+}
+
+/// One who may do all to the posts of org 1 but those that meet `when`.
+fn barred(when: Condition<Post>) -> Ability {
+    ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, Author);
+        org.can(Manage, Post);
+        org.cannot(Manage, Post).when(when);
+    })
+}
+
+fn votes() -> RepoSelect<Vote> {
+    Repo::<Vote>::unscoped().limit(None)
+}
+
+fn banned_ones() -> RepoSelect<Author, i64> {
+    let banned = Repo::<Author>::unscoped().filter(Author::banned.eq(true));
+    banned.select(Author::id)
+}
+
+/// What a policy asks a select to say, and the posts it leaves, before a soft delete of every row it
+/// asks and after.
+type Policy = (fn() -> Ability, &'static [i64], &'static [i64]);
+
+#[tokio::test]
+async fn a_rule_asks_a_select_of_everyones_rows() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "INSERT INTO vote (post_id, author_id) VALUES (110, 1), (110, 5), (120, 1), (150, 2)",
+    )
+    .await;
+    let read = async |rules: Ability, locked: bool| {
+        let read = Repo::<Post>::scoped(Read).order_by(Post::id.asc());
+        let read = read.select(Post::id);
+        let read = unit(lab.pool(), For::Caller(rules), async {
+            match locked {
+                true => read.for_update().all().await,
+                false => read.all().await,
+            }
+        });
+        read.await.map_err(|failed| format!("{failed:?}"))
+    };
+    let policies: [Policy; 5] = [
+        (
+            || {
+                let voters = votes().filter(Vote::post_id.eq(110));
+                opened(Post::author_id.is_in(voters.select(Vote::author_id)))
+            },
+            &[110, 150],
+            &[],
+        ),
+        // 100 is by none, which a denial compares with a null.
+        (
+            || barred(Post::author_id.is_in(banned_ones())),
+            &[110, 120, 130, 140],
+            &[110, 120, 130, 140],
+        ),
+        (
+            || opened(Post::author_id.is_null() | Post::author_id.not_in(banned_ones())),
+            &[100, 110, 120, 130, 140],
+            &[100, 110, 120, 130, 140],
+        ),
+        (
+            || barred(Post::id.is_in(votes().filter(Vote::author_id.eq(1)).select(Vote::post_id))),
+            &[100, 130, 140, 150],
+            &[100, 130, 140, 150],
+        ),
+        // The deleted ones bar through a select of a select too.
+        (
+            || {
+                let voters = Author::id.is_in(votes().select(Vote::author_id));
+                let voters = Repo::<Author>::unscoped().filter(voters);
+                barred(Post::author_id.is_in(voters.select(Author::id)))
+            },
+            &[130, 140],
+            &[130, 140],
+        ),
+    ];
+    for (place, (policy, before, _)) in policies.iter().enumerate() {
+        for locked in [false, true] {
+            let read = read(policy(), locked).await;
+            assert_eq!(read.as_deref(), Ok(*before), "{place}, locked: {locked}");
+        }
+    }
+    let lifted = "a rule asks no select that counts its rows off, or adds them up";
+    let of_everyones = "write `Repo::<Member>::unscoped()`";
+    let own = || Repo::<Vote>::scoped(Read);
+    // Whichever way it stands: a count that opens where few are found is a bar.
+    let few = |most: i64| {
+        let strikes = votes().filter(Vote::author_id.eq(5)).count();
+        expression!("{strikes}" as i64).lt(most)
+    };
+    let unvoted = || {
+        let voted = votes().exists();
+        condition!("NOT {voted}")
+    };
+    let counted: [&dyn Fn() -> Condition<Post>; 7] = [
+        &|| Post::id.is_in(votes().group_by(Vote::post_id)),
+        &|| Post::id.is_in(votes().limit(1).select(Vote::post_id)),
+        &|| Post::id.is_in(votes().offset(1).select(Vote::post_id)),
+        &|| Post::id.eq(votes().aggregate(Vote::post_id.max())),
+        &|| few(1),
+        &unvoted,
+        &|| Post::author.has(Author::id.is_in(votes().limit(1).select(Vote::author_id))),
+    ];
+    for (place, asked) in counted.iter().enumerate() {
+        for policy in [opened(asked()), opened(!asked()), barred(asked())] {
+            let refused = read(policy, false).await.expect_err("a refusal");
+            assert!(refused.contains(lifted), "{place}: {refused}");
+        }
+    }
+    let refused = [
+        (
+            opened(Post::id.is_in(own().select(Vote::post_id))),
+            of_everyones,
+        ),
+        (
+            opened({
+                let voters = Author::id.is_in(own().select(Vote::author_id));
+                let voters = Repo::<Author>::unscoped().filter(voters);
+                Post::author_id.is_in(voters.select(Author::id))
+            }),
+            of_everyones,
+        ),
+    ];
+    for (place, (policy, why)) in refused.into_iter().enumerate() {
+        let refused = read(policy, false).await.expect_err("a refusal");
+        assert!(refused.contains(why), "{place}: {refused}");
+    }
+    let mut deleting = lab.session().await;
+    let deletes = "UPDATE vote SET deleted_at = now(); UPDATE author SET deleted_at = now()";
+    crate::lab::run(&mut deleting, deletes).await;
+    for (place, (policy, _, after)) in policies.iter().enumerate() {
+        for locked in [false, true] {
+            let read = read(policy(), locked).await;
+            assert_eq!(
+                read.as_deref(),
+                Ok(*after),
+                "{place}, deleted, locked: {locked}"
+            );
+        }
+    }
+}
+
+/// Under each of them 110, by `ada`, is its caller's to write, and 150, by `mal`, is not.
+#[tokio::test]
+async fn a_rule_that_asks_a_select_holds_every_write() {
+    let policies: [fn() -> Ability; 3] = [
+        || opened(Post::author_id.is_in(votes().select(Vote::author_id))),
+        || opened(Post::author_id.not_in(banned_ones())),
+        || barred(Post::author_id.is_in(banned_ones())),
+    ];
+    for (place, policy) in policies.into_iter().enumerate() {
+        let mut lab = Lab::holding(BLOG).await;
+        lab.execute("INSERT INTO vote (post_id, author_id) VALUES (120, 1)")
+            .await;
+        let written = unit(lab.pool(), For::Caller(policy()), async {
+            let title = |id| Repo::<Post>::update(id).set(Post::title, "New");
+            title(110).await?;
+            assert!(matches!(title(150).await, Err(RepoError::NotFound)));
+            let both = || Post::id.eq(110) | Post::id.eq(150);
+            let many = Repo::<Post>::update_many(both()).set(Post::title, "New");
+            let many = many.await?;
+            new("hers").set(Post::author_id, 1).await?;
+            let hers = Repo::insert_many(several(["a", "b"], 1, 1)).await?;
+            Ok([
+                many,
+                hers.len() as u64,
+                Repo::<Post>::soft_delete_many(both()).await?,
+                Repo::<Post>::restore_many(both()).await?,
+                Repo::<Post>::delete_many(both()).await?,
+            ])
+        });
+        let written = written.await.expect("her own");
+        assert_eq!(written, [1, 2, 1, 1, 1], "{place}");
+        let one = unit(lab.pool(), For::Caller(policy()), async {
+            let his = new("his").set(Post::author_id, 5).await;
+            assert_eq!(forbidden(his), ["author_id"]);
+            Ok(())
+        });
+        assert!(matches!(one.await, Err(Failed::Unit(_))), "{place}");
+        let two = unit(lab.pool(), For::Caller(policy()), async {
+            let [hers, _] = several(["c", "d"], 1, 1);
+            let [his] = several(["e"], 1, 5);
+            let two = Repo::insert_many([hers, his]).await;
+            assert_eq!(forbidden(two), ["org_id", "author_id"]);
+            Ok(())
+        });
+        assert!(matches!(two.await, Err(Failed::Unit(_))), "{place}");
+    }
+}
+
 /// `Update` and `Delete` on every post of the org, `Read` on those of author 1.
 fn writer_of_all() -> For {
     For::Caller(ability(|rules| {
@@ -1965,6 +2797,18 @@ async fn what_a_write_asks_of_a_row_its_caller_reads() {
         Repo::<Post>::delete(130).await
     });
     kept.await.expect("what each says");
+    // So does what a select asks past the key of rows of the same table, and nothing where it asks none.
+    let selects = unit(lab.pool(), writer_of_all(), async {
+        let read = || Repo::<Post>::scoped(Read);
+        let named = read().filter(Post::title.eq("none")).select(Post::id);
+        let but_named = Repo::<Post>::update_many(Post::id.not_in(named)).set(Post::title, "Ours");
+        assert_eq!(but_named.await?, 1);
+        let but_read = Post::id.not_in(read().select(Post::id));
+        let but_read = Repo::<Post>::update_many(but_read).set(Post::title, "Theirs");
+        assert_eq!(but_read.await?, 4);
+        Ok(())
+    });
+    selects.await.expect("what each says");
     // 140 is by another too, and an upsert asks for the slug it meets it by.
     let one = || {
         new("p140")

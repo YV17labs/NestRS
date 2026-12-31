@@ -29,6 +29,13 @@ const NO_LOCAL_DATE_TIME: TextError = TextError(
      to 9999",
 );
 
+impl LocalDateTime {
+    /// What a clock in UTC shows at `instant`.
+    pub fn in_utc(instant: Timestamp) -> Self {
+        Self(instant)
+    }
+}
+
 cut_from_an_instant!(
     LocalDateTime,
     "",

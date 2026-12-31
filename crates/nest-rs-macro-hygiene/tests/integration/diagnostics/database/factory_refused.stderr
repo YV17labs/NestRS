@@ -1,0 +1,154 @@
+error: #[factory] holds what it is told itself: write `pub struct CountedFactory;`
+  --> tests/integration/diagnostics/database/factory_refused.rs:43:23
+   |
+43 |   struct CountedFactory {
+   |  _______________________^
+44 | |     count: usize,
+45 | | }
+   | |_^
+
+error: #[factory] names the entity it makes rows of: `#[factory(Post)]`
+  --> tests/integration/diagnostics/database/factory_refused.rs:47:1
+   |
+47 | #[factory]
+   | ^^^^^^^^^^
+   |
+   = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a factory of `Post` does not set a `nest_rs_database::__private::Column<Post, std::string::String>` to a `{integer}`
+  --> tests/integration/diagnostics/database/factory_refused.rs:38:14
+   |
+38 |         self.set(Post::title, 3)
+   |              ^^^ ----------- `nest_rs_database::__private::Column<Post, std::string::String>` doesn't satisfy the trait bound
+   |              |
+   |              no such value
+   |
+   = help: the trait `nest_rs_orm::__private::FactorySettable<Post, {integer}, nest_rs_orm::seed::factory_settable::AsColumn<nest_rs_database::__private::Said>>` is not implemented for `nest_rs_database::__private::Column<Post, std::string::String>`
+   = note: a column takes a value of its own type; a relation, the row it points to, `&author`, or the factory that makes it
+note: required by a bound in `PostFactory::set`
+  --> tests/integration/diagnostics/database/factory_refused.rs:27:1
+   |
+27 | #[factory(Post)]
+   | ^^^^^^^^^^^^^^^^ required by this bound in `PostFactory::set`
+   = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a factory's `definition` answers a new row of its entity
+  --> tests/integration/diagnostics/database/factory_refused.rs:52:8
+   |
+51 | #[factory(Post)]
+   | ----------------
+   | |
+   | required by a bound introduced by this call
+   | in this attribute macro expansion
+52 | struct TitleFactory;
+   |        ^^^^^^^^^^^^ takes something else, or answers it
+   |
+   = help: the trait `nest_rs_orm::__private::Definition<Post, _, _>` is not implemented for fn item `for<'a> fn(&'a mut nest_rs_orm::__private::Fake) -> std::string::String {TitleFactory::definition}`
+   = note: write `fn definition(fake: &mut Fake) -> NewPost`, or, to read the parents the factory names, each after `fake` and in their order, `fn definition(fake: &mut Fake, author: &User) -> NewPost`
+note: required by a bound in `nest_rs_orm::__private::define`
+  --> $WORKSPACE/crates/nest-rs-orm/src/seed/definition.rs
+   |
+   | pub fn define<E, P, M>(
+   |     definition: impl Definition<E, P, M>,
+   |                      ^^^^^^^^^^^^^^^^^^^ required by this bound in `define`
+   = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `definition` found for struct `SilentFactory` in the current scope
+  --> tests/integration/diagnostics/database/factory_refused.rs:62:8
+   |
+61 | #[factory(Post)]
+   | ----------------
+   | |
+   | associated function or constant `definition` not found for this struct
+   | in this attribute macro expansion
+62 | struct SilentFactory;
+   |        ^^^^^^^^^^^^^ associated function or constant not found in `SilentFactory`
+   |
+   = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a factory of `Comment` does not set a `nest_rs_database::__private::Relation<Comment, nest_rs_database::__private::BelongsTo<Post>, Post>` to a `&User`
+  --> tests/integration/diagnostics/database/factory_refused.rs:82:18
+   |
+82 |         self.set(Comment::post, post)
+   |              --- ^^^^^^^^^^^^^ no such value
+   |              |
+   |              required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs_orm::__private::FactorySettable<Comment, &User, _>` is not implemented for `nest_rs_database::__private::Relation<Comment, nest_rs_database::__private::BelongsTo<Post>, Post>`
+   = note: a column takes a value of its own type; a relation, the row it points to, `&author`, or the factory that makes it
+note: required by a bound in `CommentFactory::set`
+  --> tests/integration/diagnostics/database/factory_refused.rs:73:1
+   |
+73 | #[factory(Comment, post = PostFactory)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `CommentFactory::set`
+   = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a factory of `Comment` does not set a `nest_rs_database::__private::Relation<Comment, nest_rs_database::__private::BelongsTo<Post>, Post>` to a `UserFactory`
+  --> tests/integration/diagnostics/database/factory_refused.rs:86:18
+   |
+86 |         self.set(Comment::post, UserFactory::new())
+   |              --- ^^^^^^^^^^^^^ no such value
+   |              |
+   |              required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs_orm::__private::FactorySettable<Comment, UserFactory, _>` is not implemented for `nest_rs_database::__private::Relation<Comment, nest_rs_database::__private::BelongsTo<Post>, Post>`
+   = note: a column takes a value of its own type; a relation, the row it points to, `&author`, or the factory that makes it
+note: required by a bound in `CommentFactory::set`
+  --> tests/integration/diagnostics/database/factory_refused.rs:73:1
+   |
+73 | #[factory(Comment, post = PostFactory)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `CommentFactory::set`
+   = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a write of `Comment` does not set a `nest_rs_database::__private::Relation<Comment, nest_rs_database::__private::BelongsTo<Post>, Post>` to a `_`
+  --> tests/integration/diagnostics/database/factory_refused.rs:90:49
+   |
+90 |         self.each(move |comment, _| comment.set(Comment::post, &post))
+   |                                             --- ^^^^^^^^^^^^^ no such write
+   |                                             |
+   |                                             required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs_database::__private::Settable<Comment, (), _, _>` is not implemented for `nest_rs_database::__private::Relation<Comment, nest_rs_database::__private::BelongsTo<Post>, Post>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+   = note: a row takes the key of a relation; a factory is given the relation itself, by `.set(Post::author, &ada)` or `.among(&users)`
+note: required by a bound in `nest_rs_database::__private::NewRow::<E, W>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/new_row.rs
+   |
+   | impl<E, W> NewRow<E, W> {
+...
+   |     pub fn set<V, S>(self, what: impl Settable<E, W, V, S>, value: V) -> Self {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `NewRow::<E, W>::set`
+
+error[E0277]: `UserFactory` makes no row of `Post`
+  --> tests/integration/diagnostics/database/factory_refused.rs:95:27
+   |
+95 | #[factory(Comment, post = UserFactory)]
+   |                           ^^^^^^^^^^^ no factory of `Post`
+   |
+   = note: a parent is named with the factory of the entity its relation points to: `#[factory(Post, author = UserFactory)]`
+help: the trait `Factory<Post>` is not implemented for `UserFactory`
+      but trait `Factory<User>` is implemented for it
+  --> tests/integration/diagnostics/database/factory_refused.rs:64:1
+   |
+64 | #[factory(User)]
+   | ^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `User`, found `Post`
+note: required by a bound in `nest_rs_orm::__private::Making::<'_, E>::parents`
+  --> $WORKSPACE/crates/nest-rs-orm/src/seed/making.rs
+   |
+   | impl<E: Entity> Making<'_, E> {
+...
+   |     pub async fn parents<T: Entity, F: Factory<T>>(
+   |                                        ^^^^^^^^^^ required by this bound in `Making::<'_, E>::parents`
+   = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+   --> tests/integration/diagnostics/database/factory_refused.rs:105:1
+    |
+105 | #[factory(Comment, post = PostFactory)]
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&User`, found `&Post`
+    |
+    = note: expected reference `&User`
+               found reference `&Post`
+    = note: this error originates in the attribute macro `factory` (in Nightly builds, run with -Z macro-backtrace for more info)

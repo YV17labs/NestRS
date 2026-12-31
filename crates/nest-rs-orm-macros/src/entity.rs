@@ -277,15 +277,10 @@ fn new_row(item: &ItemStruct, columns: &[Column]) -> TokenStream {
         let doc = format!("The `{name}` column.");
         quote!(#[doc = #doc] #vis #ident: #ty)
     });
-    let writes = given.iter().zip(&idents).map(|(column, ident)| {
-        let (name, (ty, at)) = (&column.name, column.ty());
-        // Named, then called: rustc points at an argument too, and would refuse a type that is
-        // no column's a second time.
-        quote_spanned! {at=> {
-            let write = <#ty as ::nest_rs_database::__private::Field>::write;
-            write(self.#ident, #name, changes);
-        }}
-    });
+    let writes = given
+        .iter()
+        .zip(&idents)
+        .map(|(column, ident)| column.write_into(quote!(self.#ident), &quote!(changes)));
     let said = |name: &str| quiet(&Ident::new(name, entity.span()));
     let [set, set_if_some, what, value] = ["set", "set_if_some", "what", "value"].map(said);
     quote! {
@@ -893,12 +888,20 @@ impl Column {
     /// What sets it in `row` as the entity holds it, where it is the column asked for.
     fn hold(&self) -> TokenStream {
         let (name, ident) = (&self.name, &self.ident);
-        let (ty, at) = self.ty();
-        quote_spanned! {at=>
-            #name => <#ty as ::nest_rs_database::__private::Field>::write(
-                ::core::clone::Clone::clone(&self.#ident), #name, row,
-            ),
-        }
+        let held = quote!(::core::clone::Clone::clone(&self.#ident));
+        let write = self.write_into(held, &quote!(row));
+        quote!(#name => #write)
+    }
+
+    /// `value`, of its type, set in the changeset `into`.
+    fn write_into(&self, value: TokenStream, into: &TokenStream) -> TokenStream {
+        let (name, (ty, at)) = (&self.name, self.ty());
+        // Named, then called: rustc points at an argument too, and would refuse a type that is
+        // no column's a second time.
+        quote_spanned! {at=> {
+            let write = <#ty as ::nest_rs_database::__private::Field>::write;
+            write(#value, #name, #into);
+        }}
     }
 
     /// The next value of its type in `row`.

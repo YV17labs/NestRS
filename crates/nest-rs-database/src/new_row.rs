@@ -31,6 +31,15 @@ pub struct NewRow<E, W = Granted> {
 }
 
 impl<E, W> NewRow<E, W> {
+    /// One whose columns are what `given` sets: a factory filled it.
+    #[doc(hidden)]
+    pub fn of(given: Changeset) -> Self {
+        Self {
+            given,
+            of: PhantomData,
+        }
+    }
+
     /// `what`, a column or a group whole, becomes `value`, whatever was said of it before.
     pub fn set<V, S>(self, what: impl Settable<E, W, V, S>, value: V) -> Self {
         self.set_if_some(what, Some(value))
@@ -45,10 +54,7 @@ impl<E, W> NewRow<E, W> {
 
 impl<E, W, N: Insertable<Entity = E>> From<N> for NewRow<E, W> {
     fn from(new: N) -> Self {
-        Self {
-            given: Changeset::of(new),
-            of: PhantomData,
-        }
+        Self::of(Changeset::of(new))
     }
 }
 

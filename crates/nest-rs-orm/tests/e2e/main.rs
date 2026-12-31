@@ -26,10 +26,18 @@ mod countries;
 mod draft;
 mod ended;
 mod exposure;
+mod factory;
 #[path = "../harness/lab.rs"]
 mod lab;
 mod link;
 mod migrations;
+mod parents;
+#[path = "../harness/press.rs"]
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+mod press;
 #[path = "../harness/projects.rs"]
 #[expect(
     dead_code,
@@ -65,6 +73,7 @@ mod row_judge;
 mod sales;
 mod search_path;
 mod seed;
+mod seeded_factory;
 mod slug;
 mod testing;
 mod truth;

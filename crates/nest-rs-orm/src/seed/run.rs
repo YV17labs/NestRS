@@ -8,7 +8,7 @@ use anyhow::Context as _;
 use nest_rs_config::{Config as _, Environment};
 use nest_rs_core::__private::{Received, StopSignal, find_in_chain, short_type_name, stop_signal};
 use nest_rs_core::operation_log::{Unit, duration_ms};
-use nest_rs_core::{App, Container, Module, contained_panic, error_message, panic};
+use nest_rs_core::{App, Container, Module, contained_panic, error_message, panic, with_ambient};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     DatabaseConfig, DatabaseModule, DatabasePool, DatabaseUnitOfWork, DirectDialer, EngineError,
@@ -19,6 +19,7 @@ use tokio::time::{sleep, timeout};
 
 use super::command::Command;
 use super::identities::{FAR_BEHIND, IDENTITIES};
+use super::row_seed::Seeding;
 use super::seeder::{LinkedSeeder, asked, reached};
 use crate::advisory_lock::try_advisory_lock;
 use crate::ended::Ended;
@@ -250,7 +251,8 @@ async fn one(
 ) -> Result<u64, Undone> {
     let work = async {
         alone().await?;
-        seeder.run(container).await?;
+        let seeding = Arc::new(Seeding::of(seeder.name()));
+        with_ambient(seeding, seeder.run(container)).await?;
         let wrote = UnitTurn::to_read().await?.written();
         if wrote > 0 {
             counted_on(seeder).await?;
@@ -318,9 +320,10 @@ async fn counted_on(seeder: &LinkedSeeder) -> anyhow::Result<()> {
 
 /// That `seeder` failed with `met`.
 fn failed(seeder: &LinkedSeeder, met: &anyhow::Error) -> Ended {
+    // One that names no table is of two rows of the call itself.
     let taken = matches!(
         find_in_chain::<RepoError>(met.as_ref()),
-        Some(RepoError::UniqueViolation(_))
+        Some(RepoError::UniqueViolation(met)) if met.table().is_some()
     );
     let remedy = taken.then_some(
         "a run before wrote it, or it is there, deleted: insert it with `.or_existing(…)`, or start \

@@ -66,6 +66,15 @@ pub trait Entity: Sized + Send + Sync + 'static {
 
     /// Set in `row` the columns of the field whose column is `column`, as this row holds them.
     fn hold(&self, column: &str, row: &mut Changeset);
+
+    /// Set in `row` each column to what this one holds in it.
+    fn write(&self, row: &mut Changeset) {
+        for column in Self::info().columns {
+            if !row.gives(column.name) {
+                self.hold(column.name.field(), row);
+            }
+        }
+    }
 }
 
 /// That a row of `E` is the one whose key is `id`.
@@ -175,7 +184,7 @@ impl EntityInfo {
     }
 
     /// The fields of `key`, as a sentence says them.
-    fn fields(&self, key: &[ColumnName]) -> String {
+    pub fn fields(&self, key: &[ColumnName]) -> String {
         let field = |name: &ColumnName| format!("`{}`", self.field(self.place(*name)));
         key.iter().map(field).collect::<Vec<_>>().join(" and ")
     }
@@ -188,6 +197,15 @@ impl EntityInfo {
             self.fields(key)
         );
         EngineError::met(ErrorClass::UniqueViolation, said)
+    }
+
+    /// That a deleted row holds what one just written gives `key`.
+    pub fn held_deleted(&self, key: &[ColumnName]) -> EngineError {
+        let said = format!("a deleted row holds the same {}", self.fields(key));
+        EngineError::met(ErrorClass::UniqueViolation, said).naming(Names {
+            table: Some(self.table.to_string().into()),
+            ..Names::default()
+        })
     }
 
     /// `met`, or, where it is that a call updates one row twice, that two of its rows give a `key` the

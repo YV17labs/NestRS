@@ -12,6 +12,7 @@ mod column_size;
 mod column_type;
 mod entity;
 mod exposure;
+mod factory;
 mod index;
 mod inverse;
 mod literal;
@@ -337,4 +338,95 @@ pub fn migrations(input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(seeder::seeder(args.into(), input.into())).into()
+}
+
+/// Declares a factory, which makes rows for a test and for a seeder: `#[factory(Post, author =
+/// UserFactory)] pub struct PostFactory;`, whose `definition` says what a row is.
+///
+/// ```ignore
+/// #[factory(Post, author = UserFactory)]
+/// pub struct PostFactory;
+///
+/// impl PostFactory {
+///     fn definition(fake: &mut Fake) -> NewPost {
+///         NewPost { title: fake.sentence(), body: fake.paragraph() }
+///     }
+///
+///     pub fn published(self) -> Self {
+///         self.set(Post::status, PostStatus::Published)
+///     }
+/// }
+///
+/// // A key the `New…` asks for is read off its parent: each stands after `fake`, in their order.
+/// #[factory(Comment, post = PostFactory, by = UserFactory)]
+/// pub struct CommentFactory;
+///
+/// impl CommentFactory {
+///     fn definition(fake: &mut Fake, post: &Post, by: &User) -> NewComment {
+///         NewComment { post_id: post.id, by_id: by.id, body: fake.sentence() }
+///     }
+/// }
+///
+/// let post = PostFactory::new().published().insert().await?;
+/// let hers = PostFactory::new().set(Post::author, &ada).insert_many(3).await?;
+/// let posts = PostFactory::new()
+///     .set(Post::author, UserFactory::new().named("Ada"))
+///     .each(|post, n| post.set(Post::title, format!("Post {n}")))
+///     .insert_many(20)
+///     .await?;
+/// let comments = CommentFactory::new().among(&users).insert_many(100).await?;
+/// ```
+///
+/// | Word | What it does |
+/// |---|---|
+/// | `.set(Post::title, …)` | This column, in every row. |
+/// | `.set(Post::author, &ada)`, or a factory | This parent, for every row. |
+/// | `.each(\|post, n\| …)` | What one row alone says, `n` its place from 0: `post` takes `.set` and `.set_if_some`. |
+/// | `.among(&users)` | Every `User` the rows and their parents need is one of these, in turn: two lists meet in every pair. |
+/// | `.insert()`, `.insert_many(n)` | Makes them, a million at most, and answers the row, or the rows in their order. |
+///
+/// A row is what `definition` answers, then each `.set`, then each `.each`, whichever was written
+/// first. They are inserted as `Repo::<Post>::unscoped().insert_many(…)` does it: one refused is told
+/// by its place, and none is kept, nor any parent made for them. So it writes past every rule of who
+/// may, in a caller's unit too; and a workspace built whole, `cargo build --workspace`, turns the feature
+/// `seed` on for the binary that serves.
+///
+/// # Its parents
+///
+/// The attribute names those a row cannot be without, six at most. Each is, in this order: what `.set`
+/// says, by the relation or by its key, one for every row; one of `.among`, in turn; one its factory
+/// makes, for each row its own. A row that says nothing of a parent's key is given it. A relation the
+/// attribute leaves out is a state's to say, `self.set(Post::editor, UserFactory::new())`, and the row
+/// that a key said of it by hand points to is looked up. Rows of `.among` that none points to are
+/// refused, and so is a parent named whose key `.set` says is `None`.
+///
+/// The rows of a call and all their parents are of one tenant: the one said by `.set` on its column, by
+/// a row, a factory or an `.among` given, else that of the first parent. Whatever is of another is
+/// refused, and so is a row whose tenant nothing says. Two tenants are compared where both are the same
+/// entity's. A row given whose entity says no tenant is taken as it stands.
+///
+/// # The same rows
+///
+/// The same test makes the same rows. What one holds comes from the path of the test, its table, which
+/// call of the test on that table makes it, and its place: raising a count adds rows and moves none, a
+/// call added before another gives new rows to that one. A key that is one `Uuid`, and that nothing
+/// says, comes from the same four, a v7 in the order of the rows, whatever the definition says.
+///
+/// The rows are told by the thread that runs the test: in a task it spawned, or in two calls at once,
+/// say a unique column by hand.
+///
+/// # In a seeder
+///
+/// The name of the seeder stands for the path of the test, and ends each `email`, `user_name` and
+/// `slug` made up: a seeder renamed writes its rows again. Run again, it leaves a row there as it is: one
+/// is found by its key where each row of the call says it whole, else by the first `unique` that each
+/// says with no null. A call that says neither is refused, since each run would add its rows again.
+///
+/// A row deleted since fails the seeder. So does one that is not what its call is told: of another
+/// tenant, of another parent or unique column than `.set` or `.each` says, of a parent that is none of
+/// `.among`, or already the row of another call. The list of `.among` may grow, and a row there keeps
+/// its parent; read it in a fixed order, `.order_by(User::id.asc())`.
+#[proc_macro_attribute]
+pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(factory::factory(args.into(), input.into())).into()
 }

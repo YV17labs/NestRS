@@ -427,14 +427,14 @@ Ours are held to semver from their first release: each design is settled before 
   the union of two; a table walked in pieces, by its key; rows and names held until a transaction ends, and what met
   another transaction run again; what goes out of a row, `#[expose]` on its fields and `.expose()` on every edge, with
   what it embeds; migrations drafted from the entities, and a list of them squashed to one; and so are the seeders, run
-  in the order their module lists them. No app reaches them yet (`the-orm-opens-its-own-pool.md`,
-  `the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`, `the-boot-holds-entities-to-the-schema.md`,
-  `the-orm-holds-every-row-to-its-caller.md`, `the-orm-loads-its-relations.md`, `the-orm-links-its-rows.md`,
-  `the-orm-selects-values.md`, `the-orm-walks-and-locks.md`, `the-orm-exposes-its-rows.md`,
-  `a-migration-is-drafted-from-the-entities.md`, `migrations-go-up-and-down.md`, `the-orm-seeds-its-database.md`). Left
-  before an app does: views, the outbox and the occurrence lock over this pool, factories, and the rest of what the
-  edges do with a row: its inputs, `#[crud]` and its pages, and its relations as GraphQL fields; then the change that
-  removes SeaORM. The design:
+  in the order their module lists them, and the factories that make their rows. No app reaches them yet
+  (`the-orm-opens-its-own-pool.md`, `the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`,
+  `the-boot-holds-entities-to-the-schema.md`, `the-orm-holds-every-row-to-its-caller.md`,
+  `the-orm-loads-its-relations.md`, `the-orm-links-its-rows.md`, `the-orm-selects-values.md`,
+  `the-orm-walks-and-locks.md`, `the-orm-exposes-its-rows.md`, `a-migration-is-drafted-from-the-entities.md`,
+  `migrations-go-up-and-down.md`, `the-orm-seeds-its-database.md`). Left before an app does: views, the outbox and the
+  occurrence lock over this pool, and the rest of what the edges do with a row: its inputs, `#[crud]` and its pages, and
+  its relations as GraphQL fields; then the change that removes SeaORM. The design:
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
     reaches an edge, and `#[expose]` stays on each field;
   - a column is `Post::title`, in the field's own case;

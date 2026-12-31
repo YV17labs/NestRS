@@ -86,7 +86,10 @@ pub mod __private {
     pub use crate::retry::retry_on_conflict;
     pub use crate::scratch_database::ScratchDatabase;
     #[cfg(feature = "seed")]
-    pub use crate::seed::{LinkedSeeder, Seeder, run_seed, seed};
+    pub use crate::seed::{
+        Definition, Factory, FactorySettable, Fake, Graph, LinkedSeeder, Making, Parents, Seeder,
+        Told, define, make, make_one, run_seed, seed,
+    };
     pub use crate::slug::resolve_unique_slug;
     #[cfg(feature = "graphql")]
     pub use crate::stored_row::AnExposedRowIsNoObject;
@@ -95,6 +98,8 @@ pub mod __private {
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
+    #[cfg(feature = "seed")]
+    pub use futures_util::future::BoxFuture;
     pub use nest_rs_authz::__private::{
         ExposedColumns, Judged, JudgedRow, RefusedAnswer, RowJudge, WireRow, inventory,
     };
@@ -106,7 +111,7 @@ pub mod __private {
     pub use nest_rs_graphql::async_graphql;
     pub use nest_rs_orm_macros::migrations;
     #[cfg(feature = "seed")]
-    pub use nest_rs_orm_macros::seeder;
+    pub use nest_rs_orm_macros::{factory, seeder};
     pub use schemars;
     pub use serde;
 }

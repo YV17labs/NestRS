@@ -4,7 +4,7 @@ use std::pin::Pin;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Changeset, EngineError, Entity, Granted, LinksOf, Statement, UniqueKey,
+    Changeset, ColumnName, EngineError, Entity, Granted, LinksOf, Statement, UniqueKey,
 };
 
 use crate::error::RepoError;
@@ -31,8 +31,15 @@ pub struct RepoInsertManyOrExisting<E, W = Granted> {
 
 impl<E: Entity, W> RepoInsertManyOrExisting<E, W> {
     pub(crate) fn new(insert: RepoInsertMany<E, W>, key: impl UniqueKey<E>) -> Self {
+        Self::by(insert, key.columns(), false)
+    }
+
+    /// The same by the columns `key`, which are the entity's key or one of its unique indexes: `once`
+    /// is whether two rows of the call may not say one.
+    pub(crate) fn by(insert: RepoInsertMany<E, W>, key: Vec<ColumnName>, once: bool) -> Self {
         let meets = Meets {
-            key: key.columns(),
+            key,
+            once,
             action: Action::Read,
             said: None,
         };
@@ -47,6 +54,7 @@ impl<E: Entity, W> RepoInsertManyOrExisting<E, W> {
     pub(crate) fn of(scope: RepoScope, links: &LinksOf, rows: Vec<Changeset>) -> Self {
         let meets = Meets {
             key: links.key(),
+            once: false,
             action: Action::Read,
             said: None,
         };

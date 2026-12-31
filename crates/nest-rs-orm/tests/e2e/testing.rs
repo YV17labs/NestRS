@@ -10,7 +10,7 @@ use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool, Statement};
 use nest_rs_orm::__private::{ScratchDatabase, TestAppBuilderExt as _, TestDatabase};
 use nest_rs_testing::{HeadlessApp, LogCapture, url_on};
-use sqlx::Executor as _;
+use sqlx::{Executor as _, PgConnection};
 
 use crate::child::{Folder, Running, compiled, given_list};
 use crate::lab::{Lab, Role, database_of, exists, on_its_own, run, server, session};
@@ -340,6 +340,14 @@ async fn a_test_that_ends_drops_what_no_test_holds_and_nothing_else() {
     }
 }
 
+/// Each is held as soon as it is made: another test that ends would drop it.
+async fn leave_held(lab: &mut Lab, held: &mut PgConnection, left: &[String]) {
+    for database in left {
+        lab.execute(&format!("CREATE DATABASE {database}")).await;
+        run(held, &format!("COMMENT ON DATABASE {database} IS 'held'")).await;
+    }
+}
+
 /// Dropping what others left may take the server longer than a test waits.
 #[tokio::test]
 async fn a_test_that_ends_drops_its_own_before_what_others_left() {
@@ -349,21 +357,13 @@ async fn a_test_that_ends_drops_its_own_before_what_others_left() {
     let left = [1, 2, 3, 4].map(|day| format!("nestrs_scratch_{number}_2020010{day}"));
     // The server lists them in no order: some of them on each side of its own.
     let (before, after) = left.split_at(2);
-    for database in before {
-        lab.execute(&format!("CREATE DATABASE {database}")).await;
-    }
+    let mut held = lab.session().await;
+    run(&mut held, "BEGIN").await;
+    leave_held(&mut lab, &mut held, before).await;
     let made = TestDatabase::create_with(server(), &[]).await;
     let made = made.expect("one more");
     let own = database_of(made.url());
-    for database in after {
-        lab.execute(&format!("CREATE DATABASE {database}")).await;
-    }
-    let mut held = lab.session().await;
-    run(&mut held, "BEGIN").await;
-    for database in &left {
-        let hold = format!("COMMENT ON DATABASE {database} IS 'held'");
-        run(&mut held, &hold).await;
-    }
+    leave_held(&mut lab, &mut held, after).await;
     let dropping = std::thread::spawn(move || drop(made));
     lab.until_true(&format!("NOT {}", exists(&own))).await;
     run(&mut held, "ROLLBACK").await;

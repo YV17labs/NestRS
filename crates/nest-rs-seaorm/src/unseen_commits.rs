@@ -7,7 +7,8 @@ use nest_rs_database::Unhonoured;
 use crate::target::ORM;
 
 /// The commits blocks make in a unit on the pool, each counted until its block
-/// answers: should the body fail before one does, what it wrote may have landed.
+/// answers with time left: should the body fail before one does, what it wrote may
+/// have landed.
 #[derive(Debug, Default)]
 pub(crate) struct UnseenCommits {
     awaited: AtomicUsize,
@@ -21,7 +22,7 @@ impl UnseenCommits {
         self.awaited.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// The block of one sent answers it, made or refused.
+    /// The block of one sent answers it, refused, or made and what it held ended.
     pub(crate) fn answered(&self) {
         self.awaited.fetch_sub(1, Ordering::Relaxed);
     }

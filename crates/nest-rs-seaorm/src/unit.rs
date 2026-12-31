@@ -218,7 +218,8 @@ impl Settles {
     }
 
     /// Commit `lazy`, an atomic block's own transaction, then wait for the work it held until
-    /// `deadline`, its unit's: `unseen` counts that commit until the block answers.
+    /// `deadline`, its unit's: `unseen` counts that commit until that work ended, so a unit that
+    /// ran out of time there is in doubt should its body then fail.
     pub(crate) async fn commit(
         &self,
         lazy: Arc<LazyTransaction>,
@@ -235,8 +236,15 @@ impl Settles {
             }
             Some(outcome) => outcome,
         };
-        held_work(finished, deadline, transport).await;
-        unseen.answered();
+        let stands = matches!(
+            outcome,
+            FinalizeOutcome::Committed | FinalizeOutcome::NoTransaction
+        );
+        // Out of time over what stands, its body may be cut next, by what follows the block or
+        // runs beside it.
+        if !stands || held_work(finished, deadline, transport).await {
+            unseen.answered();
+        }
         outcome
     }
 
@@ -431,11 +439,15 @@ async fn told(
 }
 
 /// Wait for `finished`, the end of the work a commit held, until `deadline`, the unit's own: past
-/// it that work runs on.
-async fn held_work(finished: impl Future, deadline: Option<Instant>, transport: &'static str) {
+/// it that work runs on. Whether it ended.
+async fn held_work(
+    finished: impl Future,
+    deadline: Option<Instant>,
+    transport: &'static str,
+) -> bool {
     let Some(deadline) = deadline else {
         drop(finished.await);
-        return;
+        return true;
     };
     let mut finished = pin!(tokio::time::timeout_at(deadline, finished));
     let ran = poll_fn(|cx| match finished.as_mut().poll(cx) {
@@ -444,13 +456,15 @@ async fn held_work(finished: impl Future, deadline: Option<Instant>, transport: 
         Poll::Pending if Instant::now() >= deadline => Poll::Ready(false),
         polled => polled.map(|ran| ran.is_ok()),
     });
-    if !ran.await {
+    let ran = ran.await;
+    if !ran {
         tracing::debug!(
             target: crate::target::ORM,
             transport,
             "after-commit work outlived the unit's deadline",
         );
     }
+    ran
 }
 
 /// What a settle running on its task `answered` within `net`; `None`, said,

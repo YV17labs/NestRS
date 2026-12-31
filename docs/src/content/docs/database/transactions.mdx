@@ -277,7 +277,9 @@ let provisioned: Result<entity::Model, ServiceError> = atomic(async {
   driver's task too, then the work it held: a deadline that cuts the body while
   it commits leaves both to finish, and the unit fails *in doubt*, its writes
   possibly landed. Once the commit is answered, the block answers it by that
-  deadline, and the held work runs on past it. A unit is in doubt too when it
+  deadline, and the held work runs on past it: a body that ends there
+  succeeds, and one cut there by what follows the block, or runs beside it, is
+  in doubt. A unit is in doubt too when it
   fails over a block's `COMMIT` nothing confirmed, which the block answers as
   `AtomicError::Database` with `Unhonoured::IN_DOUBT` in its chain, and when its
   body gave up on the block before the block answered.

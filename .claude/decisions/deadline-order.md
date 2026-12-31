@@ -110,7 +110,9 @@ It too commits on the driver's task, which then runs what it held, and a failed
 unit whose body never saw that commit answered is in doubt: the one driver
 answer that replaces a failure. Once it is answered, the block answers it by its unit's
 deadline, what it held running on: a body that ends on it succeeds, where a cut there
-would have its job run again over what it committed. A body that gives up on its block
+would have its job run again over what it committed. Its commit counts as seen only where
+what it held ended by then: a body cut at that deadline by what follows the block, or runs
+beside it, is in doubt. A body that gives up on its block
 by a timer of its own is told nothing, and stays in doubt. The driver says
 one doubt in one line: the commit's own, or the unit's where the body was cut first,
 which a commit lost after that still follows with its own, holding the cause.

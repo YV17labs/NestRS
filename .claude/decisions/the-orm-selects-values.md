@@ -143,8 +143,9 @@ it is that `NOT` all the same: inside an `EXISTS`, what a group adds up to is an
   on the left of a comparison, go in a slot, `expression!("{largest}" as i64).gt(100)`.
 - `is_in` of a column that may be null, under a `|` or beside what can fail, reads every value a row
   past what the server hashes. Closing it takes the form a lock is given.
-- A write asks of more values than the server hashes row by row, by the index of the column looked for:
-  index it, as a foreign key is.
+- A write, or a lock, asks of more values than the server hashes row by row, by the index of the column
+  looked for: index it, as a foreign key is. A select inside a select multiplies the rows: three deep, on
+  a text no index finds, a lock over 60 rows took 6.6 s.
 - An `insert_many` that sets a value of a select sends each row alone, as for any expression. Await the
   value first.
 - A text that adds nothing up, given to `aggregate` as one value, fails at the second row where awaiting

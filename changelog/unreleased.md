@@ -2175,3 +2175,7 @@ A developer runs it on their own machine, like every other provider
   key: `displayName`, right by chance under a `T` serde renames, is now the Rust field's
   `display_name` (upgrading, step 51).
   ([Reading the field errors](https://nestrs.dev/main/graphql/#reading-the-field-errors))
+- `nestrs g` writes a file it changes beside it, then puts it in its place, so a full disk or an
+  error half way leaves what was there, where it left the file cut. It is still written in place
+  where no other can take its place: mounted alone, of several hard links, or of an owner the
+  sandbox does not map. Also fixed on 7.x after 7.2.0.

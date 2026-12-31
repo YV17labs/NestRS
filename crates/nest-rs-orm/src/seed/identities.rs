@@ -3,8 +3,8 @@
 use nest_rs_database::__private::Statement;
 
 /// Count each sequence of a table this transaction inserted into past the highest key that table
-/// holds, and never back: by `nextval`, which no other session's can cross, and by `setval` only past
-/// a hundred thousand of them, which no session counts between the read and the set.
+/// holds, by `nextval`, which takes no number back from another session. Past a gap of a hundred
+/// thousand it is by `setval`, which does where others count as many between its read and its set.
 ///
 /// What it leaves alone, `Seeder` says. A key is out of a sequence's reach where the last step under
 /// its maximum may not pass it.

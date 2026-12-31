@@ -1,6 +1,6 @@
 //! Covers `src/readable.rs` against Postgres: a row reached by another action than `Read` is
 //! shown to a caller who may read it and to no other, where a rule its own columns do not decide
-//! says so, and a rule they decide costs no statement. A creation's reply is asked once its
+//! says so, and a rule they decide costs no statement. A reply of `#[crud]` is asked once its
 //! service wrote all it writes beside the row, and what a block that is undone wrote is forgotten.
 
 use std::sync::Arc;
@@ -13,14 +13,18 @@ use nest_rs_core::{TaskContext, async_trait, code, injectable, module};
 use nest_rs_database::atomic;
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
 use nest_rs_http::{EndpointGuards, controller};
+use nest_rs_seaorm::__private::written_for_replies;
 use nest_rs_seaorm::{
     Access, Creatable, CreateModel, CrudService, Repo, RepoError, SeaOrmDatabaseModule, Updatable,
-    expose,
+    UpdateModel, expose,
 };
 use nest_rs_testing::{EphemeralDatabase, TestApp};
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::Condition;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
+    Set,
+};
 use serde_json::{Value, json};
 
 use crate::Anyone;
@@ -271,8 +275,40 @@ impl Creatable for PapersService {
     }
 }
 
+/// Opens or closes the folder of the paper it wrote, removes the paper, or answers one it stored
+/// nowhere, where the paper is titled so.
+#[async_trait]
 impl Updatable for PapersService {
     type Update = paper::UpdatePaper;
+
+    async fn update(
+        &self,
+        model: paper::Model,
+        input: Self::Update,
+    ) -> Result<paper::Model, RepoError> {
+        let paper = input.apply_to(model.into_active_model());
+        let paper = Repo::<paper::Entity>::update(paper).await?;
+        match &*paper.title {
+            title @ ("opening" | "closing") => {
+                let folder = folder::ActiveModel {
+                    id: Set(paper.folder_id),
+                    open: Set(title == "opening"),
+                };
+                Repo::<folder::Entity>::update(folder).await?;
+            }
+            "removing" => {
+                Repo::<paper::Entity>::delete(paper.clone()).await?;
+            }
+            "unstored" => {
+                return Ok(paper::Model {
+                    id: Uuid::now_v7(),
+                    ..paper
+                });
+            }
+            _ => {}
+        }
+        Ok(paper)
+    }
 }
 
 /// A folder, and `count` papers in it.
@@ -426,7 +462,7 @@ async fn a_statement_more_is_sent_only_where_the_row_does_not_say_who_reads_it()
     });
     let [whole, own] = [whole, own].map(Arc::new);
     let [grant, denial] = by_folder();
-    for (ability, sent) in [(whole, 1), (own, 1), (grant, 2), (denial, 2)] {
+    for (ability, sent, written) in [(whole, 1, 0), (own, 1, 0), (grant, 2, 1), (denial, 2, 1)] {
         under(&conn, ability, async {
             for (action, sent) in [(Action::Update, sent), (Action::Read, 1)] {
                 statements.store(0, Ordering::Relaxed);
@@ -436,6 +472,12 @@ async fn a_statement_more_is_sent_only_where_the_row_does_not_say_who_reads_it()
                     .expect("a read");
                 let all = statements.load(Ordering::Relaxed);
                 assert_eq!((rows.len(), all), (1, sent), "{action:?}");
+                statements.store(0, Ordering::Relaxed);
+                written_for_replies::<paper::Entity>(&rows[0])
+                    .await
+                    .expect("a read");
+                let asked = statements.load(Ordering::Relaxed);
+                assert_eq!(asked, written, "a service that wrote it, {action:?}");
             }
         })
         .await;
@@ -659,6 +701,7 @@ impl AbilityFactory for PapersPolicy {
         ab.can(Action::Update, folder::Entity);
         ab.can(Action::Create, paper::Entity);
         ab.can(Action::Update, paper::Entity);
+        ab.can(Action::Delete, paper::Entity);
         ab.can(Action::Read, paper::Entity).when(in_a_folder(true));
     }
 }
@@ -679,7 +722,7 @@ struct PapersResolver {
     svc: Arc<PapersService>,
 }
 
-#[nest_rs_graphql::crud(service = PapersService, ops = [create, get])]
+#[nest_rs_graphql::crud(service = PapersService, ops = [create, get, update])]
 impl PapersResolver {}
 
 #[module(
@@ -699,19 +742,51 @@ impl PapersResolver {}
 )]
 struct PapersModule;
 
+/// The reply is asked once the service returned: what it wrote after the row counts.
 #[tokio::test]
 async fn an_update_answers_who_may_read_the_row_and_refuses_any_other_leaving_it_as_it_stood() {
     let app = TestApp::builder().module::<PapersModule>();
     let app = app.ephemeral_database::<ProbeMigrator<Papers>>();
     let app = app.build().await.expect("boots");
     let conn = app.container().get::<DatabaseConnection>().expect("a pool");
-    for (open, status, title) in [(true, 200, "second"), (false, 403, "first")] {
+    let standing = async |paper| {
+        let kept = paper::Entity::find_by_id(paper).one(&*conn).await;
+        kept.expect("a read").expect("the paper").title
+    };
+    for (open, title, readable) in [
+        (true, "second", true),
+        (false, "second", false),
+        (true, "closing", false),
+        (false, "opening", true),
+        (true, "removing", false),
+        (false, "removing", false),
+        (true, "unstored", false),
+    ] {
+        let stands = if readable { title } else { "first" };
         let (_, papers) = seed(&conn, open, 1).await;
         let sent = app.http().put(format!("/papers/{}", papers[0]));
-        let answer = sent.body_json(&json!({ "title": "second" })).send().await.0;
-        assert_eq!(answer.status().as_u16(), status);
-        let kept = paper::Entity::find_by_id(papers[0]).one(&*conn).await;
-        assert_eq!(kept.expect("a read").expect("the paper").title, title);
+        let answer = sent.body_json(&json!({ "title": title })).send().await;
+        let status = answer.0.status().as_u16();
+        let body: Value = answer.json().await.value().deserialize();
+        assert_eq!(status, if readable { 200 } else { 403 }, "{title}: {body}");
+        assert_eq!(standing(papers[0]).await, stands);
+
+        let (_, papers) = seed(&conn, open, 1).await;
+        let update = format!(
+            r#"updatePaper(id: "{}", input: {{ title: "{title}" }})"#,
+            papers[0]
+        );
+        let query = format!("mutation {{ paper: {update} {{ title }} }}");
+        let sent = app.http().post("/graphql");
+        let answer = sent.body_json(&json!({ "query": query })).send().await;
+        let body: Value = answer.json().await.value().deserialize();
+        let refused = &body["errors"][0]["extensions"]["code"];
+        if readable {
+            assert_eq!(body["data"]["paper"]["title"], title, "{body}");
+        } else {
+            assert_eq!(refused, code::FORBIDDEN.as_str(), "{title}: {body}");
+        }
+        assert_eq!(standing(papers[0]).await, stands);
     }
 }
 

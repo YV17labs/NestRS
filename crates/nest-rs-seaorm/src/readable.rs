@@ -84,9 +84,9 @@ pub(crate) fn kept_for_replies<E: EntityTrait>(
     }
 }
 
-/// Keeps for the reply of a creation whether its caller may read `row`, once the service that
-/// inserted it wrote all it writes beside it.
-pub async fn created_for_replies<E: EntityTrait>(row: &E::Model) -> Result<(), RepoError> {
+/// Keeps for a reply whether its caller may read `row`, once the service that wrote it wrote all
+/// it writes beside it. A row it stored nowhere, or removed, is read by nobody.
+pub async fn written_for_replies<E: EntityTrait>(row: &E::Model) -> Result<(), RepoError> {
     kept_for_replies::<E>(Reached::Otherwise, std::slice::from_ref(row)).await
 }
 

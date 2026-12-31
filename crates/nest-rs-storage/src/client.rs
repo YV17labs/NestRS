@@ -268,24 +268,19 @@ impl Storage {
     /// and left stored: the key a client sends back may be another's. The URL
     /// writes the object again until it expires, whatever was confirmed.
     pub async fn confirm<U: Upload>(&self, key: &str) -> Result<Option<ObjectMetadata>> {
-        use futures_util::TryStreamExt;
-        let Some(stored) = self.head(key).await? else {
-            return Ok(None);
-        };
-        if stored.byte_size > U::FILE.max_bytes() as u64 {
-            return Err(StorageError::Confirm(file_too_large(&U::FILE)));
-        }
-        let head = match stored.byte_size {
-            // No range of an empty object is one its store answers.
-            0 => Vec::new(),
-            _ => {
-                let options = GetOptions {
-                    if_match: stored.etag.clone(),
-                    range: Some(GetRange::Bounded(0..SIGNATURE_LEN as u64)),
-                    ..GetOptions::default()
-                };
-                let (_, first) = self.transfer(key, options).await?;
-                first.try_collect::<Vec<_>>().await?.concat()
+        let mut read_again = false;
+        let (stored, head) = loop {
+            let Some(stored) = self.head(key).await? else {
+                return Ok(None);
+            };
+            if stored.byte_size > U::FILE.max_bytes() as u64 {
+                return Err(StorageError::Confirm(file_too_large(&U::FILE)));
+            }
+            match self.first_bytes(key, &stored).await {
+                Ok(head) => break (stored, head),
+                // Whoever holds the URL may have replaced or deleted the object since.
+                Err(_) if !read_again => read_again = true,
+                Err(error) => return Err(error),
             }
         };
         let shown = file_type(&U::FILE, &head).map_err(StorageError::Confirm)?;
@@ -295,6 +290,22 @@ impl Storage {
             return Err(StorageError::Confirm(file_type_refused(&U::FILE)));
         }
         Ok(Some(stored))
+    }
+
+    /// What `stored`, the object at `key`, starts with, as far as its type is read.
+    async fn first_bytes(&self, key: &str, stored: &ObjectMetadata) -> Result<Vec<u8>> {
+        use futures_util::TryStreamExt;
+        if stored.byte_size == 0 {
+            // No range of an empty object is one its store answers.
+            return Ok(Vec::new());
+        }
+        let options = GetOptions {
+            if_match: stored.etag.clone(),
+            range: Some(GetRange::Bounded(0..SIGNATURE_LEN as u64)),
+            ..GetOptions::default()
+        };
+        let (_, first) = self.transfer(key, options).await?;
+        Ok(first.try_collect::<Vec<_>>().await?.concat())
     }
 
     /// Download an object's full bytes (e.g. a media worker reads the original).
@@ -2029,6 +2040,68 @@ mod tests {
                 return Ok(answer);
             }
             Ok(empty_object())
+        }
+    }
+
+    /// An S3 double holding a PNG replaced, or deleted where it says so, before
+    /// its first `GET`.
+    #[derive(Debug, Clone)]
+    struct Overwritten {
+        deleted: bool,
+        met: Arc<AtomicBool>,
+    }
+
+    impl HttpConnector for Overwritten {
+        fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
+            Ok(HttpClient::new(self.clone()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HttpService for Overwritten {
+        async fn call(&self, request: HttpRequest) -> Exchanged {
+            let read = request.method() == http::Method::GET;
+            let mut answer = empty_object();
+            if read && !self.met.swap(true, Ordering::SeqCst) {
+                *answer.status_mut() = StatusCode::PRECONDITION_FAILED;
+            } else if self.deleted && self.met.load(Ordering::SeqCst) {
+                *answer.status_mut() = StatusCode::NOT_FOUND;
+            } else if read {
+                *answer.status_mut() = StatusCode::PARTIAL_CONTENT;
+                *answer.body_mut() = b"\x89PNG\r\n\x1A\n".to_vec().into();
+            }
+            for (name, value) in [
+                ("content-length", "8"),
+                ("content-range", "bytes 0-7/8"),
+                ("content-type", "image/png"),
+            ] {
+                answer
+                    .headers_mut()
+                    .insert(name, http::HeaderValue::from_static(value));
+            }
+            Ok(answer)
+        }
+    }
+
+    /// Whoever holds the presigned URL writes the object again at any time, so
+    /// that is no failure of the store's.
+    #[tokio::test]
+    async fn confirm_reads_an_object_overwritten_under_it_again() {
+        struct Cover;
+        impl Upload for Cover {
+            const FILE: nest_rs_core::FileDeclaration =
+                nest_rs_core::FileDeclaration::new("file", 16, &["image/png"]);
+        }
+        for deleted in [false, true] {
+            let storage = Storage::dialing(
+                s3_at("https://s3.test", Surface::Closed),
+                Overwritten {
+                    deleted,
+                    met: Arc::default(),
+                },
+            );
+            let confirmed = storage.confirm::<Cover>("k").await.expect("confirm");
+            assert_eq!(confirmed.is_none(), deleted);
         }
     }
 

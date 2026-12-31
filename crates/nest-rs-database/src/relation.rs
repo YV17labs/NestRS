@@ -129,6 +129,12 @@ impl<E, K: RelationKind> Relation<E, K> {
         }
     }
 
+    /// The field of the column it goes by, a group's where a group holds it.
+    #[doc(hidden)]
+    pub const fn __nestrs_near(&self) -> &'static str {
+        self.near.field()
+    }
+
     /// What its declaration asks, for its entity to say.
     #[doc(hidden)]
     pub fn __nestrs_declared(self) -> Option<&'static Declared> {

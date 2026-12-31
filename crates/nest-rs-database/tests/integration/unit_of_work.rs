@@ -13,7 +13,7 @@ use nest_rs_core::operation_log::{Kind, Unit};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, Lease, Pooler,
-    Statement, UnitTurn, run_unit_bounded, with_executor, withheld_rows,
+    Statement, UnitTurn, readable_rows, run_unit_bounded, with_executor,
 };
 use nest_rs_database::{
     AtomicBlock, AtomicError, Executor, ExecutorScope, HeldPool, Holds, OutboxKept,
@@ -883,20 +883,20 @@ async fn a_unit_on_the_pool_cut_as_a_block_of_its_commits_is_in_doubt() {
         let peer = PostgresPeer::start().await;
         peer.script(|script| script.replies = vec![("COMMIT", Reply::Silent)]);
         let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::Pool, async move {
-            let unit = withheld_rows().expect("a unit runs here");
-            unit.keep(crate::unit::asked("opened"), false);
+            let unit = readable_rows().expect("a unit runs here");
+            unit.keep_asked(crate::unit::asked("opened"), false);
             let block = atomic(async {
                 write().await;
-                let learnt = withheld_rows().expect("a block runs here");
-                learnt.keep(crate::unit::asked("opened"), true);
-                learnt.keep(crate::unit::asked("closed"), false);
+                let learnt = readable_rows().expect("a block runs here");
+                learnt.keep_asked(crate::unit::asked("opened"), true);
+                learnt.keep_asked(crate::unit::asked("closed"), false);
                 Ok::<_, AtomicError>(())
             });
             let answered = timeout(Duration::from_secs(1), block).await;
             answered.expect_err("nothing answers it");
             // Kept or not, nobody knows: neither row is shown.
             for refused in ["opened", "closed"] {
-                assert!(unit.holds(&crate::unit::asked(refused)), "{refused}");
+                assert!(unit.refuses(&crate::unit::asked(refused)), "{refused}");
             }
             succeeds
         }));

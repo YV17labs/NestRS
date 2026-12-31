@@ -10,8 +10,8 @@ use crate::entity::{ColumnInfo, EntityInfo};
 use crate::expression::Expr;
 use crate::reference::Reference;
 use crate::relation::Related;
-use crate::row_filter::{Reaches, live_alone};
-use crate::statement::{Binding, Kind, Mark, ReadApart, Reading, RelatedAt, Statement};
+use crate::row_filter::{LIVE_ALONE, Reaches};
+use crate::statement::{Binding, Kind, Mark, ReadApart, ReadFor, Reading, RelatedAt, Statement};
 use crate::table::Join;
 use crate::value::{Named, SqlType, Value};
 
@@ -175,6 +175,11 @@ impl Sql {
         });
     }
 
+    /// Say for whom each of these is read.
+    pub(crate) fn read_for(&mut self, read: ReadFor) {
+        self.bound.read_for = Some(read);
+    }
+
     /// Say that it answers how many rows it wrote, before anything else.
     pub(crate) fn tallied(&mut self) {
         self.bound.tallied = true;
@@ -231,19 +236,27 @@ impl Sql {
         self.write(format_args!("{}", Selected(row, column)));
     }
 
-    /// Say that each row it answers holds one more that a relation reaches, found by its column at `by`,
-    /// and what `beside` says is read beside that one.
-    pub(crate) fn joined(&mut self, by: usize, beside: impl FnOnce(&mut Self)) {
+    /// Say that each row it answers holds one more, of `target`, that a relation reaches, found by its
+    /// column at `by`, and what `beside` says is read beside that one.
+    pub(crate) fn joined(
+        &mut self,
+        (target, by): (&'static EntityInfo, usize),
+        beside: impl FnOnce(&mut Self),
+    ) {
         let (place, from) = (self.bound.related.len(), self.width());
         self.bound.related.push(RelatedAt::Joined {
             by,
             values: 0,
             within: 0,
+            read_for: None,
         });
         beside(self);
-        let values = self.width() - from;
-        let within = self.bound.related.len() - place - 1;
-        self.bound.related[place] = RelatedAt::Joined { by, values, within };
+        self.bound.related[place] = RelatedAt::Joined {
+            by,
+            values: self.width() - from,
+            within: self.bound.related.len() - place - 1,
+            read_for: self.reaches.asks(target, false).map(|(read, _)| read),
+        };
     }
 
     /// Say that a statement of its own reads what `related` reaches from the key each row it answers
@@ -413,7 +426,7 @@ impl Sql {
     /// what it reaches narrows.
     pub(crate) fn ruled(&mut self, write: impl FnOnce(&mut Self)) {
         let around = mem::replace(&mut self.voice, Voice::Opens);
-        self.reaching(live_alone, write);
+        self.reaching(LIVE_ALONE, write);
         self.voice = around;
     }
 
@@ -454,6 +467,14 @@ impl Sql {
     /// Whether it does.
     pub(crate) fn locks(&self) -> bool {
         self.locks
+    }
+
+    /// The version it found of a row it locks, which it may have waited for.
+    pub(crate) fn found(&self) -> Option<Row> {
+        self.locks.then_some(match self.kind {
+            Kind::Write => Row::Old,
+            _ => self.row,
+        })
     }
 
     /// Whether what is written here bars the rows meeting it.

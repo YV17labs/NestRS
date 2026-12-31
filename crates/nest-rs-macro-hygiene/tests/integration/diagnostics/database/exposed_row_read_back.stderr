@@ -1,0 +1,31 @@
+error[E0277]: the trait bound `ExposedPost: serde::Deserialize<'de>` is not satisfied
+  --> tests/integration/diagnostics/database/exposed_row_read_back.rs:12:36
+   |
+12 |     let _ = serde_json::from_str::<ExposedPost>("{}");
+   |                                    ^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `nest_rs::mcp::rmcp::serde::Deserialize<'_>` is not implemented for `ExposedPost`
+  --> tests/integration/diagnostics/database/exposed_row_read_back.rs:5:1
+   |
+ 5 | #[entity]
+   | ^^^^^^^^^
+   = note: for local types consider adding `#[derive(serde::Deserialize)]` to your `ExposedPost` type
+   = note: for types from other crates check whether the crate offers a `serde` feature flag
+   = help: the following other types implement trait `nest_rs::mcp::rmcp::serde::Deserialize<'de>`:
+             `&'a JsonRawValue` implements `nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+             `&'a [u8]` implements `nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+             `&'a std::path::Path` implements `nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+             `&'a str` implements `nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+             `()` implements `nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+             `(T,)` implements `nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+             `(T0, T1)` implements `nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+             `(T0, T1, T2)` implements `nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+           and $N others
+note: required by a bound in `serde_json::from_str`
+  --> $CARGO/serde_json-$VERSION/src/de.rs
+   |
+   | pub fn from_str<'a, T>(s: &'a str) -> Result<T>
+   | where
+   |     T: de::Deserialize<'a>,
+   |        ^^^^^^^^^^^^^^^^^^^ required by this bound in `from_str`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

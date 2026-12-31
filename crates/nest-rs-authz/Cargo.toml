@@ -108,6 +108,8 @@ nest-rs-ws = { workspace = true, optional = true }
 nest-rs-authz = { path = ".", features = ["full", "orm"] }
 # The entities the rules on the framework's own ORM are written on.
 nest-rs-orm-macros = { path = "../nest-rs-orm-macros" }
+# What each of them names in what it expands to. Path-only: it depends on this crate.
+nest-rs-orm = { path = "../nest-rs-orm", features = ["graphql"] }
 # Engine-only tests: `tests/ability.rs` builds a throwaway SeaORM entity and
 # renders `condition_for` to SQL; the edge tests serialize their handlers' bodies.
 sea-orm.workspace = true

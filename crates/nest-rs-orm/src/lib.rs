@@ -7,8 +7,10 @@
 
 mod advisory_lock;
 mod draft;
+mod embedded_probe;
 mod ended;
 mod error;
+mod exposure;
 mod fresh_rows;
 mod insertion;
 mod migrations;
@@ -41,6 +43,7 @@ mod scratch_database;
 #[cfg(feature = "seed")]
 mod seed;
 mod slug;
+mod stored_row;
 mod synced;
 #[cfg(feature = "test-support")]
 mod testing;
@@ -55,8 +58,10 @@ pub mod __private {
     pub use crate::draft::{
         Answer, Draft, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft,
     };
+    pub use crate::embedded_probe::{EmbeddedProbe, EmbeddedProbeFallback};
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
+    pub use crate::exposure::{Alone, Complete, Exposable, Expose, Exposes, nullable_schema};
     pub use crate::insertion::Insertion;
     pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run_migrate};
     pub use crate::repo::Repo;
@@ -86,14 +91,27 @@ pub mod __private {
         Told, define, make, make_one, run_seed, seed,
     };
     pub use crate::slug::resolve_unique_slug;
+    #[cfg(feature = "graphql")]
+    pub use crate::stored_row::AnExposedRowIsNoObject;
+    pub use crate::stored_row::{AStoredRowCrossesNoWire, NothingExposed, StoredRow};
     pub use crate::synced::Synced;
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
     #[cfg(feature = "seed")]
     pub use futures_util::future::BoxFuture;
-    pub use nest_rs_database::__private::{RowCondition, RowCount};
+    pub use nest_rs_authz::__private::{
+        ExposedColumns, Judged, JudgedRow, RefusedAnswer, RowJudge, WireRow, inventory,
+    };
+    #[cfg(feature = "graphql")]
+    pub use nest_rs_authz::__private::{judged_at, judged_field};
+    pub use nest_rs_authz::Grantable;
+    pub use nest_rs_database::__private::{RowCondition, RowCount, WireType};
+    #[cfg(feature = "graphql")]
+    pub use nest_rs_graphql::async_graphql;
     pub use nest_rs_orm_macros::migrations;
     #[cfg(feature = "seed")]
     pub use nest_rs_orm_macros::{factory, seeder};
+    pub use schemars;
+    pub use serde;
 }

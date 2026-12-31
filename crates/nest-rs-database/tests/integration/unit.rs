@@ -17,7 +17,7 @@ use nest_rs_core::{
 };
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    AskedRow, WithheldRows, with_executor, with_job_executor, withheld_rows,
+    AskedRow, ReadableRows, readable_rows, with_executor, with_job_executor,
 };
 use nest_rs_database::{
     AtomicBlock, BACKEND_REMEDY, Executor, ExecutorScope, HeldPool, Holds, OpenUnit, OutboxKept,
@@ -312,23 +312,23 @@ pub(crate) fn asked(key: &str) -> AskedRow {
 }
 
 /// The rows the running unit keeps what it learnt of in.
-fn learnt() -> Arc<WithheldRows> {
-    withheld_rows().expect("a unit runs here")
+fn learnt() -> ReadableRows {
+    readable_rows().expect("a unit runs here")
 }
 
 /// A row is judged where its reply is built, which may not be where it was read.
 #[tokio::test]
 async fn what_a_unit_learns_of_its_rows_is_known_wherever_it_continues_and_to_no_other_unit() {
     let (binding, _) = Stub::answering(Settlement::Settled);
-    let known = || async { learnt().holds(&asked("closed")) };
+    let known = || async { learnt().refuses(&asked("closed")) };
     let captured = |into| RequestContinuation::capture(into).expect("the unit crosses");
     let request = ExecutorScope::Request;
-    assert!(withheld_rows().is_none());
+    assert!(readable_rows().is_none());
 
     unit(&binding, request, async {
         let handle = || current_executor().expect("the unit's executor");
         assert!(!known().await);
-        learnt().keep(asked("closed"), false);
+        learnt().keep_asked(asked("closed"), false);
         assert!(with_executor(handle(), known()).await);
         assert!(with_job_executor(handle(), known()).await);
         assert!(unit(&binding, request, known()).await);
@@ -355,7 +355,7 @@ async fn what_a_unit_learns_of_its_rows_is_known_wherever_it_continues_and_to_no
     ] {
         let mut carried = None;
         unit(&binding, scope, async {
-            learnt().keep(asked("closed"), false);
+            learnt().keep_asked(asked("closed"), false);
             carried = Some(captured(into));
             true
         })
@@ -382,10 +382,12 @@ async fn what_a_unit_learns_of_its_rows_is_known_wherever_it_continues_and_to_no
     }
 }
 
-/// A unit inside another is a block of it: its refusals are both's at once, its grants once kept.
+/// The refusals of a unit inside another are both's at once, and its grants once it is kept, but over a
+/// refusal of a transaction it runs in, whose writes it does not read.
 #[tokio::test]
 async fn what_a_unit_inside_learns_is_the_outers_once_it_is_kept() {
     let request = ExecutorScope::Request;
+    let policies = [TransactionPolicy::Pool, TransactionPolicy::PerUnit];
     let doubted = Settlement::Unhonoured(UnhonouredError::IN_DOUBT);
     // In doubt, by its own commit or by one its body saw no answer to, it may be kept or not.
     for (answer, unseen, ok, kept) in [
@@ -394,31 +396,35 @@ async fn what_a_unit_inside_learns_is_the_outers_once_it_is_kept() {
         (doubted, false, true, false),
         (Settlement::Settled, true, false, false),
     ] {
-        let (outer, _) = Stub::answering(Settlement::Settled);
-        let (inner, _) = Stub::answering(answer);
-        unit(&outer, request, async {
-            learnt().keep(asked("was closed"), false);
-            let mut left = None;
-            unit(&inner, request, async {
-                learnt().keep(asked("was closed"), true);
-                learnt().keep(asked("closed"), false);
-                assert!(!learnt().holds(&asked("was closed")));
-                assert!(learnt().holds(&asked("closed")));
-                left = Some(learnt());
-                if unseen {
-                    drop(UnseenCommit::sent());
+        for around in policies {
+            let (outer, _) = Stub::answering(Settlement::Settled);
+            let (inner, _) = Stub::answering(answer);
+            let body = async {
+                learnt().keep_asked(asked("was closed"), false);
+                let mut left = None;
+                unit(&inner, request, async {
+                    learnt().keep_asked(asked("was closed"), true);
+                    learnt().keep_asked(asked("closed"), false);
+                    assert!(!learnt().refuses(&asked("was closed")));
+                    assert!(learnt().refuses(&asked("closed")));
+                    left = Some(learnt());
+                    if unseen {
+                        drop(UnseenCommit::sent());
+                    }
+                    ok
+                })
+                .await;
+                let ends = around == TransactionPolicy::Pool;
+                for (rows, known) in [(learnt(), kept && ends), (left.expect("the inner's"), kept)]
+                {
+                    assert_eq!(rows.refuses(&asked("was closed")), !known, "in {around:?}");
+                    assert!(rows.refuses(&asked("closed")));
+                    assert!(!rows.refused_none());
                 }
-                ok
-            })
-            .await;
-            for rows in [learnt(), left.expect("the inner unit's")] {
-                assert_eq!(rows.holds(&asked("was closed")), !kept);
-                assert!(rows.holds(&asked("closed")));
-                assert!(!rows.is_empty());
-            }
-            true
-        })
-        .await;
+            };
+            let spec = UnitSpec::new(spec(request).unit, request, around);
+            run_unit(Some(&outer), spec, body, |()| true, |_| ()).await;
+        }
     }
 }
 

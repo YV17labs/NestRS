@@ -1367,7 +1367,7 @@ async fn inside_a_transaction_an_idempotent_calls_attempt_allocates_its_savepoin
         crate::allocations(|| with_request_executor(unit(), std::future::ready(())));
 
     // The double's savepoint and its settling, then the port's install (the
-    // executor as the unit carries it, the rows it withholds until it is kept,
+    // executor as the unit carries it, the block a row read there is known in,
     // and the unit's context), then the box the answer waits in.
     const DRIVER: usize = 2;
     const INSTALL: usize = 3;

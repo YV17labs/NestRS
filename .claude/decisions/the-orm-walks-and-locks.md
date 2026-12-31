@@ -125,7 +125,9 @@ began.
   A count of the rows locked beside those written is cheaper, and lies where a trigger keeps a row.
 - The other table is read as it was when the statement began: an author banned while the write waits
   does not hold it, and `Author::posts.has(…)` reads the posts there were. So does a select inside a
-  condition, even one of the table written. Lock the row that decides.
+  condition, even one of the table written. Lock the row that decides. What a reply shows of the row
+  is asked again once it is held (`the-orm-exposes-its-rows.md`, *Who sees what*), and a value
+  `.select(…)` chose of it is not.
 - A subquery written by hand in a `condition!` may be joined as above, which a select inside a
   condition is not (`the-orm-selects-values.md`): write that, or end it in `IS TRUE`.
 - A row that one statement of a write would have found before the change, and another only since, is

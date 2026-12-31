@@ -2,7 +2,7 @@
 
 use nest_rs_codegen::__private::{item_shape, last_segment_ident, takes_value, ungrouped_type};
 use nest_rs_codegen::Refusals;
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned as _;
@@ -52,6 +52,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     // Asked of a borrow, whose lifetime lets the bound fail where it is used: a `Secret`
     // has no schema.
     let said = quote!(<&#stored as #schemars::JsonSchema>);
+    let graphql = cfg!(feature = "graphql").then(|| on_graphql(ident));
     Ok(quote! {
         #[derive(::core::clone::Clone)]
         #item
@@ -117,7 +118,39 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 #said::json_schema(generator)
             }
         }
+
+        #graphql
     })
+}
+
+/// `ident` as GraphQL answers it, by what it is stored as.
+fn on_graphql(ident: &Ident) -> TokenStream {
+    let root = quote!(::nest_rs_orm::__private::async_graphql);
+    let on_graphql = quote!(::nest_rs_database::__private::StoredOnGraphql);
+    let wire = quote!(<<Self as #on_graphql<'static>>::Wire as #root::OutputType>);
+    quote! {
+        impl #root::OutputType for #ident
+        where
+            for<'__said> Self: #on_graphql<'__said>,
+        {
+            fn type_name() -> ::std::borrow::Cow<'static, str> {
+                #wire::type_name()
+            }
+
+            fn create_type_info(registry: &mut #root::registry::Registry) -> ::std::string::String {
+                #wire::create_type_info(registry)
+            }
+
+            async fn resolve(
+                &self,
+                ctx: &#root::ContextSelectionSet<'_>,
+                field: &#root::Positioned<#root::parser::types::Field>,
+            ) -> #root::ServerResult<#root::Value> {
+                let wire = <Self as #on_graphql<'static>>::on_graphql(self);
+                #wire::resolve(&wire, ctx, field).await
+            }
+        }
+    }
 }
 
 /// The struct a type of the app's is declared by and the type of its field, or the refusal

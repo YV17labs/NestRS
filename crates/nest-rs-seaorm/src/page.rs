@@ -552,7 +552,7 @@ mod tests {
 
         use nest_rs_authz::__private::{asked_row, install_ability, judge};
         use nest_rs_authz::AbilityBuilder;
-        use nest_rs_database::__private::{with_request_executor, withheld_rows};
+        use nest_rs_database::__private::{readable_rows, with_request_executor};
 
         let mut rules = AbilityBuilder::new();
         rules.can(Action::Update, keyless::Entity);
@@ -564,7 +564,8 @@ mod tests {
         let row = keyless::Model { label: "7".into() };
         let answered = install_ability(Arc::clone(&ability), async {
             let another = asked_row::<child::Entity>(&ability, [Uuid::nil().into()]);
-            withheld_rows().expect("a unit runs").keep(another, false);
+            let learnt = readable_rows().expect("a unit runs");
+            learnt.keep_asked(another, false);
             for reached in [Reached::Otherwise, Reached::to(Action::Read)] {
                 let kept = kept_for_replies::<keyless::Entity>(reached, std::slice::from_ref(&row));
                 kept.await.expect("no statement is sent");

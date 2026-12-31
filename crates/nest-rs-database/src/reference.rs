@@ -12,7 +12,7 @@ use crate::erased_condition::ErasedCondition;
 use crate::expression::Expr;
 use crate::inventory::Pointer;
 use crate::key::Key;
-use crate::row_filter::{RowFilter, live_alone};
+use crate::row_filter::{LIVE_ALONE, RowFilter};
 use crate::sql::Sql;
 use crate::table;
 use crate::value::Value;
@@ -149,7 +149,7 @@ impl Reference {
 
     /// The rows it may point to.
     pub(crate) fn reaches(&self) -> RowFilter {
-        RowFilter::scoped(self.readable.clone(), live_alone)
+        RowFilter::scoped(self.readable.clone(), LIVE_ALONE)
     }
 }
 

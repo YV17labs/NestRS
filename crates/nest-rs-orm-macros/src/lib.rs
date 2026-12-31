@@ -11,6 +11,7 @@ mod column_group;
 mod column_size;
 mod column_type;
 mod entity;
+mod exposure;
 mod factory;
 mod index;
 mod inverse;
@@ -113,6 +114,47 @@ mod seeder;
 /// - `key = (post_id, tag_id)` — the two columns of `PostTag`, the one that points here first; each
 ///   entity's name and `_id` when unsaid.
 ///
+/// # What goes out
+///
+/// `Post` crosses no wire, a body, a schema and a queue among them: a field marked
+/// `#[expose]` goes out, and no other, in `ExposedPost`, which `.expose()` makes of a row read.
+/// On a field, `#[expose]` takes nothing, or:
+///
+/// - `nullable` — a grant may withhold the column, which is then `null`. An `Option` says it
+///   by itself; a grant that leaves any other column out, the key aside, is refused when its
+///   ability is built.
+/// - `embed` — on a relation, which goes out no other way: its row goes out inside, `null` where
+///   there is none its reader may read, or its list. Two that would add the same to a row are
+///   refused, and two entities that embed each other do not compile. In a row read by `unscoped()`
+///   nobody judges the link of a `BelongsToMany`, the row linked alone: read the links beside,
+///   `.with(Post::tags.with(PostTag))`, and answer a DTO of what each may show.
+/// - `complexity = 5` — what GraphQL counts for the field, `1` when unsaid.
+///
+/// On the struct:
+///
+/// - `graphql` — `ExposedPost` is a GraphQL object too, named `Post` as in every schema. It
+///   needs the feature `graphql`.
+/// - `complex` — an app adds fields to that object, by a `#[ComplexObject]` on `ExposedPost`. They
+///   answer where the row does.
+///
+/// A column goes out as its type does:
+///
+/// | Type | JSON | GraphQL |
+/// |---|---|---|
+/// | `Uuid` | its text | `ID` |
+/// | `Timestamp` | RFC 3339, ending in `Z` | `DateTime` |
+/// | `Date`, `Time`, `LocalDateTime`, `Decimal` | its text | the scalar of that name |
+/// | `IpAddr` | its text | `IP` |
+/// | a number, a `bool`, a `String` | itself | itself |
+/// | a [`macro@column_type`] | what it is stored as | the same |
+/// | a [`macro@column_enum`] | what its `#[wire_enum]` says | what its `#[wire_enum(graphql)]` says |
+/// | a [`macro@column_group`], a `Json<T>` | what the app's own type derives | the same |
+///
+/// An `Option` and a `Vec` go out as what they hold. A `Secret`, a `Vec<u8>` and a
+/// `Json<serde_json::Value>` go out nowhere.
+///
+/// # What it gets
+///
 /// The entity gets `Clone` and `Debug`, as `NewPost` does, and one constant per column and per
 /// relation, under the field's name and visibility: a method of the entity cannot take a
 /// column's name. A condition asks something of the rows a relation finds,
@@ -195,7 +237,8 @@ pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
 /// A member says its size as a field of [`macro@entity`] does, `#[column(length = 2)] pub country:
 /// String`, and nothing else.
 ///
-/// A group is no key, stands in no index, is not generated, and holds no group nor document.
+/// A group is no key, stands in no index, is not generated, and holds no group nor document. One that
+/// is exposed goes out whole: a member added to it goes out at once.
 ///
 /// It gets `Clone` and `Debug`, and `AddressColumns` beside it, what stands under the
 /// field's name on the entity.

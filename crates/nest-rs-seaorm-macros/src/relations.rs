@@ -504,7 +504,11 @@ fn emit_belongs_to_method(
         ) -> #root::Result<
             ::core::option::Option<<#target as ::nest_rs_seaorm::Exposed>::Wire>,
         > {
-            (::nest_rs_authz::__private::judged_field::<Entity>(self.__judged, false))(__ctx)?;
+            (::nest_rs_authz::__private::judged_field(
+                self.__judged,
+                ::nest_rs_seaorm::sea_orm::EntityName::table_name(&Entity),
+                false,
+            ))(__ctx)?;
             #key
             let __loader = ::nest_rs_seaorm::__private::seeded_loader::<
                 <#target as ::nest_rs_seaorm::graphql::PkLoadable>::Loader,
@@ -544,7 +548,11 @@ fn emit_has_many_method(
                 <#target as ::nest_rs_seaorm::Exposed>::Wire,
             >,
         > {
-            (::nest_rs_authz::__private::judged_field::<Entity>(self.__judged, true))(__ctx)?;
+            (::nest_rs_authz::__private::judged_field(
+                self.__judged,
+                ::nest_rs_seaorm::sea_orm::EntityName::table_name(&Entity),
+                true,
+            ))(__ctx)?;
             let __after = ::nest_rs_seaorm::__private::graphql_page_cursor(
                 ::core::option::Option::as_deref(&after),
             )?;

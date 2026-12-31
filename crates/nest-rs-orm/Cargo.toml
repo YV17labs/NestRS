@@ -13,6 +13,13 @@ categories = ["database"]
 publish = false
 
 [features]
+# A row as a GraphQL object, where its entity says `#[expose(graphql)]`.
+graphql = [
+    "dep:nest-rs-graphql",
+    "nest-rs-authz/graphql",
+    "nest-rs-database/graphql",
+    "nest-rs-orm-macros/graphql",
+]
 # `seed`, `#[seeder]` and `#[factory]` (`src/seed/`): no binary that serves carries what they write.
 seed = ["dep:anyhow", "dep:fake"]
 # The database of a test's own (`src/testing.rs`), for another crate's suite.
@@ -39,8 +46,12 @@ icu_normalizer.workspace = true
 # What the scratch database of a draft holds, answered as one document.
 serde.workspace = true
 serde_json.workspace = true
+# The schema of a row as it goes out.
+schemars.workspace = true
 # The checksum of what a migration applied.
 aws-lc-rs.workspace = true
+# Behind `graphql`: async-graphql as every edge of the framework names it.
+nest-rs-graphql = { workspace = true, optional = true }
 # What a seeder answers, and behind `test-support` the boot a test's database is made in.
 anyhow = { workspace = true, optional = true }
 nest-rs-testing = { workspace = true, optional = true }
@@ -53,12 +64,18 @@ rustix = { workspace = true, features = ["termios"] }
 
 [dev-dependencies]
 # Its own suite is the first to use `src/testing.rs` and `src/seed/`.
-nest-rs-orm = { path = ".", features = ["seed", "test-support"] }
+nest-rs-orm = { path = ".", features = ["graphql", "seed", "test-support"] }
 # The reader the compiled list is held to.
 nest-rs-codegen = { path = "../nest-rs-codegen" }
 # What a last line filed, and the double between a run and its server.
-nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
+nest-rs-testing = { path = "../nest-rs-testing", features = ["tls", "ws"] }
 tempfile.workspace = true
+# The schema a row is an object of, and the enum and the document it holds there.
+nest-rs-graphql = { path = "../nest-rs-graphql" }
+# The guard its resolver answers behind.
+nest-rs-guards = { path = "../nest-rs-guards" }
+nest-rs-http = { path = "../nest-rs-http" }
+async-graphql.workspace = true
 
 [lints]
 workspace = true

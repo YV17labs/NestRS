@@ -15,6 +15,7 @@ use syn::{
 };
 
 use crate::column_size::ColumnSize;
+use crate::exposure::Exposure;
 use crate::index::{List, indexes};
 use crate::relation::{self, Declaring, Relation};
 
@@ -73,8 +74,16 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         unconditional("entity", "a field", &field.attrs, &mut refusals);
     }
     underived("entity", &["Clone", "Debug"], &item.attrs, &mut refusals);
+    let on_the_struct = item
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("cfg_attr"));
+    let on_the_struct: Vec<_> = on_the_struct.cloned().collect();
+    unconditional("entity", "what goes out", &on_the_struct, &mut refusals);
+    let exposure = Exposure::take(&mut item, &mut refusals);
     let fields = relation::take(&mut item);
     let columns = columns(&mut item, &mut refusals);
+    exposure.check(&columns, &mut refusals);
     let key = key(&item.ident, &columns, &mut refusals);
     let tenant = tenant(&item.ident, &columns, &mut refusals);
     for column in &columns {
@@ -136,13 +145,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     };
     let idents = columns.iter().map(|column| &column.ident);
     let reads = columns.iter().map(Column::read_from);
-    let writes = columns.iter().map(|column| {
-        let ident = &column.ident;
-        column.write_into(
-            quote!(::core::clone::Clone::clone(&self.#ident)),
-            &quote!(row),
-        )
-    });
+    let holds = columns.iter().map(Column::hold);
+    let exposure = exposure.written(&item, &columns);
     Ok(quote! {
         #[derive(::core::clone::Clone, ::core::fmt::Debug)]
         #item
@@ -159,6 +163,12 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         #tenant
 
         impl ::nest_rs_database::__private::#deletable for #entity {}
+
+        impl ::nest_rs_orm::__private::Grantable for #entity {
+            fn __line_name() -> &'static str {
+                <Self as ::nest_rs_database::__private::Entity>::info().table.name()
+            }
+        }
 
         impl ::nest_rs_database::__private::Writable for #entity {}
 
@@ -209,16 +219,12 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 &INFO
             }
 
-            fn read(
+            fn columns(
                 row: &mut ::nest_rs_database::__private::RowReader<'_>,
             ) -> ::core::result::Result<Self, ::nest_rs_database::__private::EngineError> {
                 ::core::result::Result::Ok(Self {
                     #(#idents: #reads),*
                 })
-            }
-
-            fn write(&self, row: &mut ::nest_rs_database::__private::Changeset) {
-                #(#writes)*
             }
 
             fn constants(row: &mut ::nest_rs_database::__private::Changeset) {
@@ -230,9 +236,18 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 <Self as ::nest_rs_database::__private::Entity>::constants(row);
                 #(#by_code)*
             }
+
+            fn hold(&self, column: &str, row: &mut ::nest_rs_database::__private::Changeset) {
+                match column {
+                    #(#holds)*
+                    _ => {}
+                }
+            }
         }
 
         #new
+
+        #exposure
 
         ::nest_rs_database::__private::inventory::submit! {
             ::nest_rs_database::__private::LinkedEntity(
@@ -354,7 +369,8 @@ pub(crate) fn unconditional(
 ) {
     for attr in attrs {
         let says = |name| written_attr(std::slice::from_ref(attr), name).is_some();
-        let hidden = attr.path().is_ident("cfg_attr") && (says("column") || says("relation"));
+        let read = ["column", "relation", "expose"];
+        let hidden = attr.path().is_ident("cfg_attr") && read.into_iter().any(says);
         if says("cfg") || hidden {
             refusals.push(syn::Error::new_spanned(
                 attr,
@@ -367,18 +383,23 @@ pub(crate) fn unconditional(
     }
 }
 
-/// Refuse each of `derived`, which `decorator` derives, written again among `attrs`.
+/// Each word of each `#[derive(…)]` among `attrs`.
+pub(crate) fn derived(attrs: &[Attribute]) -> impl Iterator<Item = TokenTree> {
+    let derives = attrs.iter().filter(|attr| attr.path().is_ident("derive"));
+    let lists = derives.filter_map(|attr| attr.meta.require_list().ok());
+    lists.flat_map(|list| list.tokens.clone())
+}
+
+/// Refuse each of `decorated`, which `decorator` derives, written again among `attrs`.
 pub(crate) fn underived(
     decorator: &str,
-    derived: &[&str],
+    decorated: &[&str],
     attrs: &[Attribute],
     refusals: &mut Refusals,
 ) {
-    let derives = attrs.iter().filter(|attr| attr.path().is_ident("derive"));
-    let lists = derives.filter_map(|attr| attr.meta.require_list().ok());
-    for word in lists.flat_map(|list| list.tokens.clone()) {
-        if derived.contains(&&*word.to_string()) {
-            let names = format!("`{}`", derived.join("`, `"));
+    for word in derived(attrs) {
+        if decorated.contains(&&*word.to_string()) {
+            let names = format!("`{}`", decorated.join("`, `"));
             let names = match names.rsplit_once(", ") {
                 Some((first, last)) => format!("{first} and {last}"),
                 None => names,
@@ -657,6 +678,11 @@ impl Column {
         Some((column, at))
     }
 
+    /// Whether it is the key, or one of the columns that make it.
+    pub(crate) fn is_of_the_key(&self) -> bool {
+        self.key || self.id
+    }
+
     /// What fills it in an insert, by the field's name.
     fn named(&self) -> Option<&'static str> {
         let name = self.ident.unraw();
@@ -859,6 +885,14 @@ impl Column {
         }
     }
 
+    /// What sets it in `row` as the entity holds it, where it is the column asked for.
+    fn hold(&self) -> TokenStream {
+        let (name, ident) = (&self.name, &self.ident);
+        let held = quote!(::core::clone::Clone::clone(&self.#ident));
+        let write = self.write_into(held, &quote!(row));
+        quote!(#name => #write)
+    }
+
     /// `value`, of its type, set in the changeset `into`.
     fn write_into(&self, value: TokenStream, into: &TokenStream) -> TokenStream {
         let (name, (ty, at)) = (&self.name, self.ty());
@@ -909,7 +943,7 @@ fn tenant(entity: &Ident, columns: &[Column], refusals: &mut Refusals) -> Option
 /// The places of the key's columns: those marked, else the field `id`.
 fn key(entity: &Ident, columns: &[Column], refusals: &mut Refusals) -> Vec<usize> {
     let places = 0..columns.len();
-    let held = |place: &usize| columns[*place].key || columns[*place].id;
+    let held = |place: &usize| columns[*place].is_of_the_key();
     let key: Vec<usize> = places.filter(held).collect();
     let entity_name = entity.unraw();
     if key.is_empty() && columns.iter().all(|column| column.whole) {

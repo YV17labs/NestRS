@@ -263,7 +263,7 @@ impl TxnListener {
 struct TxnEventsModule;
 
 /// A request's unit, a safe one: it runs on the pool.
-const REQUEST: nest_rs_core::operation_log::Unit = nest_rs_core::__private::declare_unit(
+pub(crate) const REQUEST: nest_rs_core::operation_log::Unit = nest_rs_core::__private::declare_unit(
     "nest-rs-http",
     "nest_rs::http",
     nest_rs_core::operation_log::Kind::Server,

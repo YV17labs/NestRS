@@ -82,7 +82,8 @@ pub fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
 /// the socket polls it is judged for the subscriber, a rule only a read could
 /// decide granting nothing, and a row built for another caller resolves for no
 /// one. Carry the row (`Model`) on the event and build the wire row in the
-/// stream. The method is a `fn` or an
+/// stream. Each item is an answer of its own: a stream that reads the rows of several ahead of them
+/// exposes them where it reads them, `page.expose()`. The method is a `fn` or an
 /// `async fn` returning `impl Stream<Item = T>` or a stream a type names
 /// (`BoxStream<'static, T>`), under any posture, optionally behind a
 /// literally-spelled `Result<…>`; an aliased `Result` is a compile error that

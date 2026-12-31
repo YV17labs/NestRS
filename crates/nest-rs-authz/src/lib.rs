@@ -41,9 +41,13 @@ mod judged;
 mod narrowing;
 mod predicate;
 #[cfg(feature = "orm")]
+mod row_judge;
+#[cfg(feature = "orm")]
 mod row_rule;
 #[cfg(feature = "orm")]
 mod row_rules;
+#[cfg(test)]
+mod testing;
 
 /// This crate's span target.
 pub const TARGET: &str = "nest_rs::authz";
@@ -107,16 +111,20 @@ pub mod __private {
     pub use crate::ability::{WrittenRow, found_row, is_outside, written_row};
     pub use crate::contained::{Uncontained, contained_text, contained_value};
     pub use crate::context::{AmbientAbility, install_ability, visitors_read_unnamed};
-    #[cfg(feature = "graphql")]
-    pub use crate::judged::judged_field;
     pub use crate::judged::{
         Judged, JudgedRow, Judgement, PushedItem, PushedItemFallback, PushedRows, Refused,
         WireColumns, ability_id, asked_row, is_undecided, judge, key_of,
     };
+    #[cfg(feature = "graphql")]
+    pub use crate::judged::{judged_at, judged_field};
     #[cfg(feature = "orm")]
     pub use crate::{
         action::Actions,
-        row_rule::{pinned_columns, read_by_each, row_condition, withheld_columns, written_rows},
+        judged::ExposedColumns,
+        row_judge::{RowJudge, RowJudgement},
+        row_rule::{
+            pinned_columns, read_by_each, reader, row_condition, withheld_columns, written_rows,
+        },
         row_rules::{Everyone, OfTenant, Opening, RowRuleSpec, RowRules, Subjects},
     };
     pub use inventory;

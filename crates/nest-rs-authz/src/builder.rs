@@ -32,7 +32,7 @@ pub struct AbilityBuilder {
     rules: RuleSet,
     /// Rules refused as malformed, so [`build`](Self::build) fails rather than a
     /// malformed denial going fail-open.
-    malformed: Vec<MalformedRuleError>,
+    pub(crate) malformed: Vec<MalformedRuleError>,
     /// What the actor's credential was granted, or `None` when the credential
     /// is not scope-aware. See [`with_granted_scopes`](Self::with_granted_scopes).
     granted_scopes: Option<Arc<[String]>>,

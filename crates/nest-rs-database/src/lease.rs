@@ -1,5 +1,6 @@
 //! [`Lease`] — one connection of the pool, held by one caller.
 
+use std::collections::HashSet;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,6 +18,7 @@ use crate::dialer::{Dialer, retried};
 use crate::engine::{Answer, Catalog};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::EntityInfo;
+use crate::key::Key;
 use crate::loadable::Loadable;
 use crate::loaded_rows::{Follow, Following, LoadedRows};
 use crate::loading::Loading;
@@ -25,6 +27,7 @@ use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
 use crate::statement::{Kind, Statement, incomputable};
 use crate::target::ORM;
+use crate::value::Value;
 
 /// One connection of the pool, lent until it is dropped.
 pub struct Lease {
@@ -339,10 +342,13 @@ impl Lease {
         read: impl FnOnce(Answer, Vec<Following>) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
         let run = async |lease: &mut Self| {
-            let answer = lease.answer(statement).await?;
-            let apart = lease.followed(statement, &answer).await;
-            let read = apart.and_then(|apart| read(answer, apart));
-            read.map_err(|met| lease.unread(statement, met))
+            let mut answer = lease.answer(statement).await?;
+            let read = async {
+                lease.ask_again(statement, &mut answer).await?;
+                let apart = lease.followed(statement, &answer).await?;
+                read(answer, apart)
+            };
+            read.await.map_err(|met| lease.unread(statement, met))
         };
         self.whole(statement, run).await
     }
@@ -390,6 +396,39 @@ impl Lease {
         EngineError::met(met.class(), said)
     }
 
+    /// Ask of the rows of its `answer` that changed since `statement` began whether their reader may read
+    /// them as they stand, which it holds until the transaction ends.
+    async fn ask_again(
+        &mut self,
+        statement: &Statement,
+        answer: &mut Answer,
+    ) -> Result<(), EngineError> {
+        let read_for = statement.bound.as_ref().and_then(|bound| {
+            let read = bound.read_for.as_ref().filter(|read| read.asked)?;
+            Some((bound.entity, read.reaches))
+        });
+        let (Some((entity, reaches)), Ok(values)) = (read_for, &mut answer.values) else {
+            return Ok(());
+        };
+        let said = entity.columns.len();
+        let changed = |row: &&mut [Value]| matches!(row[said], Value::Null(_));
+        let rows = values.chunks_mut(statement.width()).filter(changed);
+        let mut rows: Vec<&mut [Value]> = rows.collect();
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let key = |row: &&mut [Value]| entity.key.iter().map(|place| row[*place].clone()).collect();
+        let keys: Vec<Vec<Value>> = rows.iter().map(key).collect();
+        let filter = RowFilter::reached(entity, reaches).with_deleted();
+        let again = Statement::keys_reached(entity, &filter, &keys);
+        let readable = self.answer(&Arc::new(again)).await?.values?;
+        let readable: HashSet<Key<'_>> = readable.chunks(entity.key.len()).map(Key).collect();
+        for (row, key) in rows.iter_mut().zip(&keys) {
+            row[said] = Value::Bool(readable.contains(&Key(key)));
+        }
+        Ok(())
+    }
+
     /// What `statement` reads apart for the rows of its `answer`.
     async fn followed(
         &mut self,
@@ -401,7 +440,7 @@ impl Lease {
             for read in &bound.apart {
                 let held = values.iter().skip(read.near).step_by(statement.width());
                 let target = (read.related.target)();
-                let filter = RowFilter::scoped((read.reaches)(target), read.reaches);
+                let filter = RowFilter::reached(target, read.reaches);
                 let follow = Follow::new(read.related.clone(), filter, held);
                 apart.push(self.following(follow).await?);
             }

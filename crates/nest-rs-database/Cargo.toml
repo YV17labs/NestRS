@@ -35,6 +35,9 @@ postgres = [
     "dep:tokio-util",
     "dep:url",
 ]
+# What a column of that ORM is on GraphQL: the scalars of an id, an address, an instant, a
+# day, a time and a decimal.
+graphql = ["postgres", "dep:async-graphql"]
 
 [dependencies]
 # The ambient executor and its scope are one value of the kernel's ambient
@@ -77,12 +80,14 @@ rust_decimal = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 # Behind `postgres`: the text of a document. Without `float_roundtrip`, a float read back
 # from one may be off by its last bit.
-serde_json = { workspace = true, features = ["float_roundtrip"], optional = true }
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"], optional = true }
+# Behind `graphql`: the scalars' own traits.
+async-graphql = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Self dev-dependency: the suites hold the pool whatever features a caller builds
 # with.
-nest-rs-database = { path = ".", features = ["postgres"] }
+nest-rs-database = { path = ".", features = ["graphql", "postgres"] }
 # `figment::Jail` isolates the process's environment, which the config and
 # libpq's own variables are read from.
 figment = { workspace = true, features = ["test"] }
@@ -124,6 +129,9 @@ nest-rs-orm = { path = "../nest-rs-orm", features = ["test-support"] }
 nest-rs-authz = { path = "../nest-rs-authz" }
 # An instant's text in a body.
 serde_json.workspace = true
+# The scalars of async-graphql's own that the port's are described as.
+async-graphql = { workspace = true, features = ["chrono", "decimal", "time"] }
+chrono.workspace = true
 
 [lints]
 workspace = true

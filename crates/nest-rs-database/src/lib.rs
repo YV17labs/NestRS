@@ -67,11 +67,13 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+mod answers_apart;
 #[cfg(feature = "postgres")]
 mod arithmetic;
 #[cfg(feature = "postgres")]
 mod asked_columns;
 mod atomic;
+mod block;
 #[cfg(feature = "postgres")]
 mod changeset;
 #[cfg(feature = "postgres")]
@@ -106,6 +108,8 @@ mod dialer;
 mod difference;
 #[cfg(feature = "postgres")]
 mod direct_dialer;
+#[cfg(feature = "postgres")]
+mod document_probe;
 #[cfg(feature = "postgres")]
 mod engine;
 #[cfg(feature = "postgres")]
@@ -171,6 +175,7 @@ mod outbox;
 mod pool;
 #[cfg(feature = "postgres")]
 mod read_as;
+mod readable_rows;
 #[cfg(feature = "postgres")]
 mod reference;
 #[cfg(feature = "postgres")]
@@ -207,6 +212,8 @@ mod sql;
 mod statement;
 #[cfg(feature = "postgres")]
 mod stored_as;
+#[cfg(feature = "graphql")]
+mod stored_on_graphql;
 #[cfg(feature = "postgres")]
 mod subject;
 #[cfg(feature = "postgres")]
@@ -224,6 +231,7 @@ mod text;
 mod time;
 #[cfg(feature = "postgres")]
 mod timestamp;
+mod truth;
 #[cfg(feature = "postgres")]
 mod union_row;
 #[cfg(feature = "postgres")]
@@ -242,7 +250,12 @@ mod unseen_commit;
 mod url;
 #[cfg(feature = "postgres")]
 mod value;
-mod withheld;
+#[cfg(feature = "postgres")]
+mod wire_id;
+#[cfg(feature = "graphql")]
+mod wire_scalar;
+#[cfg(feature = "postgres")]
+mod wire_type;
 #[cfg(feature = "postgres")]
 mod writable;
 
@@ -265,18 +278,24 @@ pub mod __private {
     //! Called by this framework's sibling crates. Not API: may change in any
     //! release.
 
+    pub use crate::answers_apart::{AnswersApart, answered_apart};
     pub use crate::error::{is_in_doubt, said_above_doubt};
     pub use crate::executor::{
         InstalledSavepoint, SettlingSavepoint, installed_scope, with_executor, with_job_executor,
-        with_request_executor, withheld_rows,
+        with_request_executor,
     };
     pub use crate::held_work::giving_up;
+    #[cfg(feature = "postgres")]
+    pub use crate::readable_rows::readable;
+    pub use crate::readable_rows::{AskedRow, ReadableRows, readable_rows};
+    pub use crate::truth::Truth;
     pub use crate::unit::{current_unit, run_unit_bounded};
     pub use crate::unseen_commit::{Unseen, unheard, watched};
-    pub use crate::withheld::{AskedRow, WithheldRows};
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;
 
+    #[cfg(feature = "graphql")]
+    pub use crate::stored_on_graphql::StoredOnGraphql;
     #[cfg(feature = "postgres")]
     pub use crate::{
         asked_columns::AskedColumns,
@@ -295,6 +314,7 @@ pub mod __private {
         declared::Declared,
         difference::{Difference, Differing, differences},
         direct_dialer::{DirectDialer, SessionId},
+        document_probe::{DocumentProbe, DocumentProbeFallback},
         engine::Catalog,
         engine_error::{EngineError, ErrorClass},
         engines::{MIGRATION_LOCK, catalog},
@@ -367,6 +387,8 @@ pub mod __private {
             Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,
             Value, Whole, is_no, text_in_sql,
         },
+        wire_id::{WireId, WireIp},
+        wire_type::WireType,
         writable::Writable,
     };
 

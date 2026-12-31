@@ -1034,8 +1034,10 @@ held to `Read` admitted it. After any other, `scoped(Update)`, `access` or
 `Repo::update`, `Repo` asks the database which of its rows the caller may read, in
 one statement of their keys, and the others are refused; `#[crud]`'s create and update
 ask once your service returned, so a membership it adds beside the row counts, and one
-a listener or a deferred trigger adds comes too late. When no decided grant matches,
-the row keeps the columns every undecided one permits.
+a listener or a deferred trigger adds comes too late. A unit opened inside yours, a
+listener's on a task you spawned, does not count for what yours wrote: it reads the row
+as it stood before. When no decided grant matches, the row keeps the columns every
+undecided one permits.
 
 A row `Repo` did not ask about counts as admitted:
 
@@ -1066,8 +1068,8 @@ writes it again:
   of `unscoped` is refused in one where `Repo` refused it in another;
 - a row an `atomic` block, or an attempt of a `#[resilient]` method, took out of the caller's
   sight before it was undone is refused until read again;
-- a read running beside the update or a block, on no transaction, may find the row before
-  it and answer after: it takes the refusal back.
+- a read that began before the update was committed may find the row before it and answer
+  after: it takes the refusal back.
 
 It holds wherever the row is written, not in a reply alone: a refused row put in the
 body of a webhook fails to serialize, and the `?` on it answers `500`.

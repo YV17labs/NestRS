@@ -555,8 +555,17 @@ pub(crate) mod __private {
     impl ExtendedContext {
         /// What the unit running here carries, `value` in place of its `T`.
         pub fn with<T: AmbientValue>(value: Arc<T>) -> Self {
+            Self::adding([Entry::of(value)])
+        }
+
+        /// [`with`](Self::with) of two values, in one context.
+        pub fn with_both<T: AmbientValue, U: AmbientValue>(one: Arc<T>, other: Arc<U>) -> Self {
+            Self::adding([Entry::of(one), Entry::of(other)])
+        }
+
+        fn adding<const N: usize>(values: [Entry; N]) -> Self {
             let mut added = Entries::default();
-            added.set(Entry::of(value));
+            values.into_iter().for_each(|value| added.set(value));
             let current = super::current_request_ctx(Arc::clone);
             Self(match current {
                 Some(current) if super::carries(&current, &added) => current,

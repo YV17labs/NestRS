@@ -1,0 +1,56 @@
+error[E0119]: conflicting implementations of trait `JsonSchema` for type `Draft`
+  --> tests/integration/diagnostics/database/stored_row_serialized_by_hand.rs:29:1
+   |
+28 | #[output]
+   | --------- first implementation here
+29 | #[entity]
+   | ^^^^^^^^^ conflicting implementation for `Draft`
+   |
+   = note: upstream crates may add a new impl of trait `nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Draft) -> nest_rs_orm::__private::NothingExposed>` for type `nest_rs_orm::__private::StoredRow<'__row>` in future versions
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `_serde::Serialize` for type `Post`
+  --> tests/integration/diagnostics/database/stored_row_serialized_by_hand.rs:9:1
+   |
+ 9 | #[entity]
+   | ^^^^^^^^^ conflicting implementation for `Post`
+...
+16 | impl serde::Serialize for Post {
+   | ------------------------------ first implementation here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `_serde::Serialize` for type `Draft`
+  --> tests/integration/diagnostics/database/stored_row_serialized_by_hand.rs:29:1
+   |
+28 | #[output]
+   | --------- first implementation here
+29 | #[entity]
+   | ^^^^^^^^^ conflicting implementation for `Draft`
+   |
+   = note: upstream crates may add a new impl of trait `nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Draft) -> nest_rs_orm::__private::NothingExposed>` for type `nest_rs_orm::__private::StoredRow<'__row>` in future versions
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `_serde::Deserialize<'_>` for type `Note`
+  --> tests/integration/diagnostics/database/stored_row_serialized_by_hand.rs:23:1
+   |
+22 | #[derive(serde::Deserialize)]
+   |          ------------------ first implementation here
+23 | #[entity]
+   | ^^^^^^^^^ conflicting implementation for `Note`
+   |
+   = note: upstream crates may add a new impl of trait `nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Note) -> nest_rs_orm::__private::NothingExposed>` for type `nest_rs_orm::__private::StoredRow<'__row>` in future versions
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+  --> tests/integration/diagnostics/database/stored_row_serialized_by_hand.rs:34:1
+   |
+34 | impl<'a> AStoredRowCrossesNoWire<fn(Post) -> ExposedPost> for StoredRow<'a> {
+   | ^^^^^^^^^------------------------------------------------^^^^^-------------
+   |          |                                                    |
+   |          |                                                    `nest_rs_orm::__private::StoredRow` is not defined in the current crate
+   |          this is not defined in the current crate because this is a foreign trait
+   |
+   = note: impl doesn't have any local type before any uncovered type parameters
+   = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+   = note: define and implement a trait or new type instead

@@ -48,11 +48,13 @@ pub trait Entity: Sized + Send + Sync + 'static {
     /// All the entity says of its table.
     fn info() -> &'static EntityInfo;
 
-    /// The next row of `row`, its columns in the order of the fields.
-    fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError>;
+    /// What the next columns of `row` hold, in the order of the fields.
+    fn columns(row: &mut RowReader<'_>) -> Result<Self, EngineError>;
 
-    /// Set in `row` each column to what this one holds in it.
-    fn write(&self, row: &mut Changeset);
+    /// The next row of `row`: every one an entity is read into comes from here.
+    fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError> {
+        row.entity()
+    }
 
     /// Set in `row` each default the entity says as a constant: a literal, or a path to one. It
     /// runs no code of the app's.
@@ -61,6 +63,18 @@ pub trait Entity: Sized + Send + Sync + 'static {
     /// Set in `row` what an insert is not asked for: the key `id`, and each default the entity
     /// says.
     fn fill(row: &mut Changeset);
+
+    /// Set in `row` the columns of the field whose column is `column`, as this row holds them.
+    fn hold(&self, column: &str, row: &mut Changeset);
+
+    /// Set in `row` each column to what this one holds in it.
+    fn write(&self, row: &mut Changeset) {
+        for column in Self::info().columns {
+            if !row.gives(column.name) {
+                self.hold(column.name.field(), row);
+            }
+        }
+    }
 }
 
 /// That a row of `E` is the one whose key is `id`.

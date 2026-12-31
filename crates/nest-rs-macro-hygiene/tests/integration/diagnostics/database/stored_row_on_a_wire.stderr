@@ -1,0 +1,626 @@
+error[E0599]: the method `into_result` exists for struct `nest_rs::http::__private::RouteReturn<nest_rs::http::Json<Vec<Post>>>`, but its trait bounds were not satisfied
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:28:1
+   |
+28 | #[routes]
+   | ^^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/nest-rs-http/src/response.rs
+   |
+   | pub struct RouteReturn<R>(pub R);
+   | ------------------------- doesn't satisfy `_: RouteReturnFallback<_>`
+   |
+  ::: $WORKSPACE/crates/nest-rs-http/src/json.rs
+   |
+   | pub struct Json<T>(pub T);
+   | ------------------ doesn't satisfy `_: IntoResult<_>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `nest_rs::http::Json<Vec<Post>>: nest_rs::http::__private::IntoResult<_>`
+           which is required by `nest_rs::http::__private::RouteReturn<nest_rs::http::Json<Vec<Post>>>: nest_rs::http::__private::RouteReturnFallback<_>`
+   = note: this error originates in the attribute macro `routes` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:28:1
+   |
+28 | #[routes]
+   | ^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `FromRequest<'_>` is conditionally implemented for `nest_rs::http::Json<T>`
+  --> $WORKSPACE/crates/nest-rs-http/src/json.rs
+   |
+   | impl<'a, T: DeserializeOwned> FromRequest<'a> for Json<T> {
+   | ^^^^^^^^^^^^----------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |             |
+   |             unsatisfied requirement introduced here: `Post: DeserializeOwned`
+note: required for `Post` to implement `for<'de> nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: required for `Post` to implement `DeserializeOwned`
+   = note: required for `nest_rs::http::Json<Post>` to implement `FromRequest<'_>`
+   = note: this error originates in the attribute macro `routes` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:71:31
+   |
+71 | #[queue(name = "posts", job = Post)]
+   |                               ^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+note: required for `Post` to implement `for<'de> nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: required for `<PostsQueue as nest_rs::queue::Queue>::Job` to implement `DeserializeOwned`
+   = note: required for `<PostsQueue as nest_rs::queue::Queue>::Job` to implement `nest_rs::queue::Job`
+note: required by a bound in `nest_rs::queue::Queue::Job`
+  --> $WORKSPACE/crates/nest-rs-queue/src/queue.rs
+   |
+   | pub trait Queue: 'static {
+...
+   |     type Job: Job;
+   |               ^^^ required by this bound in `Queue::Job`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:71:31
+   |
+71 | #[queue(name = "posts", job = Post)]
+   |                               ^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+note: required for `Post` to implement `for<'de> nest_rs::mcp::rmcp::serde::Deserialize<'de>`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: required for `<PostsQueue as Destination>::Job` to implement `DeserializeOwned`
+   = note: required for `<PostsQueue as Destination>::Job` to implement `nest_rs::queue::Job`
+note: required by a bound in `nest_rs::queue::Destination::Job`
+  --> $WORKSPACE/crates/nest-rs-queue/src/destination.rs
+   |
+   | pub trait Destination {
+   |     /// The payload this destination accepts.
+   |     type Job: Job;
+   |               ^^^ required by this bound in `Destination::Job`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:28:1
+   |
+28 | #[routes]
+   | ^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `JsonSchema` is conditionally implemented for `Vec<T>`
+  --> $CARGO/schemars-$VERSION/src/json_schema_impls/sequences.rs
+   |
+   | /         impl $($desc)+
+   | |         where
+   | |             T: JsonSchema,
+   | |________________----------^
+   |                  |
+   |                  unsatisfied requirement introduced here: `Post: JsonSchema`
+...
+   |   seq_impl!(<T> JsonSchema for Vec<T>);
+   |   ------------------------------------ in this macro invocation
+note: required for `Post` to implement `JsonSchema`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `Vec<Post>` to implement `JsonSchema`
+note: required by a bound in `nest_rs::http::__private::PayloadProbe::<R>::payload`
+  --> $WORKSPACE/crates/nest-rs-http/src/documented_payload.rs
+   |
+   | impl<R: DocumentedPayload> PayloadProbe<R> {
+...
+   |     pub fn payload(&self) -> Option<SchemaFn>
+   |     where
+   |         R::Payload: JsonSchema,
+   |                     ^^^^^^^^^^ required by this bound in `PayloadProbe::<R>::payload`
+   = note: this error originates in the macro `::nest_rs::http::__payload_of` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:38:37
+   |
+38 |     fn read(&self, Json(_row): Json<Post>) {}
+   |                                     ^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `JsonSchema` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::StoredRow<'__row>: nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>`
+note: required for `Post` to implement `JsonSchema`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+note: required by a bound in `nest_rs::http::__private::schema_of`
+  --> $WORKSPACE/crates/nest-rs-http/src/controller.rs
+   |
+   | pub fn schema_of<T: schemars::JsonSchema>(
+   |                     ^^^^^^^^^^^^^^^^^^^^ required by this bound in `schema_of`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:44:1
+   |
+44 | #[messages]
+   | ^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `nest_rs::mcp::rmcp::serde::Serialize` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::StoredRow<'__row>: nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>`
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+note: required by a bound in `nest_rs::ws::__private::reply_at`
+  --> $WORKSPACE/crates/nest-rs-ws/src/envelope.rs
+   |
+   | pub fn reply_at<T: Serialize>(value: &T, at: Option<(&Handler, &str)>) -> WsReply {
+   |                    ^^^^^^^^^ required by this bound in `reply_at`
+   = note: this error originates in the attribute macro `messages` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:60:53
+   |
+60 |     fn answered(&self) -> Result<nest_rs::mcp::Json<Post>, McpError> {
+   |                                                     ^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `JsonSchema` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::StoredRow<'__row>: nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>`
+note: required for `Post` to implement `JsonSchema`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+note: required by a bound in `schema_for_output`
+  --> $CARGO/rmcp-$VERSION/src/handler/server/common.rs
+   |
+   | pub fn schema_for_output<T: JsonSchema + std::any::Any>() -> Arc<JsonObject> {
+   |                             ^^^^^^^^^^ required by this bound in `schema_for_output`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `nest_rs::mcp::Json<Post>: IntoCallToolResult` is not satisfied
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:56:1
+   |
+56 | #[tools]
+   | ^^^^^^^^ the trait `IntoCallToolResult` is not implemented for `nest_rs::mcp::Json<Post>`
+   |
+help: the trait `IntoCallToolResult` is conditionally implemented for `nest_rs::mcp::Json<T>`
+  --> $CARGO/rmcp-$VERSION/src/handler/server/wrapper/json.rs
+   |
+   | impl<T: Serialize + JsonSchema + 'static> IntoCallToolResult for Json<T> {
+   | ^^^^^^^^---------^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |           |
+   |         |           unsatisfied requirement introduced here: `Post: JsonSchema`
+   |         unsatisfied requirement introduced here: `Post: nest_rs::mcp::rmcp::serde::Serialize`
+note: required by a bound in `nest_rs::mcp::__private::answered_tool`
+  --> $WORKSPACE/crates/nest-rs-mcp/src/error.rs
+   |
+   | pub fn answered_tool<T: rmcp::handler::server::tool::IntoCallToolResult>(
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `answered_tool`
+   = note: this error originates in the attribute macro `tools` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:66:38
+   |
+66 |     fn read(&self, Parameters(_row): Parameters<Post>) -> Result<String, McpError> {
+   |                                      ^^^^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `JsonSchema` is conditionally implemented for `nest_rs::mcp::Parameters<P>`
+  --> $WORKSPACE/crates/nest-rs-mcp/src/parameters.rs
+   |
+   | impl<P: JsonSchema> JsonSchema for Parameters<P> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `Post: JsonSchema`
+note: required for `Post` to implement `JsonSchema`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `nest_rs::mcp::Parameters<Post>` to implement `JsonSchema`
+note: required by a bound in `schema_for_input`
+  --> $CARGO/rmcp-$VERSION/src/handler/server/common.rs
+   |
+   | pub fn schema_for_input<T: JsonSchema + std::any::Any>() -> Result<Arc<JsonObject>, String> {
+   |                            ^^^^^^^^^^ required by this bound in `schema_for_input`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `(nest_rs::mcp::model::Tool, for<'a> fn(&'a PostsTool, nest_rs::mcp::Parameters<Post>) -> Pin<Box<(dyn std::future::Future<Output = Result<CallToolResponse, ErrorData>> + std::marker::Send + 'a)>> {__nest_rs_mcp_posts_tool::<impl PostsTool>::__nestrs_mcp_posts_tool_read}): IntoToolRoute<PostsTool, _>` is not satisfied
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:56:1
+   |
+56 | #[tools]
+   | ^^^^^^^^ unsatisfied trait bound
+   |
+   = help: the trait `IntoToolRoute<PostsTool, _>` is not implemented for `(nest_rs::mcp::model::Tool, for<'a> fn(&'a PostsTool, nest_rs::mcp::Parameters<Post>) -> Pin<Box<(dyn std::future::Future<Output = Result<CallToolResponse, ErrorData>> + std::marker::Send + 'a)>> {__nest_rs_mcp_posts_tool::<impl PostsTool>::__nestrs_mcp_posts_tool_read})`
+help: the trait `IntoToolRoute<S, A>` is conditionally implemented for `(T, C)`
+  --> $CARGO/rmcp-$VERSION/src/handler/server/router/tool.rs
+   |
+   | / impl<S, C, A, T> IntoToolRoute<S, A> for (T, C)
+   | | where
+   | |     S: MaybeSend + 'static,
+   | |     C: CallToolHandler<S, A> + MaybeSend + Clone + 'static,
+   | |        --------------------- unsatisfied requirement introduced here: `for<'a> fn(&'a PostsTool, nest_rs::mcp::Parameters<Post>) -> Pin<Box<(dyn std::future::Future<Output = Result<CallToolResponse, ErrorData>> + std::marker::Send + 'a)>> {__nest_rs_mcp_posts_tool::<impl PostsTool>::__nestrs_mcp_posts_tool_read}: CallToolHandler<PostsTool, _>`
+   | |     T: Into<Tool>,
+   | |__________________^
+note: required by a bound in `ToolRouter::<S>::with_route`
+  --> $CARGO/rmcp-$VERSION/src/handler/server/router/tool.rs
+   |
+   | impl<S> ToolRouter<S>
+...
+   |     pub fn with_route<R, A>(mut self, route: R) -> Self
+   |     where
+   |         R: IntoToolRoute<S, A>,
+   |            ^^^^^^^^^^^^^^^^^^^ required by this bound in `ToolRouter::<S>::with_route`
+   = note: this error originates in the attribute macro `tool_router` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:74:1
+   |
+74 | #[output]
+   | ^^^^^^^^^ this carries every column, hidden ones included
+75 | pub struct PageDto {
+76 |     pub rows: BTreeMap<String, Post>,
+   |     --- required by a bound introduced by this call
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `nest_rs::mcp::rmcp::serde::Serialize` is conditionally implemented for `BTreeMap<K, V>`
+  --> $CARGO/serde_core-$VERSION/src/ser/impls.rs
+   |
+   | /         impl<K, V $(, $typaram)*> Serialize for $ty<K, V $(, $typaram)*>
+   | |         where
+   | |             K: Serialize,
+   | |             V: Serialize,
+   | |________________---------^
+   |                  |
+   |                  unsatisfied requirement introduced here: `Post: nest_rs::mcp::rmcp::serde::Serialize`
+...
+   | / map_impl! {
+   | |     #[cfg(any(feature = "std", feature = "alloc"))]
+   | |     #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+   | |     BTreeMap<K: Ord, V>
+   | | }
+   | |_- in this macro invocation
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `BTreeMap<std::string::String, Post>` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+note: required by a bound in `nest_rs::mcp::rmcp::serde::ser::SerializeStruct::serialize_field`
+  --> $CARGO/serde_core-$VERSION/src/ser/mod.rs
+   |
+   | pub trait SerializeStruct {
+...
+   |     fn serialize_field<T>(&mut self, key: &'static str, value: &T) -> Result<(), Self::Error>
+   |     where
+   |         T: ?Sized + Serialize;
+   |                     ^^^^^^^^^ required by this bound in `SerializeStruct::serialize_field`
+   = note: this error originates in the derive macro `::nest_rs::core::__private::serde::Serialize` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:76:15
+   |
+76 |     pub rows: BTreeMap<String, Post>,
+   |               ^^^^^^^^^^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `JsonSchema` is conditionally implemented for `BTreeMap<K, V>`
+  --> $CARGO/schemars-$VERSION/src/json_schema_impls/maps.rs
+   |
+   | / impl<K, V> JsonSchema for BTreeMap<K, V>
+   | | where
+   | |     K: JsonSchema,
+   | |     V: JsonSchema,
+   | |________----------^
+   |          |
+   |          unsatisfied requirement introduced here: `Post: JsonSchema`
+note: required for `Post` to implement `JsonSchema`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `BTreeMap<std::string::String, Post>` to implement `JsonSchema`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:79:1
+   |
+79 | #[input]
+   | ^^^^^^^^ this carries every column, hidden ones included
+80 | pub struct PostDto {
+81 |     pub row: Option<Post>,
+   |     --- required by a bound introduced by this call
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `nest_rs::mcp::rmcp::serde::Serialize` is conditionally implemented for `std::option::Option<T>`
+  --> $CARGO/serde_core-$VERSION/src/ser/impls.rs
+   |
+   | / impl<T> Serialize for Option<T>
+   | | where
+   | |     T: Serialize,
+   | |________---------^
+   |          |
+   |          unsatisfied requirement introduced here: `Post: nest_rs::mcp::rmcp::serde::Serialize`
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `std::option::Option<Post>` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+note: required by a bound in `nest_rs::mcp::rmcp::serde::ser::SerializeStruct::serialize_field`
+  --> $CARGO/serde_core-$VERSION/src/ser/mod.rs
+   |
+   | pub trait SerializeStruct {
+...
+   |     fn serialize_field<T>(&mut self, key: &'static str, value: &T) -> Result<(), Self::Error>
+   |     where
+   |         T: ?Sized + Serialize;
+   |                     ^^^^^^^^^ required by this bound in `SerializeStruct::serialize_field`
+   = note: this error originates in the derive macro `::nest_rs::core::__private::serde::Serialize` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:81:14
+   |
+81 |     pub row: Option<Post>,
+   |              ^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `nest_rs::mcp::rmcp::serde::Deserialize<'_>` is conditionally implemented for `std::option::Option<T>`
+  --> $CARGO/serde_core-$VERSION/src/de/impls.rs
+   |
+   | / impl<'de, T> Deserialize<'de> for Option<T>
+   | | where
+   | |     T: Deserialize<'de>,
+   | |________----------------^
+   |          |
+   |          unsatisfied requirement introduced here: `Post: nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `std::option::Option<Post>` to implement `nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+note: required by a bound in `next_element`
+  --> $CARGO/serde_core-$VERSION/src/de/mod.rs
+   |
+   | pub trait SeqAccess<'de> {
+...
+   |     fn next_element<T>(&mut self) -> Result<Option<T>, Self::Error>
+   |     where
+   |         T: Deserialize<'de>,
+   |            ^^^^^^^^^^^^^^^^ required by this bound in `SeqAccess::next_element`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:81:14
+   |
+81 |     pub row: Option<Post>,
+   |              ^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `nest_rs::mcp::rmcp::serde::Deserialize<'_>` is conditionally implemented for `std::option::Option<T>`
+  --> $CARGO/serde_core-$VERSION/src/de/impls.rs
+   |
+   | / impl<'de, T> Deserialize<'de> for Option<T>
+   | | where
+   | |     T: Deserialize<'de>,
+   | |________----------------^
+   |          |
+   |          unsatisfied requirement introduced here: `Post: nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `std::option::Option<Post>` to implement `nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+note: required by a bound in `next_value`
+  --> $CARGO/serde_core-$VERSION/src/de/mod.rs
+   |
+   | pub trait MapAccess<'de> {
+...
+   |     fn next_value<V>(&mut self) -> Result<V, Self::Error>
+   |     where
+   |         V: Deserialize<'de>,
+   |            ^^^^^^^^^^^^^^^^ required by this bound in `MapAccess::next_value`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:79:1
+   |
+79 | #[input]
+   | ^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `nest_rs::mcp::rmcp::serde::Deserialize<'_>` is conditionally implemented for `std::option::Option<T>`
+  --> $CARGO/serde_core-$VERSION/src/de/impls.rs
+   |
+   | / impl<'de, T> Deserialize<'de> for Option<T>
+   | | where
+   | |     T: Deserialize<'de>,
+   | |________----------------^
+   |          |
+   |          unsatisfied requirement introduced here: `Post: nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `std::option::Option<Post>` to implement `nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+note: required by a bound in `nest_rs::mcp::rmcp::serde::__private230::de::missing_field`
+  --> $CARGO/serde-$VERSION/src/private/de.rs
+   |
+   | pub fn missing_field<'de, V, E>(field: &'static str) -> Result<V, E>
+   | where
+   |     V: Deserialize<'de>,
+   |        ^^^^^^^^^^^^^^^^ required by this bound in `missing_field`
+   = note: this error originates in the derive macro `::nest_rs::core::__private::serde::Deserialize` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:81:14
+   |
+81 |     pub row: Option<Post>,
+   |              ^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `JsonSchema` is conditionally implemented for `std::option::Option<T>`
+  --> $CARGO/schemars-$VERSION/src/json_schema_impls/core.rs
+   |
+   | impl<T: JsonSchema> JsonSchema for Option<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `Post: JsonSchema`
+note: required for `Post` to implement `JsonSchema`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `std::option::Option<Post>` to implement `JsonSchema`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:85:38
+   |
+85 |     let _ = serde_json::to_value((1, post));
+   |             --------------------     ^^^^ this carries every column, hidden ones included
+   |             |
+   |             required by a bound introduced by this call
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+   = help: the following other types implement trait `nest_rs::mcp::rmcp::serde::Serialize`:
+             (T₁, T₂, …, Tₙ) up to tuples of arity 16
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:13:1
+   |
+13 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+14 | pub struct Post {
+   |            ^^^^
+   = note: 2 redundant requirements hidden
+   = note: required for `({integer}, &Post)` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+note: required by a bound in `serde_json::to_value`
+  --> $CARGO/serde_json-$VERSION/src/value/mod.rs
+   |
+   | pub fn to_value<T>(value: T) -> Result<Value, Error>
+   | where
+   |     T: Serialize,
+   |        ^^^^^^^^^ required by this bound in `to_value`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Audit) -> nest_rs_orm::__private::NothingExposed` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:86:13
+   |
+86 |     let _ = serde_json::json!({ "audit": audit });
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |             |
+   |             this carries every column, hidden ones included
+   |             required by a bound introduced by this call
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Audit) -> nest_rs_orm::__private::NothingExposed>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `nest_rs::mcp::rmcp::serde::Serialize` is implemented for `Audit`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:20:1
+   |
+20 | #[entity]
+   | ^^^^^^^^^
+note: required for `Audit` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:20:1
+   |
+20 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+21 | pub struct Audit {
+   |            ^^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `&Audit` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+note: required by a bound in `serde_json::to_value`
+  --> $CARGO/serde_json-$VERSION/src/value/mod.rs
+   |
+   | pub fn to_value<T>(value: T) -> Result<Value, Error>
+   | where
+   |     T: Serialize,
+   |        ^^^^^^^^^ required by this bound in `to_value`
+   = note: this error originates in the macro `$crate::json_internal` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Audit) -> nest_rs_orm::__private::NothingExposed` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:87:36
+   |
+87 |     let _ = serde_json::from_str::<Audit>("{}");
+   |                                    ^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Audit) -> nest_rs_orm::__private::NothingExposed>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `nest_rs::mcp::rmcp::serde::Deserialize<'_>` is conditionally implemented for `Audit`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:20:1
+   |
+20 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::StoredRow<'__row>: nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Audit) -> nest_rs_orm::__private::NothingExposed>`
+note: required for `Audit` to implement `nest_rs::mcp::rmcp::serde::Deserialize<'_>`
+  --> tests/integration/diagnostics/database/stored_row_on_a_wire.rs:20:1
+   |
+20 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+21 | pub struct Audit {
+   |            ^^^^^
+note: required by a bound in `serde_json::from_str`
+  --> $CARGO/serde_json-$VERSION/src/de.rs
+   |
+   | pub fn from_str<'a, T>(s: &'a str) -> Result<T>
+   | where
+   |     T: de::Deserialize<'a>,
+   |        ^^^^^^^^^^^^^^^^^^^ required by this bound in `from_str`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -8,9 +8,10 @@ use nest_rs_core::__private::ExtendedContext;
 use nest_rs_core::{AmbientValue, Continuation};
 
 use crate::atomic::AtomicBlock;
+use crate::block::{OpenBlock, Within};
 use crate::outbox::{Outbox, OutboxKept};
+use crate::readable_rows::learning;
 use crate::unit::Bound;
-use crate::withheld::WithheldRows;
 
 /// Work held until the ambient unit of work commits — what [`after_commit`]
 /// hands a [`HeldTransaction`] to keep.
@@ -214,7 +215,11 @@ where
     match executor.holds() {
         Holds::Pool(_) => Some(work),
         Holds::Transaction(transaction) => {
-            transaction.after_commit(Box::pin(work));
+            transaction.after_commit(Box::pin(async move {
+                // The unit settles once this has run.
+                Within::here().landed();
+                work.await;
+            }));
             None
         }
     }
@@ -284,8 +289,6 @@ struct AmbientExecutor {
     executor: Handle,
     scope: Option<ExecutorScope>,
     bound: Option<Bound>,
-    /// One for all that runs inside the outermost install, and wherever that continues.
-    withheld: Arc<WithheldRows>,
 }
 
 /// The executor itself, or the pool a continuation opens on its first touch.
@@ -298,8 +301,6 @@ enum Handle {
     /// unit of the same binding, opened when something reads it, so carrying
     /// one costs nothing until it is used.
     Pool(OnceLock<Option<Arc<dyn Executor>>>),
-    /// A task's, which runs outside its unit: none, beside what that unit learnt of its rows.
-    Left,
 }
 
 impl AmbientExecutor {
@@ -313,7 +314,6 @@ impl AmbientExecutor {
                     bound.pool(self.scope.unwrap_or(ExecutorScope::Request))
                 })
                 .clone(),
-            Handle::Left => None,
         }
     }
 }
@@ -323,27 +323,14 @@ impl AmbientValue for AmbientExecutor {
     /// the binding that opened it — a body is polled after the commit, a batch
     /// serves every field, held work runs once the transaction is gone; one that
     /// opens its own unit (a task, a connection's next message, a job) gets
-    /// none, so a detached write cannot run outside a unit of work. A task may still answer a
-    /// row its unit read: what that unit learnt of its rows crosses alone.
+    /// none, so a detached write cannot run outside a unit of work.
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
         match into {
-            Continuation::Body | Continuation::Batch | Continuation::Commit
-                if matches!(self.executor, Handle::Left) =>
-            {
-                Some(self)
-            }
-            Continuation::Task => Some(Arc::new(Self {
-                executor: Handle::Left,
-                scope: None,
-                bound: None,
-                withheld: Arc::clone(&self.withheld),
-            })),
             Continuation::Body | Continuation::Batch | Continuation::Commit => {
                 Some(Arc::new(Self {
                     executor: Handle::Pool(OnceLock::new()),
                     scope: self.scope,
                     bound: self.bound.clone(),
-                    withheld: Arc::clone(&self.withheld),
                 }))
             }
             _ => None,
@@ -356,7 +343,8 @@ impl AmbientValue for AmbientExecutor {
         let Some(scope) = self.scope else {
             return Some(self);
         };
-        let installed = within(running().as_deref(), scope);
+        let running = nest_rs_core::ambient::<AmbientExecutor>();
+        let installed = within(running.as_deref(), scope);
         if installed == scope {
             return Some(self);
         }
@@ -366,11 +354,9 @@ impl AmbientValue for AmbientExecutor {
                 Handle::Block(block) => Handle::Block(Arc::clone(block)),
                 // Its pool opens under the scope it now runs under.
                 Handle::Pool(_) => Handle::Pool(OnceLock::new()),
-                Handle::Left => Handle::Left,
             },
             scope: Some(installed),
             bound: self.bound.clone(),
-            withheld: Arc::clone(&self.withheld),
         }))
     }
 }
@@ -388,18 +374,7 @@ fn within(running: Option<&AmbientExecutor>, scope: ExecutorScope) -> ExecutorSc
 /// The scope an install of `scope` is tagged with where this runs: never wider
 /// than the running unit's.
 pub fn installed_scope(scope: ExecutorScope) -> ExecutorScope {
-    within(running().as_deref(), scope)
-}
-
-/// The unit this runs in, and none on a task that left it.
-fn running() -> Option<Arc<AmbientExecutor>> {
-    nest_rs_core::ambient::<AmbientExecutor>()
-        .filter(|ambient| !matches!(ambient.executor, Handle::Left))
-}
-
-/// The rows the running unit found its caller may not read, or `None` outside any scope.
-pub fn withheld_rows() -> Option<Arc<WithheldRows>> {
-    nest_rs_core::ambient::<AmbientExecutor>().map(|ambient| Arc::clone(&ambient.withheld))
+    within(nest_rs_core::ambient::<AmbientExecutor>().as_deref(), scope)
 }
 
 /// The installed ambient executor, or `None` outside any scope. An
@@ -429,35 +404,16 @@ pub fn with_executor<F: Future>(
     fut: F,
 ) -> impl Future<Output = F::Output> {
     nest_rs_core::__private::with_ambient_from(
-        move || untagged(executor, withheld_rows().unwrap_or_default()),
-        fut,
-    )
-}
-
-/// [`with_executor`] for a block that may be undone, which keeps what it learns in `withheld`.
-pub(crate) fn with_block<F: Future>(
-    executor: Arc<dyn Executor>,
-    withheld: Arc<WithheldRows>,
-    fut: F,
-) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
         move || {
-            withheld.open_in(withheld_rows());
-            untagged(executor, withheld)
+            let running = nest_rs_core::ambient::<AmbientExecutor>();
+            Arc::new(AmbientExecutor {
+                executor: Handle::Installed(executor),
+                scope: running.as_ref().and_then(|ambient| ambient.scope),
+                bound: running.and_then(|ambient| ambient.bound.clone()),
+            })
         },
         fut,
     )
-}
-
-/// `executor` under the scope and the binding of the running unit.
-fn untagged(executor: Arc<dyn Executor>, withheld: Arc<WithheldRows>) -> Arc<AmbientExecutor> {
-    let running = running();
-    Arc::new(AmbientExecutor {
-        executor: Handle::Installed(executor),
-        scope: running.as_ref().and_then(|ambient| ambient.scope),
-        withheld,
-        bound: running.and_then(|ambient| ambient.bound.clone()),
-    })
 }
 
 /// A savepoint of the transaction the ambient executor holds, installed as the
@@ -465,7 +421,10 @@ fn untagged(executor: Arc<dyn Executor>, withheld: Arc<WithheldRows>) -> Arc<Amb
 /// derives around a future, derived once, where the savepoint is opened, and
 /// entered around each poll — for a caller polling in place a future it cannot
 /// move under an install.
-pub struct InstalledSavepoint(ExtendedContext);
+pub struct InstalledSavepoint {
+    context: ExtendedContext,
+    opened: OpenBlock,
+}
 
 impl InstalledSavepoint {
     /// A savepoint of the ambient executor's transaction
@@ -479,57 +438,56 @@ impl InstalledSavepoint {
             Holds::Transaction(transaction) => transaction.savepoint(),
             Holds::Pool(_) => return None,
         };
-        let withheld = WithheldRows::default();
-        withheld.open_in(Some(Arc::clone(&running.withheld)));
-        Some(Self(ExtendedContext::with(Arc::new(AmbientExecutor {
+        let (context, opened) = OpenBlock::here().carrying(Arc::new(AmbientExecutor {
             executor: Handle::Block(block),
             scope: running.scope,
             bound: running.bound.clone(),
-            withheld: Arc::new(withheld),
-        }))))
+        }));
+        Some(Self { context, opened })
     }
 
     /// Run `poll` with the savepoint as the ambient executor: synchronous, for
     /// one poll of what runs inside it.
     pub fn enter<R>(&self, poll: impl FnOnce() -> R) -> R {
-        self.0.enter(poll)
+        self.context.enter(poll)
     }
 
     /// The savepoint settling, as [`AtomicBlock::settle`] says. What ran under
     /// it is gone by then: the context goes first, so a handle on the block
     /// still held past here is one that escaped.
     pub fn settle(self, keep: bool) -> SettlingSavepoint {
-        let installed = self.0.get::<AmbientExecutor>();
-        let opened = installed.and_then(|installed| match &installed.executor {
-            Handle::Block(block) => Some((Arc::clone(block), Arc::clone(&installed.withheld))),
-            Handle::Installed(_) | Handle::Pool(_) | Handle::Left => None,
+        let Self { context, opened } = self;
+        let installed = context.get::<AmbientExecutor>();
+        let block = installed.and_then(|installed| match &installed.executor {
+            Handle::Block(block) => Some(Arc::clone(block)),
+            Handle::Installed(_) | Handle::Pool(_) => None,
         });
-        drop(self);
-        let Some((block, withheld)) = opened else {
+        drop(context);
+        let Some(block) = block else {
             unreachable!("an installed savepoint's context carries the block it was opened with");
         };
         SettlingSavepoint {
-            block: block.settle(keep),
+            settle: block.settle(keep),
             keep,
-            withheld,
+            opened,
         }
     }
 }
 
-/// An [`InstalledSavepoint`] settling, and with it the rows withheld under it:
-/// a type of its own, so an attempt waits in no box but its driver's.
+/// What [`InstalledSavepoint::settle`] answers, in no box of its own beside the block's.
 pub struct SettlingSavepoint {
-    block: Pin<Box<dyn Future<Output = Result<(), crate::AtomicError>> + Send>>,
+    settle: Pin<Box<dyn Future<Output = Result<(), crate::AtomicError>> + Send>>,
     keep: bool,
-    withheld: Arc<WithheldRows>,
+    opened: OpenBlock,
 }
 
 impl Future for SettlingSavepoint {
     type Output = Result<(), crate::AtomicError>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let settled = ready!(self.block.as_mut().poll(cx));
-        self.withheld.settle(self.keep && settled.is_ok());
+        let settled = ready!(self.settle.as_mut().poll(cx));
+        let kept = self.keep && settled.is_ok();
+        self.opened.settle(kept);
         Poll::Ready(settled)
     }
 }
@@ -571,38 +529,34 @@ fn install<F: Future>(
     scope: ExecutorScope,
     fut: F,
 ) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
+    let installed = nest_rs_core::__private::with_ambient_from(
         move || {
-            let running = running();
+            let running = nest_rs_core::ambient::<AmbientExecutor>();
             Arc::new(AmbientExecutor {
                 executor: Handle::Installed(executor),
                 scope: Some(within(running.as_deref(), scope)),
-                withheld: withheld_rows().unwrap_or_default(),
                 bound: running.and_then(|ambient| ambient.bound.clone()),
             })
         },
         fut,
-    )
+    );
+    learning(installed)
 }
 
 /// Install a unit's `executor` under `scope`, with the binding that opened it,
-/// never wider than the unit it opens in, as [`install`]. What it learns of its rows is
-/// kept in `withheld`.
+/// never wider than the unit it opens in, as [`install`].
 pub(crate) fn install_unit<F: Future>(
     executor: Arc<dyn Executor>,
     scope: ExecutorScope,
     bound: Bound,
-    withheld: Arc<WithheldRows>,
     fut: F,
 ) -> impl Future<Output = F::Output> {
     nest_rs_core::__private::with_ambient_from(
         move || {
-            let running = running();
-            withheld.open_in(withheld_rows());
+            let running = nest_rs_core::ambient::<AmbientExecutor>();
             Arc::new(AmbientExecutor {
                 executor: Handle::Installed(executor),
                 scope: Some(within(running.as_deref(), scope)),
-                withheld,
                 bound: Some(bound),
             })
         },
@@ -695,16 +649,11 @@ mod tests {
             self: Arc<Self>,
             ok: bool,
         ) -> Pin<Box<dyn Future<Output = Result<(), crate::AtomicError>> + Send>> {
-            let handles = Arc::strong_count(&self);
             self.0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((ok, handles));
-            let settled = match handles {
-                1 => Ok(()),
-                _ => Err(crate::AtomicError::Escaped),
-            };
-            Box::pin(std::future::ready(settled))
+                .push((ok, Arc::strong_count(&self)));
+            Box::pin(std::future::ready(Ok(())))
         }
     }
 
@@ -740,37 +689,6 @@ mod tests {
             [(true, 1)],
             "the context holding the block is gone before it settles"
         );
-    }
-
-    #[tokio::test]
-    async fn an_installed_savepoint_is_a_block_of_what_its_unit_learns() {
-        let asked = |key: &str| crate::withheld::AskedRow {
-            ability: 1,
-            entity: std::any::TypeId::of::<()>(),
-            key: key.to_owned(),
-        };
-        let learnt = || withheld_rows().expect("a unit runs here");
-        for (keep, escaped) in [(true, false), (false, false), (true, true)] {
-            let unit = Arc::new(InTransaction(Arc::default()));
-            with_request_executor(unit, async {
-                learnt().keep(asked("opened"), false);
-                let savepoint = InstalledSavepoint::open().expect("the unit holds a transaction");
-                savepoint.enter(|| {
-                    learnt().keep(asked("opened"), true);
-                    learnt().keep(asked("closed"), false);
-                    assert!(!learnt().holds(&asked("opened")));
-                });
-                assert!(learnt().holds(&asked("opened")) && learnt().holds(&asked("closed")));
-                let handle = savepoint.enter(current_executor).filter(|_| escaped);
-                let settled = savepoint.settle(keep).await;
-                assert_eq!(settled.is_err(), escaped);
-                drop(handle);
-                let kept = keep && !escaped;
-                assert_eq!(learnt().holds(&asked("opened")), !kept);
-                assert!(learnt().holds(&asked("closed")));
-            })
-            .await;
-        }
     }
 
     #[tokio::test]
@@ -937,18 +855,19 @@ mod tests {
             executor: Handle::Installed(executor),
             scope: Some(ExecutorScope::Request),
             bound: None,
-            withheld: Arc::default(),
         })
         .carry(into)
     }
 
     #[test]
     fn a_continuation_that_opens_its_own_unit_carries_no_executor() {
-        for into in [Continuation::Connection, Continuation::Envelope] {
+        for into in [
+            Continuation::Task,
+            Continuation::Connection,
+            Continuation::Envelope,
+        ] {
             assert!(crossing(stub(), into).is_none(), "{into:?}");
         }
-        let task = crossing(stub(), Continuation::Task).expect("what its unit learnt crosses");
-        assert!(task.executor().is_none() && task.scope.is_none() && task.bound.is_none());
     }
 
     #[test]

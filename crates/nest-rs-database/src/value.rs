@@ -1,7 +1,9 @@
 //! What a column holds: the types a field may have, the database's word for each, and
 //! the [`Value`] a statement binds or reads.
 
+use std::cmp::Ordering;
 use std::fmt;
+use std::mem;
 use std::net::IpAddr;
 
 use nest_rs_core::__private::short_type_name;
@@ -251,6 +253,41 @@ impl Value {
         })
     }
 
+    /// Whether the database finds it equal to `other`, neither of them null, where Rust says what it
+    /// does: never of a document.
+    pub(crate) fn equals(&self, other: &Self) -> Option<bool> {
+        match (self, other) {
+            (Self::Label(_, one), Self::Label(_, other)) => Some(one == other),
+            (Self::List(_, one), Self::List(_, other)) => {
+                let mut items = one.iter().zip(other).map(|(one, other)| one.equals(other));
+                let same = items.try_fold(true, |same, item| Some(same && item?))?;
+                Some(same && one.len() == other.len())
+            }
+            (Self::Null(_) | Self::Json(_) | Self::Refused(..), _) => None,
+            (Self::Real(_) | Self::Double(_), _) => self.ranks(other).map(Ordering::is_eq),
+            _ => (mem::discriminant(self) == mem::discriminant(other)).then(|| self == other),
+        }
+    }
+
+    /// Where the database orders it beside `other`, neither of them null, where Rust orders it alike:
+    /// a number, a date, a time, a `uuid`.
+    pub(crate) fn ranks(&self, other: &Self) -> Option<Ordering> {
+        match (self, other) {
+            (Self::Uuid(one), Self::Uuid(other)) => Some(one.cmp(other)),
+            (Self::SmallInt(one), Self::SmallInt(other)) => Some(one.cmp(other)),
+            (Self::Int(one), Self::Int(other)) => Some(one.cmp(other)),
+            (Self::BigInt(one), Self::BigInt(other)) => Some(one.cmp(other)),
+            (Self::Real(one), Self::Real(other)) => Some(above_all((*one).into(), (*other).into())),
+            (Self::Double(one), Self::Double(other)) => Some(above_all(*one, *other)),
+            (Self::Numeric(one), Self::Numeric(other)) => Some(one.cmp(other)),
+            (Self::Timestamp(one), Self::Timestamp(other)) => Some(one.cmp(other)),
+            (Self::Date(one), Self::Date(other)) => Some(one.cmp(other)),
+            (Self::Time(one), Self::Time(other)) => Some(one.cmp(other)),
+            (Self::LocalDateTime(one), Self::LocalDateTime(other)) => Some(one.cmp(other)),
+            _ => None,
+        }
+    }
+
     /// What a column holding it holds, as the end of a sentence: never the value.
     pub(crate) fn kind(&self) -> String {
         match self {
@@ -258,6 +295,12 @@ impl Value {
             held => held.sql().to_string(),
         }
     }
+}
+
+/// Where Postgres orders `one` beside `other`: a NaN above every number, and equal to another.
+fn above_all(one: f64, other: f64) -> Ordering {
+    let told = one.partial_cmp(&other);
+    told.unwrap_or_else(|| one.is_nan().cmp(&other.is_nan()))
 }
 
 /// `held` as a statement writes it out, on one line and whatever the server takes a backslash for.

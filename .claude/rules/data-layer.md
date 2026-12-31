@@ -415,6 +415,22 @@ which the operation notes as each root field runs, never the alias a client wrot
 and a refusal a scalar meets serializing a row (async-graphql's `Json`, which writes
 `null` for it) is its root field's answer, the refusal's code, filed naming that site.
 
+**A row of the framework's own ORM goes out by `.expose()`**
+(`.claude/decisions/the-orm-exposes-its-rows.md`), which `RowJudge` judges on the ability's own
+rules, asked of the row in memory by `ErasedCondition::decide`. A change to it keeps: `decide` never
+answers another thing than the database, so a new kind of `Node` does not compile until it says what
+it is of a row, `Undecidable` where the row alone does not tell, and enters `nest-rs-orm`'s e2e
+`truth.rs`; `hold`, by which a condition reads a row, is written by `#[entity]` alone; what a column
+is on every wire is its type's `WireType`, never a branch of a macro; and each field a GraphQL object
+gains asks whom its row was judged for. What the row does not tell, the database says: a row is read by
+`Entity::read` alone, and a statement answering whole rows writes them by `reading`, by `answered_to`
+where it locks, whose null says that the row changed while it was waited for: `Lease::read` asks
+again before anything reads it; what is not known is withheld; an answer that outlives its request's
+own learns apart, by `answered_apart` or `AnswersApart`; a unit, a block and an attempt each run in an
+`OpenBlock` of their own, settled as kept once the server answered, before which nothing beside them
+shows a row by what they read; and a `Node` is told only where `decide` always decides it, which
+`truth.rs` holds.
+
 **A dispatched method answers no `Model`**, `#[expose]`d or not, held by rustc: every
 type its return type spells is asked of `nest_rs_core::__private::RowProbe`, a
 route's `#[api(response = T)]` and a GraphQL `derived` field's `into` included, and

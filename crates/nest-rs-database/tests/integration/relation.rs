@@ -3,8 +3,8 @@
 
 use nest_rs_database::__private::{
     BelongsTo, Condition, Criteria, Entity, ErasedCondition, HasMany, HasOne, IndexInfo, Lengthens,
-    Loading, OnDelete, ReadAs, Relation, RelationKind, RowFilter, Statement, TableShape, Timestamp,
-    Value,
+    Loading, OnDelete, Reaches, ReadAs, Relation, RelationKind, RowFilter, Statement, TableShape,
+    Timestamp, Value,
 };
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
@@ -253,10 +253,16 @@ fn a_condition_asks_of_the_rows_a_relation_reaches_or_of_those_it_chooses() {
     );
 }
 
+/// Every live row a relation reaches.
+const ANY: Reaches = Reaches {
+    reader: None,
+    rows: |_| ErasedCondition::always(),
+};
+
 #[test]
 fn a_rule_that_asks_for_the_rows_a_relation_chooses_is_refused_unsent() {
     let rule = |by: Condition<Seller>| {
-        let filter = RowFilter::scoped(by.into(), |_| ErasedCondition::always());
+        let filter = RowFilter::scoped(by.into(), ANY);
         Statement::rows(Seller::info(), filter, Criteria::new())
     };
     let chosen = || Seller::cheapest.has(Offer::price.lt(3));
@@ -285,10 +291,14 @@ struct Bid {
 /// the row it is added to away.
 #[test]
 fn a_row_one_points_to_is_joined_where_it_is_held_to_its_reader() {
-    let bids = RowFilter::scoped(Bid::id.gt(0).into(), |target| match target.name {
-        "Offer" => Offer::id.gt(1).into(),
-        _ => ErasedCondition::always(),
-    });
+    let reaches = Reaches {
+        reader: None,
+        rows: |target| match target.name {
+            "Offer" => Offer::id.gt(1).into(),
+            _ => ErasedCondition::always(),
+        },
+    };
+    let bids = RowFilter::scoped(Bid::id.gt(0).into(), reaches);
     let offer = Bid::offer.filter(Offer::price.gt(3)).with(Offer::seller);
     assert_eq!(
         plain(&beside::<Bid>(bids, offer)),
@@ -418,7 +428,7 @@ fn the_rows_of_one_row_are_asked_beside_it() {
 
 /// What loading `relation` into `rows` sends, its reader held to an offer dearer than 1.
 fn loading<K: RelationKind>(rows: Vec<Seller>, relation: Relation<Seller, K>) -> Option<Statement> {
-    let filter = RowFilter::scoped(Offer::price.gt(1).into(), |_| ErasedCondition::always());
+    let filter = RowFilter::scoped(Offer::price.gt(1).into(), ANY);
     Loading::new(rows, relation, filter).statement().cloned()
 }
 

@@ -19,6 +19,7 @@ use futures_util::stream::BoxStream;
 use futures_util::{Stream, StreamExt};
 use http::{HeaderName, HeaderValue, header};
 use nest_rs_core::Container;
+use nest_rs_database::__private::AnswersApart;
 use serde::Serialize;
 
 use crate::config::HttpConfig;
@@ -233,6 +234,9 @@ const X_ACCEL_BUFFERING: HeaderName = HeaderName::from_static("x-accel-buffering
 /// What an `#[sse]` handler returns: `-> SseStream`, or
 /// `-> Result<SseStream, E>` when opening the stream can fail.
 ///
+/// Each event is an answer of its own: a stream that reads the rows of several ahead of them exposes
+/// them where it reads them, `page.expose()`.
+///
 /// A named type because an `async fn` on `&self` returning `impl Stream`
 /// captures `&self` under the 2024 capture rules, so it is not `'static`.
 pub struct SseStream(BoxStream<'static, SseEvent>);
@@ -276,9 +280,12 @@ impl SseSettings {
 
     /// Wrap a handler's event stream into the response the route serves —
     /// marked [`OpenEndedBody`](crate::OpenEndedBody), so the transport ends it
-    /// at the shutdown signal. Emitted by `#[sse]`.
+    /// at the shutdown signal. Each event is an answer of its own, which knows what was
+    /// read for it and for no other. Emitted by `#[sse]`.
     pub fn respond(&self, stream: SseStream) -> Response {
-        let events = stream.0;
+        let (mut events, mut apart) = (stream.0, AnswersApart::default());
+        let events =
+            futures_util::stream::poll_fn(move |cx| apart.poll(|| events.poll_next_unpin(cx)));
         // A ceiling, not an idle timeout: traffic never pushes it out.
         let events = match self.max_connection {
             Some(ttl) => events
@@ -291,7 +298,7 @@ impl SseSettings {
                     );
                 })
                 .boxed(),
-            None => events,
+            None => events.boxed(),
         };
         let mut frames = events
             .map(|event| match event.unserialized {

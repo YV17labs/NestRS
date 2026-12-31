@@ -29,6 +29,7 @@ use nest_rs_core::__private::{RequestScopes, nested_continuation};
 use nest_rs_core::operation_log::{ERROR, FiledOnce, Line, OK, PANIC, Unwinding};
 use nest_rs_core::{Problem, code};
 use nest_rs_core::{RequestContinuation, RequestScope};
+use nest_rs_database::__private::{AnswersApart, answered_apart};
 use nest_rs_database::{
     AtomicError, ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, run_unit,
 };
@@ -223,7 +224,8 @@ impl<E: Executor> Executor for OperationUnits<E> {
     /// A graphql-ws operation, in a request scope of its own: a query or a
     /// mutation runs as its unit at its start, inside the socket's; a
     /// subscription runs on the socket's own, its opening and every item in
-    /// the scope it opened with.
+    /// the scope it opened with. None knows what was read for another: the
+    /// socket is one unit for as long as it is open.
     fn execute_stream(
         &self,
         mut request: Request,
@@ -253,7 +255,7 @@ impl<E: Executor> Executor for OperationUnits<E> {
                     .await
                     .unwrap_or_default()
             };
-            units.run(selected, Some(scope), None, &roots, answer).await
+            answered_apart(units.run(selected, Some(scope), None, &roots, answer)).await
         })
         .boxed()
     }
@@ -278,7 +280,9 @@ impl Stream for InScope {
     fn poll_next(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Response>> {
         let this = self.get_mut();
         let unit = this.unit.get_or_insert_with(|| {
-            nested_continuation(this.scope.take(), nest_rs_core::Correlation::inherited())
+            let open =
+                || nested_continuation(this.scope.take(), nest_rs_core::Correlation::inherited());
+            AnswersApart::default().enter(open)
         });
         unit.enter(|| {
             let item = nest_rs_core::__private::as_pushed(|| this.stream.poll_next_unpin(cx));

@@ -12,11 +12,16 @@ categories = ["development-tools::procedural-macro-helpers"]
 # Unpublished until the ORM is handed to apps, when this line goes.
 publish = false
 
+[features]
+# What GraphQL reads of a row, `nest-rs-orm`'s `graphql`.
+graphql = []
+
 [lib]
 proc-macro = true
 
 [dependencies]
-syn.workspace = true
+# `extra-traits`: two relations are of one entity where the types they are written as are equal.
+syn = { workspace = true, features = ["extra-traits"] }
 quote.workspace = true
 proc-macro2.workspace = true
 nest-rs-codegen.workspace = true

@@ -312,9 +312,9 @@ mod tests {
 
     use nest_rs_core::{Continuation, RequestContinuation};
     use nest_rs_database::__private::{with_job_executor, with_request_executor};
-    use nest_rs_database::Executor;
 
     use super::*;
+    use crate::testing::Handle;
     use crate::{AbilityBuilder, Action};
 
     mod widget {
@@ -353,24 +353,6 @@ mod tests {
     fn reads_widgets() -> Option<bool> {
         current_ability()
             .map(|ability| ability.can_class(Action::Read, TypeId::of::<widget::Entity>()))
-    }
-
-    struct Handle;
-
-    impl Executor for Handle {
-        fn holds(&self) -> nest_rs_database::Holds<'_> {
-            nest_rs_database::Holds::Pool(self)
-        }
-    }
-
-    impl nest_rs_database::HeldPool for Handle {
-        fn transaction(&self) -> Arc<dyn nest_rs_database::AtomicBlock> {
-            unreachable!("no test opens a block on this handle")
-        }
-
-        fn outbox(&self) -> Option<&dyn nest_rs_database::OutboxKept> {
-            None
-        }
     }
 
     #[tokio::test]

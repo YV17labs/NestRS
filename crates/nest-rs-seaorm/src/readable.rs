@@ -5,7 +5,7 @@ use std::future::Future;
 
 use nest_rs_authz::__private::{ability_id, asked_row, is_undecided, key_of};
 use nest_rs_authz::{Ability, Action, current_ability};
-use nest_rs_database::__private::{AskedRow, withheld_rows};
+use nest_rs_database::__private::{AskedRow, readable_rows};
 use sea_orm::sea_query::Condition;
 use sea_orm::{
     ColumnTrait, EntityTrait, Iterable, ModelTrait, PrimaryKeyToColumn, QueryFilter, Value,
@@ -48,13 +48,13 @@ pub(crate) fn kept_for_replies<E: EntityTrait>(
     reached: Reached,
     rows: &[E::Model],
 ) -> impl Future<Output = Result<(), RepoError>> + Send + use<E> {
-    let unit = current_ability().zip(withheld_rows());
+    let unit = current_ability().zip(readable_rows());
     let asked = match (&unit, reached) {
         (None, _) => Vec::new(),
-        (Some((ability, withheld)), Reached::ToRead(by)) if by == ability_id(ability) => {
-            if !withheld.is_empty() {
+        (Some((ability, learnt)), Reached::ToRead(by)) if by == ability_id(ability) => {
+            if !learnt.refused_none() {
                 for row in rows {
-                    withheld.keep(asked_row::<E>(ability, key_of::<E>(row)), true);
+                    learnt.keep_asked(asked_row::<E>(ability, key_of::<E>(row)), true);
                 }
             }
             Vec::new()
@@ -62,7 +62,7 @@ pub(crate) fn kept_for_replies<E: EntityTrait>(
         (Some((ability, _)), _) => left_to_the_database::<E>(ability, rows),
     };
     async move {
-        let Some((ability, withheld)) = unit else {
+        let Some((ability, learnt)) = unit else {
             return Ok(());
         };
         for (rows, keys) in asked {
@@ -77,7 +77,7 @@ pub(crate) fn kept_for_replies<E: EntityTrait>(
                 .collect();
             for row in rows {
                 let found = readable.contains(&row);
-                withheld.keep(row, found);
+                learnt.keep_asked(row, found);
             }
         }
         Ok(())

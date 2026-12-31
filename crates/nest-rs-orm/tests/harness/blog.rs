@@ -252,7 +252,7 @@ pub(crate) fn unknown<T>(answer: Result<T, RepoError>) -> Vec<String> {
     }
 }
 
-const REQUEST: Unit =
+pub(crate) const REQUEST: Unit =
     nest_rs_core::__private::declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");
 
 /// What `body` answers in a unit of work on `pool`, kept where it is `Ok`.

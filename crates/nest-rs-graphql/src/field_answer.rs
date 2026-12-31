@@ -21,6 +21,7 @@ use async_graphql::{
     Value,
 };
 use nest_rs_core::__private::{AnswerContext, RefusedAnswer, answering};
+use nest_rs_database::__private::AnswersApart;
 
 use crate::root_fields::{file_below_root, root_site};
 
@@ -121,23 +122,23 @@ impl<T: OutputType> OutputType for LentItem<T> {
 pin_project_lite::pin_project! {
     /// What a `#[subscription]` streams: each poll under what its opening's unit judged
     /// its rows by, its reads withheld as that unit's were, and each item a
-    /// [`FieldAnswer`] resolved under what judged those rows.
+    /// [`FieldAnswer`] resolved under what judged those rows. An item is an answer of its
+    /// own, which knows what was read for it and for no other.
     pub struct FieldAnswers<S> {
         #[pin]
         stream: S,
         opening: AnswerContext,
-        unit: AnswerContext,
+        items: AnswersApart,
     }
 }
 
 impl<S> FieldAnswers<S> {
     /// `stream`, opened by a subscription, captured inside its opening's unit.
     pub fn new(stream: S) -> Self {
-        let unit = AnswerContext::capture();
         Self {
             stream,
-            opening: unit.clone().withheld_alike(),
-            unit,
+            opening: AnswerContext::capture().withheld_alike(),
+            items: AnswersApart::default(),
         }
     }
 }
@@ -167,14 +168,11 @@ impl<S: Stream> Stream for FieldAnswers<S> {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
         let this = self.project();
-        let unit = &*this.unit;
-        let polled = this.opening.enter(|| this.stream.poll_next(cx));
-        polled.map(|item| {
-            item.map(|value| FieldAnswer {
-                value,
-                unit: unit.clone(),
-            })
-        })
+        let next = || {
+            let polled = this.stream.poll_next(cx);
+            polled.map(|item| item.map(FieldAnswer::new))
+        };
+        this.opening.enter(|| this.items.poll(next))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

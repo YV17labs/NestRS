@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::engine_error::EngineError;
 use crate::entity::EntityInfo;
 use crate::key::Key;
+use crate::readable_rows::readable_rows;
 use crate::relation::Related;
 use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
@@ -43,6 +44,9 @@ impl LoadedRows {
         mut self,
         read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
     ) -> Result<Vec<T>, EngineError> {
+        if let Some(rows) = readable_rows() {
+            rows.make_room();
+        }
         let count = self.values.len() / self.width.max(1);
         self.read(0..count, false, read)
     }

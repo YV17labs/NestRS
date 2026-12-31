@@ -121,7 +121,11 @@ pub(crate) fn emit(model: &ResourceModel) -> TokenStream2 {
         let guard = if model.graphql {
             let key = field.is_pk;
             quote! {
-                #[graphql(guard = ::nest_rs_authz::__private::judged_field::<Entity>(self.__judged, #key))]
+                #[graphql(guard = ::nest_rs_authz::__private::judged_field(
+                    self.__judged,
+                    ::nest_rs_seaorm::sea_orm::EntityName::table_name(&Entity),
+                    #key,
+                ))]
             }
         } else {
             TokenStream2::new()
@@ -227,7 +231,9 @@ pub(crate) fn emit(model: &ResourceModel) -> TokenStream2 {
                 __serializer: __S,
             ) -> ::core::result::Result<__S::Ok, __S::Error> {
                 if let ::core::result::Result::Err(__refused) =
-                    self.__judged.serialize_check::<Entity>()
+                    self.__judged.serialize_check(
+                        ::nest_rs_seaorm::sea_orm::EntityName::table_name(&Entity),
+                    )
                 {
                     return ::core::result::Result::Err(
                         <__S::Error as ::nest_rs_seaorm::__private::serde::ser::Error>::custom(
@@ -243,11 +249,16 @@ pub(crate) fn emit(model: &ResourceModel) -> TokenStream2 {
             }
         }
 
-        impl ::nest_rs_authz::__private::JudgedRow for #output {}
+        impl ::nest_rs_authz::__private::JudgedRow for #output {
+            fn judged(&self) -> ::nest_rs_authz::__private::Judged {
+                self.__judged
+            }
+        }
 
         impl ::nest_rs_authz::__private::WireRow for #output {
             fn refusal(&self) -> ::core::option::Option<::nest_rs_authz::__private::RefusedAnswer> {
-                self.__judged.refusal::<Entity>()
+                self.__judged
+                    .refusal(::nest_rs_seaorm::sea_orm::EntityName::table_name(&Entity))
             }
         }
 

@@ -82,8 +82,9 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
   key given in another case is erased and made again.
 - `updated_at` of the row its links change does not move: the app writes a column of its own.
 - A link to a row of several entities has no foreign key: one entity of links for each.
-- No edge answers a `BelongsToMany` yet: `#[expose]` of one is a connection of the rows it reaches, by
-  their key, and is built once GraphQL reads this ORM's entities.
+- `#[expose(embed)]` alone takes a `BelongsToMany` out, its whole list inside the row, and what a link
+  holds goes out by the link's own entity, through a `HasMany`. A connection of the rows it reaches, by
+  their key, comes with the change that makes a relation a GraphQL field.
 
 **What it costs.** Postgres 18.7 on the dev container, 200,000 posts, 5,000 tags and 980,000 links, warm
 but for the last:

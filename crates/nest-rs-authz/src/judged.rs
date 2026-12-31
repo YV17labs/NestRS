@@ -5,15 +5,18 @@
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use nest_rs_core::__private::{
     AnswerRefusal, Audience, RefusedAnswer, Site, WireRow, audience, refuse_answer,
 };
 use nest_rs_core::{Handler, ServedAddress};
-use nest_rs_database::__private::{AskedRow, withheld_rows};
+use nest_rs_database::__private::{AskedRow, readable_rows};
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 use sea_orm::{EntityTrait, IdenStatic, Iterable, ModelTrait, PrimaryKeyToColumn, Value};
+
+#[cfg(feature = "orm")]
+use nest_rs_database::__private::{ColumnName, EntityInfo};
 
 use crate::ability::{FieldSet, Provenance};
 use crate::predicate::nothing_invented;
@@ -30,6 +33,44 @@ enum Judge {
     Nobody,
 }
 
+/// Whom the rows built where it is read answer, and so what judges them.
+pub(crate) enum Reader {
+    /// The caller of the ability installed there: a row a read under it admitted, or a push.
+    Caller(Arc<Ability>, Provenance),
+    /// A job holding no ability.
+    System,
+    /// No one: a unit holding no ability outside a job, or no unit at all.
+    Nobody,
+}
+
+impl Reader {
+    pub(crate) fn installed() -> Self {
+        match crate::context::installed() {
+            Some(ability) if nest_rs_core::__private::is_pushed() => {
+                Self::Caller(ability, Provenance::Pushed)
+            }
+            Some(ability) => Self::Caller(ability, Provenance::Loaded),
+            None if current_executor_scope() == Some(ExecutorScope::Job) => Self::System,
+            None => Self::Nobody,
+        }
+    }
+
+    /// The proof a row it was judged for carries, `allowed` saying what its caller's grants do, and
+    /// `asked` whether that is the database's to say.
+    pub(crate) fn proof(&self, allowed: bool, asked: bool) -> Judged {
+        let judge = match self {
+            Self::Caller(ability, _) => Judge::Ability(ability.id()),
+            Self::System => Judge::System,
+            Self::Nobody => Judge::Nobody,
+        };
+        Judged {
+            judge,
+            refused: !allowed,
+            asked,
+        }
+    }
+}
+
 /// What every wire row `#[expose]` builds carries: who judged it, and whether the
 /// caller may read it at all. No public constructor, so a struct literal cannot
 /// build a wire row a judgement did not.
@@ -37,6 +78,7 @@ enum Judge {
 pub struct Judged {
     judge: Judge,
     refused: bool,
+    asked: bool,
 }
 
 impl fmt::Debug for Judged {
@@ -75,48 +117,28 @@ impl Judgement {
 /// it. A job holding no ability is system work and reads every exposed column;
 /// anywhere else no ability judges, and the row answers no one.
 pub fn judge<E: EntityTrait>(model: &E::Model) -> Judgement {
-    match crate::context::installed() {
-        Some(ability) => judged_by::<E>(&ability, model),
-        None if current_executor_scope() == Some(ExecutorScope::Job) => Judgement {
-            fields: FieldSet::All,
-            judged: Judged {
-                judge: Judge::System,
-                refused: false,
-            },
-        },
-        None => Judgement {
-            fields: FieldSet::Only(HashSet::new()),
-            judged: Judged {
-                judge: Judge::Nobody,
-                refused: true,
-            },
-        },
-    }
-}
-
-/// [`judge`] by `ability`, as a row a read under it admitted, or as a push.
-fn judged_by<E: EntityTrait>(ability: &Ability, model: &E::Model) -> Judgement {
-    let provenance = if nest_rs_core::__private::is_pushed() {
-        Provenance::Pushed
-    } else {
-        Provenance::Loaded
+    let reader = Reader::installed();
+    let (allowed, withheld, fields) = match &reader {
+        Reader::Caller(ability, provenance) => {
+            let verdict =
+                ability.evaluate::<E>(Action::Read, model, *provenance, &nothing_invented);
+            let withheld = verdict.undecided && is_withheld::<E>(ability, model);
+            (verdict.allowed && !withheld, withheld, verdict.fields)
+        }
+        Reader::System => (true, false, FieldSet::All),
+        Reader::Nobody => (false, false, FieldSet::Only(HashSet::new())),
     };
-    let verdict = ability.evaluate::<E>(Action::Read, model, provenance, &nothing_invented);
-    let withheld = verdict.undecided && is_withheld::<E>(ability, model);
     Judgement {
-        fields: verdict.fields,
-        judged: Judged {
-            judge: Judge::Ability(ability.id()),
-            refused: !verdict.allowed || withheld,
-        },
+        fields,
+        judged: reader.proof(allowed, withheld),
     }
 }
 
 /// Whether the running unit asked the database for `model`, and was told that the caller of
 /// `ability` may not read it.
 fn is_withheld<E: EntityTrait>(ability: &Ability, model: &E::Model) -> bool {
-    withheld_rows().is_some_and(|rows| {
-        !rows.is_empty() && rows.holds(&asked_row::<E>(ability, key_of::<E>(model)))
+    readable_rows().is_some_and(|rows| {
+        !rows.refused_none() && rows.refuses(&asked_row::<E>(ability, key_of::<E>(model)))
     })
 }
 
@@ -194,7 +216,7 @@ impl Judged {
     /// that judged it is the one installed, and a push to other connections takes a
     /// system row alone. A system row — a job's — answers inside a job, where no
     /// caller is, and nowhere else: carried out of it, it is another caller's.
-    fn answers(self) -> Result<(), Refused> {
+    pub(crate) fn answers(self) -> Result<(), Refused> {
         match (self.judge, crate::context::installed_id()) {
             (Judge::Nobody, _) => Err(Refused::JudgedByNothing),
             (Judge::Ability(_), _) if audience() == Audience::Others => {
@@ -209,38 +231,62 @@ impl Judged {
         }
     }
 
-    /// Whether a row of `E` may be written for the caller it answers, every column at
-    /// once, as a serializer writes it; a refusal is handed to the edge answering,
+    /// Whether a row of the table `entity` may be written for the caller it answers, every
+    /// column at once, as a serializer writes it; a refusal is handed to the edge answering,
     /// which files it once at the unit it names, since a serializer stops at it.
-    pub fn serialize_check<E: EntityTrait>(&self) -> Result<(), Refused> {
+    pub fn serialize_check(&self, entity: &'static str) -> Result<(), Refused> {
         self.answers()
-            .inspect_err(|&refused| refuse_answer(refused_answer::<E>(refused)))
+            .inspect_err(|&refused| refuse_answer(self.refused_answer(entity, refused)))
     }
 
-    /// Why a row of `E` refuses the caller it answers, every column at once, as a
-    /// field resolving under it reads them; `None` when it answers.
-    pub fn refusal<E: EntityTrait>(&self) -> Option<RefusedAnswer> {
-        self.answers().err().map(refused_answer::<E>)
+    /// Why a row of the table `entity` refuses the caller it answers, every column at once,
+    /// as a field resolving under it reads them; `None` when it answers.
+    pub fn refusal(&self, entity: &'static str) -> Option<RefusedAnswer> {
+        let refused = self.answers().err()?;
+        Some(self.refused_answer(entity, refused))
     }
-}
 
-/// `refused` as the edge answering hands it on.
-fn refused_answer<E: EntityTrait>(refused: Refused) -> RefusedAnswer {
-    RefusedAnswer::new(
-        match refused {
+    /// `refused`, of a row of the table `entity`, as the edge answering hands it on.
+    fn refused_answer(&self, entity: &'static str, refused: Refused) -> RefusedAnswer {
+        let refusal = match refused {
             Refused::Withheld => AnswerRefusal::Withheld,
             _ => AnswerRefusal::Unjudged,
-        },
-        E::default().table_name(),
-        refused.as_str(),
-        file,
-    )
+        };
+        let file = match self.asked {
+            true => file::<true>,
+            false => file::<false>,
+        };
+        RefusedAnswer::new(refusal, entity, refused.as_str(), file)
+    }
+
+    /// Whether the grants of the caller it was judged for refuse it.
+    pub fn withheld(&self) -> bool {
+        self.refused && matches!(self.judge, Judge::Ability(_))
+    }
+
+    /// Whether it is refused, by those grants or for want of a caller.
+    pub fn is_refused(&self) -> bool {
+        self.refused
+    }
 }
+
+/// How a row is shown to a caller whose rules it does not decide alone.
+const ASKED: &str = "the caller's rules ask more than the row holds, and the database did not say that \
+                     they may read it: read it by `Repo::scoped(Read)` where it is exposed, once what \
+                     makes it theirs is written";
 
 /// The line a refused row files, naming the unit as its `mounted` line does: a
 /// denial at `warn`, a row that reached a caller it was not judged for, a wiring
 /// defect, at `error`.
-fn file(refused: &RefusedAnswer, handler: Option<&Handler>, served: ServedAddress<'_>) {
+fn file<const IS_ASKED: bool>(
+    refused: &RefusedAnswer,
+    handler: Option<&Handler>,
+    served: ServedAddress<'_>,
+) {
+    let hint = match refused.refusal() {
+        AnswerRefusal::Withheld => IS_ASKED.then_some(ASKED),
+        _ => None,
+    };
     let host = handler.map(Handler::host_name);
     let method = handler.map(Handler::method);
     macro_rules! filed {
@@ -259,6 +305,7 @@ fn file(refused: &RefusedAnswer, handler: Option<&Handler>, served: ServedAddres
                 tool = served.tool,
                 prompt = served.prompt,
                 resource = served.resource,
+                hint,
                 $said,
             )
         };
@@ -269,49 +316,62 @@ fn file(refused: &RefusedAnswer, handler: Option<&Handler>, served: ServedAddres
     }
 }
 
-/// The guard `#[expose(…, graphql)]` puts on each column of a wire type of `E`: the
-/// column resolves only for the caller the row was judged for. `key` is the primary
-/// key's, which a row the caller's grants refuse still answers in a mutation's reply
-/// alone — a write names the row it wrote (F6) — and nowhere else, so a query or a
-/// push never hands a caller the key of a row it may not read. A refusal is filed
-/// once per operation and reason, however many rows and columns repeat it.
+/// The guard an exposed row puts on each of its GraphQL columns, as [`judged_at`] says it.
 #[cfg(feature = "graphql")]
-pub fn judged_field<E: EntityTrait>(
+pub fn judged_field(
     judged: Judged,
+    entity: &'static str,
     key: bool,
 ) -> impl Fn(&nest_rs_graphql::async_graphql::Context<'_>) -> nest_rs_graphql::async_graphql::Result<()>
 + Send
 + Sync
 + 'static {
+    move |ctx| judged_at(ctx, judged, entity, key)
+}
+
+/// Whether a row of the table `entity`, `judged`, answers `ctx`, one of its columns or the object
+/// it is: only for the caller it was judged for. `key` is the primary key's, and the object's
+/// own, which a row the caller's grants refuse still answers in a mutation's reply
+/// alone — a write names the row it wrote (F6) — and nowhere else, so a query or a
+/// push never hands a caller the key of a row it may not read, nor says that there is one. A
+/// refusal is filed once per operation and reason, however many rows and columns repeat it.
+#[cfg(feature = "graphql")]
+pub fn judged_at<T>(
+    ctx: &nest_rs_graphql::async_graphql::ContextBase<'_, T>,
+    judged: Judged,
+    entity: &'static str,
+    key: bool,
+) -> nest_rs_graphql::async_graphql::Result<()> {
     use nest_rs_graphql::async_graphql::parser::types::OperationType;
 
-    move |ctx| {
-        let refused = match judged.answers() {
-            Ok(()) => return Ok(()),
-            Err(Refused::Withheld)
-                if key && ctx.query_env.operation.node.ty == OperationType::Mutation =>
-            {
-                return Ok(());
-            }
-            Err(refused) => refused,
-        };
-        nest_rs_graphql::__private::file_below_root(
-            ctx,
-            &refused_answer::<E>(refused),
-            nest_rs_graphql::__private::root_site(ctx),
-        );
-        Err(match refused {
-            Refused::Withheld => crate::graphql::forbidden(),
-            _ => nest_rs_graphql::denial_to_graphql_error(nest_rs_guards::Denial::internal(
-                "a wire row answered a caller it was not judged for",
-            )),
-        })
-    }
+    let refused = match judged.answers() {
+        Ok(()) => return Ok(()),
+        Err(Refused::Withheld)
+            if key && ctx.query_env.operation.node.ty == OperationType::Mutation =>
+        {
+            return Ok(());
+        }
+        Err(refused) => refused,
+    };
+    nest_rs_graphql::__private::file_below_root(
+        ctx,
+        &judged.refused_answer(entity, refused),
+        nest_rs_graphql::__private::root_site(ctx),
+    );
+    Err(match refused {
+        Refused::Withheld => crate::graphql::forbidden(),
+        _ => nest_rs_graphql::denial_to_graphql_error(nest_rs_guards::Denial::internal(
+            "a wire row answered a caller it was not judged for",
+        )),
+    })
 }
 
 /// A wire row a push may carry: implemented by `#[expose]` on its wire type, never
 /// by hand; local, so a list of rows is told from a row.
-pub trait JudgedRow: WireRow {}
+pub trait JudgedRow: WireRow {
+    /// What it was judged.
+    fn judged(&self) -> Judged;
+}
 
 /// What a subscription's item holds that the stream can tell: a wire row, a list
 /// of them, or either inside an `Option` or a `Result`, the shapes an item of rows
@@ -400,6 +460,7 @@ fn answers_subscriber<T: JudgedRow>(row: &T, site: &'static Site) -> bool {
             kind = "subscription",
             field,
             reason = refused.reason(),
+            hint = row.judged().asked.then_some(ASKED),
             "subscription item withheld",
         );
     } else {
@@ -452,16 +513,49 @@ pub(crate) fn unanswerable(
         .find(|(column, _)| !fields.permits(column))
 }
 
+/// The columns of an entity of the framework's own ORM no reply answers null, its key's left
+/// out: what `#[entity]` exposes and nothing says may be withheld, submitted by it alone.
+#[cfg(feature = "orm")]
+pub struct ExposedColumns {
+    /// The entity.
+    pub entity: TypeId,
+    /// The column of each one's field, a group's opening the name of each of its members'.
+    pub answered: &'static [&'static str],
+}
+
+#[cfg(feature = "orm")]
+inventory::collect!(ExposedColumns);
+
+#[cfg(feature = "orm")]
+static EXPOSED: LazyLock<HashMap<TypeId, &'static [&'static str]>> = LazyLock::new(|| {
+    let exposed = inventory::iter::<ExposedColumns>.into_iter();
+    exposed.map(|it| (it.entity, it.answered)).collect()
+});
+
+/// [`unanswerable`] of a row of the framework's own ORM, `permitted` being the columns its
+/// grant names.
+#[cfg(feature = "orm")]
+pub(crate) fn unanswerable_in(
+    entity: &'static EntityInfo,
+    permitted: &[ColumnName],
+) -> Option<(&'static str, &'static str)> {
+    let answered = EXPOSED.get(&entity.id)?;
+    let withheld = entity.columns.iter().find(|column| {
+        answered.contains(&column.name.field()) && !permitted.contains(&column.name)
+    });
+    withheld.map(|column| (column.name.field(), column.field))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use nest_rs_database::__private::{with_job_executor, with_request_executor};
-    use nest_rs_database::Executor;
 
     use super::*;
     use crate::AbilityBuilder;
     use crate::context::install_ability;
+    use crate::testing::Handle;
 
     mod org {
         use sea_orm::entity::prelude::*;
@@ -505,24 +599,6 @@ mod tests {
         impl ActiveModelBehavior for ActiveModel {}
     }
 
-    struct Handle;
-
-    impl Executor for Handle {
-        fn holds(&self) -> nest_rs_database::Holds<'_> {
-            nest_rs_database::Holds::Pool(self)
-        }
-    }
-
-    impl nest_rs_database::HeldPool for Handle {
-        fn transaction(&self) -> Arc<dyn nest_rs_database::AtomicBlock> {
-            unreachable!("no test opens a block on this handle")
-        }
-
-        fn outbox(&self) -> Option<&dyn nest_rs_database::OutboxKept> {
-            None
-        }
-    }
-
     fn row(org_id: i32) -> widget::Model {
         widget::Model {
             id: 1,
@@ -556,9 +632,9 @@ mod tests {
             let another = reading(open);
             let judged = install_ability(ability.clone(), async {
                 assert_eq!(is_undecided::<widget::Entity>(&ability, &row(7)), asked);
-                let rows = withheld_rows().expect("a unit runs here");
+                let rows = readable_rows().expect("a unit runs here");
                 let said = |ability: &Ability, id: i32, readable| {
-                    rows.keep(asked_row::<widget::Entity>(ability, [id.into()]), readable);
+                    rows.keep_asked(asked_row::<widget::Entity>(ability, [id.into()]), readable);
                     judge::<widget::Entity>(&row(7)).proof().refused
                 };
                 [
@@ -713,7 +789,8 @@ mod tests {
             "{:?}",
             Judged {
                 judge: Judge::Ability(3),
-                refused: false
+                refused: false,
+                asked: false,
             }
         );
         assert_eq!(printed, "Judged(caller)");

@@ -25,6 +25,7 @@ mod child;
 mod countries;
 mod draft;
 mod ended;
+mod exposure;
 mod factory;
 #[path = "../harness/lab.rs"]
 mod lab;
@@ -43,6 +44,7 @@ mod press;
     reason = "a row is read whole, and no test looks at all of it"
 )]
 mod projects;
+mod readable_rows;
 mod relation;
 mod relation_criteria;
 mod relay;
@@ -62,6 +64,7 @@ mod repo_sync;
 mod repo_union;
 mod repo_update;
 mod retry;
+mod row_judge;
 #[path = "../harness/sales.rs"]
 #[expect(
     dead_code,
@@ -73,6 +76,7 @@ mod seed;
 mod seeded_factory;
 mod slug;
 mod testing;
+mod truth;
 mod waited_write;
 
 /// The blog of two orgs, as its entities declare it and filled alike for both.

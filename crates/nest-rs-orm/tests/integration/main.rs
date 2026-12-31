@@ -13,6 +13,8 @@
 mod blog;
 #[path = "../harness/child.rs"]
 mod child;
+mod exposure;
+mod graphql;
 mod migrations;
 mod repo;
 mod repo_aggregate;

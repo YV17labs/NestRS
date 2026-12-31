@@ -7,13 +7,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use nest_rs_database::__private::Truth;
 use nest_rs_guards::Scope;
 use sea_orm::sea_query::Condition;
 use sea_orm::{EntityTrait, IdenStatic, Iterable, Value};
 
 use crate::action::Action;
 use crate::error::ColumnsRefusedError;
-use crate::predicate::{Predicate, Truth, no_row, nothing_invented};
+use crate::predicate::{Predicate, no_row, nothing_invented};
 #[cfg(feature = "orm")]
 use crate::row_rule::RowRuleSet;
 
@@ -22,17 +23,17 @@ use crate::row_rule::RowRuleSet;
 static UNDECIDED_ON_PUSH: LazyLock<Mutex<HashSet<(TypeId, Action)>>> =
     LazyLock::new(Mutex::default);
 
-/// The first time an undecidable rule refuses a pushed row of `E` for `action`
+/// The first time an undecidable rule refuses a pushed row of `entity` for `action`
 /// in this process, say so: the subscriber sees nothing, and nothing else would.
-fn warn_undecidable_on_push<E: EntityTrait>(action: Action) {
+fn warn_undecidable_on_push(class: TypeId, entity: &'static str, action: Action) {
     let first = UNDECIDED_ON_PUSH
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert((TypeId::of::<E>(), action));
+        .insert((class, action));
     if first {
         tracing::warn!(
             target: crate::TARGET,
-            entity = E::default().table_name(),
+            entity,
             action = action.as_str(),
             reason = "undecidable_on_push",
             "an ability rule cannot be decided on a pushed value",
@@ -682,7 +683,7 @@ impl Ability {
             .iter()
             .fold(of(&self.first), |all, rules| all.and(of(rules)));
         if verdict.undecided && provenance == Provenance::Pushed {
-            warn_undecidable_on_push::<E>(action);
+            warn_undecidable_on_push(TypeId::of::<E>(), E::default().table_name(), action);
         }
         verdict
     }

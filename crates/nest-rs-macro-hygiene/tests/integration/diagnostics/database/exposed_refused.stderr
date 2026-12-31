@@ -1,0 +1,127 @@
+error: #[entity] takes no condition on a field: what is stored is the same in every build — take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:20:5
+   |
+20 |     #[cfg_attr(windows, expose)]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[expose] on `Post` says nothing: write it on each field that goes out; here it takes `graphql` and `complex`
+ --> tests/integration/diagnostics/database/exposed_refused.rs:9:1
+  |
+9 | #[expose]
+  | ^^^^^^^^^
+
+error: unknown #[expose] argument `input`; expected `complexity`, `embed` or `nullable`
+  --> tests/integration/diagnostics/database/exposed_refused.rs:15:14
+   |
+15 |     #[expose(input(create))]
+   |              ^^^^^
+
+error: `#[expose]` is written twice here — it declares once, and a second copy would be read by nothing. Keep one, with everything it says
+  --> tests/integration/diagnostics/database/exposed_refused.rs:18:5
+   |
+18 |     #[expose(nullable)]
+   |     ^^^^^^^^^^^^^^^^^^^
+
+error: #[expose] `nullable`: the key names its row, which no grant withholds — take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:11:14
+   |
+11 |     #[expose(nullable)]
+   |              ^^^^^^^^
+
+error: #[expose] `nullable`: an `Option` already answers `null` where a grant withholds it — take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:13:14
+   |
+13 |     #[expose(nullable)]
+   |              ^^^^^^^^
+
+error: #[entity]: `Audit` derives `Serialize`, which writes every column, hidden ones included, onto a wire — a reply answers `ExposedAudit`, by `.expose()`: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:25:10
+   |
+25 | #[derive(Serialize, Deserialize, schemars::JsonSchema)]
+   |          ^^^^^^^^^
+
+error: #[entity]: `Audit` derives `Deserialize`, which reads every column, hidden ones included, off a body no input validates — a body is read into a DTO of yours: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:25:21
+   |
+25 | #[derive(Serialize, Deserialize, schemars::JsonSchema)]
+   |                     ^^^^^^^^^^^
+
+error: #[entity]: `Audit` derives `JsonSchema`, which publishes every column, hidden ones included, in the document — a reply's schema is `ExposedAudit`'s: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:25:44
+   |
+25 | #[derive(Serialize, Deserialize, schemars::JsonSchema)]
+   |                                            ^^^^^^^^^^
+
+error: #[entity]: `Note` derives `SimpleObject`, which writes every column, hidden ones included, onto a wire — a reply answers `ExposedNote`, by `.expose()`: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:31:25
+   |
+31 | #[derive(async_graphql::SimpleObject, async_graphql::InputObject)]
+   |                         ^^^^^^^^^^^^
+
+error: #[entity]: `Note` derives `InputObject`, which reads every column, hidden ones included, off a body no input validates — a body is read into a DTO of yours: drop the derive
+  --> tests/integration/diagnostics/database/exposed_refused.rs:31:54
+   |
+31 | #[derive(async_graphql::SimpleObject, async_graphql::InputObject)]
+   |                                                      ^^^^^^^^^^^
+
+error: #[expose] `embed`: `title` is a column, and a relation is embedded: take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:40:14
+   |
+40 |     #[expose(embed)]
+   |              ^^^^^
+
+error: #[expose]: `author` goes out inside its blog post by `#[expose(embed)]`
+  --> tests/integration/diagnostics/database/exposed_refused.rs:43:5
+   |
+43 |     #[expose]
+   |     ^^^^^^^^^
+
+error: #[expose] `nullable`: an embedded relation is `null` where there is none: take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:46:21
+   |
+46 |     #[expose(embed, nullable)]
+   |                     ^^^^^^^^
+
+error: #[expose] `embed` takes no value
+  --> tests/integration/diagnostics/database/exposed_refused.rs:48:14
+   |
+48 |     #[expose(embed = true)]
+   |              ^^^^^
+
+error: #[expose] `complex`: it opens the GraphQL object to your own fields, and only `graphql` makes one — add `graphql`, or take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:53:10
+   |
+53 | #[expose(complex)]
+   |          ^^^^^^^
+
+error: #[expose] `complexity`: only a GraphQL object is weighed, and `Comment` is none — write `#[expose(graphql)]` on it, or take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:55:27
+   |
+55 |     #[expose(complexity = 3)]
+   |                           ^
+
+error: #[expose] `graphql`: no field of `Draft` goes out — write `#[expose]` on each that does, or take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:60:10
+   |
+60 | #[expose(graphql)]
+   |          ^^^^^^^
+
+error: unknown #[expose] argument `name`; expected `complex` or `graphql`
+  --> tests/integration/diagnostics/database/exposed_refused.rs:66:10
+   |
+66 | #[expose(name = "Label")]
+   |          ^^^^
+
+error: #[expose] `complexity`: what an embedded relation costs is read with its row, and each of its fields says its own: take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:78:34
+   |
+78 |     #[expose(embed, complexity = 3)]
+   |                                  ^
+
+warning: unused imports: `BelongsTo` and `HasMany`
+ --> tests/integration/diagnostics/database/exposed_refused.rs:4:36
+  |
+4 | use nest_rs::database::__private::{BelongsTo, HasMany};
+  |                                    ^^^^^^^^^  ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

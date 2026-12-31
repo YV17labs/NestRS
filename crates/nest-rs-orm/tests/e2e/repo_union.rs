@@ -397,6 +397,47 @@ macro_rules! paged {
     }};
 }
 
+/// A side answers what its select does alone: a text where it is one, and else a refusal.
+#[tokio::test]
+async fn a_side_that_answers_no_text_is_refused_as_its_select_is() {
+    let mut lab = Lab::new().await;
+    lab.execute(LIBRARY).await;
+    lab.execute("CREATE TYPE mood AS ENUM ('sad'); CREATE DOMAIN tag AS text")
+        .await;
+    let said = |text: fn() -> Expression<Song, String>| {
+        let songs = move || Repo::<Song>::unscoped().select(text());
+        let ordered = move || songs().union_all(songs()).order_by(text().asc()).limit(8);
+        (songs, ordered)
+    };
+    let ways: [(&str, bool, fn() -> Expression<Song, String>); 8] = [
+        ("a text", true, || {
+            expression!("{Song::title} || 'a'" as String)
+        }),
+        ("a varchar", true, || {
+            expression!("{Song::title}::varchar" as String)
+        }),
+        ("one of no type", true, || expression!("'a'" as String)),
+        ("a domain", true, || {
+            expression!("{Song::title}::tag" as String)
+        }),
+        ("a number", false, || expression!("{Song::id}" as String)),
+        ("an enum", false, || expression!("'sad'::mood" as String)),
+        ("bytes", false, || {
+            expression!("{Song::title}::bytea" as String)
+        }),
+        ("a day", false, || {
+            expression!("'2026-01-01'::date" as String)
+        }),
+    ];
+    for (way, answered, text) in ways {
+        let (songs, ordered) = said(text);
+        let alone = unit(lab.pool(), For::Job, songs().all()).await;
+        assert_eq!(alone.is_ok(), answered, "{way}: {alone:?}");
+        let both = unit(lab.pool(), For::Job, ordered().all()).await;
+        assert_eq!(both.is_ok(), answered, "{way}: {both:?}");
+    }
+}
+
 /// Each side would sort its texts in an order of its own, and a page hold the first of neither.
 #[tokio::test]
 async fn the_pages_of_two_collations_are_the_rows_of_them_all() {

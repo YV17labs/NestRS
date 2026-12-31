@@ -461,7 +461,7 @@ fn one_collation<'v>(
             sql.push(joint);
             sql.column(*name);
             if member.sql() == SqlType::Text {
-                sql.push("::pg_catalog.text COLLATE pg_catalog.\"default\"");
+                sql.push(" COLLATE pg_catalog.\"default\"");
             }
             joint = ", ";
         }

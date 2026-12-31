@@ -1878,12 +1878,13 @@ A developer runs it on their own machine, like every other provider
   `#[crud]`, its `PUT` or its GraphQL mutation, that moves a row out of its caller's own sight, a
   transfer or an archive, answered the row and is now refused, the `PUT` writing nothing, and so
   is a creation whose reader is granted after its service returned (upgrading, step 52). In a
-  route of yours, a row that a later write of the same request makes readable is refused too: read
-  it again before you answer it. So is one that an `after_commit`, a listener or a deferred
-  trigger makes readable behind `#[crud]`'s update, whose service inserted a new version of the
-  row for one: write what grants the reading in the service. So is one an `atomic` block took out of its caller's sight before it was undone. Where the
-  row does not decide its `Read` rule, each statement reaching it to change it sends one more,
-  which reads those rows whole.
+  route of yours, a row that a later write of the same request makes readable is refused too, and
+  so is one an `atomic` block took out of its caller's sight before it was undone: read it again
+  before you answer it. Behind `#[crud]`'s update, so is one that an `after_commit`, a listener or
+  a deferred trigger makes readable, whose service inserted a new version of the row for one:
+  write what grants the reading in the service. Where the row does not decide its `Read` rule, each
+  statement reaching it to change it sends one more, which reads those rows whole, and `#[crud]`'s
+  create and update send another as the service returns: three more for a `PUT`, one for a `POST`.
 - **A refused reply answers its refusal, whatever status its route set.** A reply holding a row its
   caller may not read answered `201` under a `Created`, or the status of `#[http_code]` or of a
   `(StatusCode, Json)`, its body the refusal's document, and the write was committed: `#[crud]`'s

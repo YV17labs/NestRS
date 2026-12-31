@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use nest_rs_core::module;
 use nest_rs_http::Body;
-use nest_rs_http::{HeaderValue, HttpConfig, StatusCode, controller, header, routes};
+use nest_rs_http::{HeaderValue, HttpConfig, Response, StatusCode, controller, header, routes};
 use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{LogCapture, wait_until};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -69,6 +69,30 @@ impl ServerController {
     #[public]
     async fn hello(&self) -> &'static str {
         "hello"
+    }
+
+    #[get("/no-content")]
+    #[public]
+    #[http_code(204)]
+    async fn no_content(&self) -> &'static str {
+        "hello"
+    }
+
+    #[get("/reset-content")]
+    #[public]
+    #[http_code(205)]
+    async fn reset_content(&self) -> &'static str {
+        "hello"
+    }
+
+    /// States the length its `200` would have, as a stored copy is revalidated.
+    #[get("/not-modified")]
+    #[public]
+    async fn not_modified(&self) -> Response {
+        Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::CONTENT_LENGTH, HeaderValue::from_static("5"))
+            .body("hello")
     }
 
     /// Answers once [`SLOW`] has passed.
@@ -360,6 +384,53 @@ async fn a_101_over_http2_or_to_an_http_1_0_request_is_answered_500() {
     let head = read_head(&mut stream).await;
     assert_eq!(head.split(' ').nth(1), Some("500"), "{head}");
     cancel.cancel();
+}
+
+/// A status that defines no content is sent none on either version, whatever its route wrote, and
+/// no length but the one a `304` says its `200` has, which hyper keeps to itself over HTTP/1. A
+/// client refuses an HTTP/2 stream holding either as malformed, and reads what follows an HTTP/1
+/// head as the next answer.
+#[tokio::test]
+async fn a_status_defining_no_content_is_sent_none_over_http_1_and_2() {
+    let logs = LogCapture::install();
+    let (port, cancel) = serve(HttpConfig::default()).await;
+    let (client, connection) = h2::client::handshake(connect(port).await)
+        .await
+        .expect("the HTTP/2 preface is accepted");
+    let connection = tokio::spawn(connection);
+    let mut kept = connect(port).await;
+    for (path, status, h1_length, h2_length) in [
+        ("no-content", 204, None, None),
+        ("reset-content", 205, Some("0"), None),
+        ("not-modified", 304, None, Some("5")),
+    ] {
+        let request = http::Request::get(format!("http://127.0.0.1:{port}/server/{path}"))
+            .body(())
+            .expect("a request");
+        let answered = h2_answer(&client, request).await;
+        assert_eq!(answered.status(), status);
+        let length = answered.headers().get(header::CONTENT_LENGTH);
+        let length = length.map(|length| length.to_str().expect("a length"));
+        assert_eq!(length, h2_length, "{path}");
+        let sent = answered.into_body().data().await;
+        assert!(sent.is_none(), "{path}: {sent:?}");
+
+        // The next answer on the connection starts where this head ends.
+        let asked = format!("GET /server/{path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        kept.write_all(asked.as_bytes()).await.expect("written");
+        let head = read_head(&mut kept).await.to_ascii_lowercase();
+        assert_eq!(head.split(' ').nth(1), Some(&*status.to_string()), "{head}");
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "));
+        assert_eq!(length, h1_length, "{head}");
+    }
+    assert!(!connection.is_finished(), "the connection serves on");
+    cancel.cancel();
+    let lines = logs.events_at(tracing::Level::INFO);
+    let lines = lines.iter().filter(|line| line.message == "http.request");
+    let bytes: Vec<_> = lines.map(|line| line.field("bytes")).collect();
+    assert_eq!(bytes, vec![Some("0".to_owned()); 6]);
 }
 
 /// The answer to `request`, sent bodiless on a new stream of `client`'s

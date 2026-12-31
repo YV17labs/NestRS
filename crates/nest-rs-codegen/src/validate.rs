@@ -40,9 +40,8 @@ pub(crate) fn run_rules(
 ) -> TokenStream {
     let mut inside = Vec::new();
     written_inside(ty, false, &mut inside);
-    let declared = any_declares(rules, inside.iter().map(|(ty, _)| *ty), consts);
-    let passed = inside.iter().filter(|(_, passed)| *passed);
-    let passed = any_declares(rules, passed.map(|(ty, _)| *ty), consts);
+    let declared = any_declares(rules, inside.into_iter().map(|(ty, _)| ty), consts);
+    let passed = any_declares(rules, passed_by(ty), consts);
     // Every token but `value`'s and the constants' at the type, which a refusal then points at.
     let at = ty.span();
     let path = rules.clone().into_iter().map(|mut token| {
@@ -66,6 +65,14 @@ pub(crate) fn any_declared(
     let mut written = vec![(ty, false)];
     written_inside(ty, false, &mut written);
     any_declares(rules, written.into_iter().map(|(ty, _)| ty), consts)
+}
+
+/// Each type written inside `ty` where `Rules` passes by.
+pub(crate) fn passed_by(ty: &Type) -> impl Iterator<Item = &Type> {
+    let mut inside = Vec::new();
+    written_inside(ty, false, &mut inside);
+    let inside = inside.into_iter();
+    inside.filter_map(|(ty, passed)| passed.then_some(ty))
 }
 
 /// Each type written inside `ty`, and whether `Rules` passes it by: a map's key and a `Result`'s
@@ -106,14 +113,14 @@ fn written_inside<'a>(ty: &'a Type, passed: bool, into: &mut Vec<(&'a Type, bool
 }
 
 /// Whether one of `written` declares rules. A constant names no parameter in scope and no lifetime
-/// but `'static`: a type naming a constant parameter, `Self` or a lifetime of its own is not asked,
+/// but `'static`: a type naming one of `parameters`, `Self` or a lifetime of its own is not asked,
 /// the types inside it are; `Self` alone is the struct this is written for, which declares some.
-fn any_declares<'a>(
+pub(crate) fn any_declares<'a>(
     rules: &TokenStream,
     written: impl Iterator<Item = &'a Type>,
-    consts: &HashSet<String>,
+    parameters: &HashSet<String>,
 ) -> TokenStream {
-    let mut opaque = consts.clone();
+    let mut opaque = parameters.clone();
     opaque.extend(["Self", "for"].map(str::to_owned));
     let asked = written.filter_map(|ty| {
         let tokens = ty.to_token_stream();

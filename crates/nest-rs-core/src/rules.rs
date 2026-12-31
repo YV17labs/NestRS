@@ -23,6 +23,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKind};
 
+use crate::ambient::Ambient;
+use crate::scope::Scoped;
 use crate::secret::Secret;
 
 /// The key `validator` files a list's failures under when the list is validated
@@ -139,9 +141,45 @@ where
     T: Rules<Reach>,
 {
     fn check(&self) -> Result<(), ValidationErrors> {
-        <T as Rules<Reach>>::check(self.expose_secret())
+        <T as Rules<Reach>>::check(self.expose_secret()).map_err(|mut errors| {
+            say_no_parameter(&mut errors);
+            errors
+        })
     }
 }
+
+/// Take every rule's parameters out of `errors`: `value` is what was refused, `other` a second
+/// field's, and a bound may read one. A code or a message a `custom` rule writes is that rule's.
+fn say_no_parameter(errors: &mut ValidationErrors) {
+    for kind in errors.errors_mut().values_mut() {
+        match kind {
+            ValidationErrorsKind::Field(failed) => {
+                failed.iter_mut().for_each(|failed| failed.params.clear());
+            }
+            ValidationErrorsKind::Struct(held) => say_no_parameter(held),
+            ValidationErrorsKind::List(items) => {
+                items.values_mut().for_each(|held| say_no_parameter(held));
+            }
+        }
+    }
+}
+
+/// What no client sent, a guard's value and a provider, or holds no value: its type's rules are
+/// not run.
+macro_rules! held_to_nothing {
+    ($($name:ident<T $(: ?$sized:ident)?>),* $(,)?) => {
+        $(
+            #[diagnostic::do_not_recommend]
+            impl<T $(: ?$sized)?> Rules<Through<()>> for $name<T> {
+                fn check(&self) -> Result<(), ValidationErrors> {
+                    Ok(())
+                }
+            }
+        )*
+    };
+}
+
+held_to_nothing!(Ambient<T>, Scoped<T>, PhantomData<T: ?Sized>);
 
 /// The lists `validator` validates when their item is `Validate`, a slice among
 /// them: each answers here over an item reached through a shape, which
@@ -366,8 +404,8 @@ pub struct Unreached<const DECLARED: bool>(());
     message = "`{T}` holds a value whose rules nothing would run",
     label = "a type written here declares rules, where nothing reaches them",
     note = "a map's key, a `Result`'s `Err`, a tuple's element beside one that is neither a scalar nor held to rules, and what a type of another crate holds are not reached",
-    note = "give it a struct of its own that is an `#[input]`, a field for each part, and take that here",
-    note = "or write `#[validate(skip)]` on a field of an input: none of its rules run then"
+    note = "write `impl Validate for` a type of your own among them, which says how its rules run, or give the value a struct of its own that is an `#[input]`, a field for each part, and take that here",
+    note = "a field of an input, never an argument, may say `#[validate(skip)]` instead: none of its rules run then"
 )]
 pub trait HoldsNoRule<T: ?Sized> {}
 
@@ -403,7 +441,7 @@ pub fn beneath(
 }
 
 /// The key `validator` files what a `schema` refuses under.
-const WHOLE: &str = "__all__";
+pub const WHOLE: &str = "__all__";
 
 /// Judge the value as a whole, once every field passed or `always`.
 pub fn whole(
@@ -453,6 +491,7 @@ mod tests {
     use std::collections::{
         BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque,
     };
+    use std::marker::PhantomData;
     use std::rc::Rc;
     use std::sync::Arc;
 
@@ -460,7 +499,7 @@ mod tests {
     use uuid::Uuid;
     use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKind};
 
-    use crate::Secret;
+    use crate::{Ambient, Scoped, Secret};
 
     use super::{Declares, DeclaresNone as _, HeldRules, HeldRun as _, UNNAMED_LIST};
 
@@ -661,6 +700,73 @@ mod tests {
         };
         assert_eq!(said(&err), Some(json!({ "1": length() })));
         assert!(run!(&Secret::new(String::new())).is_ok());
+    }
+
+    #[derive(Validate)]
+    struct Card {
+        #[validate(length(min = 16))]
+        number: String,
+        cvc: String,
+        #[validate(must_match(other = "cvc"))]
+        cvc_again: String,
+        floor: u64,
+        #[validate(range(min = self.floor))]
+        limit: u64,
+    }
+
+    #[derive(Validate)]
+    struct Wallet {
+        #[validate(nested)]
+        first: Card,
+        #[validate(nested)]
+        others: Vec<Card>,
+    }
+
+    #[test]
+    fn a_secrets_refusal_says_its_rules_and_no_value_it_holds() {
+        let card = || Card {
+            number: "4242".to_owned(),
+            cvc: "737".to_owned(),
+            cvc_again: "919".to_owned(),
+            floor: 5501,
+            limit: 3307,
+        };
+        let refused = [
+            run!(&Secret::new(card())),
+            run!(&Some(Secret::new(vec![card()]))),
+            run!(&vec![Secret::new(Wallet {
+                first: card(),
+                others: vec![card()],
+            })]),
+        ];
+        for refused in refused {
+            let err = refused.expect_err("every rule fails");
+            let json = serde_json::to_string(&err).expect("errors serialize");
+            for printed in [err.to_string(), format!("{err:?}"), json] {
+                for value in ["4242", "737", "919", "5501", "3307"] {
+                    assert!(!printed.contains(value), "`{value}`: {printed}");
+                }
+                for code in ["length", "must_match", "range"] {
+                    assert!(printed.contains(code), "`{code}`: {printed}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_no_client_sent_is_held_to_nothing() {
+        let attached = Ambient(guarded(""));
+        let resolved = Scoped(Arc::new(guarded("")));
+        let marker = PhantomData::<Guarded>;
+        for run in [
+            (&HeldRules::<_, true, false>(&attached)).__nestrs_run(),
+            (&HeldRules::<_, true, false>(&Ok::<_, ()>(attached))).__nestrs_run(),
+            (&HeldRules::<_, true, false>(&resolved)).__nestrs_run(),
+            (&HeldRules::<_, true, false>(&marker)).__nestrs_run(),
+            (&HeldRules::<_, true, false>(&vec![(marker, 0_u8)])).__nestrs_run(),
+        ] {
+            assert!(run.is_ok());
+        }
     }
 
     #[test]

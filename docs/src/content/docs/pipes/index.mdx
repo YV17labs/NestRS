@@ -88,9 +88,12 @@ serializes the DTO writes `<redacted>`. A `Secret` has no schema of its own, so
 What a field holds is reached through an `Option`, a `Result`, a list, a map's values, a
 pointer, a `Secret`, and a tuple of scalars and of values that declare rules. Anywhere else,
 such as a map's key, a `RefCell` or a tuple holding a `DateTime` beside an address, a type that
-declares rules does not compile: give the value an `#[input]` of its own, or say
-`#[validate(skip)]`. The check reads the type as you wrote it, so an alias naming such a shape
-hides it: write the shape out.
+declares rules does not compile: give the value an `#[input]` of its own, write `impl Validate`
+for a type of yours, or say `#[validate(skip)]` on a field. The check reads the type as you wrote
+it, so an alias naming such a shape hides it: write the shape out. A macro in a type's place, or
+a const parameter in the type (`Code<N>`), hides it as an alias does. `HashMap`, `BTreeMap` and
+`Result` are read by name: imported under another, their key or their `Err` comes in unchecked.
+So does a key that is a type parameter no bound says is `Validate`.
 
 A type that declares no rule cannot be seen into: what it holds comes in unchecked. Say its
 rules, and they run wherever it is held:
@@ -135,8 +138,10 @@ breaks them names each field and the rule it broke:
 
 A nested input's failures sit under its field, and a list's under each failing
 item's position (`"tags": { "2": { "name": [{ "code": "length" }] } }`). A list
-sent as the body itself answers by position alone. A field may take any name,
-`params`, `message` and `code` included
+sent as the body itself answers by position alone. Over HTTP a key is the field's name in Rust,
+not the one serde renames it to;
+[GraphQL](/graphql/#reading-the-field-errors) answers the name its schema gives. A field may take
+any name, `params`, `message` and `code` included
 ([`validation_details`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/fn.validation_details.html)).
 
 Each rule says what it refuses, [in the client's language](/i18n/#wording-a-validation-rule).

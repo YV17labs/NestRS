@@ -15,7 +15,7 @@ use crate::grammar::Grammar;
 use crate::inject::names_a_parameter;
 use crate::refusals::Refusals;
 use crate::ty::type_label;
-use crate::validate::{any_declared, run_rules};
+use crate::validate::{any_declared, any_declares, passed_by, run_rules};
 
 /// The impl of `Validate` for `item`, a struct of named fields, or each word of `validator`'s that
 /// `decorator` leaves no meaning: `root` names the module re-exporting `nest-rs-core`'s `rules`, and
@@ -23,7 +23,8 @@ use crate::validate::{any_declared, run_rules};
 /// would run it before anything a field holds.
 ///
 /// A field whose type names a parameter of `item` is asked with no last choice, so one nothing says
-/// is `Validate` does not compile, where the probe would take it for a type with no rule.
+/// is `Validate` does not compile, where the probe would take it for a type with no rule. What
+/// `Rules` passes by there, a map's key, is refused on its own.
 pub fn held_rules(
     decorator: &'static str,
     root: &TokenStream,
@@ -51,6 +52,7 @@ pub fn held_rules(
     let types: HashSet<_> = types.map(|param| param.ident.to_string()).collect();
     let consts = item.generics.const_params();
     let consts: HashSet<_> = consts.map(|param| param.ident.to_string()).collect();
+    let parameters: HashSet<_> = types.union(&consts).cloned().collect();
     let path = quote!(#root::rules);
     let mut held = Vec::new();
     let mut nested = Vec::new();
@@ -87,7 +89,27 @@ pub fn held_rules(
         {
             let value = quote!(&self.#ident);
             let run = if generic {
-                quote_spanned!(ty.span()=> <#ty as #path::Rules<_>>::check(#value))
+                let why = format!(
+                    "{decorated}: `{}` holds a value whose rules nothing would run, a map's key or \
+                     a `Result`'s `Err`: give it a struct of its own that is an `#[input]`, or \
+                     write `#[validate(skip)]`",
+                    type_label(ty)
+                );
+                let stated = any_declares(&path, passed_by(ty), &parameters);
+                let cfgs = cfg_attrs(&field.attrs);
+                nested.push(quote_spanned! {ty.span()=>
+                    #(#cfgs)*
+                    const _: () = if #stated { ::core::panic!(#why) };
+                });
+                // Where the impl is used, and there alone, a type naming a parameter is known too;
+                // `'static` for a lifetime of its own would bound that parameter.
+                let owned =
+                    passed_by(ty).filter(|held| !held.to_token_stream().to_string().contains('\''));
+                let used = any_declares(&path, owned, &consts);
+                quote_spanned! {ty.span()=> {
+                    const { if #used { ::core::panic!(#why) } };
+                    <#ty as #path::Rules<_>>::check(#value)
+                }}
             } else {
                 run_rules(&path, ty, &value, &consts)
             };
@@ -322,6 +344,63 @@ mod tests {
     }
 
     #[test]
+    fn a_type_passed_by_beside_a_parameter_is_asked_all_the_same() {
+        let passed = |mut item: ItemStruct| {
+            let written = held_rules("input", &quote!(root), &mut item).expect("nothing to refuse");
+            let written = written.to_string().replace(' ', "");
+            let (item, checked) = written.split_once("impl<").expect("an impl");
+            let asked = |tokens: &str| {
+                let (_, asked) = tokens.split_once("if").expect("a constant");
+                let (asked, _) = asked.split_once('{').expect("a block");
+                asked
+                    .replace("root::rules::", "")
+                    .replace("::__NESTRS_RULES", "")
+            };
+            [asked(item), asked(checked)]
+        };
+        for (item, stated, used) in [
+            (
+                parse_quote!(
+                    struct A<T: Validate> {
+                        by: BTreeMap<Code, T>,
+                    }
+                ),
+                "Declares::<Code>",
+                "Declares::<Code>",
+            ),
+            (
+                parse_quote!(
+                    struct A<T: Validate> {
+                        by: Vec<Result<T, Address>>,
+                    }
+                ),
+                "Declares::<Address>",
+                "Declares::<Address>",
+            ),
+            (
+                parse_quote!(
+                    struct A<'a, K, const N: usize> {
+                        by: HashMap<K, HashMap<Slot<N>, HashMap<Cow<'a, K>, u8>>>,
+                    }
+                ),
+                "false",
+                "Declares::<K>||Declares::<K>",
+            ),
+            (
+                parse_quote!(
+                    struct A<T: Validate> {
+                        by: Vec<(Code, T)>,
+                    }
+                ),
+                "false",
+                "false",
+            ),
+        ] {
+            assert_eq!(passed(item), [stated, used]);
+        }
+    }
+
+    #[test]
     fn what_a_nested_rule_says_is_told_by_what_the_field_declares() {
         let [written, item] = written(parse_quote! {
             struct OrderDto { #[validate(length(max = 3), nested)] lines: Vec<Line> }
@@ -378,6 +457,10 @@ mod tests {
                 "takes `true` or `false`",
             ),
             (quote!(schema(code = "x")), "requires `schema(function)`"),
+            (
+                quote!(schema(function = check, message = LATE)),
+                "e.g. `schema(message = \"must end after it starts\")`",
+            ),
             (
                 quote!(schema),
                 "expected attribute arguments in parentheses",

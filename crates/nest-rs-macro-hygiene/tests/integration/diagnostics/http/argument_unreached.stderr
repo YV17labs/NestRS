@@ -6,8 +6,8 @@ error[E0277]: `nest_rs::http::Json<Vec<(Slot, Address)>>` holds a value whose ru
    |
    = help: the trait `nest_rs_core::rules::HoldsNoRule<nest_rs::http::Json<Vec<(Slot, Address)>>>` is not implemented for `nest_rs_core::rules::Unreached<true>`
    = note: a map's key, a `Result`'s `Err`, a tuple's element beside one that is neither a scalar nor held to rules, and what a type of another crate holds are not reached
-   = note: give it a struct of its own that is an `#[input]`, a field for each part, and take that here
-   = note: or write `#[validate(skip)]` on a field of an input: none of its rules run then
+   = note: write `impl Validate for` a type of your own among them, which says how its rules run, or give the value a struct of its own that is an `#[input]`, a field for each part, and take that here
+   = note: a field of an input, never an argument, may say `#[validate(skip)]` instead: none of its rules run then
 note: required by a bound in `nest_rs::core::__private::rules::HeldRules::<'_, T, DECLARED, PASSED>::__nestrs_run`
   --> $WORKSPACE/crates/nest-rs-core/src/rules.rs
    |

@@ -1616,8 +1616,9 @@ struct Note {
     #[column(tenant)]
     org_id: i64,
     post_id: i64,
-    #[relation(key = post_id)]
+    #[relation(key = post_id, on_delete = cascade)]
     sheet: BelongsTo<Sheet>,
+    deleted_at: Option<Timestamp>,
 }
 
 /// The post it is on, whose org they read.
@@ -1627,8 +1628,9 @@ struct Sheet {
     id: i64,
     #[column(tenant)]
     org_id: i64,
-    #[relation(key = id)]
-    itself: BelongsTo<Sheet>,
+    author_id: Option<i64>,
+    author: BelongsTo<Author>,
+    deleted_at: Option<Timestamp>,
 }
 
 /// Written by hand of the row a lock takes, beside another that has the same.
@@ -1849,7 +1851,7 @@ const WAYS: &[Way] = &[
     (
         "a text on a row locked, beside a relation of a relation",
         |every| {
-            let sheet = Note::sheet.with(Sheet::itself);
+            let sheet = Note::sheet.with(Sheet::author);
             sent(
                 rows(every)
                     .with(sheet)
@@ -1858,7 +1860,8 @@ const WAYS: &[Way] = &[
                     .all(),
             )
         },
-        &["org_id"],
+        // The note's, and that of the author of its post.
+        &["org_id", "org_id"],
     ),
     (
         "what is counted",

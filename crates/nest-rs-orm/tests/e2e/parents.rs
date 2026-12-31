@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::countries::{COUNTRIES, Country, Customer, NewCountry, NewCustomer};
 use crate::lab::Lab;
 use crate::press::{
-    AttachmentFactory, Comment, CommentFactory, NewUser, Org, OrgFactory, Post, PostFactory, User,
-    UserFactory, press,
+    Attachment, AttachmentFactory, Comment, CommentFactory, LabelFactory, NewAttachment, NewUser,
+    Org, OrgFactory, Post, PostFactory, User, UserFactory, press,
 };
 
 /// A row of each table points to rows of its own org alone.
@@ -330,6 +330,113 @@ async fn what_a_factory_cannot_make_is_refused_by_what_to_write() {
         ]
     );
     assert!(lab.is("NOT EXISTS (SELECT FROM category)").await);
+}
+
+#[tokio::test]
+async fn a_key_said_of_a_relation_left_out_is_of_the_one_tenant() {
+    let mut lab = Lab::holding(press()).await;
+    let made = lab.made(async {
+        let (ada, bo) = two_orgs().await?;
+        let comment = CommentFactory::new;
+        let hers = comment().set(Comment::by, &ada).insert().await?;
+        let his = comment().set(Comment::by, &bo).insert().await?;
+
+        // It says whose the rows are, as a relation named does.
+        let replies = comment().set(Comment::reply_to, Some(his.id));
+        let replies = replies.insert_many(2).await?;
+        assert!(replies.iter().all(|reply| reply.org_id == bo.org_id));
+        let mixed = comment().each(move |reply, n| {
+            reply.set_if_some(Comment::reply_to, (n == 1).then_some(Some(hers.id)))
+        });
+        let mixed = mixed.set(Comment::org_id, ada.org_id).insert_many(2);
+        assert_eq!(mixed.await?[1].reply_to, Some(hers.id));
+
+        let elsewhere = "`CommentFactory` makes rows of one tenant, and `reply_to` points to one of \
+                         another";
+        let on_his = || comment().set(Comment::reply_to, Some(his.id));
+        assert_eq!(
+            why(on_his().set(Comment::by, &ada).insert()).await,
+            elsewhere
+        );
+        let each = comment().each(move |reply, n| {
+            let on = if n == 0 { hers.id } else { his.id };
+            reply.set(Comment::reply_to, Some(on))
+        });
+        assert_eq!(why(each.insert_many(2)).await, elsewhere);
+
+        // Nor is one of a table that says no tenant.
+        let post = Repo::<Post>::unscoped().find_by_id(hers.post_id).await?;
+        let sent = UnsentFactory::new().set(Attachment::post, &post.expect("her post"));
+        assert_eq!(
+            why(sent.set(Attachment::sent_by, bo.id).insert()).await,
+            "`UnsentFactory` makes rows of one tenant, and `sent_by` points to one of another"
+        );
+        Ok(())
+    });
+    made.await.expect("each says so");
+    lab.press_holds().await;
+}
+
+/// Who sends it is left out.
+#[factory(Attachment, post = PostFactory)]
+struct UnsentFactory;
+
+impl UnsentFactory {
+    fn definition(fake: &mut Fake) -> NewAttachment {
+        NewAttachment { path: fake.slug() }
+    }
+}
+
+#[tokio::test]
+async fn rows_that_nothing_chooses_among_are_refused() {
+    let lab = Lab::holding(press()).await;
+    let made = lab.made(async {
+        let ada = UserFactory::new().insert().await?;
+        let label = LabelFactory::new().insert().await?;
+        let staff = std::slice::from_ref(&ada);
+        let unused = |factory: &str, entity: &str| {
+            format!(
+                "`{factory}` is to choose a `{entity}` among some, and no parent left to it is one"
+            )
+        };
+        assert_eq!(
+            why(PostFactory::new().among(&[label]).insert()).await,
+            unused("PostFactory", "Label")
+        );
+        let given = PostFactory::new().set(Post::author, &ada).among(staff);
+        assert_eq!(why(given.insert()).await, unused("PostFactory", "User"));
+        let nearer = PostFactory::new().among(staff);
+        let nearer = CommentFactory::new()
+            .set(Comment::post, nearer)
+            .set(Comment::by, &ada);
+        assert_eq!(
+            why(nearer.among(staff).insert()).await,
+            unused("CommentFactory", "User")
+        );
+        // None to make chooses none.
+        let nobody: [User; 0] = [];
+        let none = PostFactory::new().among(&nobody).insert_many(0).await?;
+        assert!(none.is_empty());
+        Ok(())
+    });
+    made.await.expect("each says so");
+}
+
+#[tokio::test]
+async fn a_call_of_no_row_counts_as_any_other() {
+    let mut lab = Lab::holding(press()).await;
+    let made = lab.made(async {
+        let given = || CommentFactory::new().set(Comment::post, PostFactory::new());
+        assert!(CommentFactory::new().insert_many(0).await?.is_empty());
+        assert!(given().insert_many(0).await?.is_empty());
+        assert_eq!(Repo::<Org>::unscoped().count().await?, 0);
+        // The author of its post and who says it, twice.
+        let user = UserFactory::new().insert().await?;
+        assert!(user.email.ends_with(".4000000@example.com"), "{user:?}");
+        Ok(())
+    });
+    made.await.expect("they are made");
+    assert_eq!(lab.press_holds().await, [1, 1, 0, 0]);
 }
 
 #[tokio::test]

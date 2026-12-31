@@ -179,12 +179,10 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 >,
             > {
                 ::std::boxed::Box::pin(async move {
-                    let ::core::option::Option::Some(mut making) = self.told.begin(count, graph)?
-                    else {
-                        return ::core::result::Result::Ok(::std::vec::Vec::new());
-                    };
+                    let mut making = self.told.begin(count, graph)?;
                     // What is said of one tells whose the others are.
                     #(making.find(#entity::#relations).await?;)*
+                    making.find_others().await?;
                     #(#made)*
                     making
                         .insert(|place, fake| {

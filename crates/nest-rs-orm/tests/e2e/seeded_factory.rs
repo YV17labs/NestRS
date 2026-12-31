@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::lab::Lab;
 use crate::press::{
-    CommentFactory, Label, LabelFactory, NewPost, Post, PostFactory, PressModule, User,
+    CommentFactory, Label, LabelFactory, NewPost, OrgFactory, Post, PostFactory, PressModule, User,
     UserFactory, press,
 };
 
@@ -182,6 +182,48 @@ CREATE TABLE reading (
     pub(super) struct TagsModule;
 }
 
+/// Rows that may be of no org, of an app of their own.
+mod notices {
+    use super::*;
+
+    /// Of no org, where every one reads it.
+    #[entity]
+    struct Notice {
+        id: Uuid,
+        #[column(tenant)]
+        org_id: Option<Uuid>,
+        follows_id: Option<Uuid>,
+        #[relation(key = follows_id)]
+        follows: BelongsTo<Notice>,
+    }
+
+    #[factory(Notice)]
+    struct NoticeFactory;
+
+    impl NoticeFactory {
+        fn definition(_: &mut Fake) -> NewNotice {
+            NewNotice { follows_id: None }
+        }
+    }
+
+    #[seeder]
+    struct NoticesSeeder;
+
+    impl Seeder for NoticesSeeder {
+        async fn seed(&self) -> anyhow::Result<()> {
+            let everyones = NoticeFactory::new().set(Notice::org_id, None::<Uuid>);
+            let everyones = everyones.insert().await?;
+            let org = OrgFactory::new().insert().await?;
+            let follows = NoticeFactory::new().set(Notice::follows_id, Some(everyones.id));
+            follows.set(Notice::org_id, Some(org.id)).insert().await?;
+            Ok(())
+        }
+    }
+
+    #[module(imports = [PressModule], providers = [NoticesSeeder])]
+    pub(super) struct NoticesModule;
+}
+
 #[seeder]
 struct LabelsSeeder;
 
@@ -292,4 +334,46 @@ async fn a_row_deleted_is_not_given_back() {
         lab.is("(SELECT count(*) FROM press.post WHERE deleted_at IS NULL) = 6")
             .await
     );
+}
+
+#[tokio::test]
+async fn a_row_found_again_in_another_tenant_is_refused() {
+    let mut lab = Lab::holding(press()).await;
+    lab.wrote::<PostsModule>().await;
+    let (post, _) = lab.titles().await.swap_remove(1);
+    let other = "SELECT o.id FROM press.org o JOIN press.post p ON p.org_id <> o.id WHERE p.id =";
+    let (org,): (Uuid,) = lab.rows(&format!("{other} '{post}'")).await.swap_remove(0);
+    for (table, id, factory) in [
+        ("post", format!("'{post}'"), "PostFactory"),
+        (
+            "user",
+            format!("(SELECT author_id FROM press.post WHERE id = '{post}')"),
+            "UserFactory",
+        ),
+    ] {
+        lab.execute(&format!(
+            "UPDATE press.{table} SET org_id = '{org}' WHERE id = {id}"
+        ))
+        .await;
+        let refused = lab.unseeded::<PostsModule>().await;
+        let why = format!(
+            "`{factory}` makes rows of one tenant, and one that a run before made is now of another"
+        );
+        assert!(refused.contains(&why), "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn a_row_of_no_tenant_is_of_every_one_until_it_moves() {
+    let mut lab = Lab::holding(press()).await;
+    lab.execute(
+        "CREATE TABLE notice (id uuid PRIMARY KEY, org_id uuid REFERENCES press.org,
+            follows_id uuid REFERENCES notice)",
+    )
+    .await;
+    assert_eq!(lab.wrote::<notices::NoticesModule>().await, 3);
+    assert_eq!(lab.wrote::<notices::NoticesModule>().await, 0);
+    lab.execute("UPDATE notice SET org_id = NULL").await;
+    let refused = lab.unseeded::<notices::NoticesModule>().await;
+    assert!(refused.contains("is now of another"), "{refused}");
 }

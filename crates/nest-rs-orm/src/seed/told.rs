@@ -103,28 +103,18 @@ impl<E: Entity> Told<E> {
             }
         }
         for among in &self.among {
-            let name = among.entity.name;
-            if among.columns.is_empty() {
-                return Err(self.refused(format_args!("is to choose a `{name}` among none")));
-            }
             if !among.tenants().all(|tenant| agrees(agreed, tenant)) {
+                let name = among.entity.name;
                 return Err(self.of_two(format_args!("a `{name}` of `.among` is of another")));
             }
         }
         Ok(true)
     }
 
-    /// Start a call that makes `count` rows, none being no call, once all it was told is found to
-    /// agree.
-    pub fn begin(
-        mut self,
-        count: usize,
-        graph: &mut Graph,
-    ) -> Result<Option<Making<'_, E>>, RepoError> {
+    /// Start a call that makes `count` rows, once all it was told is found to agree. One of none is
+    /// counted as any other, and so are those of its parents: a count raised moves no other row.
+    pub fn begin(mut self, count: usize, graph: &mut Graph) -> Result<Making<'_, E>, RepoError> {
         let call = Call::on(&E::info().table);
-        if count == 0 {
-            return Ok(None);
-        }
         if count > MOST {
             return Err(self.refused("makes a million rows a call at most"));
         }
@@ -137,15 +127,16 @@ impl<E: Entity> Told<E> {
             return Err(self.of_two(format_args!("it is told to make them of another")));
         }
         let outside = graph.among.len();
-        graph.among.append(&mut self.among);
+        let among = self.among.drain(..);
+        graph.among.extend(among.map(|held| (held, false)));
         graph.depth += 1;
-        Ok(Some(Making {
+        Ok(Making {
             told: self,
             count,
             graph,
             outside,
             call,
             pointed: Vec::new(),
-        }))
+        })
     }
 }

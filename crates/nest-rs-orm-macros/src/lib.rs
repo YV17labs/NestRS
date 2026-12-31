@@ -347,8 +347,9 @@ pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
 /// The attribute names those a row cannot be without, six at most. Each is, in this order: what `.set`
 /// says, by the relation or by its key, one for every row; one of `.among`, in turn; one its factory
 /// makes, for each row its own. A row that says nothing of a parent's key is given it. A relation the
-/// attribute leaves out is a state's to say, `self.set(Post::editor, UserFactory::new())`, and a key
-/// said of it by hand is written as it stands: no row is read.
+/// attribute leaves out is a state's to say, `self.set(Post::editor, UserFactory::new())`, and the row
+/// that a key said of it by hand points to is looked up. Rows of `.among` that none points to are
+/// refused.
 ///
 /// The rows of a call and all their parents are of one tenant: the one said by `.set` on its column, by
 /// a row, a factory or an `.among` given, else that of the first parent. Whatever is of another is
@@ -369,7 +370,8 @@ pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
 /// The name of the seeder stands for the path of the test, and ends each `email`, `user_name` and
 /// `slug` made up. Run again, it leaves a row there as it is: one is found by its key where each row of
 /// the call says it whole, else by the first `unique` that each says with no null. A call that says
-/// neither is refused, since each run would add its rows again, and one deleted since fails the seeder.
+/// neither is refused, since each run would add its rows again. A row deleted since fails the seeder, and
+/// so does one that is now of another tenant.
 #[proc_macro_attribute]
 pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(factory::factory(args.into(), input.into())).into()

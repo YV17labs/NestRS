@@ -50,6 +50,6 @@ impl<E: Entity, T: Entity, F: Factory<T>> FactorySettable<E, F, AsFactory>
     for Relation<E, BelongsTo<T>>
 {
     fn tell(self, value: F, told: &mut Told<E>) {
-        told.give(self.info(), Given::by(value, 1));
+        told.give(self.info(), Given::by(value));
     }
 }

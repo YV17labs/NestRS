@@ -17,16 +17,18 @@ pub(super) struct Held {
     pub(super) columns: Arc<[Changeset]>,
 }
 
+/// What `row` holds in its columns.
+pub(super) fn columns<T: Entity>(row: &T) -> Changeset {
+    let mut columns = Changeset::default();
+    row.write(&mut columns);
+    columns
+}
+
 impl Held {
     pub(super) fn of<T: Entity>(rows: Vec<T>) -> Self {
-        let columns = rows.iter().map(|row| {
-            let mut columns = Changeset::default();
-            row.write(&mut columns);
-            columns
-        });
         Self {
             entity: T::info(),
-            columns: columns.collect(),
+            columns: rows.iter().map(columns).collect(),
             rows: Arc::new(rows),
         }
     }

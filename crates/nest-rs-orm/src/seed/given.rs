@@ -18,39 +18,39 @@ pub(super) enum Given {
     Factory(Box<dyn MakesRows>),
 }
 
-/// A factory of whichever entity, and how many rows it makes.
+/// A factory of whichever entity.
 pub(super) trait MakesRows: Send {
     /// [`Told::agree`](super::told::Told::agree).
     fn agree(&self, agreed: &mut Option<Value>) -> Result<bool, RepoError>;
 
-    /// Its rows, inserted.
-    fn made<'g>(self: Box<Self>, graph: &'g mut Graph) -> BoxFuture<'g, Result<Held, RepoError>>;
+    /// `count` of its rows, inserted.
+    fn made<'g>(
+        self: Box<Self>,
+        count: usize,
+        graph: &'g mut Graph,
+    ) -> BoxFuture<'g, Result<Held, RepoError>>;
 }
 
-/// `count` rows of a `T`, which `factory` makes.
-struct Made<F, T> {
-    factory: F,
-    count: usize,
-    of: PhantomData<fn() -> T>,
-}
+/// The rows of a `T` that a factory makes.
+struct Made<F, T>(F, PhantomData<fn() -> T>);
 
 impl Given {
-    /// `count` rows that `factory` makes.
-    pub(super) fn by<T: Entity>(factory: impl Factory<T>, count: usize) -> Self {
-        Self::Factory(Box::new(Made {
-            factory,
-            count,
-            of: PhantomData,
-        }))
+    /// What `factory` makes.
+    pub(super) fn by<T: Entity>(factory: impl Factory<T>) -> Self {
+        Self::Factory(Box::new(Made(factory, PhantomData)))
     }
 }
 
 impl<T: Entity, F: Factory<T>> MakesRows for Made<F, T> {
     fn agree(&self, agreed: &mut Option<Value>) -> Result<bool, RepoError> {
-        self.factory.told().agree(agreed)
+        self.0.told().agree(agreed)
     }
 
-    fn made<'g>(self: Box<Self>, graph: &'g mut Graph) -> BoxFuture<'g, Result<Held, RepoError>> {
-        Box::pin(async move { Ok(Held::of(self.factory.made(self.count, graph).await?)) })
+    fn made<'g>(
+        self: Box<Self>,
+        count: usize,
+        graph: &'g mut Graph,
+    ) -> BoxFuture<'g, Result<Held, RepoError>> {
+        Box::pin(async move { Ok(Held::of(self.0.made(count, graph).await?)) })
     }
 }

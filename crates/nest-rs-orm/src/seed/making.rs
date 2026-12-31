@@ -1,17 +1,17 @@
 //! [`Making`] — one call of a factory.
 
-use std::{iter, mem};
+use std::{iter, mem, slice};
 
 use nest_rs_database::__private::{
     BelongsTo, Changeset, ColumnName, Criteria, Entity, IntoNewRow as _, NewRow, Relation,
-    RelationInfo, SqlType, Value,
+    RelationInfo, RowFilter, RowReader, SqlType, Statement, UnitTurn, Value,
 };
 
 use super::factory::Factory;
 use super::fake::Fake;
 use super::given::Given;
-use super::graph::{Graph, agrees, agrees_by, alike, is_of_tenant, tenant_of};
-use super::held::Held;
+use super::graph::{Graph, agrees, agrees_by, alike, is_of, is_of_tenant, tenant_of};
+use super::held::{Held, columns};
 use super::parents::Parents;
 use super::row_seed::{Call, RowSeed};
 use super::told::{Each, Told};
@@ -64,6 +64,53 @@ impl<E: Entity> Making<'_, E> {
         Ok(())
     }
 
+    /// The same of the relations the attribute leaves out, where nothing says yet whose the rows are.
+    pub async fn find_others(&mut self) -> Result<(), RepoError> {
+        if self.graph.tenant.is_some() {
+            return Ok(());
+        }
+        let said = self.told.said.clone();
+        self.agree_by_key(slice::from_ref(&said)).await
+    }
+
+    /// That those `rows` point to by a key said by hand are of their tenant.
+    async fn agree_by_key(&mut self, rows: &[Changeset]) -> Result<(), RepoError> {
+        let entity = E::info();
+        for relation in entity.relations {
+            let target = (relation.target)();
+            let Some(tenant) = tenant_of(target) else {
+                continue;
+            };
+            let mut pointed = self.pointed.iter().map(|(relation, _)| relation);
+            if is_of_tenant::<E>(relation)
+                || self.told.gives(relation)
+                || pointed.any(|other| other.key == relation.key)
+            {
+                continue;
+            }
+            let key = entity.columns[relation.key].name;
+            let keys = rows.iter().filter_map(|row| row.value(key).cloned());
+            let mut keys: Vec<Value> = keys.collect();
+            keys.dedup_by(|one, other| alike(one, other));
+            if keys.is_empty() {
+                continue;
+            }
+            // One that is not there is refused by the insert.
+            let mut asked = Criteria::new();
+            asked.one_of(relation.found_by(), keys);
+            let asked = Statement::rows(target, RowFilter::unscoped(), asked);
+            let mut turn = UnitTurn::to_read().await?;
+            let tenant = |row: &mut RowReader<'_>| Ok(row.held(tenant).cloned());
+            for tenant in turn.lease().await?.answered(asked, tenant).await? {
+                let tenant = tenant.filter(|tenant| !matches!(tenant, Value::Null(_)));
+                if !agrees(&mut self.graph.tenant, tenant.as_ref()) {
+                    return Err(self.told.points_elsewhere(relation));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// What its rows point to by `relation`: the row given or found, those of `.among`, or one that
     /// `new` makes for each.
     pub async fn parents<T: Entity, F: Factory<T>>(
@@ -79,35 +126,40 @@ impl<E: Entity> Making<'_, E> {
             .extract_if(.., |(given, _)| given.key == relation.key)
             .next();
         let one = given.is_some() || is_of_tenant::<E>(relation);
-        let held = match (given, self.graph.among(T::info().id)) {
-            (Some((_, given)), _) => self.had(relation, given).await?,
-            (None, Some(among)) => among.clone(),
-            (None, None) => {
-                let made = Given::by(new(), if one { 1 } else { self.count });
-                self.had(relation, made).await?
-            }
+        let count = if one { self.count.min(1) } else { self.count };
+        let held = match given {
+            Some((_, given)) => self.had(relation, given, count).await?,
+            None => match self.graph.among(T::info().id) {
+                Some(among) => among,
+                None => self.had(relation, Given::by(new()), count).await?,
+            },
         };
-        let count = if one { 1 } else { held.columns.len() };
+        let count = count.min(held.columns.len());
+        if count == 0 && self.count > 0 {
+            let why = format_args!("is to choose a `{}` among none", T::info().name);
+            return Err(self.told.refused(why));
+        }
         self.point(relation, &held, count)?;
         Ok(Parents::new(held.rows()?, count))
     }
 
-    /// The rows that `given` is, or that it makes.
+    /// The row that `given` is, or the `count` it makes.
     async fn had(
         &mut self,
         relation: &'static RelationInfo,
         given: Given,
+        count: usize,
     ) -> Result<Held, RepoError> {
         let factory = match given {
             Given::Row(row) => return Ok(row),
             Given::Factory(factory) => factory,
         };
         if !is_of_tenant::<E>(relation) {
-            return factory.made(self.graph).await;
+            return factory.made(count, self.graph).await;
         }
         // Whose the tenants themselves are is another question.
         let agreed = self.graph.tenant.take();
-        let made = factory.made(self.graph).await;
+        let made = factory.made(count, self.graph).await;
         self.graph.tenant = agreed;
         made
     }
@@ -123,7 +175,7 @@ impl<E: Entity> Making<'_, E> {
             return Err(self.told.points_elsewhere(relation));
         }
         let found_by = relation.found_by().name;
-        let keys = held.columns[..count].iter();
+        let keys = held.columns.iter().take(count);
         let keys = keys.map(|row| row.value(found_by).cloned());
         let keys: Option<Vec<Value>> = keys.collect();
         let keys = keys.ok_or_else(|| relation.missing(E::info()))?;
@@ -138,9 +190,19 @@ impl<E: Entity> Making<'_, E> {
         define: impl Fn(usize, &mut Fake) -> Changeset + Send,
     ) -> Result<Vec<E>, RepoError> {
         // Those by a relation the attribute leaves out.
+        let one = self.count.min(1);
         for (relation, given) in mem::take(&mut self.told.given) {
-            let held = self.had(relation, given).await?;
-            self.point(relation, &held, 1)?;
+            let held = self.had(relation, given, one).await?;
+            self.point(relation, &held, one)?;
+        }
+        let mut among = self.graph.among.drain(self.outside..);
+        let unused = among.find(|(_, chosen)| !chosen && self.count > 0);
+        drop(among);
+        if let Some((unused, _)) = unused {
+            return Err(self.told.refused(format_args!(
+                "is to choose a `{}` among some, and no parent left to it is one",
+                unused.entity.name
+            )));
         }
         let mut rows = Vec::with_capacity(self.count);
         for place in 0..self.count {
@@ -148,8 +210,8 @@ impl<E: Entity> Making<'_, E> {
             let row = define(place, &mut Fake::of(&seed));
             rows.push(self.filled(row, place, &seed)?);
         }
+        self.agree_by_key(&rows).await?;
         let key = self.found_again_by(&rows)?;
-        self.graph.among.truncate(self.outside);
         self.graph.depth -= 1;
         let rows = rows.into_iter().map(NewRow::<E, ()>::of);
         let rows = Repo::<E>::unscoped().insert_many(rows);
@@ -157,7 +219,16 @@ impl<E: Entity> Making<'_, E> {
             return rows.await;
         };
         let rows = RepoInsertManyOrExisting::by(rows, key, true).await?;
-        Ok(rows.into_iter().map(Insertion::row).collect())
+        let rows: Vec<E> = rows.into_iter().map(Insertion::row).collect();
+        let entity = E::info();
+        if let Some(tenant) = tenant_of(entity).map(|place| entity.columns[place].name) {
+            let mut held = rows.iter().map(columns);
+            if !held.all(|row| is_of(&mut self.graph.tenant, row.value(tenant))) {
+                let why = "one that a run before made is now of another";
+                return Err(self.told.of_two(why));
+            }
+        }
+        Ok(rows)
     }
 
     /// What a later run of the seeder that makes `rows` finds each of them again by: their key where
@@ -245,11 +316,7 @@ impl<E: Entity> Making<'_, E> {
         };
         let (name, column) = (entity.name, entity.columns[tenant].name);
         let said = row.value(column);
-        // One said to be of none is, where nothing says otherwise.
-        let alike = match said {
-            Some(_) => agrees(&mut self.graph.tenant, said),
-            None => self.graph.tenant.is_none(),
-        };
+        let alike = is_of(&mut self.graph.tenant, said);
         if !row.gives(column) {
             return Err(self.told.refused(format_args!(
                 "cannot say the `{column}` of its rows: write `.set({name}::{column}, …)`, or give it \

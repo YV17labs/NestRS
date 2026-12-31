@@ -12,17 +12,19 @@ use super::held::Held;
 pub struct Graph {
     /// The one all their rows are of, once a row or a call says it.
     pub(super) tenant: Option<Value>,
-    /// The rows of each `.among`, the nearest call's last.
-    pub(super) among: Vec<Held>,
+    /// The rows of each `.among`, the nearest call's last, and whether a call chose among them.
+    pub(super) among: Vec<(Held, bool)>,
     /// How many of them wait for the one that runs.
     pub(super) depth: usize,
 }
 
 impl Graph {
     /// The rows of `entity` to choose among, where a call said some.
-    pub(super) fn among(&self, entity: TypeId) -> Option<&Held> {
-        let mut nearest = self.among.iter().rev();
-        nearest.find(|held| held.entity.id == entity)
+    pub(super) fn among(&mut self, entity: TypeId) -> Option<Held> {
+        let mut nearest = self.among.iter_mut().rev();
+        let (held, chosen) = nearest.find(|(held, _)| held.entity.id == entity)?;
+        *chosen = true;
+        Some(held.clone())
     }
 }
 
@@ -40,6 +42,14 @@ pub(super) fn agrees(agreed: &mut Option<Value>, tenant: Option<&Value>) -> bool
             true
         }
         (_, None) => true,
+    }
+}
+
+/// The same of a row, which one that says none is not `agreed` to be of where some is.
+pub(super) fn is_of(agreed: &mut Option<Value>, said: Option<&Value>) -> bool {
+    match said {
+        Some(_) => agrees(agreed, said),
+        None => agreed.is_none(),
     }
 }
 
@@ -61,7 +71,13 @@ pub(super) fn agrees_by<E: Entity>(
     agreed: &mut Option<Value>,
 ) -> bool {
     match is_of_tenant::<E>(relation) {
-        true => agrees(agreed, held.columns[0].value(relation.found_by().name)),
+        true => {
+            let first = held.columns.first();
+            agrees(
+                agreed,
+                first.and_then(|row| row.value(relation.found_by().name)),
+            )
+        }
         false => held.tenants().all(|tenant| agrees(agreed, tenant)),
     }
 }

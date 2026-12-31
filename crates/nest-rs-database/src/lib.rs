@@ -129,6 +129,7 @@ mod expression;
 mod field;
 #[cfg(feature = "postgres")]
 mod finite;
+mod held_work;
 #[cfg(feature = "postgres")]
 mod indicator;
 #[cfg(feature = "postgres")]
@@ -212,6 +213,8 @@ mod stored_on_graphql;
 #[cfg(feature = "postgres")]
 mod subject;
 #[cfg(feature = "postgres")]
+mod subquery;
+#[cfg(feature = "postgres")]
 mod table;
 #[cfg(feature = "postgres")]
 mod table_shape;
@@ -226,6 +229,8 @@ mod time;
 mod timestamp;
 mod truth;
 #[cfg(feature = "postgres")]
+mod union_row;
+#[cfg(feature = "postgres")]
 mod unique_key;
 mod unit;
 #[cfg(feature = "postgres")]
@@ -236,7 +241,7 @@ mod unit_pool;
 mod unit_transaction;
 #[cfg(feature = "postgres")]
 mod unit_turn;
-mod unseen_commits;
+mod unseen_commit;
 #[cfg(feature = "postgres")]
 mod url;
 #[cfg(feature = "postgres")]
@@ -256,11 +261,13 @@ pub use executor::{
     Deferred, Executor, ExecutorScope, HeldPool, HeldTransaction, Holds, after_commit,
     current_executor, current_executor_scope,
 };
+pub use held_work::wait_for_held_work;
 pub use outbox::{ClaimedRecord, Outbox, OutboxClaim, OutboxKept, OutboxRecord, OutboxStore};
 pub use unit::{
     BACKEND_REMEDY, JobRef, OpenUnit, Settlement, TransactionPolicy, UnitOfWork, UnitSpec,
     current_unit_of_work, provide_unit_of_work, run_unit,
 };
+pub use unseen_commit::UnseenCommit;
 
 #[doc(hidden)]
 pub mod __private {
@@ -272,11 +279,12 @@ pub mod __private {
         AnswersApart, InstalledSavepoint, SettlingSavepoint, answered_apart, answering_apart,
         installed_scope, with_executor, with_job_executor, with_request_executor,
     };
+    pub use crate::held_work::giving_up;
     #[cfg(feature = "postgres")]
     pub use crate::readable_rows::readable;
     pub use crate::truth::Truth;
-    pub use crate::unit::run_unit_bounded;
-    pub use crate::unseen_commits::UnseenCommits;
+    pub use crate::unit::{current_unit, run_unit_bounded};
+    pub use crate::unseen_commit::{Unseen, unheard, watched};
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;
 
@@ -290,7 +298,7 @@ pub mod __private {
         column_list::ColumnList,
         column_name::ColumnName,
         column_size::ColumnSize,
-        comparison::{Bounds, Compared, Containing, Given},
+        comparison::{Bounds, Compared, Containing, Given, OneValue, Values},
         condition::{Condition, Unequal},
         config::{DatabaseConfig, Pooler},
         criteria::Criteria,
@@ -309,7 +317,7 @@ pub mod __private {
             written_at,
         },
         erased_condition::ErasedCondition,
-        expression::{Expression, generated},
+        expression::{Expr, Expression, generated},
         field::{
             Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed,
             left_to_its_table, member, place,
@@ -352,12 +360,14 @@ pub mod __private {
         statement::Statement,
         stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
         subject::Subject,
+        subquery::{OfCaller, Subquery},
         table::Table,
         table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape},
         tenanted::Tenanted,
         text::TextError,
         time::Time,
         timestamp::Timestamp,
+        union_row::{UnionRow, UnionValue},
         unique_key::UniqueKey,
         unit_of_work::DatabaseUnitOfWork,
         unit_turn::UnitTurn,

@@ -21,9 +21,9 @@ use super::standing::StandingTable;
 pub struct Question {
     pub(super) said: String,
     pub(super) ways: Vec<Way>,
-    /// The words of an answer that says one of many, each no better than those before it, and what
-    /// it does.
-    pub(super) more: Option<(String, String)>,
+    /// Those no better than the others and too many to list: each renames a table, which is named
+    /// alone.
+    pub(super) more: Vec<Way>,
 }
 
 /// The answers that settle a question together, and what they make of it.
@@ -38,6 +38,61 @@ impl Question {
     pub fn ways(&self) -> impl Iterator<Item = &[Answer]> {
         self.ways.iter().map(|way| &way.answers[..])
     }
+
+    /// It as a person is asked it on their terminal: each way listed has its number.
+    pub(super) fn asked(&self) -> String {
+        self.written(|number| {
+            number.map_or_else(|| " ".repeat(5), |number| format!("{number:>3}  "))
+        })
+    }
+
+    /// What may be typed there.
+    pub(super) fn takes(&self) -> String {
+        let numbers = match self.ways.len() {
+            1 => "1".to_owned(),
+            several => format!("1 to {several}"),
+        };
+        let or = if self.more.is_empty() {
+            ""
+        } else {
+            ", or the name of another table"
+        };
+        format!("{numbers}{or}")
+    }
+
+    /// The answers of what was `typed` there: a number listed, or the name of another table.
+    pub(super) fn chosen(&self, typed: &str) -> Option<&[Answer]> {
+        let number = typed.parse::<usize>().ok();
+        let listed = number.and_then(|number| self.ways.get(number.checked_sub(1)?));
+        let named = |way: &&Way| way.renamed() == Some(typed);
+        let way = listed.or_else(|| self.more.iter().find(named))?;
+        Some(&way.answers)
+    }
+
+    /// Its lines, each way after what `opens` one of its number, none for the one that says one of
+    /// many.
+    fn written(&self, opens: impl Fn(Option<usize>) -> String) -> String {
+        let ways = (1..).zip(&self.ways);
+        let ways = ways.map(|(number, way)| (Some(number), typed(&way.answers), way.does.clone()));
+        let mut ways: Vec<_> = ways.collect();
+        if let [Way { answers, .. }, ..] = &self.more[..]
+            && let [Answer::Rename(_, new)] = &answers[..]
+        {
+            let tables: Vec<_> = self.more.iter().filter_map(Way::renamed).collect();
+            let does = format!("the same, for one of {}", tables.join(", "));
+            ways.insert(
+                ways.len() - 1,
+                (None, format!("--rename <table>={new}"), does),
+            );
+        }
+        let wide = ways.iter().map(|(_, typed, _)| typed.chars().count()).max();
+        let wide = wide.unwrap_or_default();
+        let ways = ways.into_iter().map(|(number, typed, does)| {
+            format!("\n{}{typed:<wide$}   {}", opens(number), LineSafe(&does))
+        });
+        let ways: String = ways.collect();
+        format!("{}. One of:{ways}", LineSafe(&self.said))
+    }
 }
 
 impl Way {
@@ -45,6 +100,14 @@ impl Way {
         Self {
             answers: answers.into(),
             does: does.into(),
+        }
+    }
+
+    /// What it renames, where that is all it does.
+    fn renamed(&self) -> Option<&str> {
+        match &self.answers[..] {
+            [Answer::Rename(old, _)] => Some(old),
+            _ => None,
         }
     }
 }
@@ -59,18 +122,7 @@ pub(super) fn kept(questions: &[Question]) -> Vec<Answer> {
 
 impl fmt::Display for Question {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}. One of:", LineSafe(&self.said))?;
-        let ways = self.ways.iter().map(|way| (typed(&way.answers), &way.does));
-        let mut ways: Vec<_> = ways.collect();
-        if let Some((typed, does)) = &self.more {
-            ways.insert(ways.len() - 1, (typed.clone(), does));
-        }
-        let wide = ways.iter().map(|(typed, _)| typed.chars().count()).max();
-        let wide = wide.unwrap_or_default();
-        for (typed, does) in ways {
-            write!(f, "\n    {typed:<wide$}   {}", LineSafe(does))?;
-        }
-        Ok(())
+        f.write_str(&self.written(|_| " ".repeat(4)))
     }
 }
 
@@ -141,34 +193,25 @@ impl Asking<'_> {
             };
             let mut old: Vec<_> = unsaid.iter().map(|table| (shared(table), table)).collect();
             old.sort_by_key(|(shared, _)| Reverse(*shared));
-            let more = old.split_off(LISTED.min(old.len()));
             let of = Object::Table(new.clone());
             let named = of.said(self.reading);
-            let mut ways: Vec<_> = old
-                .into_iter()
-                .map(|(shared, table)| {
-                    let new_place = match new.schema == table.name.schema {
-                        true => "under its new name",
-                        false => "in its new schema",
-                    };
-                    let does = format!(
-                        "the same table, {new_place}: {shared} of its {} columns {} there",
-                        table.columns.len(),
-                        if shared == 1 { "is" } else { "are" }
-                    );
-                    let old = Object::Table(table.name.clone()).said(self.reading);
-                    Way::new([Answer::Rename(old, beside(&table.name, &new))], does)
-                })
-                .collect();
-            let does = "it is made, and each other table stays, with its rows";
-            ways.push(Way::new([Answer::New(named.clone())], does));
-            let more = more.into_iter();
-            let more = more.map(|(_, table)| Object::Table(table.name.clone()).said(self.reading));
-            let more: Vec<_> = more.collect();
-            let more = (!more.is_empty()).then(|| {
-                let does = format!("the same, for one of {}", more.join(", "));
-                (format!("--rename <table>={named}"), does)
+            let ways = old.into_iter().map(|(shared, table)| {
+                let new_place = match new.schema == table.name.schema {
+                    true => "under its new name",
+                    false => "in its new schema",
+                };
+                let does = format!(
+                    "the same table, {new_place}: {shared} of its {} columns {} there",
+                    table.columns.len(),
+                    if shared == 1 { "is" } else { "are" }
+                );
+                let old = Object::Table(table.name.clone()).said(self.reading);
+                Way::new([Answer::Rename(old, beside(&table.name, &new))], does)
             });
+            let mut ways: Vec<_> = ways.collect();
+            let more = ways.split_off(LISTED.min(ways.len()));
+            let does = "it is made, and each other table stays, with its rows";
+            ways.push(Way::new([Answer::New(named)], does));
             let said =
                 format!("{entity} has no table: one of these is it, renamed, or it is a new one");
             (of, Question { said, ways, more })
@@ -333,7 +376,7 @@ impl Asking<'_> {
             let does = format!("{LEAVES}, and is made again, computed");
             let drop = Way::new([Answer::Drop(old)], does);
             let ways = keep.into_iter().chain([drop]).collect();
-            let more = None;
+            let more = Vec::new();
             asked.push((of, Question { said, ways, more }));
         }
         asked
@@ -383,7 +426,7 @@ fn question(
     Question {
         said,
         ways: renames.into_iter().chain(left).collect(),
-        more: None,
+        more: Vec::new(),
     }
 }
 
@@ -402,5 +445,52 @@ fn beside(old: &Name, new: &Name) -> String {
     match old.schema == new.schema {
         true => new.name.clone(),
         false => new.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_listed_or_the_name_of_another_table_is_an_answer_and_nothing_else_is() {
+        let rename = |old: &str| Way::new([Answer::Rename(old.into(), "badge".into())], "the same");
+        let new = Answer::New("badge".into());
+        let one = Question {
+            said: "Badge has no table".into(),
+            ways: vec![
+                rename("a"),
+                rename("2"),
+                Way::new([new.clone()], "it is made"),
+            ],
+            more: ["3", "7", "legacy.old"].map(rename).into(),
+        };
+        assert_eq!(
+            one.asked(),
+            "Badge has no table. One of:
+  1  --rename a=badge         the same
+  2  --rename 2=badge         the same
+     --rename <table>=badge   the same, for one of 3, 7, legacy.old
+  3  --new badge              it is made"
+        );
+        assert_eq!(one.takes(), "1 to 3, or the name of another table");
+        let renamed = |old: &str| Some(Answer::Rename(old.into(), "badge".into()));
+        for (typed, answer) in [
+            ("1", renamed("a")),
+            ("2", renamed("2")),
+            // A table whose name is a number listed is answered with its flag.
+            ("3", Some(new)),
+            ("7", renamed("7")),
+            ("legacy.old", renamed("legacy.old")),
+            ("a", None),
+            ("0", None),
+            ("4", None),
+            ("-1", None),
+            ("", None),
+            ("old", None),
+        ] {
+            let chosen = one.chosen(typed).map(|answers| answers[0].clone());
+            assert_eq!(chosen, answer, "{typed:?}");
+        }
     }
 }

@@ -93,6 +93,13 @@ const POLICIES: &[(&str, Rules)] = &[
             .when(Post::author.has(Author::banned.eq(true)));
         rules.cannot(Read, Author).when(Author::posts.exists());
     }),
+    ("a select", |rules| {
+        let banned = Repo::<Author>::unscoped().filter(Author::banned.eq(true));
+        rules.can(Read, (Author, Comment));
+        rules
+            .can(Read, Post)
+            .when(Post::author_id.not_in(banned.select(Author::id)));
+    }),
     ("a text and an order of texts", |rules| {
         rules
             .can(Read, Post)
@@ -151,6 +158,8 @@ const WAYS: &[(&str, [&[bool]; 2])] = &[
     ("joined", [&[true], &[]]),
     ("beside its author", [&[true], &[]]),
     ("loaded", [&[true], &[]]),
+    ("united", [&[true, true], &[]]),
+    ("united with another's", [&[true; 3], &[false; 2]]),
     ("found by its key", [&[true], &[false]]),
     ("found deleted", [&[true], &[false]]),
     ("locked", [&[true], &[false]]),
@@ -195,6 +204,16 @@ async fn held(way: &str, author: i64) -> Result<Vec<Post>, RepoError> {
         "loaded" => {
             let loaded = Repo::load(authors().all().await?, Author::posts).await?;
             return Ok(loaded.into_iter().flat_map(|(_, posts)| posts).collect());
+        }
+        "united" => {
+            let read = || Repo::<Post>::scoped(Read).filter(Post::id.eq(live));
+            return read().union_all(read()).all().await;
+        }
+        "united with another's" => {
+            let everyones = Repo::<Post>::unscoped().filter(Post::id.eq(live));
+            let read = Repo::<Post>::scoped(Read).filter(Post::id.eq(live));
+            let united = read.union_all(to_change().filter(Post::id.eq(live)));
+            return united.union_all(everyones).all().await;
         }
         "found by its key" => to_change().find_by_id(live).await?,
         "found deleted" => Repo::with_tombstones(Update).find_by_id(deleted).await?,

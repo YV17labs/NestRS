@@ -84,15 +84,14 @@ async fn a_row_a_bounded_relation_chose_is_asked_what_it_asked_again() {
     let [held, read] = [held.await, read.await].map(|written| {
         let written = unqualified(written.expect("a statement").text());
         let (reached, chosen) = written.split_once(" AS t4 WHERE ").expect("those chosen");
-        let shield = r#"AND CASE WHEN t1."deleted_at" IS NULL AND t1."org_id" = $2::int8 THEN EX"#;
+        let shield = r#"AND CASE WHEN t1."deleted_at" IS NULL AND t1."org_id" = $2::int8 THEN "#;
         assert!(reached.contains(shield), "{reached}");
         chosen.to_owned()
     });
     let one_of_them = r#"t4."id" = t1."id" AND t2."deleted_at" IS NULL AND t2."org_id" = $8::int8 AND t2."id" = $9::int8"#;
     assert_eq!(read, format!("{one_of_them}) END"));
-    let again =
-        r#"t1."author_id" = t2."id" AND (t1."title" = $10::text AND (100 / t1."id") > $11::int8)"#;
-    let ends = r#") IS TRUE END ORDER BY t1."id" ASC FOR NO KEY UPDATE"#;
+    let again = r#"t1."author_id" = t2."id") IS TRUE AND (t1."title" = $10::text AND (100 / t1."id") > $11::int8)"#;
+    let ends = r#") END ORDER BY t1."id" ASC FOR NO KEY UPDATE"#;
     assert_eq!(held, format!("{one_of_them} AND {again}{ends}"));
 }
 

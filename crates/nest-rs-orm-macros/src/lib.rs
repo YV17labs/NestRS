@@ -17,6 +17,7 @@ mod inverse;
 mod literal;
 mod migrations;
 mod relation;
+mod seeder;
 
 /// Declares a table by the struct its rows are read into: each field is a column, and
 /// its type says what the column holds, an `Option` where it may be null. One whose type is a
@@ -67,7 +68,10 @@ mod relation;
 /// - `tenant` — the row belongs to the tenant this column names, which an insert leaves out as
 ///   one `granted`: a rule written on that tenant reaches its rows alone. A row has one.
 /// - `generated` — the database computes the column: it is read, never written, so it is
-///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`).
+///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`). Its table
+///   stores it, unless `generated = virtual`, which computes it as it is read: that may fail, on a
+///   row the statement would leave out too, so what asks of it finds no row by an index, and it is
+///   neither `unique`, `index` nor the key of anything.
 /// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
 /// - `length = 200` — the column is a `varchar(200)`, where the field is kept as a text: a
 ///   `String`, a `Secret<String>`, a `#[column_type(String)]`, an enum kept as one. It counts
@@ -301,9 +305,29 @@ pub fn migrations(input: TokenStream) -> TokenStream {
         reason = "cargo's own variable, naming the crate being compiled"
     )]
     let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+    let variable = ::nest_rs_codegen::__private::unfinished_variable();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "what `nestrs` sets on the cargo it runs, for this crate to compile by"
+    )]
+    let lists_unfinished = std::env::var_os(&variable).is_some();
     ::nest_rs_codegen::reroot(migrations::migrations(
         input.into(),
         &Path::new(&folder).join("sql"),
+        &variable,
+        lists_unfinished,
     ))
     .into()
+}
+
+/// Marks a provider that writes rows: `#[seeder] pub struct PostsSeeder;`, whose
+/// `impl Seeder for PostsSeeder` says which.
+///
+/// It takes what it needs by `#[inject]`, as an `#[injectable]` does, and runs where a module that
+/// the `seed` binary's own reaches lists it, in the order of that list: a word on the command
+/// line calls it by its name in snake case, less `Seeder`, `posts` here.
+/// `nest_rs_orm::__private::seed` runs it, and shows a whole binary.
+#[proc_macro_attribute]
+pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(seeder::seeder(args.into(), input.into())).into()
 }

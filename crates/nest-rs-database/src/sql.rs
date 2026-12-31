@@ -35,7 +35,7 @@ pub(crate) fn quoted(name: &str) -> String {
 }
 
 /// The row a column is read off.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Row {
     /// The one of the `n`th table the statement names, its own being the first.
     Of(usize),
@@ -81,6 +81,8 @@ impl fmt::Display for Selected<'_> {
 enum Voice {
     /// What a caller asks for, or an app of everyone's rows.
     Asked,
+    /// The same, and what a write of many finds its rows by.
+    Finds,
     /// A rule's, where they would open more of its rows.
     Opens,
     /// A rule's, under a `!` or a denial, where they would bar more of them.
@@ -106,6 +108,8 @@ pub(crate) struct Sql {
     unsaid: Option<Vec<&'static ColumnInfo>>,
     /// Whether the rows it finds are locked, as a write's are.
     locks: bool,
+    /// The row whose groups are asked for.
+    grouped: Option<Row>,
 }
 
 const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and this \
@@ -133,6 +137,7 @@ impl Sql {
             voice: Voice::Asked,
             unsaid: None,
             locks: kind == Kind::Write,
+            grouped: None,
         }
     }
 
@@ -170,6 +175,11 @@ impl Sql {
         self.bound.read_for = Some(read);
     }
 
+    /// Say that it answers how many rows it wrote, before anything else.
+    pub(crate) fn tallied(&mut self) {
+        self.bound.tallied = true;
+    }
+
     /// How many values each row it answers holds so far.
     pub(crate) fn width(&self) -> usize {
         self.bound.answers().count()
@@ -196,6 +206,11 @@ impl Sql {
         if let Some(name) = by.plain() {
             return self.reads_column(entity, entity.place(name));
         }
+        self.computed(by, sql);
+    }
+
+    /// Write what `by` is, a `sql`, one value more of what it answers.
+    pub(crate) fn computed(&mut self, by: Expr, sql: SqlType) {
         self.joint();
         let from = self.text.len();
         let cast = !sql.cast().is_empty();
@@ -351,6 +366,18 @@ impl Sql {
         self.row = around;
     }
 
+    /// What `write` writes, what is asked of the row read here being asked of its groups.
+    pub(crate) fn groups(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = self.grouped.replace(self.row);
+        write(self);
+        self.grouped = around;
+    }
+
+    /// Whether what is written here is asked of a group, and of no row.
+    pub(crate) fn is_of_a_group(&self) -> bool {
+        self.grouped == Some(self.row)
+    }
+
     /// What the rows of a table it reaches from here are held to.
     pub(crate) fn reaches(&self) -> Reaches {
         self.reaches
@@ -371,16 +398,33 @@ impl Sql {
         self.voice = around;
     }
 
+    /// What `write` writes, by which a write of many finds its rows.
+    pub(crate) fn finds(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = mem::replace(&mut self.voice, Voice::Finds);
+        write(self);
+        self.voice = around;
+    }
+
+    /// Whether a write of many finds its rows by what is written here.
+    pub(crate) fn is_found_by(&self) -> bool {
+        self.voice == Voice::Finds
+    }
+
     /// What `write` writes, which stands under a `!`.
     pub(crate) fn negated(&mut self, write: impl FnOnce(&mut Self)) {
         let around = self.voice;
         self.voice = match around {
-            Voice::Asked => Voice::Asked,
+            Voice::Asked | Voice::Finds => around,
             Voice::Opens => Voice::Bars,
             Voice::Bars => Voice::Opens,
         };
         write(self);
         self.voice = around;
+    }
+
+    /// Whether what is written here is the word of a rule.
+    pub(crate) fn is_ruled(&self) -> bool {
+        matches!(self.voice, Voice::Opens | Voice::Bars)
     }
 
     /// Say whether it locks the rows it reads.

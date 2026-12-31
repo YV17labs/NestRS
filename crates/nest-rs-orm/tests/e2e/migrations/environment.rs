@@ -220,7 +220,7 @@ async fn a_refresh_lowers_no_environment() {
 }
 
 #[tokio::test]
-async fn a_record_in_another_schema_makes_a_fresh_name_production() {
+async fn a_record_in_another_schema_is_read_before_a_fresh() {
     let mut lab = Lab::new().await;
     lab.execute(
         "CREATE SCHEMA me; DO $$ BEGIN \
@@ -239,7 +239,13 @@ async fn a_record_in_another_schema_makes_a_fresh_name_production() {
         "{printed}"
     );
     assert!(lab.is("to_regclass('orders') IS NOT NULL").await);
-    migrate.run("fresh --in production", 0);
+    lab.execute("INSERT INTO nestrs_migrations VALUES ('staging')")
+        .await;
+    let printed = migrate.run("fresh", 1);
+    assert!(printed.contains("migrate fresh --in staging"), "{printed}");
+    lab.execute("UPDATE nestrs_migrations SET environment = 'development'")
+        .await;
+    migrate.run("fresh", 0);
     assert!(lab.is("to_regclass('orders') IS NULL").await);
 }
 

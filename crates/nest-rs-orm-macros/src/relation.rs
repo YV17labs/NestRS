@@ -282,6 +282,7 @@ fn pointing(
     let key = said.key;
     let key = key.unwrap_or_else(|| format_ident!("{name}_id", span = ident.span()));
     let key = of.place(&key, &name, "key", refusals)?;
+    columns[key].found_by(&format!("relation `{name}`"), ident.span(), refusals);
     if let Some(first) = before.iter().find(|first| first.key == Some(key)) {
         refusals.push(syn::Error::new(
             ident.span(),

@@ -33,14 +33,14 @@ use crate::migrations::Waits;
 use crate::scratch_database::ScratchDatabase;
 
 /// The files that make what `entities` say and `database` does not hold, `database` being the
-/// scratch one they are played on, and `name` the first one's; or the questions `answers` leaves. It
-/// writes and prints nothing.
+/// scratch one they are played on, and `name` the first one's; or the questions `answers` leaves, and
+/// what the app is `keeping` for good. It writes and prints nothing.
 ///
 /// ```
 /// # use nest_rs_database::__private::linked_entities;
 /// # use nest_rs_orm::__private::{Ended, ScratchDatabase, drafted};
 /// # async fn drawn(on: &ScratchDatabase) -> Result<(), Ended> {
-/// let outcome = drafted(on, &linked_entities(), "add_slug", &[]).await?;
+/// let outcome = drafted(on, &linked_entities(), "add_slug", &[], &[]).await?;
 /// # Ok(()) }
 /// ```
 pub async fn drafted(
@@ -48,12 +48,13 @@ pub async fn drafted(
     entities: &[&'static EntityInfo],
     name: &str,
     answers: &[Answer],
+    keeping: &[String],
 ) -> Result<Outcome, Ended> {
     let wait = Waits::default().lock;
     let whole = async {
-        let mut drafting = Drafting::on(database, entities, answers).await?;
+        let mut drafting = Drafting::on(database, entities, Answers::new(answers, keeping)).await?;
         drafting.answer().await?;
-        fit(entities)?;
+        fit(&drafting.reading)?;
         alike(&drafting.staged())?;
         let questions = drafting.asks();
         if !questions.is_empty() {
@@ -119,13 +120,13 @@ impl Drafting {
     async fn on(
         database: &ScratchDatabase,
         entities: &[&'static EntityInfo],
-        answers: &[Answer],
+        answers: Answers,
     ) -> Result<Self, Ended> {
         let (rehearsal, reading) = Rehearsal::on(database, entities).await?;
         Ok(Self {
             rehearsal,
             reading,
-            answers: Answers::new(answers),
+            answers,
             pieces: Vec::new(),
             said: Vec::new(),
             settled: BTreeMap::new(),
@@ -273,7 +274,7 @@ impl Drafting {
     }
 
     /// Drop each index of `table` that `index`, which was just built, does the work of: one on the
-    /// same columns that no entity says any more.
+    /// same columns that no entity says any more and no answer keeps.
     async fn replace(
         &mut self,
         table: &Name,
@@ -301,7 +302,12 @@ impl Drafting {
         standing.indexes.iter().find(|held| {
             let mut same: Vec<_> = held.columns.iter().collect();
             same.sort_unstable();
-            same == columns && held.plain && left.contains(&Leftover::Index(held.name.clone()))
+            same == columns
+                && held.plain
+                && left.contains(&Leftover::Index(held.name.clone()))
+                && !self
+                    .answers
+                    .keeps(&Object::Index(table.clone(), held.name.clone()))
         })
     }
 
@@ -500,6 +506,13 @@ impl Drafting {
                  expression off in a migration of your own"
                     .into(),
             ),
+            Differing::Stored(_) => (
+                Vec::new(),
+                "nothing drafted: say on the field whether its table keeps it, \
+                 `#[column(generated)]` or `#[column(generated = virtual)]`, or make the column anew \
+                 in a migration of your own"
+                    .into(),
+            ),
             Differing::Unreadable
             | Differing::Unwritable(_)
             | Differing::NoLabel(_)
@@ -643,7 +656,7 @@ impl Drafting {
             }
             Differing::Unfilled if self.is_left_to_a_trigger(met) => Stage::Kept,
             Differing::Defaulted => Stage::Default,
-            Differing::Unfilled | Differing::Generated => Stage::Filled,
+            Differing::Unfilled | Differing::Generated | Differing::Stored(_) => Stage::Filled,
             Differing::OnDelete(..) => Stage::ForeignKey,
             Differing::NoForeignKey(_) => {
                 let mut by = entity.relations.iter();
@@ -779,13 +792,17 @@ fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
     Err(Ended::unwritten(CORRECT).with("error", unlike.join("; ")))
 }
 
-/// Refuse a default its own column does not hold, which no insert would pass.
-fn fit(entities: &[&'static EntityInfo]) -> Result<(), Ended> {
-    for entity in entities {
+/// Refuse a default its column does not hold, whichever entity of the table says its size: no insert
+/// would pass it.
+fn fit(reading: &Reading) -> Result<(), Ended> {
+    for entity in &reading.entities {
         let mut row = Changeset::default();
         (entity.constants)(&mut row);
-        row.fits(entity).map_err(|met| {
-            Ended::unwritten(CORRECT).with("error", format!("its default: {met}"))
+        let of = reading.entities_of(&reading.table_of(entity));
+        let fits = of.iter().try_for_each(|one| row.fits(one));
+        fits.map_err(|met| {
+            let error = format!("the default of {}: {met}", entity.name);
+            Ended::unwritten(CORRECT).with("error", error)
         })?;
     }
     Ok(())

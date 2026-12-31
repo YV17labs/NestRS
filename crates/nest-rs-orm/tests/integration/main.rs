@@ -17,6 +17,7 @@ mod exposure;
 mod graphql;
 mod migrations;
 mod repo;
+mod repo_aggregate;
 mod repo_chunks;
 mod repo_deletion;
 mod repo_insert;

@@ -16,11 +16,11 @@ fn after_help() -> String {
     )
 }
 
-pub fn print_version() {
+fn print_version() {
     println!("NestRS {}", env!("CARGO_PKG_VERSION"));
 }
 
-pub fn print_about() {
+fn print_about() {
     print!("{}", about());
 }
 
@@ -278,7 +278,8 @@ pub struct EntityTarget {
 #[derive(Args, Debug)]
 pub struct MigrationTarget {
     /// Name (e.g. `create_posts`).
-    pub name: String,
+    #[arg(required_unless_present = "check")]
+    pub name: Option<String>,
 
     /// Workspace root or working directory (default: auto-discover from cwd).
     #[arg(long, short = 'p')]
@@ -315,6 +316,15 @@ pub struct MigrationTarget {
     /// Write one file in place of every migration listed, or of those SeaORM applied.
     #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder", "empty"])]
     pub squash: bool,
+
+    /// Take back the migration of that name and each one listed after it, where the database of
+    /// development holds none of them.
+    #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder", "empty", "squash"])]
+    pub remove: bool,
+
+    /// Print what a draft would be, and exit with 1 where a migration is missing.
+    #[arg(long, hide = true, conflicts_with_all = ["name", "dry_run", "rename", "new", "keep", "drop", "reorder", "empty", "squash", "remove"])]
+    pub check: bool,
 }
 
 /// `g mail` takes the feature a mail joins and the mail's own name, or `--layout` in their place.
@@ -392,6 +402,13 @@ pub enum GenerateCommand {
 }
 
 pub fn run(cli: Cli) -> CliResult<()> {
+    dispatch(cli)?;
+    // It did all it was asked, and a signal may have come meanwhile.
+    crate::process::unless_stopped()?;
+    crate::print::unless_refused()
+}
+
+fn dispatch(cli: Cli) -> CliResult<()> {
     match cli.command {
         Command::New {
             name,
@@ -486,6 +503,7 @@ fn run_generate(cmd: GenerateCommand) -> CliResult<()> {
             },
             empty: t.empty,
             squash: t.squash,
+            remove: t.remove,
         }),
         Http(t) => adapter(Transport::Http, t),
         Graphql(t) => adapter(Transport::Graphql, t),
@@ -511,11 +529,11 @@ fn adapter(transport: Transport, t: WiredTarget) -> CliResult<()> {
 
 fn run_check(names: &Names, output: &std::path::Path) -> CliResult<()> {
     if let Some(ws) = crate::context::NestrsWorkspace::discover(output)? {
-        let status = std::process::Command::new("cargo")
+        let mut check = std::process::Command::new("cargo");
+        check
             .args(["check", "-p", &names.kebab])
-            .current_dir(&ws.root)
-            .status()
-            .map_err(crate::error::CliError::spawn("cargo"))?;
+            .current_dir(&ws.root);
+        let status = crate::process::run(&mut check, "cargo")?;
         if !status.success() {
             return Err(crate::error::CliError::Anyhow(anyhow::anyhow!(
                 "cargo check -p {} failed",

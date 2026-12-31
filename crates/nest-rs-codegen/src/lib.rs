@@ -67,6 +67,7 @@ mod dispatch;
 mod duration;
 mod entry;
 mod grammar;
+mod held_rules;
 mod host_runtime;
 mod identity;
 mod inject;
@@ -133,6 +134,7 @@ pub mod __private {
     pub use crate::dispatch::DispatchKeys;
     pub use crate::entry::{ENTRY, entry_needs_an_async_fn, entry_takes_no_arguments};
     pub use crate::grammar::{parse_each, repeating, resumes, skip_value};
+    pub use crate::held_rules::held_rules;
     pub use crate::host_runtime::{HostMount, host_runtime_entry};
     pub use crate::identity::{
         KEY, invalid_job_key, is_valid_job_key, key_value, key_without_replicas_one,
@@ -163,7 +165,7 @@ pub mod __private {
         HandlerDeclaration, HandlerSite, HostMeta, SitePosture, declared_handler, handler_const,
         handler_ref, host_meta_fn, reject_meta_on_operations, site_const_ident, take_meta,
     };
-    pub use crate::migration::{MigrationDown, MigrationFile, MigrationPart};
+    pub use crate::migration::{MigrationDown, MigrationFile, MigrationPart, unfinished_variable};
     pub use crate::mount::{MountPath, reject_path};
     pub use crate::on_event::{ON_EVENT_GRAMMAR, OnEventArgs, parse_on_event_args};
     pub use crate::pair::{

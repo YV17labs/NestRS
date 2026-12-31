@@ -20,6 +20,8 @@ graphql = [
     "nest-rs-database/graphql",
     "nest-rs-orm-macros/graphql",
 ]
+# `seed` and `#[seeder]` (`src/seed/`): no binary that serves carries what they write.
+seed = ["dep:anyhow"]
 # The database of a test's own (`src/testing.rs`), for another crate's suite.
 test-support = ["dep:anyhow", "dep:nest-rs-testing"]
 
@@ -50,13 +52,17 @@ schemars.workspace = true
 aws-lc-rs.workspace = true
 # Behind `graphql`: async-graphql as every edge of the framework names it.
 nest-rs-graphql = { workspace = true, optional = true }
-# Behind `test-support`: the boot a test's database is made in.
+# What a seeder answers, and behind `test-support` the boot a test's database is made in.
 anyhow = { workspace = true, optional = true }
 nest-rs-testing = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# A question put on a terminal drops what was typed there before it.
+rustix = { workspace = true, features = ["termios"] }
+
 [dev-dependencies]
-# Its own suite is the first to use `src/testing.rs`.
-nest-rs-orm = { path = ".", features = ["graphql", "test-support"] }
+# Its own suite is the first to use `src/testing.rs` and `src/seed/`.
+nest-rs-orm = { path = ".", features = ["graphql", "seed", "test-support"] }
 # The reader the compiled list is held to.
 nest-rs-codegen = { path = "../nest-rs-codegen" }
 # What a last line filed, and the double between a run and its server.

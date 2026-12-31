@@ -681,7 +681,7 @@ fn resource_wrapper(self_ty: &Type, op: &Operation) -> syn::Result<TokenStream2>
         .flat_map(|decl| &decl.variables)
         .map(|arg| {
             let ident = &arg.ident;
-            validate_statement(&quote!(&#ident))
+            validate_statement(&arg.ty, &quote!(&#ident))
         });
     let body = dispatch(self_ty, op, quote!(#(#validate_prelude)*), &value, answered)?;
     Ok(quote! {
@@ -769,7 +769,7 @@ fn wrapper(self_ty: &Type, op: &Operation) -> syn::Result<TokenStream2> {
     let pipe_prelude = pipes.iter().map(pipe_statement);
     let validate_prelude = parameters_args(sig)
         .into_iter()
-        .map(|ident| validate_statement(&quote!(&#ident.0)));
+        .map(|(ident, held)| validate_statement(held, &quote!(&#ident.0)));
     let at = handler_ref(self_ty, op.name());
     let name = &op.wire_name;
     let value = quote!(__nestrs_value);
@@ -921,18 +921,18 @@ fn pipe_statement(arg: &PipedArg) -> TokenStream2 {
     }
 }
 
-/// Step 3, first — hold a decoded argument, `argument` borrowing it, to the
+/// Step 3, first — hold a decoded argument of type `ty`, `argument` borrowing it, to the
 /// rules of every value it carries, before a pipe runs over it.
-fn validate_statement(argument: &TokenStream2) -> TokenStream2 {
-    let check = validate_argument(&quote!(::nest_rs_mcp), argument);
+fn validate_statement(ty: &Type, argument: &TokenStream2) -> TokenStream2 {
+    let check = validate_argument(&quote!(::nest_rs_mcp), ty, argument);
     quote! {
         #check.map_err(::nest_rs_mcp::__private::OperationFailure::from)?;
     }
 }
 
 /// Every `Parameters<…>` argument of `sig`, the arguments a tool or a prompt
-/// decodes, by the ident the normalized signature binds.
-fn parameters_args(sig: &Signature) -> Vec<&syn::Ident> {
+/// decodes: the ident the normalized signature binds, and the type held.
+fn parameters_args(sig: &Signature) -> Vec<(&syn::Ident, &Type)> {
     sig.inputs
         .iter()
         .filter_map(|input| {
@@ -942,8 +942,8 @@ fn parameters_args(sig: &Signature) -> Vec<&syn::Ident> {
             let syn::Pat::Ident(pat_ident) = &*pat_type.pat else {
                 return None;
             };
-            let (ident, _) = generic_args(&pat_type.ty)?;
-            (ident == "Parameters").then_some(&pat_ident.ident)
+            let held = nth_generic_type(&pat_type.ty, "Parameters", 0)?;
+            Some((&pat_ident.ident, held))
         })
         .collect()
 }

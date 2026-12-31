@@ -73,6 +73,8 @@ mod blog {
         reference: String,
         #[column(generated)]
         letters: i32,
+        #[column(generated = virtual)]
+        first: Option<String>,
     }
 }
 
@@ -156,7 +158,8 @@ const TABLES: &str = "
     CREATE INDEX ON post (author_id);
     CREATE TABLE billing.invoice (
         number bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, ref text NOT NULL,
-        letters int NOT NULL GENERATED ALWAYS AS (length(ref)) STORED
+        letters int NOT NULL GENERATED ALWAYS AS (length(ref)) STORED,
+        first text GENERATED ALWAYS AS (left(ref, 1)) VIRTUAL
     );
     CREATE UNIQUE INDEX ON billing.invoice (ref);
     CREATE TABLE billing.post (id int);
@@ -416,7 +419,7 @@ async fn a_role_is_refused_what_it_may_not_read_and_told_what_it_may_not_write()
         GRANT USAGE ON SCHEMA billing TO pg_checkpoint;
         GRANT INSERT (title), DELETE ON post TO pg_checkpoint;
         ALTER TABLE billing.invoice ADD note text;
-        GRANT INSERT (number, ref, letters) ON billing.invoice TO pg_checkpoint;
+        GRANT INSERT (number, ref, letters, first) ON billing.invoice TO pg_checkpoint;
         GRANT SELECT, INSERT, DELETE, UPDATE (email) ON \"user\" TO pg_checkpoint;
     ";
     execute(&database, grants).await;

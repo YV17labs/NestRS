@@ -22,6 +22,8 @@ pub(super) struct Answers {
 
 struct Given {
     answer: Answer,
+    /// Whether the app keeps it for good, and no one answered it here.
+    is_standing: bool,
     /// What it is of, once it is found.
     of: Option<Object>,
     done: bool,
@@ -34,9 +36,15 @@ impl Given {
 }
 
 impl Answers {
-    pub(super) fn new(given: &[Answer]) -> Self {
-        let given = given.iter().cloned().map(|answer| Given {
+    /// Those `given` to one draft, and what the app is `keeping` whatever is drafted.
+    pub(super) fn new(given: &[Answer], keeping: &[String]) -> Self {
+        let given = given.iter().map(|answer| (answer.clone(), false));
+        let standing = keeping
+            .iter()
+            .map(|word| (Answer::Keep(word.clone()), true));
+        let given = given.chain(standing).map(|(answer, is_standing)| Given {
             answer,
+            is_standing,
             of: None,
             done: false,
         });
@@ -52,6 +60,11 @@ impl Answers {
 
     pub(super) fn drops(&self, one: &Object) -> bool {
         self.are(one, |given| matches!(given.answer, Answer::Drop(_)))
+    }
+
+    /// Whether the app keeps it for good.
+    fn stands(&self, one: &Object) -> bool {
+        self.are(one, |given| given.is_standing)
     }
 
     pub(super) fn is_new(&self, one: &Object) -> bool {
@@ -230,11 +243,12 @@ impl Drafting {
         self.read().await
     }
 
-    /// What stays and no entity says, but what the draft could not have written.
+    /// What stays and no entity says, but what the draft could not have written and what the app keeps
+    /// for good.
     pub(super) fn kept(&self) -> Vec<Kept> {
         let mut kept = Vec::new();
         let mut keep = |of: Object, note| {
-            if !self.answers.drops(&of) {
+            if !self.answers.drops(&of) && !self.answers.stands(&of) {
                 let name = of.said(&self.reading);
                 kept.push(Kept { of, name, note });
             }
@@ -365,14 +379,18 @@ impl Drafting {
     fn answered(&mut self, nth: usize, of: Object) -> Result<(), Ended> {
         if self.answers.are(&of, |_| true) {
             let of = of.said(&self.reading);
-            return Err(Ended::unwritten(format!("{of} is answered twice")));
+            return Err(self.refused(nth, format!("{of} is answered twice")));
         }
         self.answers.given[nth].of = Some(of);
         Ok(())
     }
 
     fn refused(&self, nth: usize, why: impl std::fmt::Display) -> Ended {
-        Ended::unwritten(format!("{}: {why}", self.answers.given[nth].answer))
+        let given = &self.answers.given[nth];
+        Ended::unwritten(match &given.answer {
+            Answer::Keep(word) if given.is_standing => format!("keeping `{word}`: {why}"),
+            answer => format!("{answer}: {why}"),
+        })
     }
 
     async fn rename(&mut self, nth: usize, of: Object) -> Result<(), Ended> {
@@ -516,8 +534,9 @@ impl Drafting {
         let Some(dropped) = self.leaving(held) else {
             let held = held.said(&self.reading);
             let why = format!(
-                "{held} is there already. If a draft of today added it, remove that file and its \
-                 line in the list first; if it is to leave, with what it holds, add --drop {held}"
+                "{held} is there already. If a draft of today added it, take that draft back \
+                 first: nestrs g migration <name> --remove; if it is to leave, with what it holds, \
+                 add --drop {held}"
             );
             return Err(self.refused(nth, why));
         };

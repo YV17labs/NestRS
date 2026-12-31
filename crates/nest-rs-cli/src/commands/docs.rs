@@ -10,7 +10,6 @@
 //! stdout empty. A reader closing the pipe early is no failure. It opens no
 //! socket and writes no file.
 
-use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 
 use crate::context::{
@@ -18,6 +17,7 @@ use crate::context::{
 };
 use crate::docs::{Page, is_upgrade_guide, page, pages, slug_of, title, upgrade_guides};
 use crate::error::{CliError, CliResult};
+use crate::print::print_bytes;
 use crate::version::FrameworkLine;
 
 pub(crate) struct DocsOptions {
@@ -46,15 +46,16 @@ pub(crate) fn run(opts: DocsOptions) -> CliResult<()> {
     }
 
     match asked {
-        None => emit(std::io::stdout().lock(), index().as_bytes()),
+        None => print!("{}", index()),
         Some((slug, held)) => {
             let page = held.ok_or_else(|| CliError::DocsPageNotFound {
                 page: slug.to_owned(),
                 cli: cli.to_string(),
             })?;
-            emit(std::io::stdout().lock(), &page.source)
+            print_bytes(&page.source);
         }
     }
+    Ok(())
 }
 
 /// Whether the page asked for is an upgrade guide: decided on the page held, a
@@ -160,35 +161,10 @@ fn index() -> String {
     out
 }
 
-fn emit(mut out: impl Write, bytes: &[u8]) -> CliResult<()> {
-    match out.write_all(bytes).and_then(|()| out.flush()) {
-        // A reader that closed the pipe (`nestrs docs upgrading | head`) has
-        // read what it wanted.
-        Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(()),
-        Err(e) => Err(CliError::Anyhow(
-            anyhow::Error::new(e).context("cannot write to stdout"),
-        )),
-        Ok(()) => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::docs::{page_by, redirects_of};
-
-    /// A stdout refusing every write with `kind`.
-    struct Refusing(ErrorKind);
-
-    impl Write for Refusing {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(self.0.into())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Err(self.0.into())
-        }
-    }
 
     fn line(req: &str) -> FrameworkLine {
         FrameworkLine::of_pin(req).unwrap()
@@ -376,21 +352,6 @@ mod tests {
         let error = gate(line("9.4"), line("9.3"), lock(), false, Vec::new).unwrap_err();
         let text = error.to_string();
         assert!(text.ends_with("--version '~9.3'`"), "{text}");
-    }
-
-    #[test]
-    fn a_reader_that_closed_the_pipe_is_no_failure() {
-        assert!(emit(Refusing(ErrorKind::BrokenPipe), b"page").is_ok());
-    }
-
-    #[test]
-    fn a_write_the_system_refuses_is_named() {
-        let error = emit(Refusing(ErrorKind::StorageFull), b"page").unwrap_err();
-
-        assert!(
-            crate::error::chain(&error).starts_with("cannot write to stdout"),
-            "{error}"
-        );
     }
 
     #[test]

@@ -8,8 +8,8 @@
 //!   after Guards and before the handler — the
 //!   [`LayerKind::Pipe`](nest_rs_core::LayerKind) slot.
 //! - **Validation** needs neither: every edge holds each argument to the rules
-//!   of every value it carries, through the shapes this crate's private `rules`
-//!   module reaches, once its guards admitted the caller, and answers a refusal
+//!   of every value it carries, through the shapes `nest-rs-core`'s private
+//!   `rules` module reaches, once its guards admitted the caller, and answers a refusal
 //!   as the [`PipeError`] a pipe's would be.
 //!
 //! # Registering global pipes
@@ -29,7 +29,6 @@ mod pipe;
 mod piped;
 mod pipes;
 mod registry;
-mod rules;
 mod validate;
 
 pub use error::PipeError;
@@ -75,7 +74,8 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::PipeError;
     pub use crate::registry::{PipeSpec, pipe, resolve_global_pipes};
-    pub use crate::rules::{Declared, Rules, Through, check_each};
-    pub use crate::validate::{DeclaredRules, NoRules, ValidateProbe, written_details};
+    pub use crate::validate::written_details;
+    pub use nest_rs_core::__private::rules;
 }

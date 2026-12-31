@@ -1,6 +1,7 @@
 //! `migrate` as a deployment runs it: a process of its own, over a folder of `.sql`
 //! files, with its output, its signals and its exit code.
 
+use std::ffi::OsStr;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -76,14 +77,19 @@ impl Migrate {
 
     /// `test`, of this binary, in a process of its own.
     pub(crate) fn start_test(&self, test: &str) -> Running {
-        let child = Command::new(std::env::current_exe().expect("the test binary"))
-            .args(["--exact", test, "--nocapture"])
+        let mut command = self.command(std::env::current_exe().expect("the test binary"));
+        command.args(["--exact", test, "--nocapture"]);
+        Running(command.spawn().expect("the child starts"))
+    }
+
+    /// `program`, given these variables, and its input and its output held by the test.
+    pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command
             .envs(self.0.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the child starts");
-        Running(child)
+            .stdout(Stdio::piped());
+        command
     }
 
     /// What it printed, once it exited with `code`.
@@ -115,12 +121,31 @@ impl Running {
         printed
     }
 
+    /// Send it the signal `name`, by the thread its command runs on: the kernel has the one it is sent by
+    /// handle it, the main one in an app, where libtest gives a test one of its own. A thread that test
+    /// starts takes its name, so it is the first of that name; before it, the main one.
     pub(crate) fn signal(&self, name: &str) {
+        assert!(self.signalled(name), "SIG{name} was delivered");
+    }
+
+    /// The same, and whether it was still there to be sent it.
+    pub(crate) fn signalled(&self, name: &str) -> bool {
+        let tasks = std::fs::read_dir(format!("/proc/{}/task", self.0.id())).expect("it runs");
+        let named_as_a_test = tasks.map(|task| task.expect("a thread")).filter(|task| {
+            let named = std::fs::read_to_string(task.path().join("comm"));
+            named.is_ok_and(|named| named.contains("::"))
+        });
+        let ids = named_as_a_test.map(|task| {
+            let id = task.file_name().into_string().expect("a number");
+            id.parse::<u32>().expect("a number")
+        });
+        let thread = ids.min().unwrap_or(self.0.id());
         let sent = Command::new("kill")
-            .args([format!("-{name}"), self.0.id().to_string()])
+            .arg(format!("-{name}"))
+            .arg(thread.to_string())
             .status()
             .expect("`kill` runs");
-        assert!(sent.success(), "SIG{name} was delivered");
+        sent.success()
     }
 }
 
@@ -135,7 +160,7 @@ impl Drop for Running {
     clippy::disallowed_methods,
     reason = "the parent test hands the child what to run through the environment"
 )]
-fn given(name: &str) -> Option<String> {
+pub(crate) fn given(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
@@ -157,7 +182,7 @@ pub(crate) fn given_list() -> Option<&'static [Migration]> {
     given(FOLDER).map(|folder| compiled(Path::new(&folder)))
 }
 
-fn given_waits() -> Waits {
+pub(crate) fn given_waits() -> Waits {
     let Some(given) = given(WAITS) else {
         return Waits::default();
     };
@@ -180,7 +205,7 @@ async fn command(list: &'static [Migration], words: Vec<String>, waits: Waits) -
     run_migrate(list, &words, waits).await
 }
 
-/// What `migrations!` compiles, read from `folder` by the same reader.
+/// What `migrations!` compiles under its variable, read from `folder` by the same reader.
 pub(crate) fn compiled(folder: &Path) -> &'static [Migration] {
     let mut files: Vec<_> = std::fs::read_dir(folder)
         .expect("the folder")
@@ -191,9 +216,14 @@ pub(crate) fn compiled(folder: &Path) -> &'static [Migration] {
         .iter()
         .map(|path| {
             let text = std::fs::read_to_string(path).expect("a file");
+            let name = leaked(path.file_stem().expect("a name").to_string_lossy());
+            if MigrationFile::is_unfinished(&text) {
+                return Migration::unfinished(name);
+            }
             let file = MigrationFile::read(&text).expect("a migration");
             Migration {
-                name: leaked(path.file_stem().expect("a name").to_string_lossy()),
+                name,
+                unfinished: false,
                 outside: file.outside,
                 replaces: file
                     .replaces

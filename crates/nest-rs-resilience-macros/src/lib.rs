@@ -202,7 +202,8 @@ mod testing;
 /// waiting for a connection, its `BEGIN` or that answer, it leaves the unit as
 /// it was; and a savepoint the database cannot settle ends the method on
 /// `ResilienceError::Unsettled`, attempted no further and handed to no
-/// fallback. A method run once with no fallback opens none, nor does any
+/// fallback, as an attempt failed over a commit nothing confirmed to it does on
+/// `ResilienceError::InDoubt`. A method run once with no fallback opens none, nor does any
 /// outside a transaction — no unit of work, or one on the pool: an `Err` there
 /// leaves what the body wrote, as it does with no policy.
 ///
@@ -262,7 +263,7 @@ mod testing;
 /// as on a route, and its `err` and `ret` record what the method answers.
 ///
 /// A run of a decorated method names it: the `debug` lines a retry made or
-/// given up, a savepoint left unsettled, a full bulkhead or a reached rate
+/// given up, a savepoint left unsettled, a commit in doubt, a full bulkhead or a reached rate
 /// limit, and a fallback answering files carry its `host` and `method`.
 ///
 #[doc = concat!("[resilience#what-counts-as-a-failure]: https://nestrs.dev/", env!("CARGO_PKG_VERSION_MAJOR"), ".x/resilience/#what-counts-as-a-failure")]

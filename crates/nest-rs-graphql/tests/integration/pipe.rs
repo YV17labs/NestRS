@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_graphql::{InputObject, MaybeUndefined, SimpleObject};
-use nest_rs_core::module;
+use nest_rs_core::{input, module};
 use nest_rs_graphql::{GraphqlModule, operations, resolver};
 use nest_rs_pipes::{ParseArray, Pipe, PipeError, Piped, Trim};
 use nest_rs_testing::TestApp;
@@ -30,6 +30,21 @@ impl Pipe for Reject {
 struct NameInput {
     #[validate(length(min = 1))]
     name: String,
+}
+
+/// Its wire traits by `#[input]`, which holds each field to the rules of its type.
+#[input]
+#[derive(InputObject)]
+struct AuthorInput {
+    #[validate(length(min = 1))]
+    pen_name: String,
+}
+
+#[input]
+#[derive(InputObject)]
+struct PostInput {
+    author: AuthorInput,
+    co_authors: Vec<Option<AuthorInput>>,
 }
 
 #[derive(
@@ -80,6 +95,13 @@ impl PipeResolver {
     #[public]
     async fn named(&self, input: NameInput) -> async_graphql::Result<String> {
         Ok(input.name)
+    }
+
+    /// An input whose fields hold others.
+    #[query]
+    #[public]
+    async fn posted(&self, input: PostInput) -> async_graphql::Result<String> {
+        Ok(input.author.pen_name)
     }
 
     /// The same input, optional: validated when it is given.
@@ -258,6 +280,35 @@ async fn an_optional_input_is_validated_when_it_is_given() {
         .get("maybeNamed")
         .string();
     assert_eq!(named, "nobody");
+}
+
+#[tokio::test]
+async fn a_field_of_an_input_is_held_to_the_rules_of_its_type() {
+    let app = boot().await;
+    let query = "query($input: PostInput!) { posted(input: $input) }";
+    let post = |names: [&str; 2]| {
+        let [author, co_author] = names.map(|name| serde_json::json!({ "penName": name }));
+        let input = serde_json::json!({ "author": author, "coAuthors": [null, co_author] });
+        let asked = serde_json::json!({ "query": query, "variables": { "input": input } });
+        let sent = app.http().post("/graphql").body_json(&asked).send();
+        async {
+            sent.await
+                .json()
+                .await
+                .value()
+                .deserialize::<serde_json::Value>()
+        }
+    };
+    let refused = post(["", ""]).await;
+    let message = "length must be at least 1";
+    let blank = serde_json::json!({ "penName": [{ "code": "length", "message": message }] });
+    assert_eq!(
+        refused["errors"][0]["extensions"]["errors"],
+        serde_json::json!({ "author": blank, "coAuthors": { "1": blank } }),
+        "{refused}",
+    );
+    let kept = post(["ada", "grace"]).await;
+    assert_eq!(kept["data"]["posted"], "ada", "{kept}");
 }
 
 #[tokio::test]

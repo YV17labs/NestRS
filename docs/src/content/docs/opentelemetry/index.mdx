@@ -582,7 +582,7 @@ failing, a probe its caller dropped unanswered counting
 [as a timeout](/resilience/#how-it-opens-and-closes). `refusals` counts a run
 the policy ended whether a `503` or the fallback answers, which `fallbacks` then
 counts too, and a last attempt given up at its bound counts `timed_out` even
-where the run answers `Unsettled`. `limited` is the rate a dependency allows,
+where the run answers `Unsettled` or `InDoubt`. `limited` is the rate a dependency allows,
 reached.
 
 What a policy holds is read at each export, on up-down counters keyed the same

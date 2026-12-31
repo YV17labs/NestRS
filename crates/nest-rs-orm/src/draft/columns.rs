@@ -111,7 +111,12 @@ pub(super) fn definition(
         Filling::Default(default) => whole(format!("{head}{null} DEFAULT {default}")),
         Filling::Nothing => whole(format!("{head}{null}")),
         Filling::Computed => {
-            let computed = |from| format!("{head} GENERATED ALWAYS AS ({from}) STORED{null}");
+            let kept = if entity.columns[place].stored {
+                "STORED"
+            } else {
+                "VIRTUAL"
+            };
+            let computed = |from| format!("{head} GENERATED ALWAYS AS ({from}) {kept}{null}");
             let line = format!("to write: what {said} is computed from, in place of the …");
             Definition {
                 sql: computed("…"),
@@ -150,7 +155,6 @@ pub(super) fn add(
         defined.sql.push_str(&inline(reading, table, entity, by));
     }
     let added = |defined: &str| format!("ALTER TABLE {of} ADD COLUMN {defined};");
-    let rewrites = rewrites(&of);
     let (mut up, rehearsed) = match &defined.to_write {
         None => (vec![added(&defined.sql)], None),
         Some((line, stand_in)) => (
@@ -171,7 +175,7 @@ pub(super) fn add(
     };
     let quick = matches!(filling, Filling::Nothing | Filling::Default(_));
     if !quick {
-        up.insert(0, rewrites);
+        up.splice(..0, held(&of, column));
     }
     let gone = format!(
         "ALTER TABLE {of} DROP COLUMN {};",
@@ -185,6 +189,15 @@ pub(super) fn add(
     (piece, format!("added as {sql}{words}"))
 }
 
+/// What adding `column`, which its rows do not start with, holds `of` for: a virtual one is written
+/// in no row, and read in each where it takes no null.
+fn held(of: &str, column: &ColumnInfo) -> Option<String> {
+    match column.stored {
+        true => Some(rewrites(of)),
+        false => (!column.nullable).then(|| reads(of)),
+    }
+}
+
 /// The line giving the rows of `table` that stand the column of `entity` at `place`, which the
 /// developer writes.
 pub(super) fn fill(reading: &Reading, table: &Name, entity: &EntityInfo, place: usize) -> Piece {
@@ -194,8 +207,8 @@ pub(super) fn fill(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
     let mut line = format!("to write: the {column} of each row of {of} that stands");
     if !entity.columns[place].name.is_of_a_group() {
         line.push_str(
-            ". If one value is right for every row: write #[column(default = …)], delete these \
-             files and their lines in the list, then draft again",
+            ". If one value is right for every row: take this draft back, from its first file \
+             (nestrs g migration <name> --remove), write #[column(default = …)], then draft again",
         );
     }
     let update = commented(&format!(
@@ -393,7 +406,7 @@ pub(super) fn give(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
         };
         let stand_in = defined.to_write.map_or(String::new(), |(_, sql)| sql);
         let mut up = leaves(reading, table, &column);
-        up.push(rewrites(&of));
+        up.extend(held(&of, &entity.columns[place]));
         up.push(line);
         up.push(made(&defined.sql));
         return Piece {

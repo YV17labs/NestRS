@@ -43,6 +43,7 @@ mod repo_load;
 mod repo_lock;
 mod repo_scope;
 mod repo_select;
+mod repo_union;
 mod repo_update;
 mod retry;
 mod row_judge;
@@ -53,6 +54,7 @@ mod row_judge;
 )]
 mod sales;
 mod search_path;
+mod seed;
 mod slug;
 mod testing;
 mod truth;

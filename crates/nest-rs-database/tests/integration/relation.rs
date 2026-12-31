@@ -260,20 +260,21 @@ const ANY: Reaches = Reaches {
 };
 
 #[test]
-fn a_rule_that_bars_by_the_rows_a_relation_chooses_is_refused_unsent() {
+fn a_rule_that_asks_for_the_rows_a_relation_chooses_is_refused_unsent() {
     let rule = |by: Condition<Seller>| {
         let filter = RowFilter::scoped(by.into(), ANY);
         Statement::rows(Seller::info(), filter, Criteria::new())
     };
     let chosen = || Seller::cheapest.has(Offer::price.lt(3));
-    assert_eq!(refused(&rule(chosen())), None);
-    assert_eq!(
-        refused(&rule(!chosen())),
-        Some(
-            "a rule that bars by a relation with an order or a bound would be lifted by deleting \
-             the row it chooses: say it of every row"
-        )
-    );
+    for by in [chosen(), !chosen()] {
+        assert_eq!(
+            refused(&rule(by)),
+            Some(
+                "a rule asks no relation with an order or a bound: deleting the row it chooses \
+                 would open what it closes. Say it of every row"
+            )
+        );
+    }
     assert_eq!(refused(&rule(!Seller::offers.exists())), None);
     // A caller who asks for it is told of the rows as they are: it bars nothing.
     assert!(asking(!chosen()).starts_with("NOT (EXISTS (SELECT 1 FROM (SELECT "));
@@ -461,9 +462,9 @@ fn what_a_relation_reaches_from_every_row_is_one_statement() {
     assert_eq!(
         plain(&first),
         concat!(
-            r#"SELECT nestrs_rows.*, nestrs_from.key FROM ROWS FROM (unnest($1::text[])) AS nestrs_from (key) "#,
+            r#"SELECT nestrs_rows.*, nestrs_from.nestrs_key FROM ROWS FROM (unnest($1::text[])) AS nestrs_from (nestrs_key) "#,
             r#"CROSS JOIN LATERAL (SELECT t1."id", t1."price", t1."seller_code", t1."deleted_at" "#,
-            r#"FROM "offer" AS t1 WHERE t1."seller_code" = nestrs_from.key "#,
+            r#"FROM "offer" AS t1 WHERE t1."seller_code" = nestrs_from.nestrs_key "#,
             r#"AND t1."deleted_at" IS NULL AND t1."price" > $2::int4 "#,
             r#"ORDER BY t1."price" ASC, t1."id" ASC LIMIT $3::int8) AS nestrs_rows"#,
         )

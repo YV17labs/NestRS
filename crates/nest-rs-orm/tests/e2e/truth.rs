@@ -376,10 +376,11 @@ fn comparison(draw: &mut Draw) -> Asked {
         43 => told(draw, Sample::away.city, Sample::away.city),
         44 => Sample::away.is_null(),
         45 => Sample::document.is_null(),
-        46 => match draw.below(4) {
+        46 => match draw.below(5) {
             0 => Sample::text.contains("a"),
             1 => Sample::text.ignore_case().eq("a"),
             2 => Sample::list.contains(1),
+            3 => Sample::int.is_in(Repo::<Sample>::unscoped().select(Sample::int_too)),
             _ => condition!("{Sample::int} > 0"),
         },
         47 => Sample::double_int.gt(i64::drawn(draw)),

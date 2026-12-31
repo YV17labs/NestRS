@@ -35,6 +35,7 @@ impl Arguments {
         let (to, found_by) = match &self.to {
             Some(to) => {
                 let to = of.place(to, &name, "to", refusals)?;
+                of.columns[to].found_by(&format!("relation `{name}`"), ident.span(), refusals);
                 let ty = &of.columns[to].ty;
                 let scalar = quote!(<#ty as ::nest_rs_database::__private::ColumnType>::Scalar);
                 (to, scalar)

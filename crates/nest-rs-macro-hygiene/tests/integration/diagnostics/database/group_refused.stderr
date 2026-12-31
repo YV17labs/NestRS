@@ -269,7 +269,7 @@ note: required by a bound in `nest_rs_orm::__private::RepoGroupBy::<E, R>::order
    |     pub fn order_by<G: Grouped<E>, N: NullsSaid>(mut self, order: OrderBy<G, N>) -> Self {
    |                                       ^^^^^^^^^ required by this bound in `RepoGroupBy::<E, R>::order_by`
 
-error[E0277]: an order of `User` puts no group of `Order` in order
+error[E0277]: an order of `User` puts nothing of `Order` in order
   --> tests/integration/diagnostics/database/group_refused.rs:46:26
    |
 46 |     by_status().order_by(User::id.asc());

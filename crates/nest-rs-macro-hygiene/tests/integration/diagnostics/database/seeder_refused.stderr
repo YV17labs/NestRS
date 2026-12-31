@@ -1,0 +1,25 @@
+error: #[seeder] takes no argument: seeders run in the order their module lists them
+ --> tests/integration/diagnostics/database/seeder_refused.rs:5:10
+  |
+5 | #[seeder(after = UsersSeeder)]
+  |          ^^^^^^^^^^^^^^^^^^^
+
+error[E0277]: `UsersSeeder` is no seeder yet
+  --> tests/integration/diagnostics/database/seeder_refused.rs:15:8
+   |
+15 | struct UsersSeeder;
+   |        ^^^^^^^^^^^ it says no row to write
+   |
+help: the trait `nest_rs_orm::__private::Seeder` is not implemented for `UsersSeeder`
+  --> tests/integration/diagnostics/database/seeder_refused.rs:15:1
+   |
+15 | struct UsersSeeder;
+   | ^^^^^^^^^^^^^^^^^^
+   = note: write `impl Seeder for UsersSeeder { async fn seed(&self) -> Result<()> { … } }`
+note: required by a bound in `nest_rs_orm::__private::LinkedSeeder::of`
+  --> $WORKSPACE/crates/nest-rs-orm/src/seed/seeder.rs
+   |
+   | impl LinkedSeeder {
+   |     /// `S`, declared in the module `origin` as `host`, which a command calls `name`.
+   |     pub const fn of<S: Seeder>(
+   |                        ^^^^^^ required by this bound in `LinkedSeeder::of`

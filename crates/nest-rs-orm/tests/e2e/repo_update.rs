@@ -167,20 +167,40 @@ async fn a_row_leaves_a_state_a_rule_says_from_of_and_no_other_enters_it() {
     });
     assert!(matches!(kept.await, Err(Failed::Unit(_))));
 
-    // Asked of a relation, it is asked of the author the post had.
-    let mover = ability(|rules| {
-        let unbanned = Post::author.has(Author::banned.eq(false));
+    // Asked of a relation, or of a select, it is asked of the author the post had.
+    let of = |banned: bool| {
+        let these = Repo::<Author>::unscoped().filter(Author::banned.eq(banned));
+        these.select(Author::id)
+    };
+    let grants = [
+        Post::author.has(Author::banned.eq(false)),
+        Post::author_id.is_in(of(false)),
+        Post::author_id.not_in(of(true)),
+    ];
+    let movers = grants.map(|unbanned| {
+        ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, Author);
+            org.can(Update, Post).from(unbanned);
+        })
+    });
+    let denied = ability(|rules| {
         let mut org = rules.tenant(1);
         org.can(Read, Author);
-        org.can(Update, Post).from(unbanned);
+        org.can(Update, Post);
+        org.cannot(Update, Post)
+            .from(Post::author_id.is_in(of(true)));
     });
-    let given = unit(lab.pool(), For::Caller(mover), async {
-        Repo::<Post>::update(110).set(Post::author_id, 5).await?;
-        let again = Repo::<Post>::update(110).set(Post::title, "Again").await;
-        assert!(matches!(again, Err(RepoError::NotFound)), "{again:?}");
-        Ok(())
-    });
-    given.await.expect("a post is given to anyone");
+    for mover in movers.into_iter().chain([denied]) {
+        let lab = Lab::holding(BLOG).await;
+        let given = unit(lab.pool(), For::Caller(mover), async {
+            Repo::<Post>::update(110).set(Post::author_id, 5).await?;
+            let again = Repo::<Post>::update(110).set(Post::title, "Again").await;
+            assert!(matches!(again, Err(RepoError::NotFound)), "{again:?}");
+            Ok(())
+        });
+        given.await.expect("a post is given to anyone");
+    }
 }
 
 /// The post `write` gives to `author`, beside the slug `slug` where one is said.

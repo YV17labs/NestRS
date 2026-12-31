@@ -5,6 +5,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::column_name::ColumnName;
+use crate::engine::Answer;
 use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::inventory;
@@ -68,6 +69,8 @@ pub(crate) struct Binding {
     pub(crate) references: Vec<Reference>,
     /// Where each row it answers holds its key, in a walk.
     pub(crate) key: Vec<usize>,
+    /// Whether it answers no row it wrote, but how many there are, first.
+    pub(crate) tallied: bool,
 }
 
 impl Binding {
@@ -84,6 +87,7 @@ impl Binding {
             calls: false,
             references: Vec::new(),
             key: Vec::new(),
+            tallied: false,
         }
     }
 
@@ -237,14 +241,33 @@ impl Statement {
         }
     }
 
+    /// How many rows it inserted, changed or erased, by its `answer`.
+    pub(crate) fn wrote(&self, answer: &Answer) -> u64 {
+        let tallied = self.bound.as_ref().is_some_and(|bound| bound.tallied);
+        match &answer.values {
+            _ if self.kind != Kind::Write => 0,
+            Ok(values) if tallied => match values.first() {
+                Some(Value::BigInt(count)) => count.unsigned_abs(),
+                _ => 0,
+            },
+            _ => answer.rows,
+        }
+    }
+
     /// Where its `character`th character starts, the first being 1.
     fn byte(&self, character: usize) -> usize {
         let byte = self.text.char_indices().nth(character.saturating_sub(1));
         byte.map_or(self.text.len(), |(byte, _)| byte)
     }
 
-    /// `met`, naming the field of the column it points at, or the entity of the table.
+    /// `met`, naming the field of the column it points at, or the entity of the table; and what this
+    /// was doing, where the server named nothing.
     pub(crate) fn located(&self, met: EngineError) -> EngineError {
+        let doing = match self.operation {
+            "SELECT" => "reading",
+            _ => "writing to",
+        };
+        let met = met.doing(doing, self.collection);
         let Some((bound, at)) = self.bound.as_ref().zip(met.at) else {
             return met;
         };

@@ -108,13 +108,14 @@ impl Expr {
     fn held(&self, row: &dyn Fn(ColumnName) -> Option<Value>) -> Option<Cow<'_, Value>> {
         let held = match self {
             Self::Value(value) => Cow::Borrowed(value),
-            Self::Column(name) | Self::Generated(name) => Cow::Owned(row(*name)?),
+            Self::Column(name) | Self::Virtual(name) => Cow::Owned(row(*name)?),
             Self::Caseless(_)
             | Self::Position(..)
             | Self::Written(..)
             | Self::Sure(..)
             | Self::Literal(_)
-            | Self::Given(_) => return None,
+            | Self::Given(_)
+            | Self::Select(_) => return None,
         };
         // Its statement is never sent.
         (!matches!(*held, Value::Refused(..))).then_some(held)
@@ -128,7 +129,7 @@ impl Op {
         match (self, value) {
             (Self::Eq | Self::Ne, _) => equal(value),
             (Self::Lt | Self::Lte | Self::Gt | Self::Gte, _) => value.ranks(value).is_some(),
-            (Self::In | Self::NotIn, Value::List(_, items)) => items.iter().all(equal),
+            (Self::In, Value::List(_, items)) => items.iter().all(equal),
             _ => false,
         }
     }
@@ -154,12 +155,9 @@ impl Op {
             (Self::Gt, _) => ranks(Ordering::is_gt),
             (Self::Gte, _) => ranks(Ordering::is_ge),
             (Self::In, Value::List(_, items)) => Truth::any(items.iter().map(equal)),
-            (Self::NotIn, Value::List(_, items)) => {
-                Truth::all(items.iter().map(|item| !equal(item)))
-            }
-            (Self::In | Self::NotIn, Value::Null(_)) => Truth::Unknown,
+            (Self::In, Value::Null(_)) => Truth::Unknown,
             // The collation of a column says what a pattern finds, and the order of two texts.
-            (Self::In | Self::NotIn | Self::Like | Self::ILike, _) => Truth::Undecidable,
+            (Self::In | Self::Like | Self::ILike, _) => Truth::Undecidable,
         }
     }
 }
@@ -186,7 +184,7 @@ impl Node {
     }
 
     fn is_told(&self) -> bool {
-        let plain = |held: &Expr| matches!(held, Expr::Column(_) | Expr::Generated(_));
+        let plain = |held: &Expr| matches!(held, Expr::Column(_) | Expr::Virtual(_));
         match self {
             Self::Compare(held, op, Expr::Value(value)) => plain(held) && op.is_told(value),
             Self::Null(held, _) | Self::Holds(held) => plain(held),
@@ -223,6 +221,7 @@ impl Node {
             Self::Any(nodes) => Truth::any(nodes.iter().map(|node| node.decide(row))),
             Self::Not(node) => !node.decide(row),
             Self::Sure(..)
+            | Self::Among(..)
             | Self::Related(_)
             | Self::ReachedFrom(_)
             | Self::OfOld(_)
@@ -273,6 +272,7 @@ impl Node {
                 nodes.iter().for_each(|node| node.columns(columns));
             }
             Self::Not(node) => node.columns(columns),
+            Self::Among(held, ..) => held.columns(columns),
             Self::Related(related) => columns.push(related.near),
             Self::ReachedFrom(origin) => columns.push(origin.related.far),
             Self::After { key, .. } => columns.extend(key.iter().map(|(column, _)| column.name)),
@@ -348,7 +348,7 @@ mod tests {
     }
 
     const LEFT: Expr = Expr::Column(ColumnName::new("0"));
-    const RIGHT: Expr = Expr::Generated(ColumnName::new("1"));
+    const RIGHT: Expr = Expr::Virtual(ColumnName::new("1"));
 
     fn asked(op: Op) -> Node {
         Node::Compare(LEFT, op, RIGHT)
@@ -370,11 +370,8 @@ mod tests {
             (Op::Ne, [one(), null()], Truth::Unknown),
             (Op::Lt, [null(), null()], Truth::Unknown),
             (Op::In, [null(), list([1])], Truth::Unknown),
-            (Op::NotIn, [null(), list([1])], Truth::Unknown),
             (Op::In, [null(), none()], Truth::False),
-            (Op::NotIn, [null(), none()], Truth::True),
             (Op::In, [one(), none()], Truth::False),
-            (Op::NotIn, [one(), none()], Truth::True),
             (Op::In, [one(), null()], Truth::Unknown),
         ] {
             assert_eq!(decided(asked(op), &row), is, "{row:?}");
@@ -477,12 +474,9 @@ mod tests {
             ] {
                 let row = [left.clone(), right.clone()];
                 assert_eq!(decided(asked(op), &row), Truth::of(is), "{row:?}");
-                let not = match op {
-                    Op::Eq => asked(Op::Ne),
-                    Op::In => asked(Op::NotIn),
-                    _ => continue,
-                };
-                assert_eq!(decided(not, &row), Truth::of(!is), "{row:?}");
+                if op == Op::Eq {
+                    assert_eq!(decided(asked(Op::Ne), &row), Truth::of(!is), "{row:?}");
+                }
             }
             let row = [nan.clone(), nan];
             assert_eq!(decided(Node::Distinct(LEFT, RIGHT), &row), Truth::False);

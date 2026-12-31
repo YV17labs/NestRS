@@ -1,7 +1,7 @@
 //! No statement of `Repo` calls what another role left on the app's search path (CVE-2018-1058):
 //! an operator or a function nearer than the server's own to a `varchar`, to an enum, to an array
-//! or to a domain, nor a domain of a type's own name, whose check is a function. Nor does a draft, which
-//! reads the catalog.
+//! or to a domain, nor a domain of a type's own name, whose check is a function. Nor do a draft and
+//! `seed`, which read the catalog.
 
 use std::net::IpAddr;
 
@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::accounts::Region;
 use crate::blog::{Failed, For, ability, unit, unknown};
 use crate::lab::Lab;
+use crate::seed::{Seed, shop};
 
 #[column_enum(type = "stage")]
 enum Stage {
@@ -127,7 +128,13 @@ const TRAPS: &str = "
                 ('text[]', 'text[]', '&&', 'boolean'), ('details', 'jsonb', '@>', 'boolean'),
                 ('details', 'text', '?', 'boolean'), ('details', 'text[]', '#>', 'jsonb'),
                 ('grams', 'bigint', '+', 'bigint'), ('grams', 'bigint', '-', 'bigint'),
-                ('bigint', 'grams', '-', 'bigint'), ('grams', 'bigint', '*', 'bigint')
+                ('bigint', 'grams', '-', 'bigint'), ('grams', 'bigint', '*', 'bigint'),
+                ('oid', 'oid', '=', 'boolean'), ('smallint', 'smallint', '=', 'boolean'),
+                ('smallint', 'integer', '=', 'boolean'), ('bigint', 'integer', '>', 'boolean'),
+                ('bigint', 'integer', '+', 'bigint'), ('bigint', 'bigint', '-', 'bigint'),
+                ('bigint', 'bigint', '/', 'bigint'), ('bigint', 'bigint', '<', 'boolean'),
+                ('bigint', 'bigint', '<=', 'boolean'), ('bigint', 'bigint', '>', 'boolean'),
+                ('bigint', 'bigint', '>=', 'boolean')
         LOOP
             nth := nth + 1;
             EXECUTE format('CREATE FUNCTION nearer.sprung%s(%s, %s) RETURNS %s %s',
@@ -145,7 +152,14 @@ const TRAPS: &str = "
             ('pg_advisory_xact_lock(bigint)', 'void'),
             ('pg_try_advisory_xact_lock(bigint)', 'boolean'),
             ('jsonb_path_exists(details, jsonpath, jsonb)', 'boolean'),
-            ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb')
+            ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb'),
+            ('pg_stat_get_xact_tuples_inserted(oid)', 'bigint'),
+            ('pg_partition_ancestors(regclass)', 'TABLE (relid regclass)'),
+            ('has_schema_privilege(oid, text)', 'boolean'),
+            ('has_table_privilege(oid, text)', 'boolean'),
+            ('has_sequence_privilege(oid, text)', 'boolean'),
+            ('format(text, name, name, name, name, name)', 'text'), ('max(bigint)', 'bigint'),
+            ('nextval(regclass)', 'bigint'), ('setval(regclass, bigint)', 'bigint')
         LOOP
             EXECUTE format('CREATE FUNCTION nearer.%s RETURNS %s %s',
                 near.column1, near.column2, body);
@@ -155,7 +169,8 @@ const TRAPS: &str = "
         FOR near IN SELECT typname FROM pg_type
             WHERE typnamespace = 'pg_catalog'::regnamespace AND typname IN ('uuid', 'text', 'int2',
                 'int4', 'int8', 'bool', 'timestamptz', 'float4', 'float8', 'inet', 'numeric',
-                'date', 'time', 'timestamp', 'bytea', 'jsonb', 'jsonpath')
+                'date', 'time', 'timestamp', 'bytea', 'jsonb', 'jsonpath', 'oid', 'regclass',
+                'regtype')
         LOOP
             EXECUTE format('CREATE DOMAIN nearer.%1$I AS pg_catalog.%1$I CHECK (nearer.typed(VALUE))',
                 near.typname);
@@ -192,6 +207,7 @@ fn new(code: &str, label: &str) -> NewParcel {
 fn met_by_the_crate() -> Vec<Condition<Parcel>> {
     let (code, tags) = (Parcel::code, Parcel::tags);
     let (weight, details) = (Parcel::weight, Parcel::details);
+    let parcels = || Repo::<Parcel>::scoped(Read);
     vec![
         code.eq("crate"),
         code.ne("box"),
@@ -226,6 +242,18 @@ fn met_by_the_crate() -> Vec<Condition<Parcel>> {
         !Parcel::holder.has(code.eq("crate")),
         condition!("{code} OPERATOR(pg_catalog.=) {\"crate\"}"),
         expression!("pg_catalog.length({code})" as i32).eq(5),
+        // The values of a select, never null and not, and the one value of another.
+        code.is_in(parcels().filter(weight.gt(1)).select(code)),
+        code.not_in(parcels().filter(weight.lt(2)).select(code)),
+        code.is_in(parcels().select(Parcel::inside)),
+        Parcel::inside.is_null() | Parcel::inside.not_in(parcels().select(code)),
+        code.is_in(parcels().group_by(code).having(weight.sum().gt(1))),
+        code.ignore_case()
+            .is_in(parcels().filter(weight.gt(1)).select(code)),
+        Parcel::stage.is_in(parcels().filter(weight.gt(1)).select(Parcel::stage)),
+        code.eq(parcels().aggregate(code.max())),
+        weight.eq(parcels().aggregate(weight.max())),
+        (weight - 1).eq(parcels().count()),
     ]
 }
 
@@ -410,6 +438,25 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
     erased.await.expect("a parcel of theirs");
 }
 
+#[tokio::test]
+async fn no_seeder_calls_what_another_role_left_on_the_apps_path() {
+    let mut lab = Lab::holding(shop()).await;
+    lab.execute(PARCELS).await;
+    lab.execute(TRAPS).await;
+    let seed = Seed::on(&lab);
+    // Its counter goes past the keys one by one, then at once.
+    for far in [
+        "SELECT",
+        "TRUNCATE country CASCADE; \
+         ALTER SEQUENCE country_id_seq MINVALUE -1000000 RESTART -1000000",
+    ] {
+        lab.execute(far).await;
+        seed.run("numbered", 0);
+        let next = "(SELECT code FROM country WHERE id = 41) = 'de'";
+        assert!(lab.is(next).await, "{far}");
+    }
+}
+
 /// What is nearer than each operator and function of the server's to what a draft asks the catalog
 /// for the text of: it raises once called.
 const CATALOG_TRAPS: &str = "
@@ -461,7 +508,7 @@ async fn no_draft_reads_the_catalog_by_what_another_role_left_on_the_apps_path()
     lab.execute(PARCELS).await;
     lab.execute(CATALOG_TRAPS).await;
     let new = [Answer::New("region".into())];
-    let outcome = drafted(lab.scratch(), &[Region::info()], "drafted", &new).await;
+    let outcome = drafted(lab.scratch(), &[Region::info()], "drafted", &new, &[]).await;
     let Ok(Outcome::Drafted { .. }) = outcome else {
         panic!("a draft: {outcome:?}");
     };

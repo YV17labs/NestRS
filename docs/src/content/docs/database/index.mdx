@@ -266,6 +266,12 @@ there is then no row to look for, and the unit can run again.
 Nothing replays the unit: the request answers `500` without `Retry-After`, the
 job is dead-lettered, and the tick is reported `retryable=false`.
 
+An [atomic block](#atomic-blocks) on the pool commits while its body still runs, so
+the deadline may land on its `COMMIT`: unanswered, it leaves the unit in doubt too. If
+the `COMMIT` was already answered, the block returns `Ok` at the deadline, and a job that
+ends there succeeds; one that goes on past its block, or runs a call beside it, is in
+doubt.
+
 ## What waits for the commit
 
 | What you call | Inside a transaction | On the pool |
@@ -303,7 +309,7 @@ assert_eq!(
 
 Each listener is a [unit of its own](/events/#running-a-listener-in-one-transaction), and the response leaves
 once they ended or at the unit's deadline. A listener that runs past it never
-turns a committed write into a timeout.
+turns a committed write into a timeout, an atomic block's on the pool included.
 
 ## Atomic blocks
 
@@ -338,8 +344,9 @@ since nothing it wrote stands.
 
 On the pool, the block is a transaction of its own, committed on `Ok`, and a
 commit [nothing confirmed](#a-deadline-cuts-the-body-never-the-commit) answers
-`AtomicError::Database` with `UnhonouredError::IN_DOUBT` in its chain. Nothing
-is sent before its first statement, and a nested block rolls back alone. The
+`AtomicError::Database` with `UnhonouredError::IN_DOUBT` in its chain. A body that
+gives up on the block with a timer of its own is told nothing, so it fails in doubt.
+Nothing is sent before its first statement, and a nested block rolls back alone. The
 unit waits while a block is open, and its error type takes an `AtomicError`, as
 `ServiceError` does, so `?` works.
 

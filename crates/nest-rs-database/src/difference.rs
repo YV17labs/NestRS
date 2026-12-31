@@ -53,6 +53,8 @@ pub enum Differing {
     Generated,
     /// Nothing fills the column, and the app leaves it to the database.
     Unfilled,
+    /// The database computes the column, and keeps it or not otherwise than its field says.
+    Stored(bool),
     /// The column has a default, and an insert writes a null over it.
     Defaulted,
     /// The column's type lacks this label.
@@ -294,6 +296,8 @@ fn compared(
         }
         if held.generated && !said.filled {
             differs(Differing::Generated);
+        } else if held.stored != said.stored && held.generated {
+            differs(Differing::Stored(held.stored));
         } else if held.defaulted && !held.required && said.nullable && !said.defaulted {
             differs(Differing::Defaulted);
         }
@@ -461,6 +465,7 @@ impl Difference {
                 | Differing::Size(_)
                 | Differing::Nullable(false)
                 | Differing::Defaulted
+                | Differing::Stored(true)
                 | Differing::UnknownLabel(_)
                 | Differing::UnknownRequired(_)
                 | Differing::UnknownDeletedAt(_, false)
@@ -525,6 +530,14 @@ impl fmt::Display for Difference {
             Differing::Generated => {
                 f.write_str("the column is generated, and the field does not say so")
             }
+            Differing::Stored(true) => f.write_str(
+                "the table stores the column, and the field says it is computed as it is read: \
+                 write `#[column(generated)]`",
+            ),
+            Differing::Stored(false) => f.write_str(
+                "the column is computed as it is read, which may fail, and the field does not say \
+                 so: write `#[column(generated = virtual)]`",
+            ),
             Differing::Unfilled => {
                 f.write_str("the column has no default, and an insert leaves it to the database")
             }

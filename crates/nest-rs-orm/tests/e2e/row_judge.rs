@@ -18,8 +18,9 @@ use nest_rs_orm_macros::condition;
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
-use crate::blog::{Author, Comment, For, NewPost, Post, PostStatus, ability, unit};
-use crate::lab::Lab;
+use crate::blog::{Author, Comment, For, NewPost, Post, PostStatus, Vote, ability, unit};
+use crate::lab::{Lab, run};
+use crate::repo_chunks::WAITS_FOR_A_LOCK;
 
 /// Whether a reply shows `row` at all to the caller running this.
 fn shown<E: Entity>(row: &E) -> bool {
@@ -163,6 +164,8 @@ const WAYS: &[(&str, [&[bool]; 2])] = &[
     ("found by its key", [&[true], &[false]]),
     ("found deleted", [&[true], &[false]]),
     ("locked", [&[true], &[false]]),
+    ("locked to be read", [&[true], &[]]),
+    ("locked deleted", [&[true], &[false]]),
     ("in chunks", [&[true], &[false]]),
     ("updated", [&[true], &[false]]),
     ("given to them", [&[true], &[false]]),
@@ -218,6 +221,14 @@ async fn held(way: &str, author: i64) -> Result<Vec<Post>, RepoError> {
         "found by its key" => to_change().find_by_id(live).await?,
         "found deleted" => Repo::with_tombstones(Update).find_by_id(deleted).await?,
         "locked" => to_change().for_update().find_by_id(live).await?,
+        "locked to be read" => {
+            let to_read = Repo::<Post>::scoped(Read).for_update();
+            to_read.find_by_id(live).await?
+        }
+        "locked deleted" => {
+            let every = Repo::with_tombstones(Update).for_update();
+            every.find_by_id(deleted).await?
+        }
         "in chunks" => {
             let mut chunks = to_change().filter(Post::id.eq(live)).chunks(1);
             return Ok(chunks.next().await?.expect("one"));
@@ -261,22 +272,134 @@ fn updated(met: Upsertion<Post>) -> Option<Post> {
     }
 }
 
+/// What a unit under `rules` says of each post of `author` it comes to hold by `way`, undone after.
+async fn said(pool: DatabasePool, rules: Rules, way: &str, author: i64) -> Vec<bool> {
+    let mut said = Vec::new();
+    let undone = unit(pool, For::Caller(ability(rules)), async {
+        said.extend(held(way, author).await?.iter().map(shown));
+        Err::<(), _>(RepoError::NotFound)
+    });
+    undone.await.expect_err("nothing is kept");
+    said
+}
+
+/// How many statements asked again who may read the posts of another.
+fn asked_again(logs: &LogCapture) -> usize {
+    let sent = logs.find(ORM, "statement");
+    let texts = sent.iter().filter_map(|line| line.field("text"));
+    let again = |text: &String| text.starts_with("SELECT t1.\"id\" FROM \"post\"");
+    texts.filter(again).count()
+}
+
 #[tokio::test]
 async fn a_row_is_shown_where_its_caller_may_read_it_whatever_found_it() {
     let lab = Lab::holding(BLOG).await;
+    let logs = LogCapture::install();
     for (of, rules) in BANNED {
-        for (way, said) in WAYS {
-            for (author, said) in [1, 5].into_iter().zip(said) {
-                let mut answered = Vec::new();
-                let undone = unit(lab.pool(), For::Caller(ability(rules)), async {
-                    let held = held(way, author).await?;
-                    answered.extend(held.iter().map(shown));
-                    Err::<(), _>(RepoError::NotFound)
-                });
-                let undone = undone.await.expect_err("nothing is kept");
-                assert_eq!(answered, *said, "{of}: {way}, of {author}: {undone:?}");
+        for (way, shows) in WAYS {
+            for (author, shows) in [1, 5].into_iter().zip(shows) {
+                let said = said(lab.pool(), *rules, way, author).await;
+                assert_eq!(said, *shows, "{of}: {way}, of {author}");
             }
         }
+    }
+    let again = asked_again(&logs);
+    assert_eq!(again, 0, "a statement says it of the rows no other changed");
+}
+
+/// Another transaction, which writes the posts of both authors, bans author 1 and pardons author 5.
+const MEANWHILE: &str = "\
+BEGIN; UPDATE post SET title = 'Written since' WHERE id IN (110, 111, 150, 151);
+UPDATE author SET banned = (id = 1)";
+
+/// The ways that wait for a post it holds, and whether a statement asks again who may read it: one that
+/// is read once it is restored is read as it stands.
+const WAITS: &[(&str, &[i64], usize)] = &[
+    ("locked", &[1, 5], 1),
+    ("locked to be read", &[1], 1),
+    ("locked deleted", &[1, 5], 1),
+    ("updated", &[1, 5], 1),
+    ("given to them", &[1, 5], 1),
+    ("restored", &[1, 5], 0),
+    ("met and updated", &[1], 1),
+    ("met and updated beside others", &[1], 1),
+    ("met and given to them", &[5], 1),
+    ("met and given to them beside others", &[5], 1),
+];
+
+/// What `waits` answers, for what another transaction `writes` to be committed.
+async fn once_written<T>(lab: &mut Lab, writes: &str, waits: impl Future<Output = T>) -> T {
+    let mut other = lab.session().await;
+    run(&mut other, writes).await;
+    let commits = async {
+        lab.until_true(WAITS_FOR_A_LOCK).await;
+        run(&mut other, "COMMIT").await;
+    };
+    tokio::join!(waits, commits).0
+}
+
+/// What [`said`] is of a post that waits for [`MEANWHILE`].
+async fn said_since(lab: &mut Lab, rules: Rules, way: &str, author: i64) -> Vec<bool> {
+    lab.execute("UPDATE author SET banned = (id = 5)").await;
+    let said = said(lab.pool(), rules, way, author);
+    once_written(lab, MEANWHILE, said).await
+}
+
+/// Its statement read the other tables as they were before it waited.
+#[tokio::test]
+async fn a_row_that_was_waited_for_is_shown_where_its_caller_may_read_it_since() {
+    let mut lab = Lab::holding(BLOG).await;
+    let logs = LogCapture::install();
+    for (of, rules) in BANNED {
+        for (way, authors, asks) in WAITS {
+            for author in *authors {
+                let before = asked_again(&logs);
+                let said = said_since(&mut lab, *rules, way, *author).await;
+                assert_eq!(said, [*author == 5], "{of}: {way}, of {author}");
+                let asked = asked_again(&logs) - before;
+                assert_eq!(asked, *asks, "{of}: {way}, of {author}");
+            }
+        }
+    }
+}
+
+/// Two of one post, whose authors are the rest of their keys.
+#[tokio::test]
+async fn a_row_that_was_waited_for_is_asked_again_by_its_whole_key() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("INSERT INTO vote VALUES (110, 1), (110, 3)")
+        .await;
+    let rules: Rules = |rules| {
+        rules.can(Update, Vote);
+        rules
+            .can(Read, Vote)
+            .when(Vote::author.has(Author::banned.eq(false)));
+    };
+    let votes = unit(lab.pool(), For::Caller(ability(rules)), async {
+        let votes = Repo::<Vote>::scoped(Update).order_by(Vote::author_id.asc());
+        let votes = votes.for_update().all().await?;
+        Ok(Vec::from_iter(votes.iter().map(shown)))
+    });
+    let writes = "BEGIN; UPDATE vote SET deleted_at = NULL; UPDATE author SET banned = (id = 1)";
+    let votes = once_written(&mut lab, writes, votes).await;
+    assert_eq!(votes.expect("the votes"), [false, true]);
+}
+
+/// The posts, 110 alone in its part: what another writes of it takes the place there that one of the
+/// others has in theirs.
+const IN_PARTS: &str = "\
+CREATE TABLE parted (LIKE post INCLUDING DEFAULTS) PARTITION BY RANGE (id);
+CREATE TABLE one PARTITION OF parted FOR VALUES FROM (110) TO (111);
+CREATE TABLE others PARTITION OF parted DEFAULT;
+INSERT INTO parted SELECT * FROM post; DROP TABLE post CASCADE; ALTER TABLE parted RENAME TO post";
+
+#[tokio::test]
+async fn a_row_of_one_part_of_a_table_is_not_told_by_its_place_in_another() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(IN_PARTS).await;
+    let (_, rules) = BANNED[0];
+    for way in ["locked", "updated"] {
+        assert_eq!(said_since(&mut lab, rules, way, 1).await, [false], "{way}");
     }
 }
 

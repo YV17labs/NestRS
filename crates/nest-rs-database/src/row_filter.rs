@@ -53,6 +53,7 @@ impl Reaches {
             reader,
             columns: readable.columns(),
             asked,
+            reaches: self,
         };
         Some((read, readable))
     }
@@ -118,7 +119,8 @@ impl RowFilter {
         self.reaches.asks(entity, !self.readable)
     }
 
-    /// The same of the ones a write held to it leaves: whatever it was, a row changed is another.
+    /// The same of the ones a statement held to it locks, asked whatever it is: a write leaves another
+    /// row, and one waited for was held to what the other tables said before.
     pub(crate) fn answered_to(
         &self,
         entity: &'static EntityInfo,

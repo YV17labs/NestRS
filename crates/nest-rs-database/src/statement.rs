@@ -156,8 +156,11 @@ pub(crate) struct ReadFor {
     pub(crate) reader: u64,
     /// The columns of the row that say, with what is not in it, whether they may.
     pub(crate) columns: Vec<ColumnName>,
-    /// Whether the row says after its columns whether they may, its statement reaching others too.
+    /// Whether the row says after its columns whether they may, its statement reaching others too: a
+    /// null where it changed since that began.
     pub(crate) asked: bool,
+    /// What it meets where they may.
+    pub(crate) reaches: Reaches,
 }
 
 /// Where what a relation reaches from a row is.

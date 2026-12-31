@@ -437,6 +437,14 @@ impl Sql {
         self.locks
     }
 
+    /// The version it found of a row it locks, which it may have waited for.
+    pub(crate) fn found(&self) -> Option<Row> {
+        self.locks.then_some(match self.kind {
+            Kind::Write => Row::Old,
+            _ => self.row,
+        })
+    }
+
     /// Whether what is written here bars the rows meeting it.
     pub(crate) fn bars(&self) -> bool {
         self.voice == Voice::Bars

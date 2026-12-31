@@ -389,12 +389,12 @@ async fn a_row_says_whether_its_caller_reads_it_where_nothing_else_does() {
         rules.can(Manage, Post).when(by_relation());
     }));
     let to_change = || Repo::<Post>::scoped(Update);
-    let said = |place: u8| {
+    let said = |row: u8, place: u8| {
         format!(
-            r#", (EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = t1."author_id" AND t2."deleted_at" IS NULL AND t2."banned" = ${place}::bool)"#
+            r#"(EXISTS (SELECT 1 FROM "author" AS t{row} WHERE t{row}."id" = t1."author_id" AND t{row}."deleted_at" IS NULL AND t{row}."banned" = ${place}::bool)"#
         )
     };
-    let told = format!("{}) IS TRUE", said(1));
+    let told = format!(", {}) IS TRUE", said(2, 1));
     let told = told.as_str();
     for (of, select, expected) in [
         (caller(by_relation), to_change(), told),
@@ -427,7 +427,10 @@ async fn a_row_says_whether_its_caller_reads_it_where_nothing_else_does() {
     let (_, past) = update
         .rsplit_once(r#"t1."deleted_at""#)
         .expect("its last column");
-    assert_eq!(past, format!("{} IS TRUE) IS TRUE", said(4)), "{update}");
+    // One it waited for is asked again, once it holds it.
+    let stood = r#", CASE WHEN old."ctid" IS NULL OR EXISTS (SELECT 1 FROM "post" AS t2 WHERE t2."id" = old."id" AND t2."ctid" = old."ctid") THEN "#;
+    let told = format!("{stood}{} IS TRUE) IS TRUE END", said(3, 4));
+    assert_eq!(past, told, "{update}");
 }
 
 #[tokio::test]

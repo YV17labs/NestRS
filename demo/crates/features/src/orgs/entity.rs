@@ -1,3 +1,4 @@
+use nest_rs::pipes::Trim;
 use nest_rs::seaorm::expose;
 use sea_orm::entity::prelude::*;
 
@@ -15,7 +16,7 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     #[expose]
     pub id: Uuid,
-    #[expose(input(create, update), validate(length(min = 1)))]
+    #[expose(input(create, update), pipe(Trim), validate(length(min = 1)))]
     pub name: String,
     #[expose]
     pub created_at: DateTimeWithTimeZone,
@@ -28,4 +29,18 @@ pub struct Model {
     #[sea_orm(has_many)]
     #[expose]
     pub users: HasMany<crate::users::Entity>,
+}
+
+#[cfg(test)]
+mod tests {
+    use nest_rs::pipes::validator::Validate;
+
+    use super::*;
+
+    #[test]
+    fn a_name_of_spaces_is_refused() {
+        let sent = serde_json::json!({ "name": "   " });
+        let create: CreateOrg = serde_json::from_value(sent).expect("the org decodes");
+        assert!(create.validate().is_err());
+    }
 }

@@ -2017,11 +2017,13 @@ A developer runs it on their own machine, like every other provider
 - A route takes `Result<T>` of any extractor (`body: Result<Json<CreatePost>>`), to answer what
   the extractor refuses itself; the rules of the value it read are still answered before the
   handler runs. `FromRequest` said so, and no `#[routes]` compiled one.
+  Also fixed in 7.2.2.
 - `Storage::put_stream` holds the size of the part it is filling, whatever the size of the chunks
   it is given. Each small chunk kept a buffer of its own: 4 MiB sent byte by byte held 400 MiB.
+  Also fixed in 7.2.2.
 - A `multipart/form-data` body whose first part, or whose next one, does not start within 64 KiB
   is refused `400`. It was read on to the body cap and searched again from its start at each
-  chunk, so one sent byte by byte burned a core.
+  chunk, so one sent byte by byte burned a core. Also fixed in 7.2.2.
 - The global pipe the docs print refuses U+0000 at any depth and alters nothing. The one before
   it trimmed every text at the top of a JSON body, a password too: an app that copied
   `TrimStringsPipe` replaces it, and trims a value with `#[pipe(Trim)]` on its field.

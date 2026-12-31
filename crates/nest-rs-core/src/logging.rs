@@ -619,14 +619,8 @@ pub(crate) mod __private {
     where
         S: Subscriber + Send + Sync + 'static,
     {
-        let subscriber = Dispatch::new(crate::fenced::Fenced::new(subscriber));
-        // `try_init` sets the global subscriber before the `log` bridge, and a
-        // global subscriber is leaked, never dropped: the weak handle outlives
-        // `subscriber` exactly when it was installed, whatever the bridge says,
-        // unless a layer keeps its own `Dispatch`, which `Layer` tells it not to.
-        let weak = subscriber.downgrade();
-        let tried = subscriber.try_init();
-        if weak.upgrade().is_none() {
+        let tried = Dispatch::new(crate::fenced::Fenced::new(subscriber)).try_init();
+        if tried.as_ref().is_err_and(is_already_set) {
             // Making the refused one raised the process's level to its own.
             tracing::callsite::rebuild_interest_cache();
             crate::panic::hold_dispatch_reentrance();
@@ -643,6 +637,17 @@ pub(crate) mod __private {
         }
         super::say_retired_filter();
         true
+    }
+
+    /// Whether `refused` is the subscriber's refusal, where the process already
+    /// had one, and not the `log` bridge's, which `try_init` sets after it and
+    /// says in the same type: the process has a subscriber either way, so one
+    /// more is refused in the subscriber's own words. The refused subscriber
+    /// still being alive says nothing: another thread registering a callsite
+    /// holds it a moment longer.
+    fn is_already_set(refused: &tracing_subscriber::util::TryInitError) -> bool {
+        tracing::dispatcher::set_global_default(Dispatch::none())
+            .is_err_and(|already| already.to_string() == refused.to_string())
     }
 }
 
@@ -1713,6 +1718,30 @@ mod tests {
             self.0.fetch_add(1, Ordering::Relaxed);
             f.write_str("span-value")
         }
+    }
+
+    /// Keeps the dispatch it is registered as, as a thread registering a
+    /// callsite holds each for a moment.
+    struct HeldElsewhere(std::sync::mpsc::Sender<Dispatch>);
+
+    impl<S: Subscriber> Layer<S> for HeldElsewhere {
+        fn on_register_dispatch(&self, subscriber: &Dispatch) {
+            self.0
+                .send(subscriber.clone())
+                .expect("the test listens until it ends");
+        }
+    }
+
+    #[test]
+    fn a_refused_subscriber_held_by_another_thread_is_refused_all_the_same() {
+        assert!(__private::install_global_subscriber(Registry::default()));
+        let (holds, held) = std::sync::mpsc::channel();
+
+        let installed =
+            __private::install_global_subscriber(Registry::default().with(HeldElsewhere(holds)));
+
+        held.try_recv().expect("the refused subscriber is held");
+        assert!(!installed);
     }
 
     /// `tracing-subscriber`'s `fmt` layer formats a span's fields as it opens

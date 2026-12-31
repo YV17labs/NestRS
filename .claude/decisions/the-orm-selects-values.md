@@ -39,7 +39,7 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
   none of them is picked.
 - A group is of the rows whose keys the database finds equal, a null being one. A column neither
   grouped nor added up is a compile error, and an order of groups by a column that is no key is
-  refused before anything is sent.
+  refused before anything is sent. A key goes in the order of a list too, `in_order_of`, whatever it is.
 - The keys an order of groups leaves unnamed close it, so two reads answer one order.
 - A row left out fails no group, whether a rule, a soft delete or the select's own filter leaves it
   out. A key, an aggregate, a `having` or an order that a row can fail is computed over the rows

@@ -478,9 +478,11 @@ async fn a_write_that_finds_no_row_its_caller_may_see_answers_that_none_is_there
 
 #[tokio::test]
 async fn groups_are_ordered_by_a_relation_whose_key_is_theirs() {
-    let lab = Lab::holding(BLOG).await;
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("UPDATE post SET status = 'published' WHERE id = 110")
+        .await;
     let caller = For::Caller(ability(|rules| {
-        rules.can(Read, (Author, Post));
+        rules.can(Read, (Author, Post, Comment));
     }));
     let read = unit(lab.pool(), caller, async {
         let posts = || Repo::<Post>::scoped(Read).filter(Post::author_id.is_not_null());
@@ -494,6 +496,25 @@ async fn groups_are_ordered_by_a_relation_whose_key_is_theirs() {
         let authors = authors.order_by(Post::author_id.asc().nulls_last());
         let authors = authors.all().await?;
         assert_eq!(authors, [Some(5), Some(3), Some(1), Some(2), Some(4)]);
+        // One is put in the order of a list as a column of theirs is.
+        let status = || Comment::post.select(Post::status);
+        let comments = || Repo::<Comment>::scoped(Read);
+        let said = || status().in_order_of([PostStatus::Published, PostStatus::Draft]);
+        let grouped = comments().group_by(status()).order_by(said()).all().await?;
+        let expected = [Some(PostStatus::Published), Some(PostStatus::Draft), None];
+        assert_eq!(grouped, expected);
+        let sides = comments()
+            .select(status())
+            .union(comments().select(status()));
+        assert_eq!(sides.order_by(said()).all().await?, expected);
+        let every_case = || name().ignore_case();
+        let named = posts().group_by(every_case());
+        let named = named.order_by(every_case().in_order_of(["MAL", "Eve"]));
+        let named = named.having(name().max().is_not_null()).all().await?;
+        assert_eq!(
+            named,
+            ["mal", "eve", "ada"].map(|name| Some(name.to_owned()))
+        );
         let status = posts().group_by(Post::status);
         let status = status.order_by(name().asc().nulls_last()).all().await;
         let why = format!("{:?}", status.expect_err("no key of theirs"));

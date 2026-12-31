@@ -176,7 +176,14 @@ impl Criteria {
     pub fn order_groups<E, G: Grouped<E>, N: NullsSaid>(&mut self, order: OrderBy<G, N>) {
         let mut order = Order::from(order);
         if G::ROW && !are_of(self.keys(), &order.by) {
-            order.by = Expr::Value(Value::Refused(SqlType::Int, NOT_OF_THE_KEYS));
+            let placed = |held: &Expr| self.keys().any(|key| key == held);
+            order.by = match order.by {
+                // Each row of a group holds its key, whose place is then the least of theirs.
+                Expr::Position(list, held) if placed(&held) => {
+                    Expr::Sure(&["pg_catalog.min(", ")"], vec![Expr::Position(list, held)])
+                }
+                _ => Expr::Value(Value::Refused(SqlType::Int, NOT_OF_THE_KEYS)),
+            };
         }
         self.orders.push(order);
     }
@@ -186,8 +193,13 @@ impl Criteria {
     pub fn order_union<G, N: NullsSaid>(&mut self, first: &Subquery, order: OrderBy<G, N>) {
         let mut order = Order::from(order);
         let answered = first.answered();
-        if let Some(place) = values(&answered).position(|by| *by == order.by) {
-            order.by = Expr::Column(names(&answered)[place]);
+        // What goes by the place of a value in a list goes by that value.
+        let by = match &mut order.by {
+            Expr::Position(_, held) => &mut **held,
+            by => by,
+        };
+        if let Some(place) = values(&answered).position(|value| value == by) {
+            *by = Expr::Column(names(&answered)[place]);
         } else if !are_of(values(&answered), &order.by) {
             order.by = Expr::Value(Value::Refused(SqlType::Int, NOT_ANSWERED));
         }

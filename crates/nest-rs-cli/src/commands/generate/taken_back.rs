@@ -24,9 +24,13 @@ pub(super) fn take_back(
     let first = first.ok_or_else(|| CliError::MigrationUnlisted(name.to_owned()))?;
     environment()?;
     let before = sources(ws, &list.names)?;
-    let mut texts = before[1..].iter().flatten();
-    let is_unfinished = texts.any(|sql| MigrationFile::is_unfinished(sql));
-    let files = list.names.iter().zip(&before[1..]).skip(first);
+    let listed = list.names.iter().zip(&before[1..]);
+    let unfinished = listed.clone().filter(|(_, sql)| {
+        let sql = sql.as_deref();
+        sql.is_some_and(MigrationFile::is_unfinished)
+    });
+    let unfinished: Vec<_> = unfinished.map(|(name, _)| name.as_str()).collect();
+    let files = listed.skip(first);
     // The app does not compile where the file of one is gone, and says which.
     let files = files.filter_map(|(name, sql)| Some((name.clone(), sql.clone()?)));
     let files: Vec<Drafted> = files.collect();
@@ -37,7 +41,7 @@ pub(super) fn take_back(
         return Err(CliError::MigrationStandsForOthers(name.clone()));
     }
 
-    let status = status(ws, is_unfinished)?;
+    let status = status(ws, !unfinished.is_empty())?;
     let mut held = 0;
     for (name, sql) in &files {
         let said = status.lines().find_map(|line| {
@@ -56,7 +60,10 @@ pub(super) fn take_back(
         held += 1;
     }
     if held > 0 {
-        return Err(CliError::MigrationsHeld(held));
+        return Err(match unfinished.join(", ") {
+            none if none.is_empty() => CliError::MigrationsHeld(held),
+            unfinished => CliError::MigrationsHeldUnfinished { held, unfinished },
+        });
     }
     if sources(ws, &list.names)? != before {
         return Err(CliError::MigrationsEdited);

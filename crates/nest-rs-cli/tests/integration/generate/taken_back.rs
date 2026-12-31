@@ -108,7 +108,12 @@ fn one_with_a_line_to_write_is_taken_back_and_asked_about_like_any_other() {
     let merged = unfinished(&NAMES[2..]);
     let before = files_under(&merged.root());
     let refused = merged.refused(&["add_slug", "--remove"]);
-    assert!(refused.contains("holds 1 of these"), "{refused}");
+    let why = format!(
+        "holds 1 of these, and the list compiles once each line left to write is written, in: {}. \
+         Then undo it first: nestrs run db down 1\n",
+        NAMES[1]
+    );
+    assert!(refused.ends_with(&why), "{refused}");
     assert_eq!(files_under(&merged.root()), before);
 
     // The variable is named as every other one of the process.

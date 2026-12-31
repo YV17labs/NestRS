@@ -189,6 +189,15 @@ pub enum CliError {
     )]
     MigrationsHeld(usize),
 
+    /// The same, where a file listed has a line left to write: nothing undoes them before.
+    #[error(
+        "nothing was removed: the database of `development` holds {held} of these, and the list \
+         compiles once each line left to write is written, in: {unfinished}. Then undo {them} first: \
+         nestrs run db down {held}",
+        them = if *.held == 1 { "it" } else { "them" }
+    )]
+    MigrationsHeldUnfinished { held: usize, unfinished: String },
+
     /// A migration to take back, which the database of development holds for good.
     #[error(
         "nothing was removed: the database of `development` holds `{name}`, which cannot be undone: \

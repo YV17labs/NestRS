@@ -323,6 +323,10 @@ fn render(namespace: &str, errors: &ValidationErrors, whole_fields: &[&str]) -> 
     out.trim_end().to_owned()
 }
 
+/// The key `validator` files what a `schema` rule refuses under: the value it
+/// judged, no field of it.
+const WHOLE: &str = "__all__";
+
 /// What names a failing field's variable: the namespace it was read under,
 /// and the fields read whole from one variable.
 struct Fields<'a> {
@@ -331,12 +335,16 @@ struct Fields<'a> {
 }
 
 impl Fields<'_> {
-    /// The variable that sets the field at `path`.
-    fn variable(&self, path: &str) -> String {
+    /// The variable that sets the field at `path`, or every one of the namespace's for
+    /// a value judged as a `whole` that no variable of its own sets.
+    fn variable(&self, path: &str, whole: bool) -> String {
         let field = path.split('[').next().unwrap_or(path);
         let top = field.split('.').next().unwrap_or(field);
         if self.whole.contains(&top) {
             return crate::var_name(self.namespace, top);
+        }
+        if whole && field == path {
+            return validated(self.namespace);
         }
         crate::var_name(self.namespace, &field.replace('.', "_"))
     }
@@ -348,15 +356,20 @@ impl Fields<'_> {
 )]
 fn render_into(out: &mut String, fields: &Fields<'_>, errors: &ValidationErrors, prefix: &str) {
     for (field, kind) in errors.errors() {
-        let path = if prefix.is_empty() {
+        let whole = field == WHOLE;
+        let path = if whole {
+            prefix.to_owned()
+        } else if prefix.is_empty() {
             field.to_string()
         } else {
             format!("{prefix}.{field}")
         };
         match kind {
             ValidationErrorsKind::Field(list) => {
-                let named = if is_namespace(fields.namespace) {
-                    format!("{path} ({})", fields.variable(&path))
+                let named = if path.is_empty() {
+                    validated(fields.namespace)
+                } else if is_namespace(fields.namespace) {
+                    format!("{path} ({})", fields.variable(&path, whole))
                 } else {
                     path.clone()
                 };
@@ -537,6 +550,59 @@ mod tests {
         assert!(
             vocabulary.contains(&line("kiln", "limits.max", "LIMITS_MAX", "range")),
             "{vocabulary}"
+        );
+    }
+
+    fn refuse<T>(_: &T) -> std::result::Result<(), validator::ValidationError> {
+        Err(validator::ValidationError::new("order"))
+    }
+
+    #[derive(Validate)]
+    #[validate(schema(function = "refuse"))]
+    struct Window {
+        until: u8,
+    }
+
+    #[derive(Validate)]
+    #[validate(schema(function = "refuse", skip_on_field_errors = false))]
+    struct Windows {
+        #[validate(nested)]
+        window: Window,
+        #[validate(nested)]
+        others: Vec<Window>,
+    }
+
+    /// `validator` files it under `__all__`, which no variable sets.
+    #[test]
+    fn a_config_refused_as_a_whole_names_its_namespace() {
+        let windows = Windows {
+            window: Window { until: 1 },
+            others: vec![Window { until: 2 }],
+        };
+        assert_eq!(windows.window.until + windows.others[0].until, 3);
+        let text = rendered("kiln", &windows);
+        let variables = crate::var_name("kiln", "*");
+        for said in [
+            format!("\n  - {variables}: order"),
+            format!("\n  - window ({variables}): order"),
+            line("kiln", "others[0]", "OTHERS", "order"),
+        ] {
+            assert!(text.contains(&said), "{said:?} in {text}");
+        }
+        let composed = rendered("Windows", &windows);
+        for said in ["Windows", "window", "others[0]"] {
+            let said = format!("\n  - {said}: order");
+            assert!(composed.contains(&said), "{said:?} in {composed}");
+        }
+        let read_whole = ConfigError::Validation {
+            namespace: "kiln".into(),
+            errors: windows.validate().expect_err("must fail"),
+            whole_fields: &["window"],
+        }
+        .to_string();
+        assert!(
+            read_whole.contains(&line("kiln", "window", "WINDOW", "order")),
+            "{read_whole}"
         );
     }
 

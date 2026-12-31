@@ -288,6 +288,12 @@ impl Lease {
         }
     }
 
+    /// Whether its commit would leave something to run again, what it may have written or the work
+    /// `held` for it: nothing, where it can only roll back.
+    pub(crate) fn leaves(&self, held: bool) -> bool {
+        (self.wrote || held) && self.transaction.undone().is_none()
+    }
+
     /// Whether its `COMMIT` was sent over what it may have written, and nothing says that it was
     /// made.
     pub(crate) fn in_doubt(&self) -> bool {

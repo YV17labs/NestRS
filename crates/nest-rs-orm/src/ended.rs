@@ -39,7 +39,7 @@ macro_rules! fields {
 
 fields!(
     ["signal" "migration" "seeder" "at" "code" "error" "hint" "because" "table" "column"
-        "constraint" "type" "why" "database" "to_go_on" "remedy" "outcome" "since" "from"]
+        "constraint" "type" "why" "database" "to_go_on" "to_write" "remedy" "outcome" "since" "from"]
     ["done" "left" "waited_ms" "pid"]
 );
 

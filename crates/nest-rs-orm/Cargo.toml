@@ -47,6 +47,10 @@ nest-rs-testing = { workspace = true, optional = true }
 # The words a factory fills its rows with.
 fake = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# A question put on a terminal drops what was typed there before it.
+rustix = { workspace = true, features = ["termios"] }
+
 [dev-dependencies]
 # Its own suite is the first to use `src/testing.rs` and `src/seed/`.
 nest-rs-orm = { path = ".", features = ["seed", "test-support"] }

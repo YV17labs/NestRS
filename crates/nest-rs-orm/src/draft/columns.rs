@@ -194,8 +194,8 @@ pub(super) fn fill(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
     let mut line = format!("to write: the {column} of each row of {of} that stands");
     if !entity.columns[place].name.is_of_a_group() {
         line.push_str(
-            ". If one value is right for every row: write #[column(default = …)], delete these \
-             files and their lines in the list, then draft again",
+            ". If one value is right for every row: take this draft back, from its first file \
+             (nestrs g migration <name> --remove), write #[column(default = …)], then draft again",
         );
     }
     let update = commented(&format!(

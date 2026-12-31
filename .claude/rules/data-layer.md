@@ -228,8 +228,9 @@ the ambient executor holds (`HeldTransaction::after_commit`), and runs it at
 once on the pool; every unit settles through its driver's `OpenUnit::settle` (SeaORM's
 `LazyTransaction::finalize`), which runs it once the transaction committed (or
 the unit succeeded with nothing to roll back) and drops it on every other
-outcome; the unit's answer waits for it until the unit's deadline, never past
-it, so a slow listener never turns a committed write into a timeout. Held work runs under what its
+outcome; whoever waits for that commit, a unit or a block on the pool, waits for
+it by `wait_for_held_work`, the port's, as long as its caller has time and never
+past it, so a slow listener never turns a committed write into a timeout. Held work runs under what its
 unit carried into the commit: the pool, the scope, the ability and every
 value that crosses. A panic in it is contained
 and logged at `error` — the commit already stood, and an unwind would turn it
@@ -519,14 +520,17 @@ take for a promise.
 retryable; *at* `COMMIT` only a serialization conflict or deadlock is, and an
 in-doubt commit aborts, because replaying what may have landed writes twice.
 The framework replays only what it knows rolled back (`retry.rs` holds the
-two predicates), so **a timeout is retryable only when it cut the body**: a
+two predicates), so **a timeout, a unit's or a policy's attempt's, is retryable
+only when it cut the body**: a
 commit that did not answer within the driver's settle net, or met anything but
 an `ERROR` that undid it, is in doubt (`UnhonouredError::IN_DOUBT`;
 `is_refused_commit`), an atomic block's own on the pool as a unit's,
 dead-lettered, reported `retryable=false`, and never sent again by a resilience
 policy, a method's or a client's. Whatever decides another run reads it off the chain
 (`nest_rs_database::__private::is_in_doubt`), before any status or disposition and
-beneath what hides a cause from an answer. **The promise is the transaction's, not the attempt's**:
+beneath what hides a cause from an answer. A caller cut before it was told has no
+error to read: its driver's `UnseenCommit`, dropped unanswered, tells `run_unit` and
+the policy's run around it (`decisions/deadline-order.md`). **The promise is the transaction's, not the attempt's**:
 work stepped outside it — an HTTP call, an S3 write — is replayed with the
 body.
 

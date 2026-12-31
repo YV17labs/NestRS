@@ -10,6 +10,7 @@
 use std::process::{Command, Stdio};
 
 use crate::error::{CliError, CliResult};
+use crate::process;
 
 /// A dev tool the CLI runs but does not bundle.
 struct Tool {
@@ -131,14 +132,13 @@ fn install(crates: &[&str]) -> CliResult<()> {
     cmd.args(crates);
     cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
 
-    let status = cmd.status().map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
+    let status = process::run(&mut cmd, "cargo").map_err(|err| match err {
+        CliError::Spawn { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             CliError::Anyhow(anyhow::anyhow!(
                 "cargo is not on PATH — install Rust from https://rustup.rs"
             ))
-        } else {
-            CliError::spawn("cargo")(err)
         }
+        err => err,
     })?;
 
     if !status.success() {

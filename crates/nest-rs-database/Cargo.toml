@@ -48,6 +48,8 @@ uuid.workspace = true
 # `run_unit` settles once its body is gone: `then` drops the body's future
 # before the settle's is built.
 futures-util.workspace = true
+# The body of a unit, polled in place beside what it left in doubt.
+pin-project-lite.workspace = true
 # The lines the pool files, and the level a notice of the database is written from.
 tracing.workspace = true
 # Behind `postgres`: what a boot that cannot prove its pool ends with.
@@ -100,10 +102,11 @@ nest-rs-resilience = { path = "../nest-rs-resilience" }
 # The other binding of a unit of work, refused beside this one. Path-only, as above.
 nest-rs-seaorm = { path = "../nest-rs-seaorm" }
 # The probes the pool's indicator answers on, and the edges whose units run on it: a request's,
-# whose expansion names the guards, a tick's and a listener's. Path-only, as above.
+# whose expansion names the guards, a tick's, a job's and a listener's. Path-only, as above.
 nest-rs-health = { path = "../nest-rs-health" }
 nest-rs-guards = { path = "../nest-rs-guards" }
 nest-rs-schedule = { path = "../nest-rs-schedule" }
+nest-rs-queue = { path = "../nest-rs-queue" }
 nest-rs-events = { path = "../nest-rs-events" }
 # The e2e suite's own database, created and migrated.
 sea-orm.workspace = true

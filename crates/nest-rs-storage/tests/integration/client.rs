@@ -248,10 +248,12 @@ async fn confirm_reads_back_the_object_its_declaration_takes_and_none_where_noth
     let absent = storage.confirm::<Cover>("a").await.expect("confirm");
     assert!(absent.is_none());
 
-    let put = Put::new("image/png");
-    storage.put_bytes("a", PNG, &put).await.expect("put");
-    let stored = storage.confirm::<Cover>("a").await.expect("confirm");
-    assert_eq!(stored.map(|stored| stored.byte_size), Some(12));
+    for content_type in ["image/png", "IMAGE/PNG", "image/png ; q=1"] {
+        let put = Put::new(content_type);
+        storage.put_bytes("a", PNG, &put).await.expect("put");
+        let stored = storage.confirm::<Cover>("a").await.expect("confirm");
+        assert_eq!(stored.map(|stored| stored.byte_size), Some(12));
+    }
 }
 
 /// The size, then the bytes, then the type it is stored under, which is the one

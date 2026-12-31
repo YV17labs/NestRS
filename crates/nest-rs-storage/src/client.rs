@@ -289,7 +289,9 @@ impl Storage {
             }
         };
         let shown = file_type(&U::FILE, &head).map_err(StorageError::Confirm)?;
-        if stored.content_type.as_deref() != Some(shown) {
+        let written = stored.content_type.as_deref().unwrap_or_default();
+        let essence = written.split(';').next().unwrap_or_default().trim();
+        if !essence.eq_ignore_ascii_case(shown) {
             return Err(StorageError::Confirm(file_type_refused(&U::FILE)));
         }
         Ok(Some(stored))

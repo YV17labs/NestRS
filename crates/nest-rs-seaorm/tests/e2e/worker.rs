@@ -411,6 +411,12 @@ struct DeadlineQueue;
 #[nest_rs_queue::queue(name = "worker-deadline-block", job = DeadlineProbe)]
 struct DeadlineBlockQueue;
 
+#[nest_rs_queue::queue(name = "worker-deadline-block-then", job = DeadlineProbe)]
+struct DeadlineBlockThenQueue;
+
+#[nest_rs_queue::queue(name = "worker-deadline-block-beside", job = DeadlineProbe)]
+struct DeadlineBlockBesideQueue;
+
 /// How many times the listener on the job's committed write ran.
 static LISTENER_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -450,6 +456,20 @@ impl DeadlineProcessor {
     async fn write_in_a_block(&self, _job: DeadlineProbe) -> anyhow::Result<()> {
         nest_rs_database::atomic(write_listened()).await
     }
+
+    /// The same, its body going on past the block.
+    #[process(queue = DeadlineBlockThenQueue, retries = 1, timeout = "1s", transactional = false)]
+    async fn write_then_call(&self, _job: DeadlineProbe) -> anyhow::Result<()> {
+        nest_rs_database::atomic(write_listened()).await?;
+        std::future::pending().await
+    }
+
+    /// The same, beside a call that outlives it.
+    #[process(queue = DeadlineBlockBesideQueue, retries = 1, timeout = "1s", transactional = false)]
+    async fn write_beside_a_call(&self, _job: DeadlineProbe) -> anyhow::Result<()> {
+        let block = nest_rs_database::atomic(write_listened());
+        tokio::join!(block, std::future::pending::<()>()).0
+    }
 }
 
 static BARE: nest_rs_queue::QueueBackend =
@@ -457,17 +477,29 @@ static BARE: nest_rs_queue::QueueBackend =
 
 /// The timeout bounds the body: a job that answered in time is never retried
 /// because what listens to its commit outlives it, so its write lands once and
-/// its listener runs once.
+/// its listener runs once. One whose body goes on past its block has not
+/// answered, and is dead-lettered over what the block wrote.
 #[tokio::test]
 async fn a_job_whose_listener_outlives_its_timeout_is_not_retried() {
     use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
 
     let conn = crate::harness::connect_arc().await;
-    for (queue, name) in [
-        ("worker-deadline", "DeadlineProcessor::write"),
+    for (queue, name, answered) in [
+        ("worker-deadline", "DeadlineProcessor::write", true),
         (
             "worker-deadline-block",
             "DeadlineProcessor::write_in_a_block",
+            true,
+        ),
+        (
+            "worker-deadline-block-then",
+            "DeadlineProcessor::write_then_call",
+            false,
+        ),
+        (
+            "worker-deadline-block-beside",
+            "DeadlineProcessor::write_beside_a_call",
+            false,
         ),
     ] {
         fresh_table(&conn, "worker_deadline_probe").await;
@@ -498,10 +530,12 @@ async fn a_job_whose_listener_outlives_its_timeout_is_not_retried() {
             Some(unit),
         )
         .await;
-        assert!(
-            matches!(outcome, AttemptOutcome::Ok),
-            "{name}: a commit whose listener outlives the timeout is no timeout: {outcome:?}"
-        );
+        let told = match outcome {
+            AttemptOutcome::Ok => true,
+            AttemptOutcome::DeadLetter(_) => false,
+            again => panic!("{name}: run again over what it committed: {again:?}"),
+        };
+        assert_eq!(told, answered, "{name}");
         assert_eq!(committed_rows(&*conn, "worker_deadline_probe").await, 1);
         LISTENER_RELEASED.notify_one();
         nest_rs_testing::wait_until(std::time::Duration::from_secs(5), || {

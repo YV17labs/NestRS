@@ -371,6 +371,23 @@ impl RefusedController {
         Created::at(7, Json(Refusing))
     }
 
+    #[post("/headed")]
+    #[public]
+    async fn headed(&self) -> Response {
+        let mut reply = Json(Refusing).into_response();
+        reply.set_status(StatusCode::SEE_OTHER);
+        for (name, value) in [
+            (header::LOCATION, "/widgets/7"),
+            (header::ETAG, "\"7\""),
+            (header::CACHE_CONTROL, "public, max-age=60"),
+            (header::SET_COOKIE, "last=7"),
+        ] {
+            let value = value.parse().expect("a header's value");
+            reply.headers_mut().insert(name, value);
+        }
+        reply
+    }
+
     #[post("/replaced")]
     #[public]
     #[use_interceptors(Replacing)]
@@ -385,12 +402,18 @@ struct RefusedModule;
 #[tokio::test]
 async fn a_reply_whose_row_refused_answers_403_and_rolls_back_whatever_status_wraps_it() {
     let client = boot::<RefusedModule>().await;
-    for shape in ["created", "coded", "paired", "layered", "replaced"] {
+    for shape in [
+        "created", "coded", "paired", "layered", "headed", "replaced",
+    ] {
         let answer = client.post(format!("/refused/{shape}")).send().await;
 
         assert_eq!(answer.0.status(), StatusCode::FORBIDDEN, "{shape}");
-        let location = answer.0.headers().get(header::LOCATION);
-        assert_eq!(location, None, "{shape} names the row it undid");
+        let heads = answer.0.headers();
+        for name in [header::LOCATION, header::ETAG, header::SET_COOKIE] {
+            assert_eq!(heads.get(&name), None, "{shape}: {name}");
+        }
+        // The edge's own: a refusal is kept by no cache.
+        assert_eq!(heads[header::CACHE_CONTROL], "no-store", "{shape}");
         assert_eq!(settled(), [false], "{shape}");
     }
 }

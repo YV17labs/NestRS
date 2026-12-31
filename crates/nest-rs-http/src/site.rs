@@ -78,12 +78,8 @@ impl SiteTail for EndpointTail {
 /// addressed is at hand — a `Created`'s `Location`, a
 /// `Paginated`'s `Link` — whoever answered it: every tail
 /// running a developer's code calls it on its answer. `caller` is read only
-/// for an answer carrying one. A reply whose row refused carries neither: each
-/// names a row by its key.
+/// for an answer carrying one.
 pub(crate) fn stamp_answer<'a>(caller: impl Fn() -> &'a Uri, response: &mut Response) {
-    if response.extensions().get::<RefusedAnswer>().is_some() {
-        return;
-    }
     crate::created::stamp_location(|| caller().path(), response);
     crate::paginated::stamp_next_link(caller, response);
 }
@@ -97,15 +93,17 @@ pub(crate) fn take_refusal(response: &mut Response) -> Option<RefusedAnswer> {
     Some(refused)
 }
 
-/// Refuse a reply whose wire row refused ([`take_refusal`]), its line filed at the unit
-/// `handler` dispatches, served at `served`, by the first stage holding the answer that
-/// names the unit, and say whether it did.
+/// Answer the refusal of a reply whose wire row refused in place of the whole reply, whose
+/// headers may name the row or have it cached, and say whether it did. Its line is filed at
+/// the unit `handler` dispatches, served at `served`, by the first stage holding the answer
+/// that names the unit.
 fn refuse_reply(handler: &Handler, served: ServedAddress<'_>, response: &mut Response) -> bool {
-    let refused = take_refusal(response);
-    if let Some(refused) = &refused {
-        refused.file_at(Some(handler), served);
-    }
-    refused.is_some()
+    let Some(refused) = response.extensions_mut().remove::<RefusedAnswer>() else {
+        return false;
+    };
+    *response = problem_response(&refused.refusal().problem());
+    refused.file_at(Some(handler), served);
+    true
 }
 
 /// How the unit of work a request runs is settled.

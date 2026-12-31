@@ -353,9 +353,11 @@ impl Sql {
         self.row = around;
     }
 
-    /// Say that what is asked of the row read here is asked of its groups from now on.
-    pub(crate) fn groups(&mut self) {
-        self.grouped = Some(self.row);
+    /// What `write` writes, what is asked of the row read here being asked of its groups.
+    pub(crate) fn groups(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = self.grouped.replace(self.row);
+        write(self);
+        self.grouped = around;
     }
 
     /// Whether what is written here is asked of a group, and of no row.

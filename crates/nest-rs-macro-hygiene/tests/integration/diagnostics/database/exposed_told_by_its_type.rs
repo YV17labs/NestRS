@@ -1,7 +1,9 @@
 //! What `#[expose]` refuses by the type of a field, under an alias as written whole: a document of
 //! any shape, and a second relation adding what one before it does.
 
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 
 use nest_rs::database::__private::{BelongsTo, HasMany, HasOne, Json};
 use nest_rs_orm_macros::{column_type, entity};
@@ -40,6 +42,14 @@ pub struct Event {
     pub by_any_name: Json<HashMap<String, Value>>,
     #[expose]
     pub object: Json<serde_json::Map<String, Value>>,
+    #[expose]
+    pub in_order: Json<VecDeque<Value>>,
+    #[expose]
+    pub of_two: Json<[Value; 2]>,
+    #[expose]
+    pub shared: Json<Arc<Value>>,
+    #[expose]
+    pub lent: Json<Cow<'static, [Value]>>,
     #[expose]
     pub payload: Payload,
     #[expose]

@@ -78,7 +78,7 @@ rust_decimal = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 # Behind `postgres`: the text of a document. Without `float_roundtrip`, a float read back
 # from one may be off by its last bit.
-serde_json = { workspace = true, features = ["float_roundtrip"], optional = true }
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"], optional = true }
 # Behind `graphql`: the scalars' own traits.
 async-graphql = { workspace = true, optional = true }
 

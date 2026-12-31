@@ -1556,8 +1556,10 @@ fn found(
         sql.push(&texts.key);
         sql.push(&texts.from);
         let next = asking(references, " WHERE ", sql);
-        sql.finds(|sql| held(entity, &filter, conditions, next, sql));
-        ordered(entity, &filter, asked, sql);
+        sql.finds(|sql| {
+            held(entity, &filter, conditions, next, sql);
+            ordered(entity, &filter, asked, sql);
+        });
         sql.push(lock);
         sql.push(")");
         joint = ", ";

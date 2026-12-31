@@ -4,7 +4,7 @@
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Manage, Read, Update};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{Condition, Statement, Value};
+use nest_rs_database::__private::{Condition, Expression, Statement, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoUpdate, RepoUpdateMany, Set, unqualified};
 use nest_rs_orm_macros::expression;
 use nest_rs_testing::LogCapture;
@@ -325,6 +325,29 @@ async fn a_write_of_many_goes_by_no_filter_left_out() {
                     |why: &&str| why.contains("put `Condition::always()` in place of the `None`");
                 assert!(refused.iter().all(meant), "{refused:?}");
             }
+        }
+    }
+    // The order it takes the first of them in is what it finds them by too.
+    for (named, left_out) in [(None, true), (Some(Condition::always()), false)] {
+        let by = || {
+            let authors = Repo::<Author>::scoped(Read).filter(named.clone()).count();
+            let by: Expression<Post, i64> = expression!("{Post::id} * {authors}" as i64);
+            by.asc()
+        };
+        let any = || Post::id.gt(1);
+        let sent = unserved(own(), async {
+            let title = Repo::<Post>::update_many(any()).set(Post::title, "B");
+            let title = title.order_by(by()).limit(1);
+            Ok([
+                title.statement()?.expect("its rows"),
+                Repo::<Post>::delete_many(any())
+                    .order_by(by())
+                    .limit(1)
+                    .statement()?,
+            ])
+        });
+        for sent in sent.await.expect("statements") {
+            assert_eq!(!refusals(&sent).is_empty(), left_out, "{}", sent.text());
         }
     }
     // What it sets is no condition of it, and what a rule asks is the policy's.

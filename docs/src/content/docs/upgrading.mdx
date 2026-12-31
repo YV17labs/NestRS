@@ -1563,9 +1563,9 @@ async fn transfer(&self, id: Path<Uuid>, body: Json<TransferDto>) -> Result<()> 
 
 Or grant the `Read` of what it becomes. The copy read before the change is refused with
 the row, and so is a row a later write of yours made readable, until `Repo` reads it
-again: answer what `Repo::scoped(Action::Read)` finds. A row your code serializes for
-somewhere else, a webhook or a file, is refused alike: send its id, or send the row from a
-queue job, which answers no caller.
+again in the transaction that answers: answer what `Repo::scoped(Action::Read)` finds. A
+row your code serializes for somewhere else, a webhook or a file, is refused alike: send its
+id, or send the row from a queue job, which answers no caller.
 [Each row is judged on its whole row](/security/authorization/response-masking/#each-row-is-judged-on-its-whole-row)
 holds the rule.
 

@@ -16,6 +16,29 @@ pub struct AskedRow {
     pub key: String,
 }
 
+/// What a transaction wrote and no other unit reads until it ends: the refusals heard since may
+/// rest on it.
+pub struct UnreadWrites(AtomicU64);
+
+impl Default for UnreadWrites {
+    fn default() -> Self {
+        Self(AtomicU64::new(u64::MAX))
+    }
+}
+
+impl UnreadWrites {
+    /// The transaction writes.
+    pub fn begin(&self) {
+        let next = NEXT_REFUSAL.load(Ordering::Relaxed);
+        self.0.fetch_min(next, Ordering::Relaxed);
+    }
+
+    /// It committed or rolled back: every unit reads what stands.
+    pub fn end(&self) {
+        self.0.store(u64::MAX, Ordering::Relaxed);
+    }
+}
+
 /// The rows a unit reached by another action than `Read`, which the database said its caller may
 /// not read, where their own columns do not say it: a reply built from one is refused.
 ///
@@ -30,6 +53,8 @@ pub struct WithheldRows {
     rows: Mutex<HashMap<AskedRow, (bool, u64)>>,
     /// Those of the unit the block sits in.
     around: OnceLock<Arc<WithheldRows>>,
+    /// The writes of the transaction it runs in, once there is one.
+    unread: OnceLock<Arc<UnreadWrites>>,
 }
 
 impl WithheldRows {
@@ -45,6 +70,23 @@ impl WithheldRows {
     /// Whether the database last said that `row` may not be read.
     pub fn holds(&self, row: &AskedRow) -> bool {
         self.refusal(row).is_some()
+    }
+
+    /// Say that the transaction it runs in, as the `blocks` around it do, holds `unread`.
+    pub fn writes(&self, unread: &Arc<UnreadWrites>, blocks: usize) {
+        self.unread.get_or_init(|| Arc::clone(unread));
+        if blocks > 0
+            && let Some(around) = self.around.get()
+        {
+            around.writes(unread, blocks - 1);
+        }
+    }
+
+    /// Whether `refusal` may rest on what no other unit reads yet.
+    fn rests_on_unread(&self, refusal: u64) -> bool {
+        let unread = |writes: &Arc<UnreadWrites>| refusal >= writes.0.load(Ordering::Relaxed);
+        self.unread.get().is_some_and(unread)
+            || (self.around.get()).is_some_and(|around| around.rests_on_unread(refusal))
     }
 
     fn refusal(&self, row: &AskedRow) -> Option<u64> {
@@ -103,6 +145,17 @@ impl WithheldRows {
         }
     }
 
+    /// [`settle`](Self::settle), for a unit: what it found readable takes back no refusal resting
+    /// on what it could not read, a write of a transaction still open around it.
+    pub(crate) fn settle_unit(&self, kept: bool) {
+        if let Some(around) = self.around.get() {
+            let answered = |refusal| !around.rests_on_unread(refusal);
+            self.rows()
+                .retain(|_, (readable, refusal)| !*readable || answered(*refusal));
+        }
+        self.settle(kept);
+    }
+
     fn rows(&self) -> MutexGuard<'_, HashMap<AskedRow, (bool, u64)>> {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -156,6 +209,47 @@ mod tests {
                 block.settle(settles);
                 assert_eq!(unit.holds(&asked()), refused, "kept {settles}, {heard:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_grant_a_unit_heard_takes_back_no_refusal_resting_on_a_write_it_could_not_read() {
+        #[derive(Clone, Copy, Debug)]
+        enum Around {
+            Refused,
+            Writes,
+            WritesInABlock,
+            Ends,
+        }
+        use Around::{Ends, Refused, Writes, WritesInABlock};
+        for (steps, refused) in [
+            ([Refused].as_slice(), false),
+            (&[Refused, Writes], false),
+            (&[Writes, Refused], true),
+            (&[WritesInABlock, Refused], true),
+            (&[Writes, Refused, Ends], false),
+        ] {
+            let around = Arc::<WithheldRows>::default();
+            let unread = Arc::<UnreadWrites>::default();
+            for step in steps {
+                match step {
+                    Refused => around.keep(asked(), false),
+                    Writes => around.writes(&unread, 0),
+                    WritesInABlock => block_in(&around).writes(&unread, 1),
+                    Ends => unread.end(),
+                }
+                if matches!(step, Writes | WritesInABlock) {
+                    unread.begin();
+                }
+            }
+            let unit = block_in(&around);
+            unit.keep(asked(), true);
+            assert!(!unit.holds(&asked()));
+            unit.settle_unit(true);
+            assert_eq!(around.holds(&asked()), refused, "{steps:?}");
+            // What the unit around reads itself takes it back.
+            around.keep(asked(), true);
+            assert!(!around.holds(&asked()));
         }
     }
 

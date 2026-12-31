@@ -127,6 +127,8 @@ states the parts.
   answers `415 Unsupported Media Type`; a boundary that is missing, named twice
   or outside that set answers `400`, saying which and never the value. A
   [GraphQL multipart request](/graphql/configuration/) reads its type the same way.
+- A part starts, and its headers end, within 64 KiB of what precedes it: the
+  form is answered `400` past that. What a part holds never counts.
 - The [`max_body_bytes` cap](/http/limits/#request-body-size-limit)
   gates **every** body, `Multipart` included. An upload declaring a length past
   the cap — a browser's form does — is answered `413 Content Too Large` unread;

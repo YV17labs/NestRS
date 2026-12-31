@@ -101,8 +101,10 @@ held to `Read` admitted it. After any other, `scoped(Update)`, `access` or
 `Repo::update`, `Repo` asks the database which of its rows the caller may read, in
 one statement of their keys, and the others are refused. `#[crud]`'s update asks again once
 your service returned, so what it wrote after the row counts, and a row it removed is
-answered as `Repo` last found it. When no decided grant matches, the row keeps the columns
-every undecided one permits.
+answered as `Repo` last found it. What a unit of work opened inside a transaction finds, a
+listener's under a task or one of `run_unit`, says nothing of a row that transaction wrote before:
+it cannot read the write. When no decided grant matches, the row keeps the columns every
+undecided one permits.
 
 A row `Repo` did not ask about counts as admitted:
 

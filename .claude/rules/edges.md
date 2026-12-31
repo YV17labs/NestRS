@@ -670,7 +670,10 @@ router parses. The rewrite is skipped when nothing is versioned.
   the default (`Piped<P>`, inside `Parameters<…>` on MCP); `Piped(x)` binds the
   output on every edge. `Piped` is no HTTP extractor: `#[routes]` reads it by
   its spelling, so one behind an alias fails to compile rather than skip its
-  source's rules. Validation is no pipe and takes no wrapper: the edge
+  source's rules. A field's pipes, `#[pipe(Trim)]` on an `#[input]` or `pipe(Trim)` in
+  `#[expose]`, are `FieldPipe`s run as the field is decoded, before its rules, whatever the
+  edge: one refuses nothing and keeps the type (`.claude/decisions/a-field-names-its-pipes.md`).
+  Validation is no pipe and takes no wrapper: the edge
   runs it (item 4), and a hand-written check converts `validator`'s errors
   with `PipeError::from`, so it answers as the edge does. Global
   pipes register in `nest-rs-pipes`, beside their contract, and run over an

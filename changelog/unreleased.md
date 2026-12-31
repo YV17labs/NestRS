@@ -687,6 +687,15 @@ be used; a `static` store reads none of them.
 Thanks to HatemSaadallah, whose pull request (#35) brought the AWS default
 chain to the store.
 
+#### Pipes: a DTO's field is normalized before its rules run
+
+`#[pipe(Trim, Lowercase)]` on a field of an `#[input]` runs those pipes as the field is decoded, on
+every edge, so its rules and the handler read what they leave: an email typed with a space is no
+longer refused, and the password beside it keeps each character. An entity's column takes the same
+list, `pipe(Trim)` in its `#[expose]`. A pipe of your own implements the new
+`nest_rs::pipes::FieldPipe`, which `Trim`, `Lowercase` and `Uppercase` now do. (#235)
+([Normalizing a field](https://nestrs.dev/main/pipes/#normalizing-a-field))
+
 #### `nestrs lint` holds a name to its file
 
 `nestrs lint` reads every type a file declares and refuses a controller, a guard, a
@@ -1979,7 +1988,7 @@ A developer runs it on their own machine, like every other provider
   the client `400` where the route returned the failure as it came. Also fixed on 7.x after 7.2.0.
 - The global pipe the docs print refuses U+0000 at any depth and alters nothing. The one before
   it trimmed every text at the top of a JSON body, a password too: an app that copied
-  `TrimStringsPipe` replaces it, and trims a value with a pipe on the argument that wants it.
+  `TrimStringsPipe` replaces it, and trims a value with `#[pipe(Trim)]` on its field.
   Whoever registered with a space at either end of their password then signs in without it, or
   resets it. Also fixed on 7.x after 7.2.0.
   ([Running a pipe on every route](https://nestrs.dev/main/pipes/#running-a-pipe-on-every-route))

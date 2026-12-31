@@ -14,13 +14,14 @@ use sqlx::{Execute, FromRow};
 
 use super::command::{Change, Command};
 use super::environment::{FoundEnvironment, higher};
+use super::lock::MIGRATING;
 use super::migration::Migration;
 use super::plan::{self, Held, Step, Up};
 use super::record::{
-    CREATE, HELD, OTHER_RECORD, OWNER, READ, Record, SEAORM_OWNER, SEAORM_READ, another_role,
-    begun, claimed, seaorm_names,
+    CREATE, OWNER, READ, Record, SEAORM_OWNER, SEAORM_READ, another_role, begun, claimed,
+    seaorm_names,
 };
-use super::session::{Halt, Session, Stop};
+use super::session::{Halt, Session};
 use crate::ended::Ended;
 use crate::process;
 
@@ -209,18 +210,9 @@ impl Run {
                 Err(met) => Err(met),
             };
         }
-        let (connection, session) =
-            opened.map_err(|met| Ended::refused(error_message(met.as_ref())))?;
-        let stop = Stop {
-            signal,
-            asked: None,
-            dialer,
-            session,
-            grace: waits.stop,
-            answer: waits.answer,
-        };
+        let opened = opened.map_err(|met| Ended::refused(error_message(met.as_ref())))?;
         let mut run = Self {
-            session: Session::new(connection, stop),
+            session: Session::new(opened, dialer, signal, &waits),
             list,
             process,
             recorded: process,
@@ -247,10 +239,11 @@ impl Run {
     }
 
     async fn change(&mut self, change: Change) -> Result<(), Ended> {
-        self.lock().await?;
+        let locked = self.session.lock(&MIGRATING, &self.waits).await;
+        locked.map_err(|halt| self.halted(&halt))??;
         let records = self.records().await?;
-        let holds = async || self.holds(HELD).await;
-        let found = FoundEnvironment::of(&records, holds).await?;
+        let found = FoundEnvironment::of(&mut self.session, &records).await;
+        let found = found.map_err(|halt| self.halted(&halt))?;
         self.recorded = found.recorded_as(self.process);
         let records = plan::undoable(records);
         match change {
@@ -274,11 +267,8 @@ impl Run {
                 self.up(None).await?;
             }
             Change::Fresh { named } => {
-                let found = if self.holds(OTHER_RECORD).await? {
-                    FoundEnvironment::Undeclared
-                } else {
-                    found
-                };
+                let found = found.whole(&mut self.session).await;
+                let found = found.map_err(|halt| self.halted(&halt))?;
                 self.may_destroy(found, "fresh", "drops every table", named.as_deref())?;
                 self.go_on()?;
                 self.wipe().await?;
@@ -422,11 +412,6 @@ impl Run {
             Some((_, true)) => self.ask(sqlx::raw_sql(read)).await.map(Some),
             Some((owner, false)) => Err(another_role(Ended::refused, table, &owner)),
         }
-    }
-
-    async fn holds(&mut self, asked: &'static str) -> Result<bool, Ended> {
-        let answered: Vec<(bool,)> = self.ask(sqlx::raw_sql(asked)).await?;
-        Ok(answered.contains(&(true,)))
     }
 
     /// What a statement of the framework's own answers, outside every migration.

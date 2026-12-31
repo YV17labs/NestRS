@@ -157,7 +157,7 @@ pub(crate) fn given_list() -> Option<&'static [Migration]> {
     given(FOLDER).map(|folder| compiled(Path::new(&folder)))
 }
 
-fn given_waits() -> Waits {
+pub(crate) fn given_waits() -> Waits {
     let Some(given) = given(WAITS) else {
         return Waits::default();
     };

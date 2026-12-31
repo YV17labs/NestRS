@@ -2,8 +2,9 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
 use nest_rs_config::{Config as _, Environment};
 use nest_rs_core::__private::{Received, StopSignal, find_in_chain, short_type_name, stop_signal};
 use nest_rs_core::operation_log::{Unit, duration_ms};
@@ -11,9 +12,9 @@ use nest_rs_core::{App, Container, Module, contained_panic, error_message, panic
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     DatabaseConfig, DatabaseModule, DatabasePool, DatabaseUnitOfWork, DirectDialer, UnitTurn,
+    current_unit,
 };
 use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, run_unit};
-use sqlx::Connection as _;
 use tokio::time::timeout;
 
 use super::command::Command;
@@ -21,7 +22,7 @@ use super::identities::IDENTITIES;
 use super::seeder::{LinkedSeeder, asked, reached};
 use crate::ended::Ended;
 use crate::error::RepoError;
-use crate::migrations::FoundEnvironment;
+use crate::migrations::{FoundEnvironment, Halt, SEEDING, Session, Waits};
 use crate::process;
 
 /// What a signal ends, as a run's last line says it.
@@ -29,6 +30,11 @@ const STOPPED: &str = "seed stopped";
 
 /// What each seeder runs in.
 const SEEDER: Unit = nest_rs_core::unit!("orm.seeder", target: ORM, kind: Internal);
+
+/// Whether what runs here is a seeder's.
+pub(crate) fn seeds() -> bool {
+    current_unit() == Some(SEEDER)
+}
 
 /// Run the seeders `M` lists, on the database `<PREFIX>_DATABASE__*` names: the whole of an app's
 /// `seed` binary.
@@ -70,18 +76,21 @@ const SEEDER: Unit = nest_rs_core::unit!("orm.seeder", target: ORM, kind: Intern
 /// | (none) | Runs every seeder. |
 /// | `<seeder>` | Runs them as far as this one, `posts` being `PostsSeeder`. |
 ///
-/// They run one after the other: a module's own in the order of its `providers`, then those of each
-/// module it imports. One linked and listed by no module the app reaches does not run, and a line says
-/// so. Each is one transaction, kept before the next one starts: a failure undoes its own rows, keeps
-/// those before it, and the ones after it do not run.
+/// They run one after the other: those of the modules a module imports, in the order it imports them,
+/// then its own in the order of its `providers`, since rows point to rows. One linked and listed by no
+/// module the app reaches does not run, and a line says so. Each is one transaction, kept before the
+/// next one starts: a failure undoes its own rows, keeps those before it, and the ones after it do not
+/// run.
+///
+/// One run at a time fills a database: another waits for it, says so, and then runs.
 ///
 /// The app it boots is the database and `M`, whose hooks run and whose resources close whatever the
 /// seeders answered. `M` imports what they inject, and never the database.
 ///
 /// `--in <environment>` names what there is to lose: the highest environment, staging or production,
 /// that the process runs in or the database holds migrations of. Rows no migration made are
-/// production's, and so are those beside a record another role made. Development and test ask nothing.
-/// It is asked before anything boots.
+/// production's, and so are those beside a record another role made or another schema holds.
+/// Development and test ask nothing. It is asked before anything boots.
 ///
 /// Each seeder says `seeded` and the rows it `wrote`: those it inserted, changed or erased, and keeps.
 /// One an `.or_existing` met is none, so a second run that writes nothing says 0.
@@ -89,56 +98,62 @@ const SEEDER: Unit = nest_rs_core::unit!("orm.seeder", target: ORM, kind: Intern
 /// | Code | When |
 /// |---|---|
 /// | 0 | Every seeder asked for ran. |
-/// | 1 | It was refused, or a seeder failed. |
-/// | 130, 143 | `SIGINT` or `SIGTERM` stopped it. The seeder that ran is undone, unless its commit was already sent. |
+/// | 1 | It was refused, a seeder failed, or another run held the lock for ten minutes. |
+/// | 130, 143 | `SIGINT` or `SIGTERM` stopped it, and the seeder that ran is undone, once the statement it sent ends. |
 ///
-/// A second signal exits at once.
+/// A signal that comes while a seeder commits lets it, and stops the run before the next one: with none
+/// left, the code is 0. A second signal exits at once.
 pub async fn seed<M: Module>() -> ExitCode {
-    ExitCode::from(run_seed::<M>(&process::words()).await)
+    ExitCode::from(run_seed::<M>(&process::words(), Waits::default()).await)
 }
 
-/// [`seed`] on these `words`.
-pub async fn run_seed<M: Module>(words: &[String]) -> u8 {
-    let work = |signal| ran::<M>(words, signal);
+/// [`seed`] on these `words` and `waits`.
+pub async fn run_seed<M: Module>(words: &[String], waits: Waits) -> u8 {
+    let work = |signal| ran::<M>(words, waits, signal);
     process::run("seed", Ended::refused, work).await
 }
 
 /// What `words` ask, on the database the environment names.
-async fn ran<M: Module>(words: &[String], signal: StopSignal) -> Result<u8, Ended> {
+async fn ran<M: Module>(words: &[String], waits: Waits, signal: StopSignal) -> Result<u8, Ended> {
     let command = Command::read(words).map_err(Ended::refused)?;
     let config = DatabaseConfig::load().map_err(|met| Ended::refused(error_message(&met)))?;
-    tokio::select! {
+    let dialer = DirectDialer::new(&config, "nestrs seed");
+    let dialer = dialer.map_err(|met| Ended::refused(error_message(&met)))?;
+    let opened = tokio::select! {
         biased;
         signal = signal.wait() => return Err(unbegun(signal)),
-        allowed = allowed(&config, &command) => allowed?,
-    }
-    seeded::<M>(config, command.until.as_deref()).await?;
-    Ok(0)
+        opened = dialer.open() => opened,
+    };
+    let opened = opened.map_err(|met| Ended::refused(error_message(met.as_ref())))?;
+    // It holds the lock until the run is over, and does nothing else once that began.
+    let mut session = Session::new(opened, dialer, signal, &waits);
+    let ran = async {
+        let locked = session.lock(&SEEDING, &waits).await;
+        locked.map_err(|halt| halted(&halt))??;
+        allowed(&mut session, config.statement_timeout, &command).await?;
+        seeded::<M>(config, command.until.as_deref()).await
+    };
+    let ran = ran.await;
+    session.close().await;
+    ran.map(|_wrote| 0)
 }
 
-/// Whether the database of `config` may be written by `command`, from the environment this process
-/// is in.
-async fn allowed(config: &DatabaseConfig, command: &Command) -> Result<(), Ended> {
-    let dialer = DirectDialer::new(config, "nestrs seed");
-    let dialer = dialer.map_err(|met| Ended::refused(error_message(&met)))?;
-    let opened = dialer.open().await;
-    let (mut connection, _) = opened.map_err(|met| Ended::refused(error_message(met.as_ref())))?;
-    let wait = config.statement_timeout;
-    let found = timeout(wait, async {
-        let found = FoundEnvironment::read(&mut connection).await?;
-        connection.close().await?;
-        Ok::<_, sqlx::Error>(found)
-    });
-    let found = found.await.map_err(|_elapsed| {
+/// Whether the database of `session` may be written by `command`, from the environment this process
+/// is in. It says whose it is within `wait`.
+async fn allowed(session: &mut Session, wait: Duration, command: &Command) -> Result<(), Ended> {
+    let found = timeout(wait, FoundEnvironment::read(session)).await;
+    let found = found.map_err(|_elapsed| {
         Ended::refused(format!(
             "the server did not say within {wait:?} which environment its database is of"
         ))
     })?;
-    let found = found.map_err(|met| Ended::refused(error_message(&met)))?;
-    found.allows(
+    found.map_err(|halt| halted(&halt))?.allows(
         Environment::from_env(),
-        dialer.database(),
-        (&command.typed(), "seed writes demonstration rows"),
+        session.dialer().database(),
+        (
+            &command.typed(LinkedSeeder::is_called),
+            "seed writes demonstration rows",
+        ),
         command.named.as_deref(),
     )
 }
@@ -191,15 +206,15 @@ async fn each(
             return Err(counted(Ended::stopped(STOPPED, signal)));
         }
         let began = Instant::now();
-        let ran = tokio::select! {
-            biased;
-            ran = one(seeder, container, &units) => ran,
-            signal = signal.wait() => {
-                let stopped = Ended::stopped(STOPPED, signal).with("seeder", seeder.name());
-                return Err(counted(stopped));
-            }
-        };
-        let rows = ran.map_err(|met| counted(failed(seeder, &met)))?;
+        let ran = one(seeder, container, &units, &signal).await;
+        let rows = ran.map_err(|why| {
+            counted(match why {
+                Undone::Failed(met) => failed(seeder, &met),
+                Undone::Stopped(signal) => {
+                    Ended::stopped(STOPPED, signal).with("seeder", seeder.name())
+                }
+            })
+        })?;
         tracing::info!(
             target: ORM,
             seeder = seeder.name(),
@@ -212,24 +227,40 @@ async fn each(
     Ok((seeders.len(), wrote))
 }
 
-/// Run `seeder` in one unit of system work, and answer how many rows it wrote and keeps.
+/// Why nothing a seeder wrote is kept.
+enum Undone {
+    Failed(anyhow::Error),
+    Stopped(Received),
+}
+
+/// Run `seeder` in one unit of system work, and answer how many rows it wrote and keeps. A `signal`
+/// stops what it does, and never its commit.
 async fn one(
     seeder: &'static LinkedSeeder,
     container: &Container,
     units: &Arc<dyn UnitOfWork>,
-) -> anyhow::Result<u64> {
-    let body = async {
+    signal: &StopSignal,
+) -> Result<u64, Undone> {
+    let work = async {
         seeder.run(container).await?;
         let mut turn = UnitTurn::to_write().await?;
         let wrote = turn.written();
         if wrote > 0 {
-            turn.lease().await?.run(&IDENTITIES).await?;
+            let counted = turn.lease().await?.run(&IDENTITIES).await;
+            counted.context("its tables' own counters did not go past the keys it gave")?;
         }
         turn.keep();
         Ok(wrote)
     };
+    let body = async {
+        tokio::select! {
+            biased;
+            ran = work => ran.map_err(Undone::Failed),
+            signal = signal.wait() => Err(Undone::Stopped(signal)),
+        }
+    };
     let spec = UnitSpec::new(SEEDER, ExecutorScope::Job, TransactionPolicy::PerUnit);
-    let unkept = |why| Err(anyhow::Error::new(why));
+    let unkept = |why| Err(Undone::Failed(anyhow::Error::new(why)));
     let ran = run_unit(Some(units), spec, body, Result::is_ok, unkept);
     panic::contain(ran).await.unwrap_or_else(|payload| {
         contained_panic!(
@@ -238,7 +269,7 @@ async fn one(
             "a seeder panicked; nothing it wrote is kept",
             seeder = seeder.name(),
         );
-        Err(anyhow::Error::msg("it panicked"))
+        Err(Undone::Failed(anyhow::Error::msg("it panicked")))
     })
 }
 
@@ -249,8 +280,9 @@ fn failed(seeder: &LinkedSeeder, met: &anyhow::Error) -> Ended {
         Some(RepoError::UniqueViolation(_))
     );
     let remedy = taken.then_some(
-        "a run before wrote it, or it is there, deleted: insert it with `.or_existing(…)`; \
-         `migrate fresh` starts again from an empty database",
+        "a run before wrote it, or it is there, deleted: insert it with `.or_existing(…)`, or start \
+         again from an empty database by `migrate fresh`; or a key given by hand met one the \
+         database counted: give the table's every key, or give them in a seeder of their own",
     );
     Ended::failed("seeder failed")
         .with("seeder", seeder.name())
@@ -263,6 +295,14 @@ fn unbooted(met: anyhow::Error) -> Ended {
     match stop_signal("seed").received() {
         Some(signal) => unbegun(signal),
         None => Ended::refused(error_message(met.as_ref())),
+    }
+}
+
+/// That the run's own session was halted before any seeder ran.
+fn halted(halt: &Halt) -> Ended {
+    match halt {
+        Halt::Failed(met) => Ended::failed("nothing was run").because_of(met),
+        Halt::Stopped(signal) | Halt::Cut(signal) => unbegun(*signal),
     }
 }
 

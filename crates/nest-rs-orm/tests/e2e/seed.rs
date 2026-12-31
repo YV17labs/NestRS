@@ -6,17 +6,16 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nest_rs_authz::__private::install_ability;
-use nest_rs_authz::{Read, Update};
+use nest_rs_authz::{Create, Read, Update, with_ability};
 use nest_rs_config::var_name;
 use nest_rs_core::{hooks, injectable, module};
 use nest_rs_database::atomic;
-use nest_rs_orm::__private::{Migration, Repo, RepoError, Seeder, TestDatabase, run_seed};
+use nest_rs_orm::__private::{Migration, Repo, RepoError, Seeder, TestDatabase, Waits, run_seed};
 use nest_rs_orm_macros::seeder;
 use serde_json::Value;
 
 use crate::blog::ability;
-use crate::child::{Folder, MARKER, Migrate, Running, compiled, given_words};
+use crate::child::{Folder, MARKER, Migrate, Running, compiled, given_waits, given_words};
 use crate::countries::{Country, Customer, NewCountry, NewCustomer};
 use crate::lab::{Lab, Role, events, last_event, run, server, session};
 
@@ -134,7 +133,7 @@ impl Seeder for CountedSeeder {
         });
         let renamed = Repo::<Country>::update_many(Country::code.is_in(["de", "nl"]));
         let renamed = renamed.set(Country::name, "Renamed").into_future();
-        install_ability(Arc::new(theirs), renamed).await?;
+        with_ability(Arc::new(theirs), renamed).await?;
         Ok(())
     }
 }
@@ -186,6 +185,49 @@ impl Seeder for CountingSeeder {
 
 #[module(providers = [NumberedSeeder, CountingSeeder])]
 struct NumberedModule;
+
+/// Writes for its caller, whom it never names.
+#[injectable]
+struct CountriesService;
+
+impl CountriesService {
+    async fn publish(&self, code: &str) -> Result<Country, RepoError> {
+        Repo::<Country>::insert(country(code, code)).await
+    }
+}
+
+#[seeder]
+struct ServedSeeder {
+    #[inject]
+    svc: Arc<CountriesService>,
+}
+
+impl Seeder for ServedSeeder {
+    async fn seed(&self) -> anyhow::Result<()> {
+        let theirs = ability(|rules| {
+            rules.can((Create, Read), Country);
+        });
+        with_ability(Arc::new(theirs), self.svc.publish("fr")).await?;
+        Ok(())
+    }
+}
+
+/// Calls the same service under no rules.
+#[seeder]
+struct UnscopedSeeder {
+    #[inject]
+    svc: Arc<CountriesService>,
+}
+
+impl Seeder for UnscopedSeeder {
+    async fn seed(&self) -> anyhow::Result<()> {
+        self.svc.publish("it").await?;
+        Ok(())
+    }
+}
+
+#[module(providers = [CountriesService, ServedSeeder, UnscopedSeeder])]
+struct ServedModule;
 
 /// Ask this process to stop, and wait to be.
 async fn stopped() {
@@ -270,16 +312,18 @@ fn an_app() {
 #[nest_rs_core::main]
 async fn command(module: &str, words: &[String]) -> u8 {
     println!("\n{MARKER}");
+    let waits = given_waits();
     match module {
-        "shop" => run_seed::<ShopModule>(words).await,
-        "repeating" => run_seed::<RepeatingModule>(words).await,
-        "panicking" => run_seed::<PanickingModule>(words).await,
-        "counted" => run_seed::<CountedModule>(words).await,
-        "numbered" => run_seed::<NumberedModule>(words).await,
-        "updated" => run_seed::<UpdatedModule>(words).await,
-        "stopped" => run_seed::<StoppedModule>(words).await,
-        "unopened" => run_seed::<UnopenedModule>(words).await,
-        "stopped_at_boot" => run_seed::<StoppedAtBootModule>(words).await,
+        "shop" => run_seed::<ShopModule>(words, waits).await,
+        "repeating" => run_seed::<RepeatingModule>(words, waits).await,
+        "panicking" => run_seed::<PanickingModule>(words, waits).await,
+        "counted" => run_seed::<CountedModule>(words, waits).await,
+        "numbered" => run_seed::<NumberedModule>(words, waits).await,
+        "updated" => run_seed::<UpdatedModule>(words, waits).await,
+        "served" => run_seed::<ServedModule>(words, waits).await,
+        "stopped" => run_seed::<StoppedModule>(words, waits).await,
+        "unopened" => run_seed::<UnopenedModule>(words, waits).await,
+        "stopped_at_boot" => run_seed::<StoppedAtBootModule>(words, waits).await,
         _ => panic!("no such module"),
     }
 }
@@ -351,14 +395,14 @@ async fn seeders_run_in_the_order_of_their_module() {
     let printed = Seed::on(&lab).run("shop", 0);
     assert_eq!(
         seeded(&printed),
-        told(&[("france", 1), ("customers", 2), ("italy", 1)]),
+        told(&[("italy", 1), ("france", 1), ("customers", 2)]),
         "{printed}"
     );
     let end = last_event(&printed);
     assert_eq!(end["message"], "seed run done", "{printed}");
     assert_eq!((&end["seeders"], &end["wrote"]), (&3.into(), &4.into()));
     assert!(end["duration_ms"].is_number(), "{printed}");
-    assert_eq!(lab.codes().await, ["fr", "it"]);
+    assert_eq!(lab.codes().await, ["it", "fr"]);
     assert!(lab.is("(SELECT count(*) FROM customer) = 2").await);
 
     // One that no module of this app lists is told once, and does not run.
@@ -372,19 +416,19 @@ async fn seeders_run_in_the_order_of_their_module() {
 async fn one_named_is_the_last_to_run() {
     let mut lab = Lab::holding(shop()).await;
     let seed = Seed::on(&lab);
-    let printed = seed.run("shop customers", 0);
+    let printed = seed.run("shop france", 0);
     assert_eq!(
         seeded(&printed),
-        told(&[("france", 1), ("customers", 2)]),
+        told(&[("italy", 1), ("france", 1)]),
         "{printed}"
     );
-    assert_eq!(lab.codes().await, ["fr"]);
+    assert_eq!(lab.codes().await, ["it", "fr"]);
 
     let end = last_event(&seed.run("shop s3cr3t", 1));
     assert_eq!(end["message"], "nothing was run");
     assert_eq!(
         end["why"],
-        "no seeder has that name: this binary runs france, customers, italy"
+        "no seeder has that name: this binary runs italy, france, customers"
     );
 }
 
@@ -396,7 +440,7 @@ async fn a_second_run_writes_nothing() {
     let printed = seed.run("shop", 0);
     assert_eq!(
         seeded(&printed),
-        told(&[("france", 0), ("customers", 0), ("italy", 0)]),
+        told(&[("italy", 0), ("france", 0), ("customers", 0)]),
         "{printed}"
     );
     assert_eq!(last_event(&printed)["wrote"], 0, "{printed}");
@@ -418,26 +462,46 @@ async fn a_seeder_that_fails_is_undone_alone_and_the_last() {
     let mut lab = Lab::holding(shop()).await;
     let seed = Seed::on(&lab);
     let printed = seed.run("repeating", 1);
-    assert_eq!(seeded(&printed), told(&[("france", 1)]), "{printed}");
-    assert_eq!(lab.codes().await, ["fr"]);
+    let before = told(&[("italy", 1), ("france", 1)]);
+    assert_eq!(seeded(&printed), before, "{printed}");
+    assert_eq!(lab.codes().await, ["it", "fr"]);
     let end = last_event(&printed);
     assert_eq!(end["message"], "seeder failed", "{printed}");
     assert_eq!(end["seeder"], "repeating");
-    assert_eq!((&end["done"], &end["left"]), (&1.into(), &2.into()));
+    assert_eq!((&end["done"], &end["left"]), (&2.into(), &1.into()));
     let error = end["error"].as_str().expect("why");
     assert!(error.contains("`Country.code`"), "{error}");
     let remedy = end["remedy"].as_str().expect("a remedy");
-    assert!(remedy.contains(".or_existing("), "{remedy}");
+    for told in [".or_existing(", "given by hand"] {
+        assert!(remedy.contains(told), "{remedy}");
+    }
     // Its app opened and closed, once, and before that line.
     for said in ["port opened", "port closed"] {
         assert_eq!(events(&printed, said).len(), 1, "{said}: {printed}");
     }
 
     let printed = seed.run("panicking", 1);
-    assert_eq!(lab.codes().await, ["fr"]);
+    assert_eq!(lab.codes().await, ["it", "fr"]);
     let end = last_event(&printed);
     assert_eq!(end["error"], "it panicked", "{printed}");
     assert_eq!(end["remedy"], Value::Null, "{printed}");
+
+    // A refusal the server names nothing in.
+    let role = Role::new(&mut lab, "").await;
+    let theirs = Seed(seed.0.clone().var(var_name("database", "URL"), &role.url()));
+    let end = last_event(&theirs.run("updated --in production", 1));
+    assert_eq!(end["error"], "database error 42501 on table \"country\"");
+}
+
+#[tokio::test]
+async fn a_seeder_calls_a_service_under_the_rules_it_gives() {
+    let mut lab = Lab::holding(shop()).await;
+    let printed = Seed::on(&lab).run("served", 1);
+    assert_eq!(seeded(&printed), told(&[("served", 1)]), "{printed}");
+    assert_eq!(lab.codes().await, ["fr"]);
+    let end = last_event(&printed);
+    let error = end["error"].as_str().expect("why");
+    assert!(error.starts_with("a seeder works for no one"), "{error}");
 }
 
 #[tokio::test]
@@ -473,9 +537,10 @@ async fn a_database_with_something_to_lose_is_named_before_anything_boots() {
     let staging = within("staging");
     let here = "this process is in staging";
     refused(&staging, "shop", here, "seed --in staging");
+    let to_go_on = "seed customers --in staging";
+    refused(&staging, "shop customers --in production", here, to_go_on);
     // The words, then whose it is, then the names: this one is no seeder's.
-    let to_go_on = "seed ports --in staging";
-    refused(&staging, "shop ports --in production", here, to_go_on);
+    refused(&staging, "shop s3cr3t", here, "seed --in staging");
     assert!(lab.codes().await.is_empty());
     staging.run("shop --in staging", 0);
     seed.run("shop", 0);
@@ -485,11 +550,16 @@ async fn a_database_with_something_to_lose_is_named_before_anything_boots() {
     let applied = "its migrations were applied in production, and this process is in development";
     let to_go_on = "seed --in production";
     refused(&seed, "shop --in development", applied, to_go_on);
+    lab.execute(
+        "UPDATE nestrs_migrations SET environment = 'development'; \
+         CREATE SCHEMA other; CREATE TABLE other.nestrs_migrations ()",
+    )
+    .await;
     let of_none = "no record says whose its tables are, and this process is in development";
+    refused(&seed, "shop", of_none, to_go_on);
     let role = Role::new(&mut lab, "").await;
     lab.execute(&format!(
-        "UPDATE nestrs_migrations SET environment = 'development'; \
-         ALTER TABLE nestrs_migrations OWNER TO \"{}\"",
+        "DROP SCHEMA other CASCADE; ALTER TABLE nestrs_migrations OWNER TO \"{}\"",
         role.name
     ))
     .await;
@@ -522,20 +592,113 @@ async fn what_it_cannot_run_on_boots_nothing() {
 }
 
 #[tokio::test]
+async fn a_record_that_does_not_read_boots_nothing() {
+    let mut lab = Lab::holding(shop()).await;
+    lab.execute("ALTER TABLE nestrs_migrations DROP COLUMN checksum")
+        .await;
+    let printed = Seed::on(&lab).run("shop", 1);
+    let end = last_event(&printed);
+    assert_eq!(end["message"], "nothing was run", "{printed}");
+    assert_eq!(end["code"], "42703 undefined_column", "{printed}");
+    assert_eq!(end["error"], "column \"checksum\" does not exist");
+    assert_eq!(printed.lines().count(), 1, "it booted: {printed}");
+}
+
+#[tokio::test]
+async fn one_run_at_a_time_fills_a_database() {
+    let mut lab = Lab::holding(shop()).await;
+    lab.hold_the_seed_lock().await;
+    let seed = Seed::on(&lab);
+    let brief = seed.0.clone().waits(Waits {
+        lock: Duration::from_millis(300),
+        ..Waits::default()
+    });
+    let end = last_event(&Seed(brief).run("shop", 1));
+    let held = "another run holds the seed lock: nothing was run";
+    assert_eq!(end["message"], held);
+    assert!(end["waited_ms"].is_number() && end["pid"].is_number());
+
+    let runs = [(); 2].map(|()| seed.start("shop"));
+    let both = "(SELECT count(*) = 2 FROM pg_stat_activity WHERE datname = current_database() \
+                AND application_name = 'nestrs seed' AND query LIKE '%pg_try_advisory_lock%')";
+    lab.until_true(both).await;
+    assert!(lab.codes().await.is_empty());
+    lab.execute("SELECT pg_advisory_unlock_all()").await;
+    for printed in runs.map(|run| run.exits(0)) {
+        let waiting = events(&printed, "another run holds the seed lock: waiting");
+        assert!(waiting[0]["pid"].is_number(), "{printed}");
+        let first = printed.lines().next().expect("a line");
+        assert!(first.contains("waiting"), "it booted: {printed}");
+    }
+    // Each of the two found no customer, or one waited for the other.
+    assert!(lab.is("(SELECT count(*) FROM customer) = 2").await);
+}
+
+#[tokio::test]
 async fn a_signal_undoes_the_seeder_that_runs_and_closes_the_app() {
     let mut lab = Lab::holding(shop()).await;
     let seed = Seed::on(&lab);
     let printed = seed.run("stopped", 143);
-    assert_eq!(seeded(&printed), told(&[("france", 1)]), "{printed}");
+    let before = told(&[("italy", 1), ("france", 1)]);
+    assert_eq!(seeded(&printed), before, "{printed}");
     let end = last_event(&printed);
     assert_eq!(end["message"], "seed stopped", "{printed}");
     assert_eq!(
         (&end["signal"], &end["seeder"]),
         (&"SIGTERM".into(), &"stopped".into())
     );
-    assert_eq!((&end["done"], &end["left"]), (&1.into(), &2.into()));
+    assert_eq!((&end["done"], &end["left"]), (&2.into(), &1.into()));
     assert_eq!(events(&printed, "port closed").len(), 1, "{printed}");
-    assert_eq!(lab.codes().await, ["fr"]);
+    assert_eq!(lab.codes().await, ["it", "fr"]);
+
+    // One the server keeps waiting: what it asked ends first, within its bound.
+    let mut holder = lab.session().await;
+    run(&mut holder, "BEGIN; LOCK TABLE country").await;
+    let bound = var_name("database", "STATEMENT_TIMEOUT_SECS");
+    let running = Seed(seed.0.var(bound, "1")).start("numbered");
+    let waits =
+        "EXISTS (SELECT FROM pg_locks WHERE relation = 'country'::regclass AND NOT granted)";
+    lab.until_true(waits).await;
+    running.signal("TERM");
+    let printed = running.exits(143);
+    assert_eq!(last_event(&printed)["seeder"], "numbered", "{printed}");
+    assert!(!printed.contains("abandoned"), "{printed}");
+}
+
+#[tokio::test]
+async fn a_signal_lets_the_commit_on_its_way_be_heard() {
+    let mut lab = Lab::holding(shop()).await;
+    // Its answer is held back until the lock is let go of.
+    lab.execute(
+        "CREATE FUNCTION held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             PERFORM pg_advisory_xact_lock(1); RETURN NULL; END $$; \
+         CREATE CONSTRAINT TRIGGER held AFTER INSERT ON country DEFERRABLE INITIALLY DEFERRED \
+             FOR EACH ROW EXECUTE FUNCTION held()",
+    )
+    .await;
+    let seed = Seed::on(&lab);
+    for (words, code, message, done) in [
+        ("shop", 143, "seed stopped", Value::from(1)),
+        ("updated", 0, "seed run done", Value::Null),
+    ] {
+        lab.execute("SELECT pg_advisory_lock(1)").await;
+        let running = seed.start(words);
+        lab.until_true(
+            "EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() \
+             AND query LIKE '%COMMIT' AND wait_event_type = 'Lock')",
+        )
+        .await;
+        running.signal("TERM");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        lab.execute("SELECT pg_advisory_unlock(1)").await;
+        let printed = running.exits(code);
+        assert_eq!(seeded(&printed).len(), 1, "{printed}");
+        let end = last_event(&printed);
+        assert_eq!(end["message"], message, "{printed}");
+        assert_eq!((&end["done"], &end["seeder"]), (&done, &Value::Null));
+        assert!(!printed.contains("abandoned"), "{printed}");
+    }
+    assert_eq!(lab.codes().await, ["it", "fr"]);
 }
 
 #[tokio::test]
@@ -556,7 +719,11 @@ async fn a_signal_before_the_first_seeder_runs_none() {
     // As it asks whose the database is.
     let mut holder = lab.session().await;
     run(&mut holder, "BEGIN; LOCK TABLE nestrs_migrations").await;
-    let running = seed.start("shop");
+    let brief = seed.0.clone().waits(Waits {
+        stop: Duration::from_millis(100),
+        ..Waits::default()
+    });
+    let running = Seed(brief).start("shop");
     lab.until_true(
         "EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() \
          AND application_name = 'nestrs seed' AND wait_event_type = 'Lock')",
@@ -566,6 +733,13 @@ async fn a_signal_before_the_first_seeder_runs_none() {
     let printed = running.exits(130);
     unbegun(&printed, "SIGINT");
     assert_eq!(printed.lines().count(), 1, "it booted: {printed}");
+
+    // And nobody waits for that answer past a statement's bound.
+    let bound = var_name("database", "STATEMENT_TIMEOUT_SECS");
+    let printed = Seed(seed.0.clone().var(bound, "1")).run("shop", 1);
+    let why = last_event(&printed)["why"].to_string();
+    assert!(why.contains("did not say within 1s"), "{printed}");
+    assert!(!printed.contains("app starting"), "it booted: {printed}");
     run(&mut holder, "ROLLBACK").await;
     assert!(lab.codes().await.is_empty());
 }

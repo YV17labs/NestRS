@@ -2,13 +2,12 @@
 //! named to destroy it, or to write demonstration rows there.
 
 use nest_rs_config::Environment;
-#[cfg(feature = "seed")]
-use sqlx::{FromRow as _, Row as _, postgres::PgConnection};
 
-use super::record::Record;
+use super::record::{HELD, OTHER_RECORD, Record};
 #[cfg(feature = "seed")]
-use super::record::{HELD, OWNER, READ};
+use super::record::{OWNER, READ};
 use super::run::Run;
+use super::session::{Halt, Session};
 use crate::ended::Ended;
 
 /// From the least to the most to lose. One it does not hold ranks above them all.
@@ -53,37 +52,33 @@ pub(crate) enum FoundEnvironment {
 }
 
 impl FoundEnvironment {
-    /// By its `records`, and where there is none, by whether it `holds` rows.
-    pub(crate) async fn of<E>(
-        records: &[Record],
-        holds: impl AsyncFnOnce() -> Result<bool, E>,
-    ) -> Result<Self, E> {
+    /// By its `records`, and where there is none, by whether it holds rows.
+    pub(crate) async fn of(session: &mut Session, records: &[Record]) -> Result<Self, Halt> {
         Ok(match highest(records.iter()) {
             Some(record) => Self::Applied(record.environment()),
-            None if holds().await? => Self::Undeclared,
+            None if session.holds(HELD).await? => Self::Undeclared,
             None => Self::Nothing,
         })
     }
 
-    /// The same, of the database `connection` is on. A record another role made is not read: its
-    /// rows are of none.
+    /// The same of all it holds, for what reaches past the session's own schema: where another holds
+    /// a record too, nothing says whose the whole is.
+    pub(crate) async fn whole(self, session: &mut Session) -> Result<Self, Halt> {
+        Ok(match session.holds(OTHER_RECORD).await? {
+            true => Self::Undeclared,
+            false => self,
+        })
+    }
+
+    /// The same, its record read first. One another role made is not: its rows are of none.
     #[cfg(feature = "seed")]
-    pub(crate) async fn read(connection: &mut PgConnection) -> Result<Self, sqlx::Error> {
-        let owner = sqlx::raw_sql(OWNER.1).fetch_optional(&mut *connection);
-        let is_ours = match owner.await? {
-            Some(owner) => owner.try_get(1)?,
-            None => false,
+    pub(crate) async fn read(session: &mut Session) -> Result<Self, Halt> {
+        let owner: Vec<(String, bool)> = session.ask(sqlx::raw_sql(OWNER.1)).await?;
+        let records: Vec<Record> = match owner.first() {
+            Some((_, true)) => session.ask(sqlx::raw_sql(READ)).await?,
+            _ => Vec::new(),
         };
-        let records = match is_ours {
-            true => sqlx::raw_sql(READ).fetch_all(&mut *connection).await?,
-            false => Vec::new(),
-        };
-        let records: Result<Vec<Record>, _> = records.iter().map(Record::from_row).collect();
-        let holds = async || {
-            let held = sqlx::raw_sql(HELD).fetch_one(&mut *connection).await?;
-            held.try_get(0)
-        };
-        Self::of(&records?, holds).await
+        Self::of(session, &records).await?.whole(session).await
     }
 
     /// Whether `process` may run `command` on `database`, `why` saying what that does which nobody

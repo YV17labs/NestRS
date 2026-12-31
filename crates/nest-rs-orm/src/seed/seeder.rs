@@ -11,22 +11,30 @@ use nest_rs_database::__private::target::ORM;
 /// Rows a database is filled with, for a developer, a demonstration or a test: what
 /// `#[seeder]` marks, and [`seed`](crate::seed::seed) runs.
 ///
-/// `seed` is one unit of system work: what it writes is kept where it answers `Ok`, and undone where
-/// not. It is run again and again, so each row says what it meets, by `.or_existing(…)` or
-/// `.or_update(…)`, and never by a plain insert, which a second run finds taken.
+/// `seed` is one unit of work: what it writes is kept where it answers `Ok`, and undone where not. It
+/// is run again and again, so each row says what it meets, by `.or_existing(…)` or `.or_update(…)`,
+/// and never by a plain insert, which a second run finds taken.
 ///
-/// It may give a key by hand, `.set(Country::id, 40)`: once it wrote, each column the database counts
-/// goes on past the highest key its table holds, and never back. Left as they are: a temporary table, a
-/// sequence that counts down, a column no unique index begins with, and what the role may not read or
-/// set. That is as the seeder ends, so rows of one table whose keys are given and rows whose keys are
-/// counted go in two seeders.
+/// It is the system's work, for no caller: it writes by `Repo::<Post>::unscoped()`, and what asks a
+/// caller's rules is refused. A service that asks them runs under those it is given,
+/// `with_ability(rules, self.svc.publish(post)).await?`.
+///
+/// It may give a key by hand, `.set(Country::id, 40)`: as it ends, each column the database counts in a
+/// table it inserted into goes on past the highest key that table holds, and never back. So rows of one
+/// table whose keys are given and rows whose keys are counted go in two seeders. Left as they are:
+///
+/// - a sequence no column owns, and the one a column owns where another table counts by it too: the
+///   keys of its owner alone are looked at;
+/// - one that counts down or starts over, or whose maximum the key passes;
+/// - a column no unique index begins with;
+/// - what the role may not read, and a sequence it may not set.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no seeder yet",
     label = "it says no row to write",
     note = "write `impl Seeder for {Self} {{ async fn seed(&self) -> Result<()> {{ … }} }}`"
 )]
 pub trait Seeder: Send + Sync + 'static {
-    /// Write its rows, through the services it injects or through `Repo::unscoped()`.
+    /// Write its rows, through `Repo::unscoped()` or the services it injects.
     fn seed(&self) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
@@ -62,6 +70,11 @@ impl LinkedSeeder {
         self.name
     }
 
+    /// Whether one linked in this binary is called `word`.
+    pub(super) fn is_called(word: &str) -> bool {
+        inventory::iter::<LinkedSeeder>().any(|seeder| seeder.name == word)
+    }
+
     pub(super) fn run(&self, container: &Container) -> BoxFuture<'static, anyhow::Result<()>> {
         (self.run)(container)
     }
@@ -76,8 +89,8 @@ fn run<S: Seeder>(container: &Container) -> BoxFuture<'static, anyhow::Result<()
     })
 }
 
-/// The seeders of `container`'s app, a module's own as its `providers` list them, then those of each
-/// module it imports. The others linked are told, once.
+/// The seeders of `container`'s app, those of the modules a module imports before its own, each as
+/// its `providers` list them. The others linked are told, once.
 pub(super) fn reached(container: &Container) -> anyhow::Result<Vec<&'static LinkedSeeder>> {
     let reachable = ReachableProviders::of(container, "#[seeder]")?;
     let (mut seeders, others): (Vec<_>, Vec<_>) = inventory::iter::<LinkedSeeder>()
@@ -97,7 +110,7 @@ pub(super) fn reached(container: &Container) -> anyhow::Result<Vec<&'static Link
     seeders.sort_by_cached_key(|seeder| {
         order
             .as_ref()
-            .map_or(0, |order| order.rank((seeder.host_type_id)()))
+            .map_or(0, |order| order.rank_imports_first((seeder.host_type_id)()))
     });
     Ok(seeders)
 }

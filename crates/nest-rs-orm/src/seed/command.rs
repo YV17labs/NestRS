@@ -20,7 +20,7 @@ impl Command {
         };
         let until = match words {
             [] => None,
-            // A refusal says it back, so it is of a name's letters alone.
+            // Any other word is refused before the database is dialled.
             [until] if until.chars().all(|c| c.is_alphanumeric() || c == '_') => {
                 Some(until.clone())
             }
@@ -29,9 +29,9 @@ impl Command {
         Ok(Self { until, named })
     }
 
-    /// It as it is typed, before its `--in`.
-    pub(crate) fn typed(&self) -> String {
-        match &self.until {
+    /// It as it is typed, before its `--in`: a word that names no seeder is not said back.
+    pub(crate) fn typed(&self, names_one: impl FnOnce(&str) -> bool) -> String {
+        match self.until.as_deref().filter(|until| names_one(until)) {
             Some(until) => format!("seed {until}"),
             None => "seed".to_owned(),
         }
@@ -52,6 +52,7 @@ mod tests {
         for (words, until, named, typed) in [
             ("", None, None, "seed"),
             ("posts", Some("posts"), None, "seed posts"),
+            ("s3cr3t", Some("s3cr3t"), None, "seed"),
             ("--in staging", None, Some("staging"), "seed"),
             (
                 "posts --in production",
@@ -63,7 +64,8 @@ mod tests {
             let command = read(words).expect(words);
             assert_eq!(command.until.as_deref(), until, "{words}");
             assert_eq!(command.named.as_deref(), named, "{words}");
-            assert_eq!(command.typed(), typed, "{words}");
+            let names_one = |word: &str| word == "posts";
+            assert_eq!(command.typed(names_one), typed, "{words}");
         }
     }
 

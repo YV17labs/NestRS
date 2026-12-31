@@ -258,7 +258,7 @@ pub mod __private {
         InstalledSavepoint, installed_scope, with_executor, with_job_executor,
         with_request_executor,
     };
-    pub use crate::unit::run_unit_bounded;
+    pub use crate::unit::{current_unit, run_unit_bounded};
     pub use crate::unseen_commits::UnseenCommits;
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;

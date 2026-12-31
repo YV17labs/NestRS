@@ -7,5 +7,6 @@ mod seeder;
 
 #[cfg(feature = "test-support")]
 pub(crate) use run::seeded;
+pub(crate) use run::seeds;
 pub use run::{run_seed, seed};
 pub use seeder::{LinkedSeeder, Seeder};

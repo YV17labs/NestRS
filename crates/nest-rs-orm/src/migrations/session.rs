@@ -14,6 +14,7 @@ use sqlx::{Connection as _, Execute, Executor as _, FromRow};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::failure::{lost, server};
+use super::run::Waits;
 
 /// How long the goodbye waits for the server.
 const GOODBYE: Duration = Duration::from_secs(5);
@@ -46,17 +47,17 @@ pub(crate) struct Session {
 }
 
 /// The process's stop signal, and what cancels a statement once it came.
-pub(crate) struct Stop {
-    pub(crate) signal: StopSignal,
+struct Stop {
+    signal: StopSignal,
     /// The signal, and since when the server is waited for.
-    pub(crate) asked: Option<(Received, Instant)>,
-    pub(crate) dialer: DirectDialer,
+    asked: Option<(Received, Instant)>,
+    dialer: DirectDialer,
     /// The session, as its server knows it.
-    pub(crate) session: SessionId,
+    session: SessionId,
     /// How long the server is given to stop what it runs.
-    pub(crate) grace: Duration,
+    grace: Duration,
     /// How long a server that answers nothing is waited for.
-    pub(crate) answer: Duration,
+    answer: Duration,
 }
 
 impl Stop {
@@ -140,10 +141,23 @@ impl Stop {
 }
 
 impl Session {
-    pub(crate) fn new(connection: PgConnection, stop: Stop) -> Self {
+    /// The one `dialer` opened, which `signal` stops.
+    pub(crate) fn new(
+        (connection, session): (PgConnection, SessionId),
+        dialer: DirectDialer,
+        signal: StopSignal,
+        waits: &Waits,
+    ) -> Self {
         Self {
             connection,
-            stop,
+            stop: Stop {
+                signal,
+                asked: None,
+                dialer,
+                session,
+                grace: waits.stop,
+                answer: waits.answer,
+            },
             cut: false,
         }
     }
@@ -176,10 +190,19 @@ impl Session {
     where
         T: for<'r> FromRow<'r, PgRow>,
     {
+        // Given up on before it answers, it leaves no session to go on with.
+        let cut = std::mem::replace(&mut self.cut, true);
         let rows = self.connection.fetch_all(statement);
         let rows = self.stop.heard(false, rows).await;
+        self.cut = cut;
         let rows = self.noted(rows)?;
         Ok(rows.iter().map(T::from_row).collect::<Result<_, _>>()?)
+    }
+
+    /// Whether what `asked` asks is so.
+    pub(crate) async fn holds(&mut self, asked: &'static str) -> Result<bool, Halt> {
+        let answered: Vec<(bool,)> = self.ask(sqlx::raw_sql(asked)).await?;
+        Ok(answered.contains(&(true,)))
     }
 
     /// Run `sql`, of a migration's file, `answered` counting the statements the server

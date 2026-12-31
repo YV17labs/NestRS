@@ -441,7 +441,7 @@ async fn a_test_seeds_its_own_database_twice() {
     let mut own = session(database.url()).await;
     let held = sqlx::query_as("SELECT code FROM country ORDER BY id");
     let held: Vec<(String,)> = held.fetch_all(&mut own).await.expect("its rows");
-    assert_eq!(held, [("fr".to_owned(),), ("it".to_owned(),)]);
+    assert_eq!(held, [("it".to_owned(),), ("fr".to_owned(),)]);
     let wrote = database.seed::<ShopModule>().await;
     assert_eq!(wrote.expect("each seeder"), 0);
     let ran = logs.find(ORM, "seeded");

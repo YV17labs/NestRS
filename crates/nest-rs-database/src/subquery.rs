@@ -31,8 +31,8 @@ pub struct Subquery {
 const OF_A_RULE: &str = "a rule says whose a row is, so a select it asks reads everyone's: write \
                          `Repo::<Member>::unscoped()`";
 
-const LIFTED: &str = "a rule that bars by a select counting its rows off, or adding them up, would be \
-                      lifted by deleting one of them: say it of every row";
+const COUNTED: &str = "a rule asks no select that counts its rows off, or adds them up: deleting one of \
+                       them would open what it closes. Look for a value among every row, `.is_in(…)`";
 
 const UNASKED: &str = "its caller may not ask this of the rows it reads, and was not refused it";
 
@@ -88,6 +88,9 @@ impl Subquery {
         if sql.is_found_by() && self.asked.left_out {
             return Err(LEFT_OUT);
         }
+        if sql.is_ruled() && (self.groups.is_some() || self.asked.counts_off()) {
+            return Err(COUNTED);
+        }
         let filter = match &self.caller {
             None => RowFilter::unscoped(),
             Some(_) if sql.is_ruled() => return Err(OF_A_RULE),
@@ -97,13 +100,11 @@ impl Subquery {
                 caller(self.entity, &columns).ok_or(UNASKED)?
             }
         };
-        match sql.bars() {
-            // A soft delete of a row a rule bars by would lift the bar.
-            true if self.groups.is_some() || self.asked.counts_off() => Err(LIFTED),
-            true => Ok(filter.with_deleted()),
-            false if self.deleted => Ok(filter.with_deleted()),
-            false => Ok(filter),
-        }
+        // A soft delete of a row a rule bars by would lift the bar.
+        Ok(match self.deleted || sql.bars() {
+            true => filter.with_deleted(),
+            false => filter,
+        })
     }
 
     /// Whether the value it answers is a text in lower case, as is whatever it is compared with.

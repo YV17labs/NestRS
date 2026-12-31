@@ -57,8 +57,8 @@ rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is
 - **A relation whose declaration asks for it again**, itself or through another. It has no end: the
   boot refuses it by the names of the ring, and the statement of an entity no app imports is never
   sent.
-- **A chosen row in a rule that bars.** Deleting the row a `limit` or an order chose would choose
-  another, and lift the denial.
+- **A chosen row in a rule.** Deleting the row a `limit` or an order chose would choose another, which
+  lifts a denial and opens a grant.
 
 **Known limits:**
 

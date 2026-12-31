@@ -2523,21 +2523,13 @@ async fn a_rule_asks_a_select_of_everyones_rows() {
         });
         read.await.map_err(|failed| format!("{failed:?}"))
     };
-    let policies: [Policy; 6] = [
+    let policies: [Policy; 5] = [
         (
             || {
                 let voters = votes().filter(Vote::post_id.eq(110));
                 opened(Post::author_id.is_in(voters.select(Vote::author_id)))
             },
             &[110, 150],
-            &[],
-        ),
-        (
-            || {
-                let twice = votes().group_by(Vote::post_id);
-                opened(Post::id.is_in(twice.having(Vote::author_id.count().gte(2))))
-            },
-            &[110],
             &[],
         ),
         // 100 is by none, which a denial compares with a null.
@@ -2573,28 +2565,36 @@ async fn a_rule_asks_a_select_of_everyones_rows() {
             assert_eq!(read.as_deref(), Ok(*before), "{place}, locked: {locked}");
         }
     }
-    let lifted = "a rule that bars by a select counting its rows off, or adding them up";
+    let lifted = "a rule asks no select that counts its rows off, or adds them up";
     let of_everyones = "write `Repo::<Member>::unscoped()`";
     let own = || Repo::<Vote>::scoped(Read);
+    // Whichever way it stands: a count that opens where few are found is a bar.
+    let few = |most: i64| {
+        let strikes = votes().filter(Vote::author_id.eq(5)).count();
+        expression!("{strikes}" as i64).lt(most)
+    };
+    let unvoted = || {
+        let voted = votes().exists();
+        condition!("NOT {voted}")
+    };
+    let counted: [&dyn Fn() -> Condition<Post>; 7] = [
+        &|| Post::id.is_in(votes().group_by(Vote::post_id)),
+        &|| Post::id.is_in(votes().limit(1).select(Vote::post_id)),
+        &|| Post::id.is_in(votes().offset(1).select(Vote::post_id)),
+        &|| Post::id.eq(votes().aggregate(Vote::post_id.max())),
+        &|| few(1),
+        &unvoted,
+        &|| Post::author.has(Author::id.is_in(votes().limit(1).select(Vote::author_id))),
+    ];
+    for (place, asked) in counted.iter().enumerate() {
+        for policy in [opened(asked()), opened(!asked()), barred(asked())] {
+            let refused = read(policy, false).await.expect_err("a refusal");
+            assert!(refused.contains(lifted), "{place}: {refused}");
+        }
+    }
     let refused = [
         (
-            barred(Post::id.is_in(votes().group_by(Vote::post_id))),
-            lifted,
-        ),
-        (
-            barred(Post::id.is_in(votes().limit(1).select(Vote::post_id))),
-            lifted,
-        ),
-        (
-            opened(!Post::id.eq(votes().aggregate(Vote::post_id.max()))),
-            lifted,
-        ),
-        (
             opened(Post::id.is_in(own().select(Vote::post_id))),
-            of_everyones,
-        ),
-        (
-            opened(Post::id.eq(own().aggregate(Vote::post_id.max()))),
             of_everyones,
         ),
         (

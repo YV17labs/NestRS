@@ -844,8 +844,8 @@ fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql
     });
 }
 
-const LIFTED: &str = "a rule that bars by a relation with an order or a bound would be lifted by \
-                      deleting the row it chooses: say it of every row";
+const CHOSEN: &str = "a rule asks no relation with an order or a bound: deleting the row it chooses would \
+                      open what it closes. Say it of every row";
 
 /// Whether a row `related` reaches is there, one its reader may read, and meets what is asked: false
 /// where it reaches none. It is a live one, but where a rule bars what it finds: a soft delete of
@@ -859,15 +859,15 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         test,
         ..
     } = related;
+    if sql.is_ruled() && asked.counts_off() {
+        return sql.bind(Value::Refused(SqlType::Bool, CHOSEN));
+    }
     if sql.is_found_by() && asked.left_out {
         return sql.bind(Value::Refused(SqlType::Bool, LEFT_OUT));
     }
     let (entity, points) = (target(), sql.row());
     let filter = reachable(entity, sql);
     let filter = match sql.bars() {
-        true if asked.counts_off() => {
-            return sql.bind(Value::Refused(SqlType::Bool, LIFTED));
-        }
         true => filter.with_deleted(),
         false => filter,
     };

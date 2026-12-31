@@ -40,8 +40,11 @@ of its builders and of `RowRules` says how each is written.
   `unscoped()`, in the unit of the statement around, whose word says nothing for it, nor its own for that
   one. The same holds of each side of a union.
 - A rule asks a select of everyone's rows alone, for the reason a relation of its is of everyone's: one
-  of a caller's is refused, at any depth. Where it bars, it reads the deleted rows too, and one that has
-  a bound, groups or an aggregate is refused: deleting one row would lift the bar.
+  of a caller's is refused, at any depth. Where it bars, it reads the deleted rows too.
+- A rule asks no select that has a bound, groups or an aggregate, and no relation with an order or a bound,
+  whichever way it stands. `strikes.count().lt(1)` and the latest post being a draft open where few are
+  found, or where one is not: deleting a row would open what it closes. What is left, `is_in` of a plain
+  select, `has` and `exists`, opens fewer rows once one is deleted.
 - A row out of reach fails nothing its caller asks. The server asks the conditions of a `WHERE` in
   the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition

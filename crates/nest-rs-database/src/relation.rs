@@ -135,7 +135,7 @@ impl<E, K: RelationKind> Relation<E, K> {
     ///
     /// A rule asks it of rows whosever they are, and, where it bars what it finds, under a denial
     /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it. One that
-    /// chooses its rows is refused there, since deleting the row it chose would choose another.
+    /// chooses its rows is refused in a rule, since deleting the row it chose would choose another.
     pub fn has(&self, condition: Condition<K::To>) -> Condition<E> {
         let mut related = self.clone().related();
         if related.asked.counts_off() {

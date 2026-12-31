@@ -793,7 +793,6 @@ async fn a_rule_reads_what_points_to_a_row_whosever_it_is() {
         (vec![opens(by(280))], &[1][..]),
         (vec![opens(by(113))], &[]),
         (vec![opens(!by(113))], &[5, 6, 7]),
-        (vec![opens(Author::latest_post.has(Post::id.eq(280)))], &[1]),
         (vec![bars(by(280))], &[5, 6, 7]),
         (vec![bars(by(113) | by(170))], &[5, 6]),
         (

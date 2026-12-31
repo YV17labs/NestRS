@@ -15,7 +15,7 @@
 //! `400` ([`ProblemDetails`]) carrying the [`PipeError`]'s message as `detail`
 //! and any field-level errors as an `errors` extension member.
 
-use nest_rs_pipes::__private::{Rules, Through};
+use nest_rs_pipes::__private::rules::{Rules, Through};
 use nest_rs_pipes::{Pipe, PipeError, Piped, Source};
 use validator::{Validate, ValidationErrors};
 
@@ -42,6 +42,7 @@ macro_rules! carries_one_value {
             // One reach per type (`nest_rs_pipes`' `rules`): over a value that is
             // `Validate` the impl above answers, this one only over a value reached
             // through a shape. Widening either bound gives a type two, E0283.
+            #[diagnostic::do_not_recommend]
             impl<T, Reach> Rules<Through<Through<Reach>>> for $extractor<T>
             where
                 T: Rules<Through<Reach>>,
@@ -88,9 +89,18 @@ mod tests {
     use std::collections::BTreeMap;
 
     use http::{StatusCode, header};
+    use nest_rs_pipes::__private::rules::{HeldRules, HeldRun as _};
     use serde::{Deserialize, Serialize};
 
     use super::*;
+
+    macro_rules! validated {
+        ($value:expr) => {
+            (&HeldRules::<_, false, false>($value))
+                .__nestrs_run()
+                .map_err(PipeError::from)
+        };
+    }
 
     async fn problem_of(err: HttpError) -> (StatusCode, serde_json::Value, String) {
         let resp = err.into_response();
@@ -180,79 +190,37 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::needless_borrow,
-        reason = "each probe is called as an expansion calls it, whichever choice resolves"
-    )]
     fn each_single_value_extractor_answers_for_a_map_an_option_or_a_list_it_carries() {
-        use nest_rs_pipes::__private::{DeclaredRules as _, NoRules as _, ValidateProbe};
-
         let blank = || Greeting { msg: String::new() };
         let keyed = || BTreeMap::from([("draft".to_owned(), blank())]);
-        assert!((&ValidateProbe(&Json(keyed()))).maybe_validate().is_err());
-        assert!((&ValidateProbe(&Path(keyed()))).maybe_validate().is_err());
-        assert!((&ValidateProbe(&Query(keyed()))).maybe_validate().is_err());
-        assert!((&ValidateProbe(&Form(keyed()))).maybe_validate().is_err());
-        assert!((&ValidateProbe(&Header(keyed()))).maybe_validate().is_err());
+        assert!(validated!(&Json(keyed())).is_err());
+        assert!(validated!(&Path(keyed())).is_err());
+        assert!(validated!(&Query(keyed())).is_err());
+        assert!(validated!(&Form(keyed())).is_err());
+        assert!(validated!(&Header(keyed())).is_err());
+        assert!(validated!(&Json(Some(blank()))).is_err());
+        assert!(validated!(&Path(Some(blank()))).is_err());
+        assert!(validated!(&Query(Some(blank()))).is_err());
+        assert!(validated!(&Form(Some(blank()))).is_err());
+        assert!(validated!(&Header(Some(blank()))).is_err());
+        assert!(validated!(&Json(vec![Some(blank())])).is_err());
         assert!(
-            (&ValidateProbe(&Json(Some(blank()))))
-                .maybe_validate()
-                .is_err()
-        );
-        assert!(
-            (&ValidateProbe(&Path(Some(blank()))))
-                .maybe_validate()
-                .is_err()
-        );
-        assert!(
-            (&ValidateProbe(&Query(Some(blank()))))
-                .maybe_validate()
-                .is_err()
-        );
-        assert!(
-            (&ValidateProbe(&Form(Some(blank()))))
-                .maybe_validate()
-                .is_err()
-        );
-        assert!(
-            (&ValidateProbe(&Header(Some(blank()))))
-                .maybe_validate()
-                .is_err()
-        );
-        assert!(
-            (&ValidateProbe(&Json(vec![Some(blank())])))
-                .maybe_validate()
-                .is_err()
-        );
-        assert!(
-            (&ValidateProbe(&Json(None::<Greeting>)))
-                .maybe_validate()
-                .is_ok(),
+            validated!(&Json(None::<Greeting>)).is_ok(),
             "an absent value holds no rules"
         );
         assert!(
-            (&ValidateProbe(&Json(Some(Greeting { msg: "hi".into() }))))
-                .maybe_validate()
-                .is_ok(),
+            validated!(&Json(Some(Greeting { msg: "hi".into() }))).is_ok(),
             "a value keeping its rules passes"
         );
         assert!(
-            (&ValidateProbe(&Json(String::new())))
-                .maybe_validate()
-                .is_ok(),
+            validated!(&Json(String::new())).is_ok(),
             "a value declaring no rules is a no-op"
         );
     }
 
     #[test]
-    #[expect(
-        clippy::needless_borrow,
-        reason = "each probe is called as an expansion calls it, whichever choice resolves"
-    )]
     fn each_single_value_extractor_answers_for_a_pointer_or_a_tuple_it_carries() {
         use std::sync::Arc;
-
-        use nest_rs_pipes::__private::{DeclaredRules as _, NoRules as _, ValidateProbe};
 
         let blank = || Greeting { msg: String::new() };
         let kept = || Greeting { msg: "hi".into() };
@@ -261,22 +229,16 @@ mod tests {
         let shared = || Arc::new(blank());
         let second = serde_json::json!({ "1": { "msg": [{ "code": "length" }] } });
         for (extractor, refused) in [
-            ("Json", (&ValidateProbe(&Json(boxed()))).maybe_validate()),
-            ("Path", (&ValidateProbe(&Path(boxed()))).maybe_validate()),
-            ("Query", (&ValidateProbe(&Query(boxed()))).maybe_validate()),
-            ("Form", (&ValidateProbe(&Form(boxed()))).maybe_validate()),
-            (
-                "Header",
-                (&ValidateProbe(&Header(boxed()))).maybe_validate(),
-            ),
-            ("Json", (&ValidateProbe(&Json(paired()))).maybe_validate()),
-            ("Path", (&ValidateProbe(&Path(paired()))).maybe_validate()),
-            ("Query", (&ValidateProbe(&Query(paired()))).maybe_validate()),
-            ("Form", (&ValidateProbe(&Form(paired()))).maybe_validate()),
-            (
-                "Header",
-                (&ValidateProbe(&Header(paired()))).maybe_validate(),
-            ),
+            ("Json", validated!(&Json(boxed()))),
+            ("Path", validated!(&Path(boxed()))),
+            ("Query", validated!(&Query(boxed()))),
+            ("Form", validated!(&Form(boxed()))),
+            ("Header", validated!(&Header(boxed()))),
+            ("Json", validated!(&Json(paired()))),
+            ("Path", validated!(&Path(paired()))),
+            ("Query", validated!(&Query(paired()))),
+            ("Form", validated!(&Form(paired()))),
+            ("Header", validated!(&Header(paired()))),
         ] {
             let Err(err) = refused else {
                 panic!("{extractor}'s second value must fail the length rule");
@@ -284,28 +246,18 @@ mod tests {
             assert_eq!(err.details().as_ref(), Some(&second), "{extractor}");
         }
         for (extractor, refused) in [
-            ("Json", (&ValidateProbe(&Json(shared()))).maybe_validate()),
-            ("Path", (&ValidateProbe(&Path(shared()))).maybe_validate()),
-            ("Query", (&ValidateProbe(&Query(shared()))).maybe_validate()),
-            ("Form", (&ValidateProbe(&Form(shared()))).maybe_validate()),
-            (
-                "Header",
-                (&ValidateProbe(&Header(shared()))).maybe_validate(),
-            ),
+            ("Json", validated!(&Json(Box::new(blank())))),
+            ("Json", validated!(&Json(shared()))),
+            ("Path", validated!(&Path(shared()))),
+            ("Query", validated!(&Query(shared()))),
+            ("Form", validated!(&Form(shared()))),
+            ("Header", validated!(&Header(shared()))),
         ] {
-            assert!(refused.is_err(), "{extractor}'s shared value must fail");
+            assert!(refused.is_err(), "{extractor}'s pointed-to value must fail");
         }
         assert!(
-            (&ValidateProbe(&Json(("draft".to_owned(), kept()))))
-                .maybe_validate()
-                .is_ok(),
+            validated!(&Json(("draft".to_owned(), kept()))).is_ok(),
             "a value keeping its rules passes"
-        );
-        assert!(
-            (&ValidateProbe(&Json(Box::new(blank()))))
-                .maybe_validate()
-                .is_ok(),
-            "a box around one value is held to no rule"
         );
     }
 

@@ -9,12 +9,13 @@ use std::collections::{BTreeSet, HashSet, LinkedList, VecDeque};
 use std::marker::PhantomData;
 
 use async_graphql::{Json, MaybeUndefined};
-use nest_rs_pipes::__private::{Rules, check_each};
+use nest_rs_pipes::__private::rules::{Rules, check_each};
 use validator::ValidationErrors;
 
 /// The reach of a value one of async-graphql's carriers holds, itself reached by `Reach`.
 pub struct Carried<Reach>(PhantomData<Reach>);
 
+#[diagnostic::do_not_recommend]
 impl<T, Reach> Rules<Carried<Reach>> for MaybeUndefined<T>
 where
     T: Rules<Reach>,
@@ -27,6 +28,7 @@ where
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<T, Reach> Rules<Carried<Reach>> for Json<T>
 where
     T: Rules<Reach>,
@@ -41,6 +43,7 @@ where
 macro_rules! lists {
     ($($list:ty),* $(,)?) => {
         $(
+            #[diagnostic::do_not_recommend]
             impl<T, Reach> Rules<Carried<Carried<Reach>>> for $list
             where
                 T: Rules<Carried<Reach>>,
@@ -62,6 +65,7 @@ lists!(
     [T]
 );
 
+#[diagnostic::do_not_recommend]
 impl<T, Reach, const N: usize> Rules<Carried<Carried<Reach>>> for [T; N]
 where
     T: Rules<Carried<Reach>>,

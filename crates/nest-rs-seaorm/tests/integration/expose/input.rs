@@ -634,6 +634,52 @@ mod account {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+mod parcel {
+    use nest_rs_core::input;
+    use sea_orm::FromJsonQueryResult;
+
+    use super::*;
+
+    #[input]
+    #[derive(Clone, Debug, PartialEq, FromJsonQueryResult)]
+    pub(super) struct Address {
+        #[validate(length(equal = 2))]
+        pub country: String,
+    }
+
+    #[expose(name = "Parcel")]
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "parcels")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        #[expose]
+        pub id: Uuid,
+        #[expose(input(create, update))]
+        pub shipping: Address,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+#[test]
+fn a_column_is_held_to_the_rules_of_its_type_in_each_input() {
+    use nest_rs_seaorm::__private::validator::Validate;
+
+    let country = "FRA".to_owned();
+    let shipping = parcel::Address { country };
+    let create = parcel::CreateParcel {
+        shipping: shipping.clone(),
+    };
+    let refused = create.validate().expect_err("a country is two letters");
+    assert!(refused.errors().contains_key("shipping"), "{refused}");
+    let update = parcel::UpdateParcel { shipping };
+    let refused = update.validate().expect_err("a country is two letters");
+    assert!(refused.errors().contains_key("shipping"), "{refused}");
+}
+
 /// What a client may carry back as it stands is what the input carries, which
 /// `#[expose]` shows on the wire too, by the column's own name.
 #[test]

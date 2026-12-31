@@ -8,7 +8,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::StreamExt;
-use nest_rs_core::{Ambient, AmbientValue, Layer, UnitContext, async_trait, injectable, module};
+use nest_rs_core::{
+    Ambient, AmbientValue, Layer, Scoped, UnitContext, async_trait, injectable, input, module,
+};
 use nest_rs_guards::{Denial, Guard, GuardFor};
 use nest_rs_http::StatusCode;
 use nest_rs_http::{
@@ -16,6 +18,7 @@ use nest_rs_http::{
 };
 use nest_rs_pipes::GlobalPipe;
 use nest_rs_testing::{LogCapture, TestApp};
+use validator::{Validate, ValidationError, ValidationErrors};
 
 const CAP: usize = 64;
 
@@ -179,6 +182,72 @@ impl MetaController {
 
 #[module(providers = [Shadowing, MetaController])]
 struct MetaModule;
+
+/// An input a guard judged its own way, handed to the handler: no client sent it.
+#[input]
+#[derive(Clone)]
+struct Tenant {
+    #[validate(length(min = 100))]
+    name: String,
+}
+
+impl AmbientValue for Tenant {}
+
+#[injectable]
+#[derive(Default, Layer)]
+struct TenantGuard;
+
+#[async_trait]
+impl Guard for TenantGuard {
+    fn phase(&self) -> nest_rs_guards::GuardPhase {
+        nest_rs_guards::GuardPhase::Authorization
+    }
+
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        cx.attach(Tenant {
+            name: "acme".to_owned(),
+        });
+        Ok(())
+    }
+}
+
+impl GuardFor<HttpView> for TenantGuard {}
+
+/// A provider of the request's, which declares rules no request is held to.
+#[injectable(scope = request)]
+#[derive(Default)]
+struct Basket;
+
+impl Validate for Basket {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut errors = ValidationErrors::new();
+        errors.add("lines", ValidationError::new("length"));
+        Err(errors)
+    }
+}
+
+#[controller(path = "/served")]
+#[use_guards(TenantGuard)]
+struct ServedController;
+
+#[routes]
+impl ServedController {
+    #[get("/")]
+    async fn served(&self, tenant: Ambient<Tenant>, _basket: Scoped<Basket>) -> String {
+        tenant.into_inner().name
+    }
+}
+
+#[module(providers = [TenantGuard, Basket, ServedController])]
+struct ServedModule;
+
+#[tokio::test]
+async fn what_the_server_hands_a_route_is_held_to_no_rule_of_a_clients() {
+    let client = crate::boot::<ServedModule>().await;
+    let served = client.get("/served").send().await;
+    served.assert_status_is_ok();
+    served.assert_text("acme").await;
+}
 
 #[tokio::test]
 async fn the_methods_value_wins_and_a_host_value_of_another_type_survives() {

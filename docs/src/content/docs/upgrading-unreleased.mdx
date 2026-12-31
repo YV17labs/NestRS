@@ -12,7 +12,7 @@ published release.
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34, 42, 43 and 48, part of step 3, one
 entry each of steps 14, 17, 38 and 41, two each of steps 19, 26, 29 and 45, and three each of
-steps 35, 36 and 40 change behaviour alone, so no compiler sends you there.
+steps 35, 36, 40 and 51 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -2532,6 +2532,125 @@ Cargo refuses to resolve a feature a crate no longer has, naming it. The umbrell
 
 **What to search for:** `nest-rs-redis`, `nest-rs-seaorm`, `nest-rs-storage` in a `Cargo.toml`
 
+## 51. Let an input run the rules it holds
+
+An `#[input]`, a `#[config]` and an `#[expose]`d entity's inputs run the rules each field's type
+declares, through an `Option`, a list, a map, a pointer and a tuple.
+([Validating a body](/pipes/#validating-a-body))
+
+### Taking `nested` off
+
+```diff lang="rust" title="crates/features/src/orders/dto.rs"
+ #[input]
+ pub struct OrderDto {
+-    #[validate(nested)]
+     pub shipping: Address,
+ }
+```
+
+`nest_all_fields` goes the same way. A `context`, which left the struct with rules nothing ran,
+is refused too: write the rule as a function of its field, and judge the rest in a service.
+
+On a type that declares no rule, `nested` ran none, and the error says so: write `#[input]` on
+the struct, or `impl Validate` for the enum, then take `nested` off.
+
+**What to search for:** `nested`, `nest_all_fields`, `use_context`
+
+### Refusing what was let in
+
+No compile error: a field whose type declares rules, and that said no `nested`, was held to
+none. A body, a job or a variable breaking one is refused from now on. Where one must still
+pass, say so on the field:
+
+```diff lang="rust" title="crates/features/src/orders/dto.rs"
++    #[validate(skip)]
+     pub draft: Option<Address>,
+```
+
+A type that declares no rule still says nothing: a tagged enum, a struct with serde's derives
+alone, or a `#[derive(Validate)]` whose own field lacks `nested`. Give each the rules it should
+have ([Holding a value of another type](/pipes/#holding-a-value-of-another-type)).
+
+**What to search for:** a field of an `#[input]` or a `#[config]` whose type is another
+`#[input]`; a field whose type is an enum with a payload
+
+### Naming a value nothing reaches
+
+A type that declares rules, written where none of them would run, does not compile, as a field
+or as a handler's argument:
+
+```text
+error[E0277]: `Vec<(DateTime<Utc>, Address)>` holds a value whose rules nothing would run
+```
+
+```diff lang="rust" title="crates/features/src/orders/dto.rs"
++#[input]
++pub struct StopDto {
++    pub at: DateTime<Utc>,
++    pub address: Address,
++}
++
+ #[input]
+ pub struct OrderDto {
+-    pub stops: Vec<(DateTime<Utc>, Address)>,
++    pub stops: Vec<StopDto>,
+ }
+```
+
+The value now goes on the wire as an object, where the tuple was a list. To keep the list, say
+`#[validate(skip)]` and call `validate()` on each address in the service.
+
+**What to search for:** `whose rules nothing would run` in a compile error
+
+### Writing `validate` on a line of its own
+
+Under a field's `#[cfg_attr(…)]`, `skip` was read by one half and `nested` ran each level
+twice. Put the condition on the field:
+
+```diff lang="rust" title="crates/features/src/orders/dto.rs"
+-    #[cfg_attr(feature = "drafts", validate(skip))]
++    #[cfg(feature = "drafts")]
++    #[validate(skip)]
+     pub draft: Option<Address>,
+```
+
+**What to search for:** `validate(` in a `cfg_attr`
+
+### Judging the whole last
+
+No compile error: a `schema(function = "…")` runs after what the fields hold, and only once all
+of it passed. `skip_on_field_errors = false` still runs it in every case, and it must then read
+no field as if its rules held.
+
+**What to search for:** `skip_on_field_errors`
+
+### Reading a raw field's name
+
+No compile error: a refusal of `r#type` names it `type`, as the client sent it.
+
+**What to search for:** `r#` in a client's or a test's expected errors
+
+### Bounding a generic input
+
+A field whose type names a parameter compiles where the parameter is `Validate`, or where the
+field skips its rules:
+
+```text
+error[E0277]: nothing says which rules a `Vec<T>` is held to
+```
+
+```diff lang="rust" title="crates/features/src/orders/dto.rs"
++use nest_rs::pipes::validator::Validate;
++
+ #[input]
+-pub struct BatchDto<T> {
++pub struct BatchDto<T: Validate> {
+     pub items: Vec<T>,
+ }
+```
+
+**What to search for:** an `#[input]` or a `#[config]` with a type parameter
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2604,6 +2723,10 @@ Cargo refuses to resolve a feature a crate no longer has, naming it. The umbrell
 | A denial's line holds no `error` | [Step 49](#49-take-a-refusals-fields-as-a-value) |
 | The build finds no `IndicatorEntry` in `nest_rs::health` | [Step 50](#50-attach-a-resources-check-from-nest_rscore) |
 | Cargo finds no feature `health` in `nest-rs-redis`, `nest-rs-seaorm` or `nest-rs-storage` | [Step 50](#50-attach-a-resources-check-from-nest_rscore) |
+| The build says to take `nested` off | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
+| A body, a job or the boot is refused for a field inside another | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
+| The build says nothing knows which rules a field's type is held to | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
+| The build says a type holds a value whose rules nothing would run | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
 
 ## Going further
 

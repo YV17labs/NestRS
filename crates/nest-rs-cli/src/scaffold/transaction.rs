@@ -10,6 +10,7 @@
 //! the [`Report`] of what *would* change.
 
 use std::fs;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::manifest::ManifestEdit;
@@ -304,7 +305,8 @@ impl PlannedWrite {
                     }
                     Err(e) => return Err(CliError::file(FileAction::Read, &path)(e)),
                 }
-                fs::write(&path, contents).map_err(CliError::file(FileAction::Write, &path))
+                write_whole(&path, contents.as_bytes())
+                    .map_err(CliError::file(FileAction::Write, &path))
             }
             Self::Remove { path } => {
                 let before = fs::read(&path).map_err(CliError::file(FileAction::Read, &path))?;
@@ -313,6 +315,65 @@ impl PlannedWrite {
                 Ok(())
             }
         }
+    }
+}
+
+/// Have the file at `path` hold `contents`, or what it held: never a part of either, but
+/// where no other file can take its place, one mounted alone, which is written over.
+fn write_whole(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    // The file a link names is what changes, and the link stays.
+    let Ok(path) = path.canonicalize() else {
+        return fs::write(path, contents);
+    };
+    // One the system lets no one write is not renamed over.
+    drop(fs::OpenOptions::new().write(true).open(&path)?);
+    let Some(mut new) = unless_full(made_alike(&path))? else {
+        return fs::write(&path, contents);
+    };
+    new.write_all(contents)?;
+    match unless_full(new.persist(&path).map_err(|refused| refused.error))? {
+        Some(_) => Ok(()),
+        None => fs::write(&path, contents),
+    }
+}
+
+/// An empty file beside the one at `path`, which can take its place: its owner's, under
+/// its permissions.
+fn made_alike(path: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let old = fs::metadata(path)?;
+    let new = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new("")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, fchown};
+        /// Whom the kernel names where a user namespace maps no owner: not the file's.
+        const UNMAPPED: u32 = 65534;
+        let owner = (old.uid(), old.gid());
+        if old.nlink() > 1 || owner.0 == UNMAPPED || owner.1 == UNMAPPED {
+            return Err(ErrorKind::Unsupported.into());
+        }
+        let made = new.as_file().metadata()?;
+        // Root in a container writes the files of whoever mounted them.
+        if (made.uid(), made.gid()) != owner {
+            fchown(new.as_file(), Some(owner.0), Some(owner.1))?;
+        }
+    }
+    new.as_file().set_permissions(old.permissions())?;
+    Ok(new)
+}
+
+/// What the system refused as `None`, but a full disk, which would cut a file written over.
+fn unless_full<T>(tried: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match tried {
+        Ok(done) => Ok(Some(done)),
+        Err(met)
+            if matches!(
+                met.kind(),
+                ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+            ) =>
+        {
+            Err(met)
+        }
+        Err(_) => Ok(None),
     }
 }
 
@@ -330,7 +391,10 @@ fn roll_back(undo: Vec<Undo>, refused: CliError) -> CliError {
                     _ => Err(e),
                 }),
             ),
-            Undo::Restore(path, bytes) => (path, fs::write(path, bytes)),
+            Undo::Restore(path, bytes) if fs::read(path).is_ok_and(|held| held == *bytes) => {
+                (path, Ok(()))
+            }
+            Undo::Restore(path, bytes) => (path, write_whole(path, bytes)),
             Undo::RemoveDir(path) => (path, fs::remove_dir(path)),
         };
         if let Err(e) = outcome {
@@ -641,6 +705,85 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// An edit that adds `line` to the file at `path`, and what the scaffold answers.
+    #[cfg(unix)]
+    fn appended(path: &Path, line: &'static str) -> CliResult<Report> {
+        let mut s = Scaffold::new();
+        s.edit(path, Box::new(move |text| Some(format!("{text}{line}\n"))));
+        s.apply(false)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_modified_file_is_replaced_whole_and_keeps_its_link_and_its_permissions() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (file, link) = (dir.path().join("list.rs"), dir.path().join("lib.rs"));
+        fs::write(&file, "one\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink(&file, &link).unwrap();
+        let old = fs::File::open(&link).unwrap();
+
+        appended(&link, "two").unwrap();
+
+        // Never written over: whoever holds it still reads all of it.
+        assert_eq!(std::io::read_to_string(old).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\n");
+        assert!(link.is_symlink());
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+
+        // One the system lets no one write is refused, never renamed over.
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o440)).unwrap();
+        let refused = appended(&link, "three").unwrap_err();
+        assert!(matches!(refused, CliError::File { .. }), "{refused:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\n");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    /// Another file would leave the other name with the old text.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_of_two_names_is_written_in_place_under_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, other) = (dir.path().join("lib.rs"), dir.path().join("other.rs"));
+        fs::write(&file, "one\n").unwrap();
+        fs::hard_link(&file, &other).unwrap();
+
+        appended(&file, "two").unwrap();
+
+        assert_eq!(fs::read_to_string(&other).unwrap(), "one\ntwo\n");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_full_disk_is_never_written_over() {
+        for full in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+            let refused = unless_full::<()>(Err(full.into())).unwrap_err();
+            assert_eq!(refused.kind(), full);
+        }
+        for met in [ErrorKind::InvalidInput, ErrorKind::PermissionDenied] {
+            assert!(unless_full::<()>(Err(met.into())).unwrap().is_none());
+        }
+    }
+
+    /// A folder that takes no other file, as one mounted alone takes no other name.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_nothing_may_be_renamed_over_is_written_in_place() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lib.rs");
+        fs::write(&file, "one\n").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let applied = appended(&file, "two");
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        applied.unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\n");
     }
 
     #[test]

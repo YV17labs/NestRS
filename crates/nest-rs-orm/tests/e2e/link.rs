@@ -11,6 +11,7 @@ use crate::blog::{
 };
 use crate::lab::Lab;
 use crate::projects::{Membership, PROJECTS, Person, Project, Seat};
+use crate::retry::lab_with;
 
 /// Who links any post of org 1 to any tag of it.
 pub(crate) fn editor() -> For {
@@ -181,6 +182,20 @@ async fn what_a_link_says_is_held_to_its_writers_grants() {
     });
     left.await.expect("unlinked");
     assert_eq!(held(&mut lab, 100).await, [(1, 0, true, 1, false)]);
+    // The first in the order asked for, and not in that of their key.
+    lab.execute(
+        "INSERT INTO post_tag VALUES (100, 2, 1, 1, false, NULL), (100, 3, 1, 2, false, NULL)",
+    )
+    .await;
+    let last = unit(lab.pool(), unpinner(), async {
+        let last = Repo::detach(Post::tags, 100, [2, 3]).order_by(PostTag::position.desc());
+        last.limit(1).await
+    });
+    assert_eq!(last.await.expect("unlinked"), 1);
+    assert_eq!(
+        held(&mut lab, 100).await,
+        [(1, 0, true, 1, false), (2, 1, false, 1, false)]
+    );
     // No grant to make one at all.
     let reader = For::Caller(ability(|rules| {
         rules.tenant(1).can(Read, (Post, Tag, PostTag));
@@ -212,6 +227,24 @@ async fn a_deleted_link_is_erased_and_holds_its_pair_until_then() {
     });
     assert_eq!(made.await.expect("a link").len(), 1);
     assert_eq!(held(&mut lab, 100).await, [(1, 0, false, 1, false)]);
+}
+
+/// Its snapshot shows the link erased since beside the one it makes: neither is answered for the other.
+#[tokio::test]
+async fn a_link_erased_since_a_unit_began_is_a_race_to_who_makes_it_twice() {
+    let mut lab = lab_with("default_transaction_isolation = 'repeatable read'").await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag; INSERT INTO post_tag VALUES (100, 3, 1, 0, false, NULL)")
+        .await;
+    let met = unit(lab.pool(), editor(), async {
+        assert_eq!(Repo::<PostTag>::scoped(Read).count().await?, 1);
+        lab.execute("DELETE FROM post_tag").await;
+        let links = [3, 3].map(|tag| Link::to(tag).set(PostTag::position, 0));
+        Repo::attach(Post::tags, 100, links).await
+    });
+    let met = met.await;
+    let lost = matches!(met, Err(Failed::Repo(RepoError::SerializationFailure(_))));
+    assert!(lost, "{met:?}");
 }
 
 #[tokio::test]
@@ -385,8 +418,8 @@ struct Enrollment {
 async fn a_link_unique_by_one_column_alone_is_said_what_it_lacks() {
     let lab = Lab::new().await;
     let courses = Repo::<Course>::unscoped;
-    let said = "a relation is written through where the two columns of its links are unique together, and here one is \
-                alone: make `Enrollment.course_id` and `Enrollment.student_id` unique together";
+    let said = "a relation is written through where the two columns of its links are unique together, and here one of \
+                them is unique alone: make `Enrollment.course_id` and `Enrollment.student_id` unique together";
     let met = unit(lab.pool(), For::Job, async {
         courses().attach(Course::students, 1, [1]).await
     });

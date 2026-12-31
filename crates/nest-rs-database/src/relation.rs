@@ -309,7 +309,7 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     /// Of the rows it reaches, those that meet `condition` too; `None` for all of them, but where a
     /// write of many finds its rows by it, which is refused. A row left with none stays: a select
     /// drops it where it asks [`exists`](Self::exists). A `BelongsToMany` is asked of the row it reaches, or
-    /// of the link.
+    /// of the link, and a condition written in SQL says which: `let old: Condition<Tag> = condition!("…");`.
     pub fn filter<X, By>(mut self, condition: impl RowCondition<X>) -> Self
     where
         K: AskedBy<X, By>,

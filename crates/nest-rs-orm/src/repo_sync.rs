@@ -138,12 +138,11 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
     async fn hold(&self) -> Result<(), RepoError> {
         let (reads, asked) = (self.scope.by(Action::Read), self.links.row());
         let mut row = asked.clone();
-        // It reads the links as they stood before it waited for the row.
-        let before = expression!(
+        let repeatable_read = expression!(
             "pg_catalog.current_setting('transaction_isolation') \
              OPERATOR(pg_catalog.=) 'repeatable read'" as bool
         );
-        let read = row.select::<E, _>(before);
+        let read = row.select::<E, _>(repeatable_read);
         let row = RepoSelect::<E>::of_criteria(reads, row, read).for_update();
         match row.one().await? {
             Some(true) => return Err(self.links.read_before().into()),

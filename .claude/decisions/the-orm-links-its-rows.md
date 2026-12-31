@@ -32,8 +32,8 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
 - `sync` is whole or not at all. It holds the row, then the links it finds; erases, then changes, then
   makes, so that a place that must be unique is free for the next link; and names the link a refusal is
   of by its place among those given. A link its caller may not see, or to a row they do not, is neither
-  touched nor told, but by that same refusal. A column said as it stands is not written, so no grant is asked for it; one its caller
-  may not read is, whatever it holds, or the refusal would tell.
+  touched nor told, but by that same refusal. A column said as it stands is not written, so no grant is
+  asked for it; one its caller may not read is, whatever it holds, or the refusal would tell.
 
 **Decided, and what each refuses:**
 
@@ -55,8 +55,8 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
 - **No sync without a lock, nor under `repeatable read`.** Two at once would leave the two lists together:
   that level reads the links of before the wait, and a row only locked is no conflict to it. An update of
   the row that changes nothing would be one, and would fire the app's triggers, an `updated_at` among them.
-- **No `toggle`**, since a request sent twice undoes itself; and no word for `sync(…, [])`, for `attach`,
-  nor for `Repo::<PostTag>::update((post, tag))`.
+- **No `toggle`**, since a request sent twice undoes itself; and no word for
+  `sync(Post::tags, post, Vec::<i64>::new())`, for `attach`, nor for `Repo::<PostTag>::update((post, tag))`.
 
 **Known limits:**
 
@@ -73,7 +73,11 @@ It stands on `the-orm-loads-its-relations.md`, whose guarantees it keeps, and on
   `UniqueViolation` to `attach` and to `sync`: it says that a link is there. The key is the server's, and
   the pair is one its writer named.
 - `attach` waits for no sync: a link another session makes while a sync runs may stand beside those it
-  was given, and the two may meet in a deadlock, which is worth another run.
+  was given, and the two may meet in a deadlock, which is worth another run. `detach` takes its links in
+  the order of their key, as `sync` does: the two deadlock over a link deleted by hand alone.
+- Under `repeatable read`, a unit that makes again a link another session erased since it began, then
+  names it among others in one more `attach`, may be answered the erased one: its snapshot shows both, and
+  a read of many rows by a unique key stops at the first. Named alone or twice, it is a conflict.
 - `sync` compares a text key as Rust does. Under a collation that folds case, which the boot refuses, a
   key given in another case is erased and made again.
 - `updated_at` of the row its links change does not move: the app writes a column of its own.

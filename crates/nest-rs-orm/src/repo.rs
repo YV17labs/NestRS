@@ -236,6 +236,31 @@ impl<E: Entity> Repo<E> {
     /// nor told, but by the [`RepoError::UniqueViolation`] of one given over it, as [`attach`](Self::attach)
     /// says. One they may read, and not erase or change, is a [`RepoError::Forbidden`]. `relation` is one that
     /// [`attach`](Self::attach) writes through, and a refusal is of the link at its place among those given.
+    ///
+    /// ```
+    /// # use nest_rs_database::__private::{BelongsTo, BelongsToMany};
+    /// # use nest_rs_orm::__private::{Repo, RepoError};
+    /// # use nest_rs_orm_macros::entity;
+    /// # #[entity]
+    /// # struct Post { id: i64, tags: BelongsToMany<Tag, PostTag> }
+    /// # #[entity]
+    /// # struct Tag { id: i64 }
+    /// # #[entity]
+    /// # struct PostTag {
+    /// #     #[column(key)]
+    /// #     post_id: i64,
+    /// #     post: BelongsTo<Post>,
+    /// #     #[column(key)]
+    /// #     tag_id: i64,
+    /// #     tag: BelongsTo<Tag>,
+    /// # }
+    /// # async fn file(post: i64, tags: Vec<i64>) -> Result<(), RepoError> {
+    /// Repo::sync(Post::tags, post, tags).await?;
+    /// // None at all, whose type nothing else says.
+    /// Repo::sync(Post::tags, post, Vec::<i64>::new()).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn sync<T: Entity, L: Writable>(
         relation: Relation<E, BelongsToMany<T, L>>,
         id: E::Key,

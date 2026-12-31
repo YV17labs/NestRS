@@ -197,12 +197,14 @@ impl LinksOf {
         found
     }
 
-    /// The same where their writer reads the row at either end.
+    /// The same where their writer reads the row at either end, taken as a sync does, so that the two wait
+    /// in turn.
     pub fn found_between(&self, to: Vec<Value>) -> Criteria {
         let mut found = self.found(to);
         let ends = [&self.row, &self.reached];
         let ends = ends.map(|end| Node::Related(Box::new(end.clone())));
         found.conditions.extend(ends);
+        found.taken_by_key(self.entity);
         found
     }
 

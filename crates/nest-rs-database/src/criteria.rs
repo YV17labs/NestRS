@@ -356,6 +356,17 @@ impl Criteria {
         Ok(())
     }
 
+    /// The rows of `entity`, taken by a write of them in the order of its key, as a lock takes them, but
+    /// where another is asked for.
+    pub(crate) fn taken_by_key(&mut self, entity: &'static EntityInfo) {
+        let key = entity.by_key().map(|by| Order {
+            by,
+            descending: false,
+            nulls: "",
+        });
+        self.closing = key.collect();
+    }
+
     /// Those that come after the one whose key is `last`, in the order of the key of `entity` that
     /// [`by_key`](Self::by_key) says: the ones an offset passes over come before it.
     pub fn after(&mut self, entity: &'static EntityInfo, last: Vec<Value>) {

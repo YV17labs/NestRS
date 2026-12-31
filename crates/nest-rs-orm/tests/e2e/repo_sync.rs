@@ -546,6 +546,62 @@ async fn a_link_made_meanwhile_as_it_is_given_stands() {
     crate::lab::run(&mut other, "COMMIT").await;
     let synced = waits.await.expect("run").expect("synced");
     assert!(synced.attached.is_empty() && synced.updated.is_empty());
+    // Whether a column they do not read holds what they give is not told either.
+    let mut told = Vec::new();
+    for pinned in [false, true] {
+        lab.execute("DELETE FROM post_tag").await;
+        crate::lab::run(&mut other, link).await;
+        let writer = For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, (Post, Tag));
+            org.can(Read, PostTag)
+                .fields((PostTag::post_id, PostTag::tag_id, PostTag::position));
+            org.can(Create, PostTag);
+        }));
+        let sync = async move {
+            let link = Link::to(1).set(PostTag::position, 0);
+            Repo::sync(Post::tags, 100, [link.set(PostTag::pinned, pinned)]).await
+        };
+        let waits = tokio::spawn(unit(lab.pool(), writer, sync));
+        lab.until_true(WAITS_FOR_A_LOCK).await;
+        crate::lab::run(&mut other, "COMMIT").await;
+        told.push(refused(waits.await.expect("run")));
+    }
+    assert_eq!(told[0], told[1]);
+}
+
+/// Each takes them in the order of their key, whatever the one they are stored in.
+#[tokio::test]
+async fn a_detach_and_a_sync_of_the_same_links_wait_for_one_another_in_turn() {
+    let mut lab = lab_with("enable_indexscan = off").await;
+    lab.execute(TAGS).await;
+    lab.execute(
+        "DELETE FROM post_tag; INSERT INTO post_tag VALUES (100, 3, 1, 0, false, NULL), \
+         (100, 2, 1, 0, false, NULL), (100, 1, 1, 0, false, NULL); \
+         CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_sleep(0.2); RETURN OLD; END $$; \
+         CREATE TRIGGER slow BEFORE DELETE ON post_tag FOR EACH ROW EXECUTE FUNCTION slow()",
+    )
+    .await;
+    let database = crate::lab::database_of(lab.url());
+    for plan in ["enable_bitmapscan", "enable_indexonlyscan"] {
+        let off = format!(r#"ALTER DATABASE "{database}" SET {plan} = off"#);
+        lab.execute(&off).await;
+    }
+    let detach = async { Repo::detach(Post::tags, 100, [1, 2, 3]).await };
+    let detach = tokio::spawn(unit(lab.pool(), editor(), detach));
+    lab.until_true(
+        "EXISTS (SELECT FROM pg_stat_activity \
+         WHERE datname = current_database() AND wait_event = 'PgSleep')",
+    )
+    .await;
+    let sync = async {
+        let links = [1, 2, 3].map(|tag| Link::to(tag).set(PostTag::position, 0));
+        Repo::sync(Post::tags, 100, links).await
+    };
+    let synced = unit(lab.pool(), editor(), sync).await.expect("synced");
+    assert_eq!(detach.await.expect("run").expect("unlinked"), 3);
+    assert_eq!(tags(&synced.attached), [(1, 0), (2, 0), (3, 0)]);
 }
 
 #[column_enum(type = "mood")]

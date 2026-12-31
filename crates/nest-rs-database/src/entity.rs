@@ -211,7 +211,7 @@ impl EntityInfo {
     pub(crate) fn unique_by_one(&self, key: &[ColumnName]) -> EngineError {
         let said = format!(
             "a relation is written through where the two columns of its links are unique together, \
-             and here one is alone: make {} unique together",
+             and here one of them is unique alone: make {} unique together",
             self.fields(key)
         );
         EngineError::met(ErrorClass::Unwritable, said)

@@ -36,13 +36,23 @@ of its builders and of `RowRules` says how each is written.
   finding one bars: in a `cannot`, or under a `!`, two of which undo each other, through every
   relation nested in it. Read alike in both, a denial was lifted by a soft delete of the row it
   names, which the one it bars may be allowed to do.
+- A select inside a statement reads the rows its own word says, `scoped`, `with_tombstones` or
+  `unscoped()`, in the unit of the statement around, whose word says nothing for it, nor its own for that
+  one. The same holds of each side of a union.
+- A rule asks a select of everyone's rows alone, for the reason a relation of its is of everyone's: one
+  of a caller's is refused, at any depth. Where it bars, it reads the deleted rows too.
+- A rule asks no select that has a bound, groups or an aggregate, and no relation with an order or a bound,
+  whichever way it stands. `strikes.count().lt(1)` and the latest post being a draft open where few are
+  found, or where one is not: deleting a row would open what it closes. What is left, `is_in` of a plain
+  select, `has` and `exists`, opens fewer rows once one is deleted.
 - A row out of reach fails nothing its caller asks. The server asks the conditions of a `WHERE` in
   the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition
   and in an order; what cannot is a closed list, `Node::can_fail`, whose `match` a new kind of
-  condition must enter. A generated column can, since PostgreSQL 18 computes it as it reads it
-  unless its table stores it; a key cannot, being stored always. What a group computes is fenced in
-  its place (`the-orm-selects-values.md`).
+  condition must enter. A virtual column can, since PostgreSQL 18 computes it as it reads it, and one
+  its table stores cannot: the entity says which, `#[column(generated = virtual)]` or
+  `#[column(generated)]`, and the boot holds it to the table. What a group computes is fenced in its
+  place, and so is what a select inside a statement answers (`the-orm-selects-values.md`).
 - A deleted row fails nothing either, whoever asks, an unscoped statement as one whose grant asks
   nothing: a filter's `CASE` holds that the row is live. An index of the live rows on what the filter
   computes, read a page at a time, failed on a deleted one (`.claude/upstream/postgresql.md`). An
@@ -67,13 +77,22 @@ one reads.
   aggregate and a `having`; those a relation adds, at every depth, and the two it goes by; those a
   write computes a value from; and the key an upsert meets a row by.
 - A column that a text of `condition!` or `expression!` names by hand is asked for as one in its
-  slots.
+  slots, and of the row the server reads it off: the nearest around that has one of that name, and each
+  joined to it, which a lock reads apart. Inside a select or a relation, `has(condition!("slug = 'a'"))`
+  reads the outer row where the inner has no `slug`. A word between single quotes names none, nor a
+  type after `::`.
+- What a statement names beside a row starts with `nestrs_`, which no column does and no text may name: a
+  column an app called `v` was read as the value of a select around it, and a delete took three rows
+  for one.
 - Not asked for are the columns of a row answered whole, which are the edge's to mask, a policy's own
   conditions, `.given()`, and a document of which a write sets a place.
 - A write that asks for a column of its row past the key reaches only the rows its caller may `Read`
   too, as PostgreSQL's own row security does: the number of rows it changed would tell of the others.
   Asking for none, it is sent as it was, and so it is where both actions are granted alike.
-- `unscoped()` asks nothing of anyone.
+- A select inside a statement asks what it asks alone, of its own caller: at every depth, in a value set,
+  in a relation and in a union, whose order is asked of each side that answers its rows whole. It is so
+  in a statement of `unscoped()`, since which of everyone's rows come back would tell the column. For the
+  rest `unscoped()` asks nothing of anyone.
 
 **Refused:**
 
@@ -342,9 +361,8 @@ Of the rest:
 - What is asked behind the `CASE` no longer finds its rows by an index of its own: the tenant's
   serves it, and where nobody's grant narrows it, none does. Of 500,000 rows, 50 found by such an
   index took 0.3 milliseconds and take 50; a scan costs the same with the `CASE` as without. It is of
-  a condition written in SQL, and of a generated column its table stores, which could not fail: the
-  entity does not say yet which of the two it is, and the word that does comes with the search on a
-  text, before an app reads by one.
+  a condition written in SQL: a column the table computes and stores, `#[column(generated)]`, says the
+  same and keeps its index.
 - That `CASE` says the caller's grant again, so a grant through a relation asks for its row twice.
 - Not run: PostgreSQL behind a real PgBouncer, on a managed server, or in plaintext. MariaDB is
   designed and not built: it answers no row to an update, so its engine reads the rows locked,

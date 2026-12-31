@@ -300,6 +300,10 @@ async fn a_generated_column_is_added_after_those_it_reads() {
         votes: i32,
         #[column(generated)]
         total: i32,
+        #[column(generated = virtual)]
+        share: i32,
+        #[column(generated = virtual)]
+        rare: Option<i32>,
         #[column(default = 1)]
         weight: i32,
         #[column(default)]
@@ -311,6 +315,8 @@ async fn a_generated_column_is_added_after_those_it_reads() {
             r#"Post.weight: no column "weight"; added as integer, 1 for the rows that stand"#,
             r#"Post.code: no column "code"; added as text; to write: the default of Post.code"#,
             r#"Post.total: no column "total"; added as integer; to write: what Post.total is computed from"#,
+            r#"Post.share: no column "share"; added as integer; to write: what Post.share is computed from"#,
+            r#"Post.rare: no column "rare"; added as integer; to write: what Post.rare is computed from"#,
         ],
         written: &[
             ("(…)", "(votes * weight)"),
@@ -328,6 +334,42 @@ async fn a_generated_column_is_added_after_those_it_reads() {
          -- to write: what Post.total is computed from, in place of the …\n\n\
          -- down\nALTER TABLE post DROP COLUMN total;\n"
     );
+    assert_eq!(
+        files[3],
+        "-- reads every row of post, which no one reads nor writes meanwhile\n\
+         ALTER TABLE post ADD COLUMN share integer GENERATED ALWAYS AS (…) VIRTUAL NOT NULL; \
+         -- to write: what Post.share is computed from, in place of the …\n\n\
+         -- down\nALTER TABLE post DROP COLUMN share;\n"
+    );
+    let rare = "ALTER TABLE post ADD COLUMN rare integer GENERATED ALWAYS AS (…) VIRTUAL;";
+    assert!(files[4].starts_with(rare), "{}", files[4]);
+}
+
+/// The boot refuses it, and which of the two is meant is the developer's to say.
+#[tokio::test]
+async fn a_computed_column_its_table_keeps_otherwise_is_left_to_the_developer() {
+    #[entity]
+    struct Post {
+        id: Uuid,
+        #[column(generated)]
+        long: i32,
+        #[column(generated = virtual)]
+        wide: i32,
+    }
+    let says = "nothing drafted: say on the field whether its table keeps it";
+    let mut bench = Bench::new(
+        "CREATE TABLE post (id uuid PRIMARY KEY, \
+         long integer GENERATED ALWAYS AS (1) VIRTUAL NOT NULL, \
+         wide integer GENERATED ALWAYS AS (2) STORED NOT NULL);",
+    )
+    .await;
+    let (files, said) = bench.drawn(&[Post::info()]).await;
+    assert!(files.is_empty(), "{said:?}");
+    let starts = said.iter().zip(["Post.long: ", "Post.wide: "]);
+    assert_eq!(said.len(), 2, "{said:?}");
+    for (line, field) in starts {
+        assert!(line.starts_with(field) && line.contains(says), "{line}");
+    }
 }
 
 #[tokio::test]
@@ -1086,7 +1128,7 @@ async fn a_column_the_database_computes_is_computed_again_at_its_new_size() {
         round: Option<Decimal>,
         #[column(generated, precision = 12, scale = 2)]
         large: Option<Decimal>,
-        #[column(generated, precision = 12, scale = 4)]
+        #[column(generated = virtual, precision = 12, scale = 4)]
         unstored: Option<Decimal>,
     }
     let files = Change {

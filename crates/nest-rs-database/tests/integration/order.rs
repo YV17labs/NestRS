@@ -85,7 +85,7 @@ fn an_order_says_where_its_nulls_go_and_is_closed_by_the_key() {
         ),
         (
             written(posts().order_by(Post::title.ignore_case().in_order_of(["a"]))),
-            r#" ORDER BY array_position(ARRAY(SELECT lower(v) FROM unnest($1::text[]) WITH ORDINALITY AS u(v, n) ORDER BY n), lower(t1."title")) ASC NULLS LAST, t1."id" ASC"#,
+            r#" ORDER BY array_position(ARRAY(SELECT lower(nestrs_v) FROM unnest($1::text[]) WITH ORDINALITY AS nestrs_u (nestrs_v, nestrs_n) ORDER BY nestrs_n), lower(t1."title")) ASC NULLS LAST, t1."id" ASC"#,
             vec![listed],
         ),
     ] {

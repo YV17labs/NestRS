@@ -123,6 +123,12 @@ impl EntityInfo {
         }
     }
 
+    /// Each column of its key, as an order goes by it.
+    pub(crate) fn by_key(&self) -> impl Iterator<Item = Expr> {
+        let key = self.key.iter();
+        key.map(|place| Expr::Column(self.columns[*place].name))
+    }
+
     /// That the column at `place` holds what its field does not read: never the value.
     pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
         let (field, sql) = (self.field(place), self.columns[place].sql);
@@ -258,6 +264,8 @@ pub struct ColumnInfo {
     pub nullable: bool,
     /// Whether the database computes it, so that it is read and never written.
     pub generated: bool,
+    /// Whether its table keeps it, rather than computes it as it is read, which may fail.
+    pub stored: bool,
     /// Whether what its caller is granted fills it, so that no upsert overwrites it unasked.
     pub granted: bool,
     /// Whether an insert leaves it to the database.

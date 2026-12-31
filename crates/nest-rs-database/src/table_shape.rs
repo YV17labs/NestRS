@@ -44,6 +44,8 @@ pub struct ColumnShape {
     pub required: bool,
     /// Whether the database computes it, and takes no value in its place.
     pub generated: bool,
+    /// Whether its table keeps it, rather than computes it as it is read.
+    pub stored: bool,
     /// Whether the database fills it where a row is written without it.
     pub filled: bool,
     /// Whether its table has a default for it; of an entity's, whether no insert is given it.
@@ -105,6 +107,7 @@ impl From<&EntityInfo> for TableShape {
             nullable: column.nullable,
             required: !column.nullable,
             generated: column.generated,
+            stored: column.stored,
             filled: column.filled,
             defaulted: !column.given,
             readable: true,

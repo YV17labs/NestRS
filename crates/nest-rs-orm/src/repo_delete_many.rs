@@ -31,10 +31,10 @@ use crate::repo_write::RepoWrite;
 /// assert_eq!(
 ///     purge.statement().unwrap().text(),
 ///     concat!(
-///         r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "notice" AS t1 "#,
+///         r#"WITH nestrs_met (nestrs_k0) AS MATERIALIZED (SELECT t1."id" FROM "notice" AS t1 "#,
 ///         r#"WHERE t1."created_at" OPERATOR(pg_catalog.<) $1::pg_catalog.timestamptz LIMIT $2::pg_catalog.int8 "#,
 ///         r#"FOR UPDATE) DELETE FROM "notice" AS t1 USING nestrs_met "#,
-///         r#"WHERE t1."id" OPERATOR(pg_catalog.=) nestrs_met."id""#,
+///         r#"WHERE t1."id" OPERATOR(pg_catalog.=) nestrs_met.nestrs_k0"#,
 ///     )
 /// );
 /// ```

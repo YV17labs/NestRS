@@ -41,6 +41,9 @@ names any of it until apps are handed the ORM.
 - An app starting while `migrate up` runs waits for it, the connect timeout at most, and is then
   refused saying that a migration still runs. One whose tables are already right starts at once,
   unless the run is altering one of them.
+- A computed column is stored or virtual as its field says. One computed as it is read that no field
+  says so is refused, since it may fail a statement on a row its caller may not know of
+  (`the-orm-holds-every-row-to-its-caller.md`). The reverse loses an index, and passes.
 - A table any other session holds, a `VACUUM FULL` or another tool's migration, is waited for as
   well, and so is an answer that does not read, which a column dropped as it is read gives. Each
   wait is said at `warn` with what it is for. The pool's proof and this one share one connect

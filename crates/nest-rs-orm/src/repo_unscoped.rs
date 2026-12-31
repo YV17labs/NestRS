@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use nest_rs_database::__private::{
     Condition, Entity, Groupable, Insertable, IntoNewRow, Lengthens, Loadable, NullsSaid, OfSelect,
     OrderBy, Relation, RelationKind, RowCondition, RowCount, Rows, Selectable, SoftDeletable,
-    Writable,
+    Subquery, UnionRow, Writable,
 };
 
 use crate::error::RepoError;
@@ -20,6 +20,7 @@ use crate::repo_load::RepoLoad;
 use crate::repo_lock::RepoLock;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
+use crate::repo_union::{RepoUnion, UnionSide};
 use crate::repo_update::RepoUpdate;
 use crate::repo_update_many::RepoUpdateMany;
 
@@ -95,6 +96,22 @@ impl<E: Entity> RepoUnscoped<E> {
     /// Whether there is a live row.
     pub fn exists(self) -> RepoAggregate<bool> {
         self.live().exists()
+    }
+
+    /// The live rows and those `other` answers, two alike among them all being one.
+    pub fn union(self, other: impl UnionSide<E>) -> RepoUnion<E, E>
+    where
+        E: UnionRow,
+    {
+        self.live().union(other)
+    }
+
+    /// The live rows and those `other` answers, each of them.
+    pub fn union_all(self, other: impl UnionSide<E>) -> RepoUnion<E, E>
+    where
+        E: UnionRow,
+    {
+        self.live().union_all(other)
     }
 
     /// The live rows that `relation` reaches from the one whose key is `parent`, a live one too.
@@ -221,5 +238,11 @@ impl<E: Entity> RepoUnscoped<E> {
         E: SoftDeletable,
     {
         RepoDeleteMany::new(EVERYONE, RepoDeletion::Restore, condition)
+    }
+}
+
+impl<E: Entity> UnionSide<E> for RepoUnscoped<E> {
+    fn side(self) -> Subquery {
+        self.live().side()
     }
 }

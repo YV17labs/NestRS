@@ -1,0 +1,116 @@
+error[E0277]: a side of this union answers `Post`, and this is a `nest_rs_orm::__private::RepoSelect<Video>`
+  --> tests/integration/diagnostics/database/union_refused.rs:33:27
+   |
+33 |     let _ = posts().union(videos());
+   |                     ----- ^^^^^^^^ answers something else
+   |                     |
+   |                     required by a bound introduced by this call
+   |
+   = note: each side answers the same values: `.select((Post::id, Post::title))` and `.select((Video::id, Video::name))`
+help: the trait `UnionSide<Post>` is not implemented for `nest_rs_orm::__private::RepoSelect<Video>`
+      but trait `UnionSide<Video>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<F: Entity, R> UnionSide<R> for RepoSelect<F, R> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Video`, found `Post`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::union`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
+...
+   |     pub fn union(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+   |                                    ^^^^^^^^^^^^ required by this bound in `RepoSelect::<E, R>::union`
+
+error[E0277]: a side of this union answers `i64`, and this is a `nest_rs_orm::__private::RepoSelect<Video, std::string::String>`
+  --> tests/integration/diagnostics/database/union_refused.rs:34:44
+   |
+34 |     let _ = posts().select(Post::id).union(videos().select(Video::name));
+   |                                      ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ answers something else
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = note: each side answers the same values: `.select((Post::id, Post::title))` and `.select((Video::id, Video::name))`
+help: the trait `UnionSide<i64>` is not implemented for `nest_rs_orm::__private::RepoSelect<Video, std::string::String>`
+      but trait `UnionSide<std::string::String>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<F: Entity, R> UnionSide<R> for RepoSelect<F, R> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `std::string::String`, found `i64`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::union`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
+...
+   |     pub fn union(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+   |                                    ^^^^^^^^^^^^ required by this bound in `RepoSelect::<E, R>::union`
+
+error[E0277]: a union answers no `(Post, std::option::Option<Author>)`
+  --> tests/integration/diagnostics/database/union_refused.rs:35:40
+   |
+35 |     let _ = posts().with(Post::author).union(posts().with(Post::author));
+   |                                        ^^^^^ no row of a union
+   |
+   = help: the trait `nest_rs_database::__private::UnionRow` is not implemented for `(Post, std::option::Option<Author>)`
+   = note: a side answers the rows of one entity, whole, or values: `.select((Post::id, Post::title))`, or groups, `.group_by(Post::author_id)`; what a relation adds is read after, `Repo::<Post>::load(rows, Post::author)`
+   = help: the following other types implement trait `nest_rs_database::__private::UnionRow`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::union`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
+...
+   |     pub fn union(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+   |     where
+   |         R: UnionRow,
+   |            ^^^^^^^^ required by this bound in `RepoSelect::<E, R>::union`
+
+error[E0277]: a union answers no `Secret<std::string::String>`
+  --> tests/integration/diagnostics/database/union_refused.rs:36:41
+   |
+36 |     let _ = posts().select(Post::token).union(posts().select(Post::token));
+   |                                         ^^^^^ no row of a union
+   |
+   = help: the trait `nest_rs_database::__private::UnionRow` is not implemented for `Secret<std::string::String>`
+   = note: a side answers the rows of one entity, whole, or values: `.select((Post::id, Post::title))`, or groups, `.group_by(Post::author_id)`; what a relation adds is read after, `Repo::<Post>::load(rows, Post::author)`
+   = help: the following other types implement trait `nest_rs_database::__private::UnionRow`:
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+             Author
+           and $N others
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::union`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
+...
+   |     pub fn union(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+   |     where
+   |         R: UnionRow,
+   |            ^^^^^^^^ required by this bound in `RepoSelect::<E, R>::union`
+
+error[E0277]: an order of `Video` puts nothing of `Post` in order
+  --> tests/integration/diagnostics/database/union_refused.rs:38:26
+   |
+38 |     let _ = ids.order_by(Video::id.desc());
+   |                 -------- ^^^^^^^^^^^^^^^^ of another entity
+   |                 |
+   |                 required by a bound introduced by this call
+   |
+help: the trait `nest_rs_database::__private::Grouped<Post>` is not implemented for `Video`
+  --> tests/integration/diagnostics/database/union_refused.rs:20:1
+   |
+20 | pub struct Video {
+   | ^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs_orm::__private::RepoUnion::<E, R>::order_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_union.rs
+   |
+   | impl<E, R: UnionRow> RepoUnion<E, R> {
+...
+   |     pub fn order_by<G: Grouped<E>, N: NullsSaid>(mut self, order: OrderBy<G, N>) -> Self {
+   |                        ^^^^^^^^^^ required by this bound in `RepoUnion::<E, R>::order_by`

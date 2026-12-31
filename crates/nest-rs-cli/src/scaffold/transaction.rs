@@ -11,6 +11,7 @@
 //! the [`Report`] of what *would* change.
 
 use std::fs;
+use std::io::ErrorKind::{PermissionDenied, ResourceBusy};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -365,18 +366,38 @@ impl PlannedWrite {
     }
 }
 
-/// Have the file at `path` hold `contents`, or what it held: never a part of either.
+/// Have the file at `path` hold `contents`, or what it held: never a part of either, but where the
+/// system lets no other file take its place, one mounted alone, which is written over.
 fn replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     // The file a link names is what changes, and the link stays.
     let path = path.canonicalize()?;
     // One the system lets no one write is not renamed over.
     drop(fs::OpenOptions::new().write(true).open(&path)?);
+    match renamed_over(&path, contents) {
+        Err(met) if matches!(met.kind(), PermissionDenied | ResourceBusy) => {
+            fs::write(&path, contents)
+        }
+        replaced => replaced,
+    }
+}
+
+/// Have a new file that holds `contents`, and is otherwise the one at `path`, take its place.
+fn renamed_over(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new(""));
     let mut new = tempfile::NamedTempFile::new_in(folder)?;
     new.write_all(contents)?;
-    new.as_file()
-        .set_permissions(fs::metadata(&path)?.permissions())?;
-    new.persist(&path)?;
+    let old = fs::metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, fchown};
+        let made = new.as_file().metadata()?;
+        // Root in a container writes the files of whoever mounted them.
+        if (made.uid(), made.gid()) != (old.uid(), old.gid()) {
+            fchown(new.as_file(), Some(old.uid()), Some(old.gid()))?;
+        }
+    }
+    new.as_file().set_permissions(old.permissions())?;
+    new.persist(path)?;
     Ok(())
 }
 
@@ -782,6 +803,27 @@ mod tests {
         s.apply(false).unwrap_err();
         assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\n");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    /// A folder that takes no other file, as one mounted alone takes no other name.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_nothing_may_be_renamed_over_is_written_in_place() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lib.rs");
+        fs::write(&file, "one\n").unwrap();
+        let folder = |mode| {
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        folder(0o555);
+        let mut s = Scaffold::new();
+        s.edit(&file, Box::new(|text| Ok(Some(format!("{text}two\n")))));
+        let applied = s.apply(false);
+        folder(0o755);
+        applied.unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\n");
     }
 
     #[test]

@@ -160,6 +160,17 @@ mod tests {
     }
 
     #[test]
+    fn a_grant_is_kept_only_over_the_refusal_it_answers() {
+        let unit = Arc::<WithheldRows>::default();
+        let block = block_in(&unit);
+        block.keep(asked(), true);
+        assert!(block.is_empty());
+        unit.keep(asked(), false);
+        unit.keep(asked(), true);
+        assert!(unit.is_empty());
+    }
+
+    #[test]
     fn a_grant_heard_beside_a_block_takes_back_no_refusal_the_block_is_kept_with() {
         let unit = Arc::<WithheldRows>::default();
         let [hides, reads] = [block_in(&unit), block_in(&unit)];

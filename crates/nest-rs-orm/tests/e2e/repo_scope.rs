@@ -3450,6 +3450,63 @@ async fn deleting_what_a_rule_reaches_from_one_row_opens_nothing_and_lifts_nothi
     }
 }
 
+/// By the links of a row as by `has`: 110 and 120 are filed under the tag 1, 130 was.
+#[tokio::test]
+async fn deleting_a_tag_or_a_link_a_rule_goes_by_opens_nothing_and_lifts_nothing() {
+    let filed = || {
+        let posts = Repo::<Post>::unscoped().of(Tag::posts, 1);
+        posts.select(Post::id)
+    };
+    let has = || Post::tags.has(Tag::id.eq(1));
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute(
+        "DELETE FROM post_tag; INSERT INTO post_tag VALUES (110, 1, 1, 0, true, NULL), \
+         (120, 1, 1, 0, true, NULL), (130, 1, 1, 0, true, now())",
+    )
+    .await;
+    for (opens, deletes) in [
+        (&[110, 120][..], "UPDATE tag SET deleted_at = now()"),
+        (&[], "UPDATE post_tag SET deleted_at = now()"),
+        (&[], "SELECT 1"),
+    ] {
+        let all = [110, 120, 130, 140];
+        for (place, (policy, left)) in [
+            (barred(Post::id.is_in(filed())), &[140][..]),
+            (barred(has()), &[140]),
+            (opened(Post::id.not_in(filed())), &[140]),
+            (opened(!has()), &[140]),
+            (opened(Post::id.is_in(filed())), opens),
+            (opened(has()), opens),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let read = Repo::<Post>::scoped(Read).filter(any_of(all));
+            let read = read.order_by(Post::id.asc()).select(Post::id).all();
+            let read = unit(lab.pool(), For::Caller(policy), read).await;
+            let read = read.expect("answers");
+            assert_eq!(read, left, "{place}, then {deletes}");
+        }
+        lab.execute(deletes).await;
+    }
+    let first = || {
+        let posts = Repo::<Post>::unscoped().of(Tag::posts.limit(1), 1);
+        posts.select(Post::id)
+    };
+    for policy in [
+        opened(Post::id.is_in(first())),
+        opened(Post::id.not_in(first())),
+        barred(Post::id.is_in(first())),
+    ] {
+        let read = Repo::<Post>::scoped(Read).select(Post::id);
+        let read = unit(lab.pool(), For::Caller(policy), read.all()).await;
+        let refused = format!("{:?}", read.expect_err("a refusal"));
+        let why = "a rule asks no relation with an order or a bound";
+        assert!(refused.contains(why), "{refused}");
+    }
+}
+
 /// Under each of them 110, by `ada`, is its caller's to write, and 150, by `mal`, is not.
 #[tokio::test]
 async fn a_rule_that_asks_a_select_holds_every_write() {

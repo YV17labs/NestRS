@@ -457,6 +457,11 @@ async fn settle<T>(
     unhonoured(UnhonouredError::IN_DOUBT)
 }
 
+/// The unit running here, where a binding opened one.
+pub fn current_unit() -> Option<Unit> {
+    crate::executor::current_bound().map(|bound| bound.unit)
+}
+
 /// The binding that opened the running unit, for in-process work that opens a
 /// unit of its own without reaching the container; `None` outside any unit.
 pub fn current_unit_of_work() -> Option<Arc<dyn UnitOfWork>> {

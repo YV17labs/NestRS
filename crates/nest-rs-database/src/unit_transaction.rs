@@ -397,6 +397,14 @@ impl Stands {
         }
     }
 
+    /// How many rows it inserted, changed or erased.
+    pub(crate) fn written(&mut self) -> u64 {
+        match self {
+            Self::Unbegun { .. } => 0,
+            Self::Begun(begun) => begun.lease().rows(),
+        }
+    }
+
     /// What it met of another transaction, where something was sent.
     pub(crate) fn conflict(&mut self) -> Option<EngineError> {
         match self {

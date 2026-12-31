@@ -9,7 +9,7 @@ use nest_rs_orm::__private::{Repo, RepoError, Synced};
 use crate::BLOG;
 use crate::blog::{For, Post, PostTag, TAGS, Tag, ability, forbidden, unit, unknown};
 use crate::lab::Lab;
-use crate::link::{editor, held, refused, tags, unpinner};
+use crate::link::{ALONE, editor, held, refused, tags, unpinner};
 use crate::projects::{Membership, PROJECTS, Person, Project, Seat};
 use crate::repo_chunks::WAITS_FOR_A_LOCK;
 
@@ -501,10 +501,13 @@ async fn the_links_a_relation_holds_to_a_value_are_told_from_the_others() {
         .await;
     assert_eq!(deleted, [(9,)]);
     for relation in [Project::late, Project::anyone, Project::guests.limit(1)] {
-        let met = unit(lab.pool(), For::Job, async {
-            Repo::<Project>::unscoped().sync(relation, 1, [3]).await
-        });
-        let said = refused(met.await);
-        assert!(said.ends_with("link by one that asks nothing"), "{said}");
+        for to in [vec![], vec![3]] {
+            let met = unit(lab.pool(), For::Job, async {
+                Repo::<Project>::unscoped()
+                    .sync(relation.clone(), 1, to)
+                    .await
+            });
+            assert_eq!(refused(met.await), ALONE);
+        }
     }
 }

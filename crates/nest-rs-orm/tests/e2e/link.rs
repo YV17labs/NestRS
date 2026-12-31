@@ -53,6 +53,9 @@ pub(crate) fn refused<T>(answer: Result<T, Failed>) -> String {
     }
 }
 
+pub(crate) const ALONE: &str = "a relation is written through where it holds the other columns of its links' key to one value \
+                     each, and asks nothing more: this one is read alone, link by one that asks nothing";
+
 #[tokio::test]
 async fn a_row_is_linked_to_others_and_one_linked_already_stands_as_it_is() {
     let mut lab = Lab::holding(BLOG).await;
@@ -287,16 +290,15 @@ async fn a_relation_that_holds_the_rest_of_the_key_is_written_through_and_any_ot
         Ok(())
     });
     done.await.expect("written");
-    const ALONE: &str = "a relation is written through where it holds the other columns of its links' key to one value \
-                         each, and asks nothing more: this one is read alone, link by one that asks nothing";
     macro_rules! refuses {
         ($($relation:expr),+ $(,)?) => {$(
-            let met = unit(lab.pool(), For::Job, async { Repo::<Project>::unscoped().attach($relation, 1, [3]).await.map(drop) });
-            let said = refused(met.await);
-            assert!(said.ends_with(ALONE), "{said}");
-            let met = unit(lab.pool(), For::Job, async { Repo::<Project>::unscoped().detach($relation, 1, [3]).await.map(drop) });
-            let said = refused(met.await);
-            assert!(said.ends_with(ALONE), "{said}");
+            // Of no row as of one.
+            for to in [vec![], vec![3]] {
+                let met = unit(lab.pool(), For::Job, async { Repo::<Project>::unscoped().attach($relation, 1, to.clone()).await.map(drop) });
+                assert_eq!(refused(met.await), ALONE);
+                let met = unit(lab.pool(), For::Job, async { Repo::<Project>::unscoped().detach($relation, 1, to).await.map(drop) });
+                assert_eq!(refused(met.await), ALONE);
+            }
         )+};
     }
     refuses!(
@@ -323,6 +325,36 @@ async fn a_relation_that_holds_the_rest_of_the_key_is_written_through_and_any_ot
         refused(said.await),
         "rows[0]: `Membership.role` is not written: the relation says this column of each of its links: leave it out of the `Link`"
     );
+}
+
+#[tokio::test]
+async fn a_relation_read_alone_is_refused_to_who_may_erase_no_link_of_it() {
+    let mut lab = Lab::new().await;
+    lab.execute(PROJECTS).await;
+    for to in [vec![], vec![3]] {
+        let reader = For::Caller(ability(|rules| {
+            rules.can(Read, (Project, Person));
+        }));
+        let met = unit(lab.pool(), reader, async {
+            Repo::detach(Project::late, 1, to).await
+        });
+        assert_eq!(refused(met.await), ALONE);
+    }
+    // One who goes on past it commits nothing.
+    let went_on = unit(lab.pool(), For::Job, async {
+        let projects = Repo::<Project>::unscoped;
+        let none = Vec::<i64>::new;
+        assert!(projects().attach(Project::late, 1, none()).await.is_err());
+        Ok(())
+    });
+    assert!(went_on.await.is_err());
+    let went_on = unit(lab.pool(), For::Job, async {
+        let projects = Repo::<Project>::unscoped;
+        let none = Vec::<i64>::new;
+        assert!(projects().detach(Project::late, 1, none()).await.is_err());
+        Ok(())
+    });
+    assert!(went_on.await.is_err());
 }
 
 /// Its key is made as any new row's is, and its pair finds it.

@@ -96,7 +96,7 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
         new.sort_unstable();
         let rows = new.iter().map(|at| self.given[*at].clone()).collect();
         let create = self.scope.by(Action::Create);
-        let made = RepoInsertManyOrExisting::<L>::of(create, self.links.key(), rows).await;
+        let made = RepoInsertManyOrExisting::<L>::of(create, &self.links, rows).await;
         let made = made.map_err(|met| met.of_row_among(&new))?;
         for (at, made) in new.into_iter().zip(made) {
             match made {
@@ -114,9 +114,7 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
 
     /// Refuse, before anything is sent, what no link is written with.
     fn sendable(&self) -> Result<(), RepoError> {
-        if let Some(why) = self.links.refused() {
-            return Err(why.into());
-        }
+        self.links.writable()?;
         for (at, given) in self.given.iter().enumerate() {
             if let Some(why) = given.refused(L::info()) {
                 return Err(RepoError::from(why).of_row(at));
@@ -158,7 +156,8 @@ impl<E: Writable, L: Writable> RepoSync<E, L> {
             return Ok(());
         }
         let (scope, count) = (self.scope.by(Action::Delete), gone.len() as u64);
-        let erase = RepoDeleteMany::<L>::of(scope, RepoDeletion::EraseLive, self.links.found(gone));
+        let found = self.links.found(gone);
+        let erase = RepoDeleteMany::<L>::of(scope, RepoDeletion::EraseLive, &self.links, found);
         if erase.await? < count {
             scope.unreached(L::info(), None);
             return Err(RepoError::forbidden(Vec::new()));

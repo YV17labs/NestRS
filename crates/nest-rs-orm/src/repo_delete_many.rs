@@ -4,7 +4,8 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, Lease, NullsSaid, OrderBy, RowCount, Statement, Timestamp,
+    Condition, Criteria, EngineError, Entity, Lease, LinksOf, NullsSaid, OrderBy, RowCount,
+    Statement, Timestamp,
 };
 
 use crate::error::RepoError;
@@ -43,6 +44,8 @@ pub struct RepoDeleteMany<E> {
     scope: RepoScope,
     deletion: RepoDeletion,
     asked: Criteria,
+    /// Asked whatever it finds, and of a caller who reaches none.
+    writable: Result<(), EngineError>,
     of: PhantomData<fn() -> E>,
 }
 
@@ -50,14 +53,27 @@ impl<E: Entity> RepoDeleteMany<E> {
     pub(crate) fn new(scope: RepoScope, deletion: RepoDeletion, condition: Condition<E>) -> Self {
         let mut asked = Criteria::default();
         asked.filter(condition);
-        Self::of(scope, deletion, asked)
-    }
-
-    pub(crate) fn of(scope: RepoScope, deletion: RepoDeletion, asked: Criteria) -> Self {
         Self {
             scope,
             deletion,
             asked,
+            writable: Ok(()),
+            of: PhantomData,
+        }
+    }
+
+    /// Those of `links` that `asked` asks for.
+    pub(crate) fn of(
+        scope: RepoScope,
+        deletion: RepoDeletion,
+        links: &LinksOf,
+        asked: Criteria,
+    ) -> Self {
+        Self {
+            scope,
+            deletion,
+            asked,
+            writable: links.writable(),
             of: PhantomData,
         }
     }
@@ -77,6 +93,7 @@ impl<E: Entity> RepoDeleteMany<E> {
     /// The first statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Statement, RepoError> {
+        self.writable.clone()?;
         let (entity, asked) = (E::info(), self.asked.clone());
         let reached = self.scope.filter(entity, [&asked])?;
         let at = Timestamp::now();
@@ -85,6 +102,7 @@ impl<E: Entity> RepoDeleteMany<E> {
 
     async fn run(self) -> Result<u64, RepoError> {
         let (write, entity) = (RepoWrite::begin().await?, E::info());
+        self.writable?;
         let reached = self.scope.filter(entity, [&self.asked])?;
         if reached.is_never() {
             return write.ended(Ok(0));

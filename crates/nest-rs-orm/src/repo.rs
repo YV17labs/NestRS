@@ -195,7 +195,7 @@ impl<E: Entity> Repo<E> {
     ) -> RepoInsertManyOrExisting<L> {
         let of = relation.links_of(id);
         let links = of.given(links);
-        RepoInsertManyOrExisting::of(RepoScope::Caller(Action::Create), of.key(), links)
+        RepoInsertManyOrExisting::of(RepoScope::Caller(Action::Create), &of, links)
     }
 
     /// Erase the links by which `relation` reaches the rows whose keys are `to` from the one whose key is `id`,
@@ -209,10 +209,12 @@ impl<E: Entity> Repo<E> {
         to: impl IntoIterator<Item = T::Key>,
     ) -> RepoDeleteMany<L> {
         let to = to.into_iter().flat_map(KeyValue::into_values).collect();
-        let found = relation.links_of(id).found_between(to);
+        let of = relation.links_of(id);
+        let found = of.found_between(to);
         RepoDeleteMany::of(
             RepoScope::Caller(Action::Delete),
             RepoDeletion::Erase,
+            &of,
             found,
         )
     }

@@ -201,7 +201,7 @@ impl<E: Entity> RepoUnscoped<E> {
     ) -> RepoInsertManyOrExisting<L, ()> {
         let of = relation.links_of(id);
         let links = of.given(links);
-        RepoInsertManyOrExisting::of(EVERYONE, of.key(), links)
+        RepoInsertManyOrExisting::of(EVERYONE, &of, links)
     }
 
     /// Erase the links by which `relation` reaches the rows whose keys are `to` from the one whose key is `id`,
@@ -215,8 +215,9 @@ impl<E: Entity> RepoUnscoped<E> {
         to: impl IntoIterator<Item = T::Key>,
     ) -> RepoDeleteMany<L> {
         let to = to.into_iter().flat_map(KeyValue::into_values).collect();
-        let found = relation.links_of(id).found_between(to);
-        RepoDeleteMany::of(EVERYONE, RepoDeletion::Erase, found)
+        let of = relation.links_of(id);
+        let found = of.found_between(to);
+        RepoDeleteMany::of(EVERYONE, RepoDeletion::Erase, &of, found)
     }
 
     /// Make `links` those by which `relation` reaches rows from the one whose key is `id`: those left out are

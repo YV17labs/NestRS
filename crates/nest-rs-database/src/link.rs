@@ -145,10 +145,12 @@ impl LinksOf {
         links.into_iter().map(Into::into).map(row).collect()
     }
 
-    /// Why no link is written, where the relation is read alone.
-    pub fn refused(&self) -> Option<EngineError> {
-        let why = self.each.iter().find_map(|(_, value)| value.unwritable())?;
-        Some(EngineError::met(ErrorClass::Unwritable, why))
+    /// Refuse a relation that is read alone, whatever is linked by it.
+    pub fn writable(&self) -> Result<(), EngineError> {
+        let why = self.each.iter().find_map(|(_, value)| value.unwritable());
+        why.map_or(Ok(()), |why| {
+            Err(EngineError::met(ErrorClass::Unwritable, why))
+        })
     }
 
     /// That the row each is of is not there, as the key to it says so.

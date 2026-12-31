@@ -1613,16 +1613,14 @@ fn piped_parts(ty: &Type) -> Option<(&Type, Option<&Type>)> {
     Some((pipe, nth_generic_type(ty, "Piped", 1)))
 }
 
-/// The payload type behind an extractor named `name`: `Name<T>` and
-/// `Piped<_, Name<T>>` both yield `T`.
+/// The payload type behind an extractor named `name`: `Name<T>`,
+/// `Piped<_, Name<T>>` and `Result<Name<T>>` all yield `T`.
 fn extractor_payload(ty: &Type, name: &str) -> Option<Type> {
     if let Some(payload) = nth_generic_type(ty, name, 0) {
         return Some(payload.clone());
     }
-    if let Some(inner) = nth_generic_type(ty, "Piped", 1) {
-        return extractor_payload(inner, name);
-    }
-    None
+    let carried = nth_generic_type(ty, "Piped", 1).or_else(|| nth_generic_type(ty, "Result", 0));
+    extractor_payload(carried?, name)
 }
 
 /// Every `Name<T>` payload in the handler signature, in argument order.
@@ -1659,7 +1657,10 @@ fn last_segment_is(ty: &Type, name: &str) -> bool {
 /// Whether the handler pulls the parts itself through a `Multipart` parameter.
 fn takes_multipart(inputs: &[FnArg]) -> bool {
     inputs.iter().any(|arg| match arg {
-        FnArg::Typed(pt) => last_segment_is(&pt.ty, "Multipart"),
+        FnArg::Typed(pt) => {
+            let taken = nth_generic_type(&pt.ty, "Result", 0).unwrap_or(&pt.ty);
+            last_segment_is(taken, "Multipart")
+        }
         FnArg::Receiver(_) => false,
     })
 }
@@ -1853,12 +1854,13 @@ mod tests {
     }
 
     #[test]
-    fn a_payload_is_unwrapped_through_the_pipe_carriers() {
+    fn a_payload_is_unwrapped_through_a_pipe_carrier_and_a_result() {
         for name in ["Header", "Json", "Form", "Query", "Path"] {
             let name_ident = format_ident!("{name}");
-            let shapes: [Type; 2] = [
+            let shapes: [Type; 3] = [
                 parse_quote!(#name_ident<Tracing>),
                 parse_quote!(Piped<Trim, #name_ident<Tracing>>),
+                parse_quote!(nest_rs::http::Result<#name_ident<Tracing>>),
             ];
             for ty in shapes {
                 let inner = extractor_payload(&ty, name).expect("a payload");
@@ -1891,6 +1893,7 @@ mod tests {
             parse_quote!(form: nest_rs::http::Multipart),
         ];
         assert!(takes_multipart(&inputs));
+        assert!(takes_multipart(&[parse_quote!(form: Result<Multipart>)]));
         assert!(!takes_multipart(&[parse_quote!(body: Json<Post>)]));
     }
 

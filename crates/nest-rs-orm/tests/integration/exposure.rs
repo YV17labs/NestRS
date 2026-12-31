@@ -261,7 +261,7 @@ async fn a_row_is_shown_by_the_grants_for_read_whatever_others_give() {
         |rules| drop(rules.can(Delete, Post)),
         || {
             let row = post().expose();
-            assert!(row.withheld());
+            assert!(row.judged().withheld());
             to_value(row)
                 .expect_err("no grant for it reads")
                 .to_string()
@@ -408,7 +408,7 @@ async fn a_row_out_of_reach_goes_out_with_nothing_it_embeds() {
     let rules = |rules: &mut RowRules<'_>| rules.can(Read, (Writer, Copy, Sequel));
     let refused = under(rules, || {
         let row = piece().expose();
-        assert!(row.withheld() && row.writer.is_none() && row.copies.is_empty());
+        assert!(row.judged().withheld() && row.writer.is_none() && row.copies.is_empty());
         to_value(row).map_err(|refused| refused.to_string())
     });
     assert_eq!(

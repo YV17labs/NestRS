@@ -328,8 +328,8 @@ impl Exposure {
             }
 
             impl ::nest_rs_orm::__private::JudgedRow for #exposed {
-                fn withheld(&self) -> bool {
-                    self.__judged.withheld()
+                fn judged(&self) -> ::nest_rs_orm::__private::Judged {
+                    self.__judged
                 }
             }
 
@@ -638,8 +638,8 @@ impl Exposed {
                 #name: if judgement.shows(entity, <#entity>::#name.__nestrs_near()) {
                     #kind::each(#local, |row| {
                         let row = #exposable::exposed(row, judge);
-                        let withheld = ::nest_rs_orm::__private::JudgedRow::withheld(&row);
-                        (!withheld).then_some(row)
+                        let judged = ::nest_rs_orm::__private::JudgedRow::judged(&row);
+                        (!judged.withheld()).then_some(row)
                     })
                 } else {
                     ::core::default::Default::default()

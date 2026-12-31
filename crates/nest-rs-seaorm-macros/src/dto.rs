@@ -250,8 +250,8 @@ pub(crate) fn emit(model: &ResourceModel) -> TokenStream2 {
         }
 
         impl ::nest_rs_authz::__private::JudgedRow for #output {
-            fn withheld(&self) -> bool {
-                self.__judged.withheld()
+            fn judged(&self) -> ::nest_rs_authz::__private::Judged {
+                self.__judged
             }
         }
 

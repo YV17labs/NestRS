@@ -369,8 +369,8 @@ pub fn judged_at<T>(
 /// A wire row a push may carry: implemented by `#[expose]` on its wire type, never
 /// by hand; local, so a list of rows is told from a row.
 pub trait JudgedRow: WireRow {
-    /// Whether the grants of the caller it was judged for refuse it.
-    fn withheld(&self) -> bool;
+    /// What it was judged.
+    fn judged(&self) -> Judged;
 }
 
 /// What a subscription's item holds that the stream can tell: a wire row, a list
@@ -460,6 +460,7 @@ fn answers_subscriber<T: JudgedRow>(row: &T, site: &'static Site) -> bool {
             kind = "subscription",
             field,
             reason = refused.reason(),
+            hint = row.judged().asked.then_some(ASKED),
             "subscription item withheld",
         );
     } else {

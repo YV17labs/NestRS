@@ -15,7 +15,7 @@ use nest_rs_http::{EndpointGuards, HttpView, Path, SseEvent, SseStream, controll
 use nest_rs_orm::__private::{Expose, Repo, RepoError};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::ws::{WsFrame, WsSocket};
-use nest_rs_testing::{TestApp, TestAppBuilder};
+use nest_rs_testing::{LogCapture, TestApp, TestAppBuilder};
 use serde_json::{Value as Json, json};
 
 use crate::lab::Lab;
@@ -290,6 +290,10 @@ async fn an_answer_over_a_socket_knows_what_was_read_for_it_alone() {
 
     let read = answers(&mut socket, "subscription { opened(id: 10) { id } }").await;
     assert_eq!(read, [json!({ "data": { "opened": { "id": 10 } } })]);
+    let logs = LogCapture::install();
     let kept = answers(&mut socket, "subscription { opened { id } }").await;
     assert!(kept.is_empty(), "read for another opening: {kept:?}");
+    let line = logs.expect_one("nest_rs::authz", "subscription item withheld");
+    let hint = line.field("hint").expect("how it is shown");
+    assert!(hint.contains("`Repo::scoped(Read)`"), "{hint}");
 }

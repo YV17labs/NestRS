@@ -1,14 +1,11 @@
 //! [`RowJudge`] — what a reply says of a row of the framework's own ORM, read off the rules of the
 //! caller it answers and the row itself.
 
-use std::any::TypeId;
 use std::cell::RefCell;
-use std::collections::HashSet;
-use std::sync::{LazyLock, Mutex, PoisonError};
 
 use nest_rs_database::__private::{Changeset, ColumnName, Entity, EntityInfo, Truth, readable};
 
-use crate::ability::{Ability, RuleSet};
+use crate::ability::RuleSet;
 use crate::action::Action;
 use crate::judged::{Judged, Reader};
 
@@ -41,7 +38,8 @@ impl RowJudge {
                 let each = ability.sets().map(|set| Verdict::of(set, row));
                 let verdict = each.reduce(Verdict::and).unwrap_or_default();
                 let asked = verdict.allowed && verdict.open;
-                let allowed = verdict.allowed && (!asked || said_readable(ability, row));
+                let allowed =
+                    verdict.allowed && (!asked || readable(ability.id(), row) == Some(true));
                 (allowed, asked, verdict.columns)
             }
             Reader::System => (true, false, None),
@@ -70,36 +68,6 @@ impl RowJudgement {
     /// The proof the row it builds carries.
     pub fn proof(&self) -> Judged {
         self.judged
-    }
-}
-
-/// Whether the database said that the caller of `ability` may read `row`.
-fn said_readable<E: Entity>(ability: &Ability, row: &E) -> bool {
-    readable(ability.id(), row).unwrap_or_else(|| {
-        warn_unasked(E::info());
-        false
-    })
-}
-
-/// The entities the line below names already.
-static UNASKED: LazyLock<Mutex<HashSet<TypeId>>> = LazyLock::new(Mutex::default);
-
-/// Say that a row of `entity` is withheld for want of having been read for its caller, the first time
-/// in this process: a push may withhold many, and its subscriber sees nothing.
-fn warn_unasked(entity: &EntityInfo) {
-    let mut named = UNASKED.lock().unwrap_or_else(PoisonError::into_inner);
-    if named.insert(entity.id) {
-        tracing::warn!(
-            target: crate::TARGET,
-            entity = entity.table.name(),
-            action = Action::Read.as_str(),
-            hint = "read it by `Repo::scoped(Read)` where it is exposed, under the same ability and \
-                    once what makes it theirs is written: nothing asked the database of a row \
-                    `unscoped()` or a job read, one pushed, built by hand or changed in a column a \
-                    rule reads, one read under a `with_ability` that ended, or for another item of \
-                    a stream",
-            "access denied — a row not read for its caller, whose rules ask more than it holds",
-        );
     }
 }
 
@@ -447,11 +415,6 @@ mod tests {
     #[tokio::test]
     async fn a_row_nothing_read_is_shown_by_the_rules_it_decides_alone() {
         let open = || Widget::shelf.has(Shelf::open.eq(true));
-        let logs = LogCapture::install();
-        // Of another org, no read was missing for it.
-        let read = under(|rules| drop(rules.tenant(8).can(Read, Widget)));
-        assert_eq!(read.await, [[""; 0], [""; 0]]);
-        assert!(logs.events_at(tracing::Level::WARN).is_empty());
         let read = under(|rules| drop(rules.can(Read, Widget).when(open())));
         assert_eq!(read.await, [[""; 0], [""; 0]]);
         let read = under(|rules| {
@@ -467,14 +430,6 @@ mod tests {
         });
         let sure = ["id", "note", "size"];
         assert_eq!(read.await, [sure, sure]);
-
-        let said =
-            "access denied — a row not read for its caller, whose rules ask more than it holds";
-        let warned = logs.expect_one(crate::TARGET, said);
-        assert_eq!(warned.level, "warn");
-        for (field, named) in [("entity", "widget"), ("action", "read")] {
-            assert_eq!(warned.field(field).as_deref(), Some(named), "{field}");
-        }
     }
 
     #[tokio::test]

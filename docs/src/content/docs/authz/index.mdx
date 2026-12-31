@@ -1081,10 +1081,16 @@ mutation's reply it answers its key alone, which names the row the write wrote, 
 refuses every other column `FORBIDDEN`; on any other operation it refuses every
 column, its key included; and elsewhere the reply is refused, `403` on HTTP and
 `FORBIDDEN` on the other edges, so a write-only caller's write answers its key on GraphQL
-and nothing on HTTP. The refusal undoes the write, and on HTTP takes the place of the
-whole reply, its headers and any status the route set, a `Created`'s, `#[http_code]`'s
-or a `(StatusCode, Json)`'s. A list a body built by hand holding such a row fails the
-whole reply closed, and a `Repo` read never hands it one.
+and nothing on HTTP.
+
+The refusal undoes the write on HTTP, WebSocket and MCP. A GraphQL mutation undoes it
+where the `null` reaches the root field, and keeps it where the client selected the key,
+or nullable columns, alone
+([one unit per operation](/database/#graphql-one-unit-per-operation)). On HTTP it takes
+the place of the whole reply, its headers and any status the route set, a `Created`'s,
+`#[http_code]`'s or a `(StatusCode, Json)`'s; what an interceptor around it writes, a
+session's cookie, goes out with it. A list a body built by hand holding such a row fails
+the whole reply closed, and a `Repo` read never hands it one.
 
 ### A row answers the caller who judged it
 

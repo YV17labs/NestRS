@@ -2682,9 +2682,10 @@ send the row from a queue job, which answers no caller
 ### Adding a membership after the creation
 
 `#[crud]`'s create and update ask once your service returned. A membership added later, by a
-listener, an interceptor or a deferred trigger, comes too late: the creation answers `403`,
-`FORBIDDEN` on GraphQL, and writes nothing. Add the membership in `Creatable::create`, beside the
-row, or select the key alone, which GraphQL answers whoever wrote the row.
+listener, an interceptor or a deferred trigger, comes too late: the `POST` answers `403` and writes
+nothing, and the mutation answers `FORBIDDEN` for each column selected but the key. Add the
+membership in `Creatable::create`, beside the row, or select the key alone, which GraphQL answers
+whoever wrote the row.
 
 A `create` or an `update` answering a row it never stored, or removed, is refused too: answer the
 one it stored, or answer its id from a route of your own, under `#[http_code(202)]`, where a worker

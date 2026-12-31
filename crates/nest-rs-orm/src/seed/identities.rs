@@ -2,45 +2,70 @@
 
 use nest_rs_database::__private::Statement;
 
-/// Set each sequence that counts a column up to the highest key its table holds, where that is past
-/// what it counted: never back. Left alone: a temporary table, a sequence that counts down, a column
-/// no unique index begins with, and what the role may not read or set.
+/// Count each sequence of a table this transaction inserted into past the highest key that table
+/// holds, and never back: by `nextval`, which no other session's can cross, and by `setval` only past
+/// a hundred thousand of them, which no session counts between the read and the set.
+///
+/// What it leaves alone, `Seeder` says. A key is out of a sequence's reach where the last step under
+/// its maximum may not pass it.
 ///
 /// It starts from `pg_sequence`: over `pg_class`, the planner may ask the privilege of a table by
-/// `has_sequence_privilege`, which the server refuses.
+/// `has_sequence_privilege`, which the server refuses. It climbs from a partition to its parents,
+/// since asking the tree of a parent locks it. `classid` is asked because two catalogs may give one
+/// number.
 pub(super) const IDENTITIES: Statement = Statement::write(
     "DO",
     None,
     r#"DO $next$
 DECLARE
     one pg_catalog.record;
+    goal pg_catalog.int8;
+    gap pg_catalog.int8;
 BEGIN
     FOR one IN
-        SELECT s.seqrelid AS sequence, s.seqstart AS start, n.nspname AS its_schema, t.relname AS its_table, a.attname AS its_column
+        WITH written (id) AS (
+            SELECT c.oid FROM pg_catalog.pg_class AS c
+            WHERE pg_catalog.pg_stat_get_xact_tuples_inserted(c.oid) OPERATOR(pg_catalog.>) 0
+        ), holding (id) AS (
+            SELECT w.id FROM written AS w
+            UNION SELECT p.id FROM written AS w
+                CROSS JOIN LATERAL pg_catalog.pg_partition_ancestors(w.id::pg_catalog.regclass) AS p (id)
+        )
+        SELECT s.seqrelid AS sequence, s.seqincrement AS step,
+            s.seqmax OPERATOR(pg_catalog.-) s.seqincrement OPERATOR(pg_catalog.+) 1 AS most,
+            n.nspname AS its_schema, q.relname AS its_sequence, t.relname AS its_table, a.attname AS its_column
         FROM pg_catalog.pg_sequence AS s
+        JOIN pg_catalog.pg_class AS q ON q.oid OPERATOR(pg_catalog.=) s.seqrelid
         JOIN pg_catalog.pg_depend AS d ON d.objid OPERATOR(pg_catalog.=) s.seqrelid
             AND d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
-            AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
-            AND d.deptype OPERATOR(pg_catalog.=) ANY ('{a,i}'::pg_catalog."char"[])
-        JOIN pg_catalog.pg_class AS t ON t.oid OPERATOR(pg_catalog.=) d.refobjid
-            AND t.relpersistence OPERATOR(pg_catalog.<>) 't'
+        JOIN holding AS h ON h.id OPERATOR(pg_catalog.=) d.refobjid
+        JOIN pg_catalog.pg_class AS t ON t.oid OPERATOR(pg_catalog.=) h.id
         JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) t.relnamespace
         JOIN pg_catalog.pg_attribute AS a ON a.attrelid OPERATOR(pg_catalog.=) t.oid
             AND a.attnum OPERATOR(pg_catalog.=) d.refobjsubid
             AND a.atttypid OPERATOR(pg_catalog.=) ANY (ARRAY['pg_catalog.int2'::pg_catalog.regtype,
                 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype]::pg_catalog.oid[])
-        WHERE s.seqincrement OPERATOR(pg_catalog.>) 0
+        WHERE s.seqincrement OPERATOR(pg_catalog.>) 0 AND NOT s.seqcycle
           AND EXISTS (SELECT FROM pg_catalog.pg_index AS i WHERE i.indrelid OPERATOR(pg_catalog.=) t.oid
               AND i.indisunique AND i.indkey[0] OPERATOR(pg_catalog.=) a.attnum)
+          AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
           AND pg_catalog.has_table_privilege(t.oid, 'SELECT')
+          AND pg_catalog.has_sequence_privilege(s.seqrelid, 'SELECT')
           AND pg_catalog.has_sequence_privilege(s.seqrelid, 'UPDATE')
     LOOP
-        EXECUTE pg_catalog.format('SELECT pg_catalog.setval($1, held.most)
-            FROM (SELECT pg_catalog.max(t1.%I)::pg_catalog.int8 AS most FROM %I.%I AS t1) AS held
-            WHERE CASE WHEN pg_catalog.pg_sequence_last_value($1) IS NULL THEN held.most OPERATOR(pg_catalog.>=) $2
-                ELSE held.most OPERATOR(pg_catalog.>) pg_catalog.pg_sequence_last_value($1) END',
-            one.its_column, one.its_schema, one.its_table)
-        USING one.sequence::pg_catalog.regclass, one.start;
+        EXECUTE pg_catalog.format('SELECT held.most, (held.most OPERATOR(pg_catalog.-) counted.last_value) OPERATOR(pg_catalog./) $1
+            FROM (SELECT pg_catalog.max(t1.%I)::pg_catalog.int8 AS most FROM %I.%I AS t1) AS held, %I.%I AS counted
+            WHERE held.most OPERATOR(pg_catalog.<=) $2 AND CASE WHEN counted.is_called
+                THEN held.most OPERATOR(pg_catalog.>) counted.last_value
+                ELSE held.most OPERATOR(pg_catalog.>=) counted.last_value END',
+            one.its_column, one.its_schema, one.its_table, one.its_schema, one.its_sequence)
+        INTO goal, gap USING one.step, one.most;
+        IF gap OPERATOR(pg_catalog.>) 100000 THEN
+            PERFORM pg_catalog.setval(one.sequence::pg_catalog.regclass, goal);
+        ELSIF goal IS NOT NULL THEN
+            WHILE pg_catalog.nextval(one.sequence::pg_catalog.regclass) OPERATOR(pg_catalog.<) goal LOOP
+            END LOOP;
+        END IF;
     END LOOP;
 END $next$"#,
 );

@@ -134,9 +134,11 @@ const TRAPS: &str = "
                 ('grams', 'bigint', '+', 'bigint'), ('grams', 'bigint', '-', 'bigint'),
                 ('bigint', 'grams', '-', 'bigint'), ('grams', 'bigint', '*', 'bigint'),
                 ('oid', 'oid', '=', 'boolean'), ('smallint', 'smallint', '=', 'boolean'),
-                ('smallint', 'integer', '=', 'boolean'), ('\"char\"', '\"char\"', '=', 'boolean'),
-                ('\"char\"', '\"char\"', '<>', 'boolean'), ('bigint', 'integer', '>', 'boolean'),
-                ('bigint', 'bigint', '>', 'boolean'), ('bigint', 'bigint', '>=', 'boolean')
+                ('smallint', 'integer', '=', 'boolean'), ('bigint', 'integer', '>', 'boolean'),
+                ('bigint', 'integer', '+', 'bigint'), ('bigint', 'bigint', '-', 'bigint'),
+                ('bigint', 'bigint', '/', 'bigint'), ('bigint', 'bigint', '<', 'boolean'),
+                ('bigint', 'bigint', '<=', 'boolean'), ('bigint', 'bigint', '>', 'boolean'),
+                ('bigint', 'bigint', '>=', 'boolean')
         LOOP
             nth := nth + 1;
             EXECUTE format('CREATE FUNCTION nearer.sprung%s(%s, %s) RETURNS %s %s',
@@ -155,10 +157,13 @@ const TRAPS: &str = "
             ('pg_try_advisory_xact_lock(bigint)', 'boolean'),
             ('jsonb_path_exists(details, jsonpath, jsonb)', 'boolean'),
             ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb'),
+            ('pg_stat_get_xact_tuples_inserted(oid)', 'bigint'),
+            ('pg_partition_ancestors(regclass)', 'TABLE (relid regclass)'),
+            ('has_schema_privilege(oid, text)', 'boolean'),
             ('has_table_privilege(oid, text)', 'boolean'),
             ('has_sequence_privilege(oid, text)', 'boolean'),
-            ('format(text, name, name, name)', 'text'), ('max(bigint)', 'bigint'),
-            ('pg_sequence_last_value(regclass)', 'bigint'), ('setval(regclass, bigint)', 'bigint')
+            ('format(text, name, name, name, name, name)', 'text'), ('max(bigint)', 'bigint'),
+            ('nextval(regclass)', 'bigint'), ('setval(regclass, bigint)', 'bigint')
         LOOP
             EXECUTE format('CREATE FUNCTION nearer.%s RETURNS %s %s',
                 near.column1, near.column2, body);
@@ -429,11 +434,18 @@ async fn no_seeder_calls_what_another_role_left_on_the_apps_path() {
     let mut lab = Lab::holding(shop()).await;
     lab.execute(PARCELS).await;
     lab.execute(TRAPS).await;
-    Seed::on(&lab).run("numbered", 0);
-    assert!(
-        lab.is("(SELECT code FROM country WHERE id = 41) = 'de'")
-            .await
-    );
+    let seed = Seed::on(&lab);
+    // Its counter goes past the keys one by one, then at once.
+    for far in [
+        "SELECT",
+        "TRUNCATE country CASCADE; \
+         ALTER SEQUENCE country_id_seq MINVALUE -1000000 RESTART -1000000",
+    ] {
+        lab.execute(far).await;
+        seed.run("numbered", 0);
+        let next = "(SELECT code FROM country WHERE id = 41) = 'de'";
+        assert!(lab.is(next).await, "{far}");
+    }
 }
 
 /// What is nearer than each operator and function of the server's to what a draft asks the catalog

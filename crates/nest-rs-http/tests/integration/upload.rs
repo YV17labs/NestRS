@@ -157,6 +157,30 @@ fn raw(bytes: &[u8]) -> Vec<u8> {
     .concat()
 }
 
+/// [`raw`], ended.
+fn closed(bytes: &[u8]) -> Vec<u8> {
+    [&raw(bytes)[..], b"\r\n--x--\r\n"].concat()
+}
+
+/// How much of `start`, then `rest` without end, is read before the `413`.
+async fn read_of_an_endless(start: Vec<u8>, rest: &'static [u8]) -> usize {
+    let read = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&read);
+    let endless = stream::iter([Bytes::from(start)])
+        .chain(stream::repeat(Bytes::from_static(rest)))
+        .inspect(move |frame| {
+            counted.fetch_add(frame.len(), Ordering::SeqCst);
+        })
+        .map(Ok::<_, io::Error>);
+    let client = covers().await;
+    let request = client
+        .post("/covers")
+        .content_type("multipart/form-data; boundary=x")
+        .body(Body::from_stream(endless));
+    refuses(request, StatusCode::PAYLOAD_TOO_LARGE, "larger than").await;
+    read.load(Ordering::SeqCst)
+}
+
 async fn refuses(request: TestRequestBuilder<'_>, status: StatusCode, detail: &str) {
     let (answered, _, body) = crate::answered(request.send().await).await;
     assert_eq!(answered, status.as_u16(), "{body}");
@@ -231,7 +255,7 @@ async fn a_file_arrives_whole_and_in_order_whatever_the_frames() {
     let client = covers_under(64).await;
     for len in [PNG.len(), 1445, 1446, 200_000] {
         for frame in [7, 1000, 90_000] {
-            let form = [&raw(&png(len))[..], b"\r\n--x--\r\n"].concat();
+            let form = closed(&png(len));
             let request = client
                 .post("/covers/echo")
                 .content_type("multipart/form-data; boundary=x")
@@ -246,7 +270,7 @@ async fn a_file_arrives_whole_and_in_order_whatever_the_frames() {
 async fn a_gzipped_form_is_held_to_its_size_decoded() {
     let client = covers().await;
     for (len, expected) in [(MAX, 200), (MAX + 1, 413)] {
-        let form = [&raw(&png(len))[..], b"\r\n--x--\r\n"].concat();
+        let form = closed(&png(len));
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         encoder.write_all(&form).expect("gzip the form");
         let request = client
@@ -263,7 +287,7 @@ async fn a_gzipped_form_is_held_to_its_size_decoded() {
 async fn every_other_body_stays_under_the_cap() {
     let client = covers().await;
     let json = format!(r#"{{"title":"{}"}}"#, "x".repeat(CAP));
-    let form = [&raw(&png(CAP))[..], b"\r\n--x--\r\n"].concat();
+    let form = closed(&png(CAP));
     for (path, content_type, body) in [
         ("/covers/title", "application/json", json.into_bytes()),
         ("/covers/by-hand", "multipart/form-data; boundary=x", form),
@@ -297,44 +321,16 @@ async fn the_texts_beside_a_file_stay_under_the_cap() {
 /// ahead of the file's end, 64 KiB at most, is the one excess.
 #[tokio::test]
 async fn what_follows_a_file_is_cut_at_the_cap() {
-    let client = covers().await;
-    let pulled = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&pulled);
     let start = [&raw(PNG)[..], b"\r\n--x\r\nx-filler: "].concat();
-    let endless = stream::iter([Bytes::from(start)])
-        .chain(stream::repeat(Bytes::from_static(&[b'a'; 512])))
-        .inspect(move |frame| {
-            counted.fetch_add(frame.len(), Ordering::SeqCst);
-        })
-        .map(Ok::<_, io::Error>);
-    let request = client
-        .post("/covers")
-        .content_type("multipart/form-data; boundary=x")
-        .body(Body::from_stream(endless));
-    refuses(request, StatusCode::PAYLOAD_TOO_LARGE, "larger than").await;
-    let pulled = pulled.load(Ordering::SeqCst);
-    assert!(pulled < CAP + 65 * 1024, "{pulled} bytes read");
+    let read = read_of_an_endless(start, &[b'a'; 512]).await;
+    assert!(read < CAP + 65 * 1024, "{read} bytes read");
 }
 
 /// The parts before the file hold no text, only headers.
 #[tokio::test]
 async fn what_precedes_a_file_never_spends_its_size() {
-    let client = covers().await;
-    let pulled = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&pulled);
-    let part = format!("--x\r\nx-filler: {}\r\n\r\n\r\n", "a".repeat(512));
-    let endless = stream::repeat(Bytes::from(part))
-        .inspect(move |frame| {
-            counted.fetch_add(frame.len(), Ordering::SeqCst);
-        })
-        .map(Ok::<_, io::Error>);
-    let request = client
-        .post("/covers")
-        .content_type("multipart/form-data; boundary=x")
-        .body(Body::from_stream(endless));
-    refuses(request, StatusCode::PAYLOAD_TOO_LARGE, "larger than").await;
-    let pulled = pulled.load(Ordering::SeqCst);
-    assert!(pulled < CAP + 129 * 1024, "{pulled} bytes read");
+    let read = read_of_an_endless(Vec::new(), b"--x\r\nx-filler: aaaaaaaa\r\n\r\n\r\n").await;
+    assert!(read < CAP + 129 * 1024, "{read} bytes read");
 }
 
 #[tokio::test]

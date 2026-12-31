@@ -15,11 +15,11 @@ use validator::Validate;
 
 use crate::body::Collected;
 use crate::capped::RAISE;
-use crate::error::{BodyError, FormError, HttpError, MultipartError, Result};
-use crate::multipart::{Multipart, PartStream, READ_AHEAD};
+use crate::error::{BodyError, HttpError, MultipartError, Result};
+use crate::form::decoded;
+use crate::multipart::{Multipart, PartStream, READ_AHEAD, unreadable};
 use crate::opaque::Opaque;
 use crate::pipe::pipe_error;
-use crate::query::urlencoded_refusal;
 use crate::request::{FromRequest as _, Request, RequestBody};
 
 /// The file a route receives, as the `#[file(…)]` of its
@@ -95,7 +95,11 @@ impl UploadedFile {
             return Poll::Ready(Some(Ok(chunk)));
         }
         // What follows the file is held to the cap, the file aside.
-        match ready!(RAISE.sync_scope(self.read, || form.poll_next_field(cx)))? {
+        match ready!(
+            RAISE
+                .sync_scope(self.read, || form.poll_next_part(cx))
+                .map_err(unreadable)
+        )? {
             None => Poll::Ready(None),
             Some(_) => Poll::Ready(Some(Err(refused(MultipartError::Malformed(
                 "a part follows the file, which is the form's last".into(),
@@ -185,9 +189,7 @@ pub async fn read_upload<T: DeserializeOwned + Validate>(
             let text = form_urlencoded::Serializer::new(String::new())
                 .extend_pairs(&texts)
                 .finish();
-            let fields: T = serde_urlencoded::from_str(&text).map_err(|refused| {
-                FormError::Malformed(urlencoded_refusal::<T>(&refused, text.as_bytes()))
-            })?;
+            let fields: T = decoded(text.as_bytes())?;
             fields
                 .validate()
                 .map_err(|refused| pipe_error(&PipeError::from(refused)))?;

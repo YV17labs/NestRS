@@ -15,7 +15,7 @@ use nest_rs_core::{
 use object_store::path::Path;
 use object_store::signer::{SignedUrlOptions, Signer};
 use object_store::{
-    Attribute, GetOptions, GetResult, MultipartUpload, ObjectStoreExt, PutMultipartOptions,
+    Attribute, GetOptions, GetRange, MultipartUpload, ObjectStoreExt, PutMultipartOptions,
     PutOptions, PutPayload,
 };
 
@@ -24,7 +24,7 @@ use crate::error::{CallTimedOut, Exchange, Result, SaidFailure, StorageError};
 use crate::put::Put;
 use crate::signing;
 use crate::store::{Store, witnessed};
-use crate::transfer::{download, fenced};
+use crate::transfer::download;
 
 /// Bytes buffered before a multipart part is shipped: S3 requires every part
 /// but the last to be at least 5 MiB.
@@ -265,6 +265,7 @@ impl Storage {
     /// and left stored: the key a client sends back may be another's. The URL
     /// writes the object again until it expires, whatever was confirmed.
     pub async fn confirm<U: Upload>(&self, key: &str) -> Result<Option<ObjectMetadata>> {
+        use futures_util::TryStreamExt;
         let Some(stored) = self.head(key).await? else {
             return Ok(None);
         };
@@ -273,8 +274,16 @@ impl Storage {
         }
         let head = match stored.byte_size {
             // No range of an empty object is one its store answers.
-            0 => Bytes::new(),
-            _ => self.first_bytes(key, stored.etag.clone()).await?,
+            0 => Vec::new(),
+            _ => {
+                let options = GetOptions {
+                    if_match: stored.etag.clone(),
+                    range: Some(GetRange::Bounded(0..SIGNATURE_LEN as u64)),
+                    ..GetOptions::default()
+                };
+                let (_, first) = self.transfer(key, options).await?;
+                first.try_collect::<Vec<_>>().await?.concat()
+            }
         };
         let shown = file_type(&U::FILE, &head).map_err(StorageError::Confirm)?;
         if stored.content_type.as_deref() != Some(shown) {
@@ -283,23 +292,10 @@ impl Storage {
         Ok(Some(stored))
     }
 
-    /// What the type of the object at `key` shows in, of its version `e_tag`.
-    async fn first_bytes(&self, key: &str, e_tag: Option<String>) -> Result<Bytes> {
-        use futures_util::TryStreamExt;
-        let path = object(key)?;
-        let range = 0..SIGNATURE_LEN as u64;
-        let budget = self.config.operation_timeout;
-        let first = fenced(&self.store, &path, range, e_tag, budget)
-            .await
-            .map_err(|error| StorageError::download(&self.store.shown, &error))?;
-        let head: Vec<Bytes> = self.body_of(path, first).try_collect().await?;
-        Ok(head.concat().into())
-    }
-
     /// Download an object's full bytes (e.g. a media worker reads the original).
     pub async fn get_bytes(&self, key: &str) -> Result<Bytes> {
         use futures_util::StreamExt;
-        let (size, body) = self.transfer(key).await?;
+        let (size, body) = self.transfer(key, GetOptions::default()).await?;
         let mut body = std::pin::pin!(body);
         let Some(first) = body.next().await.transpose()? else {
             return Ok(Bytes::new());
@@ -322,39 +318,33 @@ impl Storage {
         &self,
         key: &str,
     ) -> Result<impl futures_util::Stream<Item = Result<Bytes>> + Send + 'static + use<>> {
-        Ok(self.transfer(key).await?.1)
+        Ok(self.transfer(key, GetOptions::default()).await?.1)
     }
 
-    /// The object at `key`'s size, and its bytes as the store sends them.
+    /// The size of what `options` ask of the object at `key`, and its bytes as
+    /// the store sends them.
     async fn transfer(
         &self,
         key: &str,
+        options: GetOptions,
     ) -> Result<(
         u64,
         impl futures_util::Stream<Item = Result<Bytes>> + Send + 'static + use<>,
     )> {
         let path = object(key)?;
         let first = self
-            .answered(self.store.objects.get(&path))
+            .answered(self.store.objects.get_opts(&path, options))
             .await
             .map_err(|error| StorageError::download(&self.store.shown, &error))?;
         let size = first.range.end - first.range.start;
-        Ok((size, self.body_of(path, first)))
-    }
-
-    /// The bytes `first` answers for `path`, held to the read bound.
-    fn body_of(
-        &self,
-        path: Path,
-        first: GetResult,
-    ) -> impl futures_util::Stream<Item = Result<Bytes>> + Send + 'static + use<> {
-        download(
+        let body = download(
             Arc::clone(&self.store),
             path,
             first,
             self.config.read_timeout,
             self.config.operation_timeout,
-        )
+        );
+        Ok((size, body))
     }
 
     /// List the objects stored under `prefix`, one entry at a time, fetching

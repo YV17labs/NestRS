@@ -65,7 +65,7 @@ impl WidgetsController {
     #[post("/covers")]
     #[public]
     async fn cover(&self, cover: CoverDto) -> String {
-        cover.title
+        format!("{} {:?}", cover.title, cover.file)
     }
 
     #[post("/covers/optional")]
@@ -878,8 +878,7 @@ fn in_profile<F: std::future::Future>(profile: &str, boot: impl FnOnce() -> F) -
 async fn an_upload_documents_its_files_size_and_types() {
     let app = TestApp::for_module::<DocumentedApp>().await.expect("boots");
     let resp = app.http().get("/api-json").send().await;
-    let body = resp.0.into_body().into_bytes().await.expect("a body");
-    let doc: Value = serde_json::from_slice(&body).expect("/api-json is JSON");
+    let doc: Value = resp.json().await.value().deserialize();
     let form = |path: &str| {
         let operation = &doc["paths"][path]["post"];
         for status in ["400", "413", "415"] {

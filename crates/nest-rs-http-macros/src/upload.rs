@@ -143,14 +143,12 @@ fn declared_file(item: &mut ItemStruct) -> syn::Result<(Field, Attribute)> {
 /// `#[file(max_bytes = …, accept = […])]`, both of them.
 fn file_arguments(declared: &Attribute) -> syn::Result<(syn::Expr, syn::Expr)> {
     let (mut max_bytes, mut accept) = (None, None);
-    declared.parse_args_with(|input: syn::parse::ParseStream<'_>| {
-        FILE.parse(input, |arg| {
-            match arg.key() {
-                "max_bytes" => max_bytes = Some(arg.expr()?),
-                _ => accept = Some(arg.expr()?),
-            }
-            Ok(())
-        })
+    FILE.parse_attr(declared, |arg| {
+        match arg.key() {
+            "max_bytes" => max_bytes = Some(arg.expr()?),
+            _ => accept = Some(arg.expr()?),
+        }
+        Ok(())
     })?;
     let missing =
         |key, example| syn::Error::new_spanned(declared, missing_argument("file", key, example));

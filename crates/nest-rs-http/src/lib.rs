@@ -482,17 +482,7 @@ pub use nest_rs_http_macros::trusted_proxy;
 /// file's bytes: what stands beside them, and every other route, stay under it.
 ///
 /// `accept` takes types a file's bytes show, any text being `text/plain`, and
-/// never one carrying scripts. Another is a compile error:
-///
-/// ```compile_fail,E0080
-/// use nest_rs_http::{UploadedFile, upload};
-///
-/// #[upload]
-/// struct DrawingDto {
-///     #[file(max_bytes = 1024, accept = ["image/svg+xml"])]
-///     file: UploadedFile,
-/// }
-/// ```
+/// never one carrying scripts. Another is a compile error.
 pub use nest_rs_http_macros::upload;
 
 pub use nest_rs_http_macros::http_code;

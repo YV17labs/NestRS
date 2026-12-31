@@ -107,9 +107,10 @@ impl http_body::Body for Capped {
         if this.verdict.get().is_some() {
             return Poll::Ready(None);
         }
-        let polled = match mem::take(&mut this.held) {
-            held if held.is_empty() => Pin::new(&mut this.inner).poll_frame(cx),
-            held => Poll::Ready(Some(Ok(Frame::data(held)))),
+        let polled = if this.held.is_empty() {
+            Pin::new(&mut this.inner).poll_frame(cx)
+        } else {
+            Poll::Ready(Some(Ok(Frame::data(mem::take(&mut this.held)))))
         };
         match polled {
             Poll::Ready(Some(Ok(mut frame))) => {

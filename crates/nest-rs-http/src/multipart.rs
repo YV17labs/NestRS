@@ -176,15 +176,7 @@ impl Multipart {
             .map_err(malformed)
     }
 
-    /// [`next_field`](Self::next_field), failing as a part's stream does.
-    pub(crate) fn poll_next_field(
-        &mut self,
-        cx: &mut Context<'_>,
-    ) -> Poll<IoResult<Option<Field>>> {
-        self.poll_next_part(cx).map_err(unreadable)
-    }
-
-    fn poll_next_part(
+    pub(crate) fn poll_next_part(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<std::result::Result<Option<Field>, multer::Error>> {
@@ -358,7 +350,7 @@ fn malformed(refused: multer::Error) -> HttpError {
 
 /// What the parser refused, as a part's stream fails with it: the body's own
 /// read failure as the body failed, any other said by kind.
-fn unreadable(refused: multer::Error) -> io::Error {
+pub(crate) fn unreadable(refused: multer::Error) -> io::Error {
     match refused {
         multer::Error::StreamReadFailed(cause) => body_failed(cause),
         refused => io::Error::new(io::ErrorKind::InvalidData, by_kind(refused)),

@@ -7,7 +7,7 @@ use crate::operation_log::__private::str_eq;
 /// after it.
 pub const SIGNATURE_LEN: usize = 1445;
 
-/// A file starting as one of these is a page a browser runs scripts from.
+/// What a page a browser runs scripts from starts with.
 const HTML: [&[u8]; 17] = [
     b"<!DOCTYPE HTML",
     b"<HTML",
@@ -28,9 +28,8 @@ const HTML: [&[u8]; 17] = [
     b"<!--",
 ];
 
-const PREFIXES: [(&[u8], &str); 11] = [
+const PREFIXES: [(&[u8], &str); 10] = [
     (b"%PDF-", "application/pdf"),
-    (b"%!PS-Adobe-", "application/postscript"),
     (b"\xFE\xFF", "text/plain"),
     (b"\xFF\xFE", "text/plain"),
     (b"\xEF\xBB\xBF", "text/plain"),
@@ -43,14 +42,14 @@ const PREFIXES: [(&[u8], &str); 11] = [
 ];
 
 /// The type of the file starting with `head`, its first [`SIGNATURE_LEN`] bytes or all it holds;
-/// `None` for an empty file, and for one no signature says.
+/// `None` for an empty file, for one no signature says, and for one carrying scripts.
 pub(crate) fn content_type_of(head: &[u8]) -> Option<&'static str> {
     let written = head.trim_ascii_start();
-    if HTML.iter().any(|opening| opens(written, opening)) {
-        return Some("text/html");
-    }
-    if written.starts_with(b"<?xml") {
-        return Some("application/xml");
+    if HTML.iter().any(|opening| opens(written, opening))
+        || written.starts_with(b"<?xml")
+        || head.starts_with(b"%!PS-Adobe-")
+    {
+        return None;
     }
     if let Some((_, shown)) = PREFIXES.iter().find(|(prefix, _)| head.starts_with(prefix)) {
         return Some(shown);
@@ -152,8 +151,7 @@ fn mp3_frame_len(header: &[u8]) -> Option<usize> {
 
 macro_rules! acceptable {
     ($($media:literal),* $(,)?) => {
-        /// The types an upload may accept: every one a file's bytes show, but those a browser or
-        /// an interpreter runs scripts from.
+        /// The types an upload may accept: every one [`content_type_of`] shows.
         const ACCEPTABLE: &[&str] = &[$($media),*];
 
         /// Why any other is refused.
@@ -272,16 +270,15 @@ mod tests {
     }
 
     #[test]
-    fn what_carries_scripts_shows_a_type_no_upload_accepts() {
-        for (head, shown) in [
-            (&b" \n\t<!doctype html>\n%PDF-1.7"[..], "text/html"),
-            (b"<ScRiPt >alert(1)</script>", "text/html"),
-            (b"<!-- %PDF- -->", "text/html"),
-            (b"<?xml version=\"1.0\"?><svg/>", "application/xml"),
-            (b"%!PS-Adobe-3.0", "application/postscript"),
+    fn what_carries_scripts_shows_no_type() {
+        for head in [
+            &b" \n\t<!doctype html>\n%PDF-1.7"[..],
+            b"<ScRiPt >alert(1)</script>",
+            b"<!-- %PDF- -->",
+            b"<?xml version=\"1.0\"?><svg/>",
+            b"%!PS-Adobe-3.0",
         ] {
-            assert_eq!(content_type_of(head), Some(shown), "{head:?}");
-            assert!(!ACCEPTABLE.contains(&shown), "{shown}");
+            assert_eq!(content_type_of(head), None, "{head:?}");
         }
     }
 

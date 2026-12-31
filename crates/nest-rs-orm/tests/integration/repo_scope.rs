@@ -216,7 +216,7 @@ async fn a_virtual_column_can_fail_and_a_stored_one_cannot() {
     assert_eq!(both.matches(" OFFSET 0)").count(), 2, "{both}");
 }
 
-/// So can a value of a relation that asks for one.
+/// So can a value of a relation that asks for one, and a condition answered as a value.
 #[tokio::test]
 async fn what_a_relation_adds_up_fails_where_a_row_of_it_does() {
     let asked = unserved(caller_of_lines(), async {
@@ -230,13 +230,15 @@ async fn what_a_relation_adds_up_fails_where_a_row_of_it_does() {
             of(Line::parent.select(Line::each))?,
             of(Line::within.aggregate(Line::id.max()))?,
             of(Line::parent.select(Line::total))?,
+            lines().order_by(Line::each.gt(1).desc()).statement()?,
+            lines().order_by(Line::total.gt(1).desc()).statement()?,
         ])
     });
     let shielded = asked.await.expect("statements").map(|asked| {
         let text = unqualified(asked.text());
         text.contains(r#"CASE WHEN t1."org_id" = "#)
     });
-    assert_eq!(shielded, [true, true, true, false, false]);
+    assert_eq!(shielded, [true, true, true, false, false, true, false]);
 }
 
 #[expect(dead_code, reason = "its statement is read, never a row")]

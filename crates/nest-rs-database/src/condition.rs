@@ -71,7 +71,7 @@ pub trait Unequal<E> {
 }
 
 #[derive(Clone, PartialEq)]
-pub(crate) enum Node {
+pub enum Node {
     Compare(Expr, Op, Expr),
     /// That its two sides are two values, a null being one.
     Distinct(Expr, Expr),
@@ -100,7 +100,7 @@ pub(crate) enum Node {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Op {
+pub enum Op {
     Eq,
     Ne,
     Lt,
@@ -144,6 +144,11 @@ impl<E> Condition<E> {
             return self;
         }
         Self::new(Node::All(vec![self.node, Node::Null(held, false)]))
+    }
+
+    /// Whether a row meets it, as a value of it.
+    pub(crate) fn met(self) -> Expr {
+        Expr::Met(Box::new(self.node))
     }
 
     /// The one every row meets.
@@ -238,17 +243,39 @@ impl Node {
 
     /// Whether asking it of a row may fail, which would tell of one its caller may not read.
     pub(crate) fn can_fail(&self) -> bool {
+        self.holds_one(Expr::can_fail, Subquery::can_fail, Related::can_fail)
+    }
+
+    /// Whether it is asked of the rows a relation reaches; a select in it is told apart.
+    pub(crate) fn is_related(&self) -> bool {
+        self.holds_one(Expr::is_related, |_| false, |_| true)
+    }
+
+    /// Whether it is asked of a window.
+    pub(crate) fn is_window(&self) -> bool {
+        self.holds_one(Expr::is_window, |_| false, |_| false)
+    }
+
+    /// Whether one of the values, of the selects or of the relations it holds is what is said of it.
+    fn holds_one(
+        &self,
+        value: fn(&Expr) -> bool,
+        select: fn(&Subquery) -> bool,
+        related: fn(&Related) -> bool,
+    ) -> bool {
         match self {
             Self::Compare(left, _, right) | Self::Distinct(left, right) => {
-                left.can_fail() || right.can_fail()
+                value(left) || value(right)
             }
-            Self::Null(held, _) | Self::Holds(held) => held.can_fail(),
-            Self::Sure(_, slots) => slots.iter().any(Expr::can_fail),
-            Self::All(nodes) | Self::Any(nodes) => nodes.iter().any(Self::can_fail),
-            Self::Not(node) | Self::OfOld(node) => node.can_fail(),
-            Self::Among(held, _, select) => held.can_fail() || select.can_fail(),
-            Self::Related(related) => related.can_fail(),
-            Self::ReachedFrom(origin) => origin.related.can_fail(),
+            Self::Null(held, _) | Self::Holds(held) => value(held),
+            Self::Sure(_, slots) => slots.iter().any(value),
+            Self::All(nodes) | Self::Any(nodes) => nodes
+                .iter()
+                .any(|node| node.holds_one(value, select, related)),
+            Self::Not(node) | Self::OfOld(node) => node.holds_one(value, select, related),
+            Self::Among(held, _, asked) => value(held) || select(asked),
+            Self::Related(by) => related(by),
+            Self::ReachedFrom(origin) => related(&origin.related),
             Self::After { .. } => false,
         }
     }

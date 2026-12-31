@@ -281,6 +281,10 @@ fn a_union_is_ordered_by_no_value_of_a_relation() {
     let slot = expression!("{slot} + 1" as i64);
     assert!(refused(false, count().desc()));
     assert!(refused(true, slot.asc()));
+    assert!(refused(false, Post::comments.exists().desc()));
+    assert!(refused(false, (!count().gt(1)).desc()));
+    assert!(!refused(false, (!Post::votes.gt(1)).desc()));
+    assert!(refused(true, Post::votes.gt(1).desc()));
     // One a side answers is a column of what it answered.
     assert!(!refused(true, count().desc()));
 }

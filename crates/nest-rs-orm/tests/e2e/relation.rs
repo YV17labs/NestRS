@@ -10,10 +10,12 @@ use nest_rs_database::__private::{
     ColumnType, Condition, Entity, Expression, Nulls, OrderBy, Said, Selectable,
 };
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
-use nest_rs_orm_macros::expression;
+use nest_rs_orm_macros::{condition, expression};
 
 use crate::BLOG;
-use crate::blog::{Author, Comment, Failed, For, NewPost, Post, ability, forbidden, unit};
+use crate::blog::{
+    Author, Comment, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit,
+};
 use crate::lab::Lab;
 
 /// Two replies to each comment, a quarter of them deleted, and who pinned some of the comments.
@@ -504,7 +506,7 @@ async fn groups_are_ordered_by_a_relation_whose_key_is_theirs() {
 #[tokio::test]
 async fn a_rule_asks_no_value_of_a_relation() {
     let lab = Lab::holding(BLOG).await;
-    let rules: [fn() -> Condition<Post>; 7] = [
+    let rules: [fn() -> Condition<Post>; 8] = [
         || Post::comments.count().lt(3),
         || !Post::comments.count().gte(3),
         || Post::author.select(Author::name).is_null(),
@@ -517,6 +519,11 @@ async fn a_rule_asks_no_value_of_a_relation() {
         || {
             let writers = Repo::<Author>::unscoped().filter(Author::posts.count().gt(1));
             Post::author_id.is_in(writers.select(Author::id))
+        },
+        // False once a post is deleted, which a rule would find among them.
+        || {
+            let known = Repo::<Author>::unscoped().filter(Author::id.eq(1));
+            Post::author.has(Author::banned.is_in(known.select(Author::posts.exists())))
         },
     ];
     for (place, rule) in rules.into_iter().enumerate() {
@@ -536,7 +543,9 @@ async fn a_rule_asks_no_value_of_a_relation() {
                 panic!("{place}, barred: {barred}: read")
             };
             let why = format!("{why:?}");
-            assert!(why.contains("a rule asks a relation by"), "{place}: {why}");
+            let refused = ["a rule asks a relation by", "a rule asks a condition by"];
+            let refused = refused.iter().any(|by| why.contains(by));
+            assert!(refused, "{place}: {why}");
         }
     }
 }
@@ -589,4 +598,100 @@ async fn a_value_of_a_relation_is_compared_and_named_as_a_column_is() {
         Ok(())
     });
     refused.await.expect("refusals");
+}
+
+/// Each, whatever is unknown of a row: 100 and 200 are by nobody, and `bob`, by whom 120 is, is deleted.
+const CONDITIONS: [fn() -> Condition<Post>; 14] = [
+    || Post::author_id.eq(1),
+    || !Post::author_id.eq(1),
+    || condition!("{Post::author_id} > 1"),
+    || !condition!("{Post::author_id} > 1"),
+    || Post::author_id.is_null(),
+    || Post::status.eq(PostStatus::Draft) | Post::author_id.gt(3),
+    || Post::author.has(Author::name.eq("ada")),
+    || !Post::author.exists(),
+    || Post::comments.exists(),
+    || Post::comments.count().gt(1),
+    || Post::author.select(Author::name).gt("b"),
+    || !Post::author.select(Author::name).gt("b"),
+    || {
+        let banned = Repo::<Author>::scoped(Read).filter(Author::banned.eq(true));
+        Post::author_id.not_in(banned.select(Author::id))
+    },
+    Condition::never,
+];
+
+#[tokio::test]
+async fn a_condition_answers_whether_each_row_meets_it() {
+    let lab = Lab::holding(BLOG).await;
+    for caller in CALLERS {
+        let caller = match caller() {
+            For::Job => continue,
+            caller => caller,
+        };
+        let held = unit(lab.pool(), caller, async {
+            for (place, met) in CONDITIONS.into_iter().enumerate() {
+                let posts = || Repo::<Post>::scoped(Read);
+                let by_id = || posts().order_by(Post::id.asc());
+                let every = by_id().select(Post::id).all().await?;
+                let kept = by_id().filter(met()).select(Post::id).all().await?;
+                let told: Vec<_> = every.iter().map(|id| (*id, kept.contains(id))).collect();
+                assert_eq!(
+                    by_id().select((Post::id, met())).all().await?,
+                    told,
+                    "{place}"
+                );
+                let beside = by_id().with(met()).all().await?.into_iter();
+                let beside: Vec<_> = beside.map(|(post, met)| (post.id, met)).collect();
+                assert_eq!(beside, told, "{place}");
+                let mut last = told.clone();
+                last.sort_by_key(|(id, met)| (*met, *id));
+                let after = posts().order_by(met().asc()).order_by(Post::id.asc());
+                assert_eq!(
+                    after.select((Post::id, met())).all().await?,
+                    last,
+                    "{place}"
+                );
+                last.sort_by_key(|(id, met)| (Reverse(*met), *id));
+                let first = posts().order_by(met().desc()).order_by(Post::id.asc());
+                let first = first.limit(3).with(met()).all().await?.into_iter();
+                let first: Vec<_> = first.map(|(post, met)| (post.id, met)).collect();
+                assert_eq!(first, last[..last.len().min(3)], "{place}");
+                // A select holds its caller: the key and the order take the one condition.
+                let (by, most) = (met(), Post::id.count().gt(3));
+                let groups = posts()
+                    .group_by(by.clone())
+                    .with(Post::id.count())
+                    .with(most.clone());
+                let groups = groups.order_by(by.desc()).all().await?;
+                let mut model = Vec::new();
+                for of in [true, false] {
+                    let many = told.iter().filter(|(_, met)| *met == of).count();
+                    if many > 0 {
+                        model.push((of, many as i64, many > 3));
+                    }
+                }
+                assert_eq!(groups, model, "{place}");
+                let most = posts().filter(met()).aggregate(most).await?;
+                assert_eq!(most, kept.len() > 3, "{place}");
+                // Of the one a comment is on, where there is one.
+                let on = || Comment::post.select(met());
+                let comments = || Repo::<Comment>::scoped(Read);
+                let of = comments().select((Comment::post_id, on())).all().await?;
+                assert!(!of.is_empty());
+                for (post, met) in of {
+                    let model = told.iter().find(|(id, _)| *id == post);
+                    assert_eq!(met, model.map(|(_, met)| *met), "{place}");
+                }
+                let beside = comments().with(Comment::post.with(met())).all().await?;
+                for (comment, post) in beside {
+                    let post = post.map(|(post, met)| (post.id, met));
+                    let model = told.iter().find(|(id, _)| *id == comment.post_id);
+                    assert_eq!(post, model.copied(), "{place}");
+                }
+            }
+            Ok(())
+        });
+        held.await.expect("answers");
+    }
 }

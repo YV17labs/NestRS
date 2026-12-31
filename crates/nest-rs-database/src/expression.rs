@@ -6,13 +6,14 @@ use std::marker::PhantomData;
 use crate::asked_columns::{AskedColumns, words};
 use crate::column::Column;
 use crate::column_name::ColumnName;
+use crate::condition::Node;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::order::Nulls;
 use crate::relation::Related;
 use crate::sql::Sql;
 use crate::subquery::Subquery;
 use crate::table;
-use crate::value::{ColumnType, Value};
+use crate::value::{ColumnType, SqlType, Value};
 
 /// A value of one row, as a statement writes it.
 #[derive(Clone, PartialEq)]
@@ -41,7 +42,12 @@ pub enum Expr {
     Select(Box<Subquery>),
     /// The one value asked of the rows a relation reaches from it.
     Related(Box<Related>),
+    /// Whether it meets a condition, an unknown being a no.
+    Met(Box<Node>),
 }
+
+const MET_OF_A_RULE: &str = "a rule asks a condition by `filter` or by `has`, and never answers one as a \
+                             value: it is false once a row it looks for is deleted, which would open it";
 
 impl Expr {
     /// The value of `column`.
@@ -97,6 +103,7 @@ impl Expr {
             Self::Written(..) | Self::Virtual(_) => true,
             Self::Select(select) => select.can_fail(),
             Self::Related(related) => related.can_fail(),
+            Self::Met(node) => node.can_fail(),
         }
     }
 
@@ -104,6 +111,7 @@ impl Expr {
     pub(crate) fn is_related(&self) -> bool {
         match self {
             Self::Related(_) => true,
+            Self::Met(node) => node.is_related(),
             Self::Caseless(held) | Self::Literal(held) => held.is_related(),
             Self::Position(list, held) => list.is_related() || held.is_related(),
             Self::Written(_, slots) | Self::Sure(_, slots) => slots.iter().any(Self::is_related),
@@ -125,6 +133,7 @@ impl Expr {
             | Self::Given(_)
             | Self::Select(_)
             | Self::Related(_) => false,
+            Self::Met(node) => node.is_window(),
             Self::Caseless(held) | Self::Literal(held) => held.is_window(),
             Self::Position(list, held) => list.is_window() || held.is_window(),
             Self::Written(texts, slots) | Self::Sure(texts, slots) => {
@@ -146,6 +155,7 @@ impl Expr {
                 slots.iter().for_each(|slot| slot.columns(columns));
             }
             Self::Related(related) => columns.push(related.near),
+            Self::Met(node) => node.columns(columns),
             Self::Value(_) | Self::Given(_) | Self::Select(_) => {}
         }
     }
@@ -171,6 +181,7 @@ impl Expr {
             }
             Self::Select(select) => select.asks(columns),
             Self::Related(related) => related.asks(entity, columns),
+            Self::Met(node) => node.asks(entity, columns),
             Self::Value(_) | Self::Given(_) => {}
         }
     }
@@ -203,6 +214,14 @@ impl Expr {
             Self::Given(name) => sql.given(name),
             Self::Select(select) => table::scalar(*select, sql),
             Self::Related(related) => table::valued(*related, sql),
+            Self::Met(_) if sql.is_ruled() => {
+                sql.bind(Value::Refused(SqlType::Bool, MET_OF_A_RULE));
+            }
+            Self::Met(node) => {
+                sql.push("(");
+                node.write(sql);
+                sql.push(") IS TRUE");
+            }
             Self::Position(list, held) => {
                 sql.push("pg_catalog.array_position(");
                 list.write(sql);

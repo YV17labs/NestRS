@@ -400,7 +400,7 @@ pub struct Related {
 
 /// One row, and the rows a relation reaches from it.
 #[derive(Clone)]
-pub(crate) struct Origin {
+pub struct Origin {
     pub(crate) entity: fn() -> &'static EntityInfo,
     /// That it is that one.
     pub(crate) keyed: Node,

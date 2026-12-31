@@ -1,12 +1,13 @@
 //! [`RowWith`] — a row and what a select adds to it, one member after the other.
 
+use crate::condition::Condition;
 use crate::criteria::{Criteria, Member};
 use crate::entity::Entity;
 use crate::expression::Expression;
 use crate::read_as::ReadAs;
 use crate::relation::Relation;
 use crate::relation_kind::RelationKind;
-use crate::selectable::Answered;
+use crate::selectable::{Answered, Selectable};
 use crate::value::ColumnType;
 
 /// A row an `N` is added to: the tuple of both, or the tuple it was, one member longer.
@@ -79,6 +80,14 @@ impl<E, T: ColumnType> Adds<E> for Expression<E, T> {
 
     fn added(self, asked: &mut Criteria) -> ReadAs<Self::Added> {
         asked.answer(self.into())
+    }
+}
+
+impl<E> Adds<E> for Condition<E> {
+    type Added = bool;
+
+    fn added(self, asked: &mut Criteria) -> ReadAs<Self::Added> {
+        self.chosen(asked)
     }
 }
 

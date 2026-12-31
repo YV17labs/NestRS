@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 use crate::column::Column;
 use crate::comparison::{Given, list};
+use crate::condition::Condition;
 use crate::expression::{Expr, Expression};
 use crate::settable::{InGroup, OfRows};
 use crate::value::{ColumnType, Ordered, Ranked};
@@ -143,3 +144,15 @@ macro_rules! orders {
 }
 
 orders!(Column, Expression);
+
+impl<E> Condition<E> {
+    /// The rows that do not meet it first, one of which it is unknown being none that does.
+    pub fn asc(self) -> OrderBy<E, Said> {
+        OrderBy::new(self.met(), false, "")
+    }
+
+    /// The rows meeting it first.
+    pub fn desc(self) -> OrderBy<E, Said> {
+        OrderBy::new(self.met(), true, "")
+    }
+}

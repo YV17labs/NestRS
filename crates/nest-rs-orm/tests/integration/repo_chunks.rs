@@ -46,6 +46,7 @@ async fn a_walk_of_no_row_or_in_another_order_is_refused_unsent_each_time_it_is_
         posts().with(expression!("rank() over (ORDER BY {Post::title})" as i64)).chunks(5)
             => WINDOW;
         posts().with(place() + 1).chunks(5) => WINDOW;
+        posts().with(!(place().gt(1) & Post::id.gt(1))).chunks(5) => WINDOW;
         posts().select(next).chunks(5) => WINDOW;
         posts().select((Post::id, nested)).chunks(5) => WINDOW;
         votes().order_by(Vote::author_id.asc()).chunks(5) => of_votes();

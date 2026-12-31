@@ -400,6 +400,13 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             ),
         )
         .await,
+        read(
+            &lab,
+            "whether a relation reaches one",
+            authors().with(Author::posts.filter(any_of([110, 111, 151, 250])).exists()),
+            (4, &[1, 5]),
+        )
+        .await,
         stated(
             &lab,
             "groups by a value of a relation",
@@ -1363,6 +1370,14 @@ async fn a_generated_column_fails_no_row_read_beside_another() {
                     sent(few().aggregate(weight().max())),
                 ),
                 (
+                    "whether the one meets a condition",
+                    all_of(few().with(Noted::post.has(Weighed::weight.gte(0)))),
+                ),
+                (
+                    "in an order by a condition",
+                    all_of(posts().order_by(Weighed::weight.gte(0).desc())),
+                ),
+                (
                     "locked by a value of the one",
                     sent(few().filter(weight().gte(0)).for_update().all()),
                 ),
@@ -2002,6 +2017,26 @@ const WAYS: &[Way] = &[
         SLUG,
     ),
     (
+        "whether each meets a condition",
+        |every| all_of(rows::<Post>(every).with(by_slug())),
+        SLUG,
+    ),
+    (
+        "an order by a condition",
+        |every| all_of(rows(every).order_by(by_slug().desc())),
+        SLUG,
+    ),
+    (
+        "groups by a condition",
+        |every| groups(rows::<Post>(every).group_by(by_slug())),
+        SLUG,
+    ),
+    (
+        "whether a relation reaches one of some",
+        |every| all_of(rows::<Author>(every).with(Author::posts.filter(by_slug()).exists())),
+        SLUG,
+    ),
+    (
         "a value of the one of a select",
         |every| {
             let slugs = rows::<Author>(every).select(Author::latest_post.select(Post::slug));
@@ -2499,6 +2534,17 @@ const ASKED_OF_LIVE_ROWS: &[Ask] = &[
     }),
     ("a relation beside", |every| {
         all_of(rows::<Author>(every).with(Author::posts.filter(before_the_last())))
+    }),
+    ("a condition as a value", |every| {
+        let rows = rows(every).order_by(before_the_last().desc());
+        all_of(rows.with(before_the_last()))
+    }),
+    ("groups by a condition", |every| {
+        groups(rows(every).group_by(before_the_last()))
+    }),
+    ("whether a relation reaches one", |every| {
+        let light = || Author::posts.has(before_the_last());
+        all_of(rows::<Author>(every).order_by(light().asc()).with(light()))
     }),
     ("how many a relation reaches", |every| {
         let light = || Author::posts.filter(before_the_last()).count();

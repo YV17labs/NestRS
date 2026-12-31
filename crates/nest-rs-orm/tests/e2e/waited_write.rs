@@ -186,10 +186,11 @@ const BANNED: [Banned; 2] = [
 ];
 
 /// The same, by its author's own value, which no rule asks.
-const ASKED: [Banned; 4] = [
+const ASKED: [Banned; 5] = [
     BANNED[0],
     BANNED[1],
     |is| Post::author.select(Author::banned).eq(is),
+    |is| Post::author.select(Author::banned.eq(is)).eq(true),
     |is| {
         let alike = Author::id.eq(Author::id) & Author::banned.eq(true);
         let banned = Post::author.filter(alike).select(Author::id);

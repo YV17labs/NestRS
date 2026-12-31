@@ -552,6 +552,10 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         let mut param_types = param_types(&inputs);
         let typed_body = documented_body(&param_types);
         let typed_refusal = documented_refusal(&param_types);
+        if param_types.len() > 1 {
+            let one_body = one_body(&method_name, &inputs, &param_types);
+            wrappers.push(quote! { #(#cfgs)* #one_body });
+        }
 
         // Checked like a `Scoped<T>` parameter's: an unimported service fails
         // the boot.
@@ -1295,6 +1299,23 @@ fn documented_refusal(param_types: &[Type]) -> TokenStream2 {
         &quote! { ::nest_rs_http::SchemaFn },
         &quote! { ::nest_rs_http::__refusal_of },
     )
+}
+
+/// The compile error of a handler two of whose parameters read the request's body: those spelled
+/// as a body, and those that are one by their type.
+fn one_body(method: &syn::Ident, inputs: &[FnArg], param_types: &[Type]) -> TokenStream2 {
+    let spelled = extractor_payloads(inputs, "Json").len()
+        + extractor_payloads(inputs, "Form").len()
+        + usize::from(takes_multipart(inputs));
+    let message = format!(
+        "a route has one request body, and two parameters of `{method}` read one — keep one",
+    );
+    quote_spanned! {method.span()=>
+        const _: () = ::core::assert!(
+            #spelled + ::nest_rs_http::__bodies_among!(#(#param_types),*) < 2,
+            #message,
+        );
+    }
 }
 
 /// One routed handler, as its route's site declares it and its mount mounts

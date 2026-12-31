@@ -71,6 +71,9 @@ impl<T> BodyProbe<T> {
 }
 
 impl<T: DocumentedBody> BodyProbe<T> {
+    /// Whether the parameter reads the body, over [`OtherParameter`]'s.
+    pub const IS_BODY: bool = true;
+
     /// The documented arm.
     pub fn request_body(&self) -> Option<RequestBodyMeta> {
         Some(T::request_body())
@@ -101,6 +104,28 @@ impl<T> UndocumentedProbe for &BodyProbe<T> {
     fn refusal(&self) -> Option<SchemaFn> {
         None
     }
+}
+
+/// What [`BodyProbe::IS_BODY`] falls back to.
+pub trait OtherParameter {
+    /// This parameter reads no body.
+    const IS_BODY: bool = false;
+}
+
+impl<T> OtherParameter for BodyProbe<T> {}
+
+/// How many of these parameter types are a [`DocumentedBody`].
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __bodies_among {
+    ($($ty:ty),*) => {{
+        #[allow(
+            unused_imports,
+            reason = "the trait answers for the parameters that read no body"
+        )]
+        use $crate::__private::OtherParameter as _;
+        0 $(+ $crate::__private::BodyProbe::<$ty>::IS_BODY as usize)*
+    }};
 }
 
 /// The body one parameter type documents, or `None`. The only spelling of the

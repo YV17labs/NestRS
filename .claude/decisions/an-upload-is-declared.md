@@ -14,7 +14,9 @@ presigned URL, read the one `nest_rs_core::Upload` it implements.
   stored before the second is read.
 - **The type is read off the bytes, by a table of ours** (`core/src/signature.rs`): the WHATWG MIME
   Sniffing standard's signatures, narrowed where a short one passes on other content. Only a type of
-  that table compiles in `accept`, and HTML, XML and SVG, which a browser runs, are not in it.
+  that table compiles in `accept`. A text starting with `<`, past its byte order mark and its blanks,
+  shows none: it may be HTML, XML or SVG, whose scripts a browser runs, and a list of their openings
+  was never whole.
 - **The cap is raised for the file's own bytes**: `Capped` reads a task-local the file sets while it
   polls the body, so the parser, the extractors and every other route keep the cap. The raise follows
   the bytes the file took, and what the parser reads ahead of them, never `max_bytes` at once: a form
@@ -23,7 +25,8 @@ presigned URL, read the one `nest_rs_core::Upload` it implements.
 - **The size is counted as the file streams**, so the refusal may come once the handler holds the
   file: the stream fails, `put_stream` stores nothing, and `body_refusal` answers the `413`.
 - **`confirm` deletes nothing**: the key a client sends back may name another's object. It refuses a
-  type it is not stored under, since the store serves the object under that one.
+  type it is not stored under, since the store serves the object under that one. An object replaced
+  between its two reads is read again once: whoever holds the URL may do it, so it is no failure.
 
 **Refused:**
 
@@ -34,8 +37,6 @@ presigned URL, read the one `nest_rs_core::Upload` it implements.
 - **A key on the route** (`#[post("/", upload(…))]`): `confirm` could not read it.
 - **Spooling the file to disk before the handler**: every upload would pay a copy for the refusals
   that are rare.
-- **Refusing at compile time a second body beside an upload**: the second extractor answers `500` on
-  the first request, as beside `RawBody`.
 
 What it leaves:
 

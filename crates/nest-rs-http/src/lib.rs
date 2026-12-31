@@ -269,7 +269,9 @@ pub mod __private {
     pub use crate::documented_answer::{
         AnswerDoc, AnswerProbe, ComputedAnswerProbe, DocumentedAnswer,
     };
-    pub use crate::documented_body::{BodyProbe, DocumentedBody, UndocumentedProbe};
+    pub use crate::documented_body::{
+        BodyProbe, DocumentedBody, OtherParameter, UndocumentedProbe,
+    };
     pub use crate::documented_media::{DocumentedMedia, MediaProbe, UndocumentedMediaProbe};
     pub use crate::documented_payload::{
         DocumentedPayload, PayloadProbe, UndocumentedPayloadProbe,

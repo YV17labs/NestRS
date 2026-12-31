@@ -1,0 +1,472 @@
+//! Covers `src/repo_sync.rs`: the links of a row, made those it is given.
+
+use std::collections::BTreeMap;
+
+use nest_rs_authz::Read;
+use nest_rs_database::__private::Link;
+use nest_rs_orm::__private::{Repo, RepoError, Synced};
+
+use crate::BLOG;
+use crate::blog::{For, Post, PostTag, TAGS, Tag, ability, forbidden, unit, unknown};
+use crate::lab::Lab;
+use crate::link::{editor, held, refused, tags, unpinner};
+use crate::projects::{Membership, PROJECTS, Person, Project, Seat};
+use crate::repo_chunks::WAITS_FOR_A_LOCK;
+
+/// The links given, and those their caller does not see, against a model of each post.
+#[tokio::test]
+async fn the_links_of_a_row_become_those_given() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    let posts: Vec<(i64,)> = lab
+        .rows("SELECT id FROM post WHERE org_id = 1 AND deleted_at IS NULL ORDER BY id")
+        .await;
+    let live: Vec<(i64,)> = lab
+        .rows("SELECT id FROM tag WHERE org_id = 1 AND deleted_at IS NULL ORDER BY id")
+        .await;
+    let live: Vec<i64> = live.into_iter().map(|(id,)| id).collect();
+    let mut changed = (0, 0, 0);
+    for (round, (post,)) in posts.into_iter().chain([(100,), (110,)]).enumerate() {
+        let before = held(&mut lab, post).await;
+        let shown = |link: &&(i64, i64, bool, i64, bool)| !link.4 && live.contains(&link.0);
+        let stood: BTreeMap<i64, i64> = before
+            .iter()
+            .filter(shown)
+            .map(|link| (link.0, link.1))
+            .collect();
+        // Some of those that stand, some elsewhere, and some new.
+        let given: Vec<(i64, i64)> = live
+            .iter()
+            .filter(|tag| !before.iter().any(|link| link.4 && link.0 == **tag))
+            .filter(|tag| !(**tag as usize + round).is_multiple_of(3))
+            .map(|&tag| match stood.get(&tag) {
+                Some(&at) if tag % 2 == 0 => (tag, at),
+                _ => (tag, tag * 100 + round as i64),
+            })
+            .collect();
+        let links = given
+            .clone()
+            .into_iter()
+            .map(|(tag, at)| Link::to(tag).set(PostTag::position, at));
+        let synced = unit(lab.pool(), editor(), async {
+            Repo::sync(Post::tags, post, links.collect::<Vec<_>>()).await
+        });
+        let Synced {
+            attached,
+            updated,
+            detached,
+            ..
+        } = synced.await.expect("synced");
+        let new: Vec<_> = given
+            .iter()
+            .filter(|(tag, _)| !stood.contains_key(tag))
+            .copied()
+            .collect();
+        let other: Vec<_> = given
+            .iter()
+            .filter(|(tag, at)| stood.get(tag).is_some_and(|stood| stood != at))
+            .copied()
+            .collect();
+        let gone: Vec<_> = stood
+            .iter()
+            .filter(|(tag, _)| !given.iter().any(|(given, _)| given == *tag))
+            .map(|(tag, at)| (*tag, *at))
+            .collect();
+        assert_eq!(
+            (tags(&attached), tags(&updated), tags(&detached)),
+            (new.clone(), other.clone(), gone.clone()),
+            "{post}"
+        );
+        changed = (
+            changed.0 + new.len(),
+            changed.1 + other.len(),
+            changed.2 + gone.len(),
+        );
+        let mut model: BTreeMap<i64, (i64, bool)> = before
+            .iter()
+            .filter(|link| !shown(link))
+            .map(|link| (link.0, (link.1, link.4)))
+            .collect();
+        model.extend(given.iter().map(|&(tag, at)| (tag, (at, false))));
+        let after: BTreeMap<i64, (i64, bool)> = held(&mut lab, post)
+            .await
+            .into_iter()
+            .map(|link| (link.0, (link.1, link.4)))
+            .collect();
+        assert_eq!(after, model, "{post}");
+        // Given again, it changes nothing.
+        let links: Vec<_> = given
+            .iter()
+            .map(|&(tag, at)| Link::to(tag).set(PostTag::position, at))
+            .collect();
+        let again = unit(lab.pool(), editor(), async {
+            Repo::sync(Post::tags, post, links).await
+        });
+        let again = again.await.expect("synced");
+        assert!(again.attached.is_empty() && again.updated.is_empty() && again.detached.is_empty());
+    }
+    assert!(
+        changed.0 > 10 && changed.1 > 10 && changed.2 > 10,
+        "{changed:?}"
+    );
+    // None, and one named twice, the first being the one.
+    let none = unit(lab.pool(), editor(), async {
+        let none = Repo::sync(Post::tags, 100, Vec::<i64>::new()).await?;
+        assert!(!none.detached.is_empty() && none.attached.is_empty());
+        let twice = [3, 3]
+            .into_iter()
+            .zip([1, 2])
+            .map(|(tag, at)| Link::to(tag).set(PostTag::position, at));
+        let twice = twice.collect::<Vec<_>>();
+        let made = Repo::sync(Post::tags, 100, twice).await?;
+        assert_eq!(tags(&made.attached), [(3, 1)]);
+        let twice = [
+            Link::to(3).set(PostTag::position, 5),
+            Link::to(3).set(PostTag::position, 6),
+        ];
+        let made = Repo::sync(Post::tags, 100, twice).await?;
+        assert_eq!(
+            (made.attached.len(), tags(&made.updated)),
+            (0, vec![(3, 5)])
+        );
+        Ok(())
+    });
+    none.await.expect("synced");
+}
+
+/// The second waits for the first, then reads what it left: the links are those of one, never of both.
+#[tokio::test]
+async fn two_syncs_of_one_row_leave_the_links_of_one() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag WHERE post_id = 100")
+        .await;
+    let sync = |tags: [i64; 2]| {
+        Repo::sync(
+            Post::tags,
+            100,
+            tags.map(|tag| Link::to(tag).set(PostTag::position, 0)),
+        )
+    };
+    let (made, first) = tokio::sync::oneshot::channel();
+    let (go, held_until) = tokio::sync::oneshot::channel::<()>();
+    let one = tokio::spawn(unit(lab.pool(), editor(), async move {
+        sync([1, 2]).await?;
+        made.send(()).expect("told");
+        held_until.await.expect("let go");
+        Ok(())
+    }));
+    first.await.expect("the first is written");
+    let other = tokio::spawn(unit(
+        lab.pool(),
+        editor(),
+        async move { sync([2, 3]).await },
+    ));
+    lab.until_true(WAITS_FOR_A_LOCK).await;
+    go.send(()).expect("told");
+    one.await.expect("run").expect("synced");
+    let other = other.await.expect("run").expect("synced");
+    assert_eq!(
+        (tags(&other.attached), tags(&other.detached)),
+        (vec![(3, 0)], vec![(1, 0)])
+    );
+    let left: Vec<i64> = held(&mut lab, 100)
+        .await
+        .into_iter()
+        .map(|link| link.0)
+        .collect();
+    assert_eq!(left, [2, 3]);
+}
+
+/// A sync waits for who erases one of the links, and finds it gone: it is neither refused nor told.
+#[tokio::test]
+async fn a_link_another_session_erases_is_none_of_those_found() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag WHERE post_id = 100; INSERT INTO post_tag VALUES (100, 1, 1, 0, false, NULL)").await;
+    let mut other = lab.session().await;
+    crate::lab::run(
+        &mut other,
+        "BEGIN; DELETE FROM post_tag WHERE post_id = 100",
+    )
+    .await;
+    let sync = async { Repo::sync(Post::tags, 100, [Link::to(2).set(PostTag::position, 0)]).await };
+    let waits = tokio::spawn(unit(lab.pool(), editor(), sync));
+    lab.until_true(WAITS_FOR_A_LOCK).await;
+    crate::lab::run(&mut other, "COMMIT").await;
+    let synced = waits.await.expect("run").expect("synced");
+    assert_eq!(
+        (tags(&synced.attached), tags(&synced.detached)),
+        (vec![(2, 0)], vec![])
+    );
+}
+
+/// No two tags of a post stand in one place: each write leaves its place before another takes it.
+#[tokio::test]
+async fn a_place_given_up_is_free_for_another_link() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute(
+        "DELETE FROM post_tag; CREATE UNIQUE INDEX ON post_tag (post_id, position); \
+         INSERT INTO post_tag VALUES (100, 1, 1, 0, false, NULL), (100, 2, 1, 1, false, NULL)",
+    )
+    .await;
+    let place = |tag, at| Link::to(tag).set(PostTag::position, at);
+    let synced = unit(lab.pool(), editor(), async {
+        Repo::sync(Post::tags, 100, [place(3, 1), place(2, 0)]).await
+    });
+    let synced = synced.await.expect("synced");
+    assert_eq!(
+        (
+            tags(&synced.attached),
+            tags(&synced.updated),
+            tags(&synced.detached)
+        ),
+        (vec![(3, 1)], vec![(2, 0)], vec![(1, 0)])
+    );
+}
+
+/// Counted among all that are given: those that stand already are too.
+#[tokio::test]
+async fn a_refusal_names_the_link_it_is_of() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag; INSERT INTO post_tag VALUES (100, 1, 1, 0, false, NULL), (100, 2, 1, 1, true, NULL)").await;
+    let place = |tag, at| Link::to(tag).set(PostTag::position, at);
+    for (links, said) in [
+        (
+            vec![place(1, 0), place(2, 1), place(3, 0), place(5, 0)],
+            "rows[3]: tag_id points to no row the caller may read",
+        ),
+        (
+            vec![place(1, 5), place(2, 5)],
+            "rows[1]: the caller's grants do not cover the row",
+        ),
+        (
+            vec![
+                place(1, 0),
+                place(2, 1),
+                place(3, 0).set(PostTag::pinned, true),
+            ],
+            "rows[2]: the caller's grants do not cover pinned",
+        ),
+        (
+            vec![place(1, 0), place(2, 1), Link::to(3)],
+            "rows[2]: `PostTag.position` is not written: each link holds it: say it, `Link::to(id).set(PostTag::position, 1)`",
+        ),
+        (
+            vec![place(1, 0), Link::to(2)],
+            "rows[1]: `PostTag.position` is not written: each link holds it: say it, `Link::to(id).set(PostTag::position, 1)`",
+        ),
+    ] {
+        let met = unit(lab.pool(), unpinner(), async {
+            Repo::sync(Post::tags, 100, links).await
+        });
+        assert_eq!(refused(met.await), said);
+    }
+    assert_eq!(
+        held(&mut lab, 100).await,
+        [(1, 0, false, 1, false), (2, 1, true, 1, false)]
+    );
+}
+
+/// The tag 5 is deleted, 7 is of another org, and 99 is not there; the post 111 is deleted, and 210 of
+/// another org. A sync refused is undone alone.
+#[tokio::test]
+async fn no_link_is_made_of_a_row_its_writer_does_not_read() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag; INSERT INTO post_tag VALUES (100, 2, 1, 0, false, NULL)")
+        .await;
+    let link = |tag| Link::to(tag).set(PostTag::position, 0);
+    let met = unit(lab.pool(), editor(), async {
+        for tag in [5, 7, 99] {
+            let met = Repo::sync(Post::tags, 100, [link(1), link(tag)]).await;
+            let Err(RepoError::UnknownReference { row, .. }) = &met else {
+                panic!("a key out of reach");
+            };
+            assert_eq!(*row, Some(1));
+            assert_eq!(unknown(met), ["tag_id"]);
+        }
+        for post in [111, 210, 999] {
+            let met = Repo::sync(Post::tags, post, [link(1)]).await;
+            assert_eq!(unknown(met), ["post_id"]);
+            let met = Repo::sync(Post::tags, post, Vec::<i64>::new()).await;
+            assert_eq!(unknown(met), ["post_id"]);
+        }
+        Ok(())
+    });
+    met.await.expect("each undone alone");
+    assert_eq!(held(&mut lab, 100).await, [(2, 0, false, 1, false)]);
+    let system = unit(lab.pool(), For::Job, async {
+        for post in [111, 999] {
+            let one = [Link::to(1).set(PostTag::position, 0)];
+            let met = Repo::<Post>::unscoped().sync(Post::tags, post, one);
+            let met = met.await;
+            assert!(
+                matches!(met, Err(RepoError::ForeignKeyViolation(_))),
+                "{met:?}"
+            );
+        }
+        Ok(())
+    });
+    system.await.expect("each undone alone");
+}
+
+/// One to a row its writer does not read is neither told nor erased, and stands where it is given.
+#[tokio::test]
+async fn a_link_to_a_row_out_of_reach_stands_as_it_was() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    let links = "DELETE FROM post_tag; INSERT INTO post_tag VALUES (100, 1, 1, 1, false, NULL), \
+        (100, 5, 1, 5, false, NULL), (100, 7, 1, 7, false, NULL), (100, 2, 2, 2, false, NULL)";
+    lab.execute(links).await;
+    let synced = unit(lab.pool(), editor(), async {
+        let given = [3, 5].map(|tag| Link::to(tag).set(PostTag::position, tag));
+        Repo::sync(Post::tags, 100, given).await
+    });
+    let synced = synced.await.expect("synced");
+    assert_eq!(
+        (
+            tags(&synced.attached),
+            tags(&synced.updated),
+            tags(&synced.detached)
+        ),
+        (vec![(3, 3)], vec![], vec![(1, 1)])
+    );
+    let left: Vec<i64> = held(&mut lab, 100)
+        .await
+        .iter()
+        .map(|link| link.0)
+        .collect();
+    assert_eq!(left, [2, 3, 5, 7]);
+}
+
+#[tokio::test]
+async fn a_sync_is_held_to_its_writers_grants() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag WHERE post_id = 100; INSERT INTO post_tag VALUES (100, 1, 1, 0, true, NULL), (100, 2, 1, 1, false, NULL)").await;
+    let place = |tag, at| Link::to(tag).set(PostTag::position, at);
+    // It is told of what it may not erase, nor change, and nothing is done.
+    let left = unit(lab.pool(), unpinner(), async {
+        assert!(forbidden(Repo::sync(Post::tags, 100, [place(3, 5)]).await).is_empty());
+        let both = [place(1, 6), place(2, 1)];
+        assert!(forbidden(Repo::sync(Post::tags, 100, both).await).is_empty());
+        Ok(())
+    });
+    left.await.expect("each undone alone");
+    // No grant to make one at all.
+    let reader = For::Caller(ability(|rules| {
+        rules.tenant(1).can(Read, (Post, Tag, PostTag));
+    }));
+    let left = unit(lab.pool(), reader, async {
+        let same = Repo::sync(Post::tags, 100, [place(1, 0), place(2, 1)]).await?;
+        assert!(same.attached.is_empty() && same.updated.is_empty() && same.detached.is_empty());
+        for links in [
+            vec![place(1, 0)],
+            vec![place(1, 0), place(2, 7)],
+            vec![place(1, 0), place(2, 1), place(3, 0)],
+        ] {
+            assert!(forbidden(Repo::sync(Post::tags, 100, links).await).is_empty());
+        }
+        Ok(())
+    });
+    left.await.expect("each undone alone");
+    assert_eq!(
+        held(&mut lab, 100).await,
+        [(1, 0, true, 1, false), (2, 1, false, 1, false)]
+    );
+}
+
+/// Who links a post meanwhile is not waited for: the link stands once the sync reaches it, and says what it gives.
+#[tokio::test]
+async fn a_link_made_meanwhile_says_what_the_sync_does() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(TAGS).await;
+    lab.execute("DELETE FROM post_tag").await;
+    let mut other = lab.session().await;
+    let link = "BEGIN; INSERT INTO post_tag VALUES (100, 1, 1, 0, false, NULL)";
+    crate::lab::run(&mut other, link).await;
+    let sync = async {
+        let given = [2, 1].map(|tag| Link::to(tag).set(PostTag::position, tag * 10));
+        Repo::sync(Post::tags, 100, given).await
+    };
+    let waits = tokio::spawn(unit(lab.pool(), editor(), sync));
+    lab.until_true(WAITS_FOR_A_LOCK).await;
+    crate::lab::run(&mut other, "COMMIT").await;
+    let synced = waits.await.expect("run").expect("synced");
+    assert_eq!(
+        (tags(&synced.attached), tags(&synced.updated)),
+        (vec![(2, 20)], vec![(1, 10)])
+    );
+    assert_eq!(
+        held(&mut lab, 100).await,
+        [(1, 10, false, 1, false), (2, 20, false, 1, false)]
+    );
+}
+
+/// The links of one role, and those keyed by a column of their own, whose pair a deleted one holds too.
+#[tokio::test]
+async fn the_links_a_relation_holds_to_a_value_are_told_from_the_others() {
+    let mut lab = Lab::new().await;
+    lab.execute(PROJECTS).await;
+    lab.execute("INSERT INTO seat VALUES (gen_random_uuid(), 1, 2, 9, now())")
+        .await;
+    let done = unit(lab.pool(), For::Job, async {
+        let projects = Repo::<Project>::unscoped;
+        projects().attach(Project::owners, 1, [1, 2]).await?;
+        projects().attach(Project::guests, 1, [2, 3]).await?;
+        let synced = projects().sync(Project::guests, 1, [3, 4]).await?;
+        let of = |links: &[Membership]| -> Vec<_> {
+            links
+                .iter()
+                .map(|link| (link.person_id, link.role))
+                .collect()
+        };
+        assert_eq!(
+            (of(&synced.attached), of(&synced.detached)),
+            (vec![(4, 2)], vec![(2, 2)])
+        );
+        let owners = Repo::<Membership>::unscoped().filter(Membership::role.eq(1));
+        assert_eq!(owners.count().await?, 2);
+
+        let seats = [Link::to(1).set(Seat::rank, 3), Link::to(2)];
+        projects().attach(Project::seats, 1, seats).await?;
+        let seats = [Link::to(3).set(Seat::rank, 4), Link::to(1)];
+        let synced = projects().sync(Project::seats, 1, seats).await?;
+        let of = |links: &[Seat]| -> Vec<_> {
+            links
+                .iter()
+                .map(|link| (link.person_id, link.rank))
+                .collect()
+        };
+        assert_eq!(
+            (
+                of(&synced.attached),
+                of(&synced.updated),
+                of(&synced.detached)
+            ),
+            (vec![(3, 4)], vec![], vec![(2, 1)])
+        );
+        let gone = Repo::<Person>::unscoped().sync(Person::followers, 1, [1, 5]);
+        assert_eq!(gone.await?.attached.len(), 2);
+        let gone = Repo::<Person>::unscoped()
+            .sync(Person::follows, 1, [5])
+            .await?;
+        assert_eq!((gone.attached.len(), gone.detached.len()), (1, 1));
+        Ok(())
+    });
+    done.await.expect("written");
+    let deleted: Vec<(i64,)> = lab
+        .rows("SELECT rank FROM seat WHERE deleted_at IS NOT NULL")
+        .await;
+    assert_eq!(deleted, [(9,)]);
+    for relation in [Project::late, Project::anyone, Project::guests.limit(1)] {
+        let met = unit(lab.pool(), For::Job, async {
+            Repo::<Project>::unscoped().sync(relation, 1, [3]).await
+        });
+        let said = refused(met.await);
+        assert!(said.ends_with("link by one that asks nothing"), "{said}");
+    }
+}

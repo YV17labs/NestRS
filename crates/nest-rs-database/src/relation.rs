@@ -205,7 +205,7 @@ impl<E, K: RelationKind> Relation<E, K> {
 
     /// What the rows it reaches from each of `E` add up to, as [`count`](Self::count) says which: one
     /// aggregate, which answers what one of a select of them does, `None` for the sum of no row. A
-    /// [`BelongsToMany`](crate::relation_kind::BelongsToMany) adds up its links, and a value of the rows they
+    /// [`BelongsToMany`] adds up its links, and a value of the rows they
     /// reach by the links' own relation, `Post::tags.aggregate(PostTag::tag.select(Tag::votes).max())`.
     ///
     /// ```

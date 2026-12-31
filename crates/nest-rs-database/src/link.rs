@@ -6,6 +6,7 @@ use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::{Node, Op};
 use crate::criteria::Criteria;
+use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::{EntityInfo, KeyValue};
 use crate::expression::Expr;
 use crate::relation::Related;
@@ -144,6 +145,29 @@ impl LinksOf {
         links.into_iter().map(Into::into).map(row).collect()
     }
 
+    /// Why no link is written, where the relation is read alone.
+    pub fn refused(&self) -> Option<EngineError> {
+        let why = self.each.iter().find_map(|(_, value)| value.unwritable())?;
+        Some(EngineError::met(ErrorClass::Unwritable, why))
+    }
+
+    /// That the row each is of is not there, as the key to it says so.
+    pub fn missing(&self) -> Option<EngineError> {
+        let near = self.entity.place(self.row.near);
+        let by = self.entity.relations.iter().find(|by| by.key == near)?;
+        Some(by.missing(self.entity))
+    }
+
+    /// The row each is of.
+    pub fn row(&self) -> Criteria {
+        let mut found = Criteria::new();
+        let id = self.each.iter().map(|(_, id)| id.clone()).next();
+        found
+            .conditions
+            .extend(id.map(|id| holds(self.row.far, id)));
+        found
+    }
+
     /// Those to the rows whose keys are `to`.
     pub fn found(&self, to: Vec<Value>) -> Criteria {
         let mut found = self.of_row();
@@ -157,6 +181,14 @@ impl LinksOf {
         let ends = [&self.row, &self.reached];
         let ends = ends.map(|end| Node::Related(Box::new(end.clone())));
         found.conditions.extend(ends);
+        found
+    }
+
+    /// Each whose row its writer reads, and any to the rows whose keys are `to`.
+    pub fn standing(&self, to: Vec<Value>) -> Criteria {
+        let mut found = self.of_row();
+        let read = Node::Related(Box::new(self.reached.clone()));
+        found.conditions.push(Node::any([read, self.among(to)]));
         found
     }
 

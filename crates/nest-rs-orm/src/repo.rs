@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use nest_rs_authz::{Action, ActionMarker};
 use nest_rs_database::__private::{
     BelongsToMany, Condition, Entity, Granted, Insertable, IntoNewRow, KeyValue, Link, Loadable,
-    Relation, RelationKind, SoftDeletable,
+    Relation, RelationKind, SoftDeletable, Writable,
 };
 
 use crate::error::RepoError;
@@ -17,6 +17,7 @@ use crate::repo_insert_many_or_existing::RepoInsertManyOrExisting;
 use crate::repo_load::RepoLoad;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
+use crate::repo_sync::RepoSync;
 use crate::repo_unscoped::RepoUnscoped;
 use crate::repo_update::RepoUpdate;
 use crate::repo_update_many::RepoUpdateMany;
@@ -178,9 +179,12 @@ impl<E: Entity> Repo<E> {
     /// }
     ///
     /// # async fn file(post: i64, tags: Vec<i64>, old: i64) -> Result<(), RepoError> {
-    /// let links = tags.into_iter().zip(0..).map(|(tag, at)| Link::to(tag).set(PostTag::position, at));
-    /// Repo::attach(Post::tags, post, links).await?;
+    /// Repo::attach(Post::tags, post, [Link::to(old).set(PostTag::position, 9)]).await?;
     /// Repo::detach(Post::tags, post, [old]).await?;
+    /// // Those a form says, in its order, and no other.
+    /// let links = tags.into_iter().zip(0..).map(|(tag, at)| Link::to(tag).set(PostTag::position, at));
+    /// let synced = Repo::sync(Post::tags, post, links).await?;
+    /// println!("{} new, {} gone", synced.attached.len(), synced.detached.len());
     /// # Ok(())
     /// # }
     /// ```
@@ -211,6 +215,27 @@ impl<E: Entity> Repo<E> {
             RepoDeletion::Erase,
             found,
         )
+    }
+
+    /// Make `links` those by which `relation` reaches rows from the one whose key is `id`: those left out are
+    /// erased, those that say something else changed, and those that do not stand yet made.
+    ///
+    /// It is whole or not at all, and two of one row run one after the other. What a [`Link`] does not say
+    /// stands as it was; given again, it writes nothing. A link its caller may not read, or to a row they may
+    /// not, is neither touched nor told; one they may read, and not erase or change, is a
+    /// [`RepoError::Forbidden`]. `relation` is one that [`attach`](Self::attach) writes through, and a
+    /// refusal is of the link at its place among those given.
+    pub fn sync<T: Entity, L: Writable>(
+        relation: Relation<E, BelongsToMany<T, L>>,
+        id: E::Key,
+        links: impl IntoIterator<Item = impl Into<Link<T::Key, L>>>,
+    ) -> RepoSync<E, L>
+    where
+        E: Writable,
+    {
+        let of = relation.links_of(id);
+        let links = of.given(links);
+        RepoSync::new(RepoScope::Caller(Action::Create), of, links)
     }
 
     /// The row whose key is `id`, for its caller to change where they may.

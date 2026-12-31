@@ -1,16 +1,18 @@
 //! [`Changeset`] — what a write sets.
 
 use std::collections::BTreeSet;
+use std::slice;
 
 use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::comparison::list;
-use crate::engine_error::EngineError;
+use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::expression::Expr;
 use crate::field::Field;
 use crate::insertable::Insertable;
+use crate::key::Key;
 use crate::minted::Minted;
 use crate::settable::{Kept, Settable};
 use crate::sql::operator;
@@ -191,6 +193,35 @@ impl Changeset {
             ..filled
         }));
         self
+    }
+
+    /// What it says of all but `columns`.
+    pub fn without(mut self, columns: &[ColumnName]) -> Self {
+        self.changes
+            .retain(|change| !columns.contains(&change.column));
+        self
+    }
+
+    /// Whether it changes a row of `entity` that holds `held`, column by column: what is computed of it may.
+    pub fn changes(&self, entity: &EntityInfo, held: &[Value]) -> bool {
+        let alike =
+            |one: &Value, other: &Value| Key(slice::from_ref(one)) == Key(slice::from_ref(other));
+        let stands = |change: &Change| match (&change.to, held.get(entity.place(change.column))) {
+            (Expr::Value(to), Some(held)) => change.keys.is_empty() && alike(to, held),
+            _ => false,
+        };
+        !self.changes.iter().all(stands)
+    }
+
+    /// Why it is written to no row of `entity`, where it gives a column a value none holds.
+    pub fn refused(&self, entity: &EntityInfo) -> Option<EngineError> {
+        self.changes.iter().find_map(|change| {
+            let Expr::Value(value) = &change.to else {
+                return None;
+            };
+            let met = EngineError::met(ErrorClass::Unwritable, value.unwritable()?);
+            Some(entity.unwritten(entity.place(change.column), &met))
+        })
     }
 
     /// That each column of `entity` it sets whole to a value holds it as it is: the database rounds a

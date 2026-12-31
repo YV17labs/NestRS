@@ -151,6 +151,12 @@ impl EntityInfo {
         })
     }
 
+    /// That a write of the column at `place` met `met`.
+    pub(crate) fn unwritten(&self, place: usize, met: &EngineError) -> EngineError {
+        let said = format!("`{}` is not written: {met}", self.field(place));
+        EngineError::met(met.class(), said)
+    }
+
     /// That several of its rows hold what one alone is found by: never what they hold.
     pub(crate) fn several(&self) -> EngineError {
         let said = format!(

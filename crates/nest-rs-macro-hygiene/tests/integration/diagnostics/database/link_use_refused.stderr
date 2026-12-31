@@ -251,3 +251,27 @@ note: required by a bound in `nest_rs_orm::__private::Repo::<E>::detach`
 ...
    |         to: impl IntoIterator<Item = T::Key>,
    |                               ^^^^^^^^^^^^^ required by this bound in `Repo::<E>::detach`
+
+error[E0277]: the trait bound `nest_rs::database::__private::Link<i64, PostTag>: From<nest_rs::database::__private::Link<{integer}, Tag, _>>` is not satisfied
+  --> tests/integration/diagnostics/database/link_use_refused.rs:57:5
+   |
+57 |     Repo::sync(Post::tags, 1, [Link::to(1).set(Tag::name, "rust")]).await?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `From<nest_rs::database::__private::Link<{integer}, Tag, _>>` is not implemented for `nest_rs::database::__private::Link<i64, PostTag>`
+      but trait `From<i64>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/link.rs
+   |
+   | impl<K: Ordered, L, W> From<K> for Link<K, L, W> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `i64`, found `nest_rs::database::__private::Link<{integer}, Tag, _>`
+   = note: required for `nest_rs::database::__private::Link<{integer}, Tag, _>` to implement `Into<nest_rs::database::__private::Link<i64, PostTag>>`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::sync`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn sync<T: Entity, L: Writable>(
+...
+   |         links: impl IntoIterator<Item = impl Into<Link<T::Key, L>>>,
+   |                                              ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::sync`

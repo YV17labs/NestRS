@@ -19,6 +19,8 @@ use crate::repo_write::{RepoWrite, unfound};
 pub(crate) enum RepoDeletion {
     /// They are gone, those deleted already among them.
     Erase,
+    /// They are gone, and one deleted already is left.
+    EraseLive,
     /// They stay, deleted since an instant.
     Stamp,
     /// They were deleted, and are live again.
@@ -37,6 +39,7 @@ impl RepoDeletion {
     ) -> Statement {
         match self {
             Self::Erase => Statement::delete(entity, reached.with_deleted(), asked),
+            Self::EraseLive => Statement::delete(entity, reached, asked),
             Self::Stamp => Statement::soft_delete(entity, reached, asked, at, &pointing_to(entity)),
             Self::Restore => {
                 let reached = reached.deleted_alone();
@@ -56,7 +59,7 @@ impl RepoDeletion {
         let at = Timestamp::now();
         let first = self.statement(entity, reached, asked, at);
         match self {
-            Self::Erase => Ok(lease.run(&first).await?),
+            Self::Erase | Self::EraseLive => Ok(lease.run(&first).await?),
             Self::Stamp => Walk { lease, at }.stamp(entity, first).await,
             Self::Restore => Walk { lease, at }.restore(entity, first).await,
         }
@@ -88,8 +91,10 @@ impl RepoDeletion {
         let work = async |lease: &mut Lease| {
             let done = self.run(lease, entity, reached.clone(), asked.clone());
             let stands = match (self, done.await?) {
-                (Self::Erase, 0) => return Err(unfound(lease, scope, entity, asked).await),
-                (Self::Erase | Self::Stamp, 1) => return Ok(None),
+                (Self::Erase | Self::EraseLive, 0) => {
+                    return Err(unfound(lease, scope, entity, asked).await);
+                }
+                (Self::Erase | Self::EraseLive | Self::Stamp, 1) => return Ok(None),
                 // One found live since then was not theirs to delete.
                 (Self::Stamp, 0) => reached.deleted_alone(),
                 (Self::Restore, 0) => reached,

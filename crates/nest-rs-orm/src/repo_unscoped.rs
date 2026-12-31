@@ -21,6 +21,7 @@ use crate::repo_load::RepoLoad;
 use crate::repo_lock::RepoLock;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
+use crate::repo_sync::RepoSync;
 use crate::repo_union::{RepoUnion, UnionSide};
 use crate::repo_update::RepoUpdate;
 use crate::repo_update_many::RepoUpdateMany;
@@ -216,6 +217,24 @@ impl<E: Entity> RepoUnscoped<E> {
         let to = to.into_iter().flat_map(KeyValue::into_values).collect();
         let found = relation.links_of(id).found_between(to);
         RepoDeleteMany::of(EVERYONE, RepoDeletion::Erase, found)
+    }
+
+    /// Make `links` those by which `relation` reaches rows from the one whose key is `id`: those left out are
+    /// erased, those that say something else changed, and those that do not stand yet made.
+    ///
+    /// The rest is as [`Repo::sync`](crate::repo::Repo::sync) says.
+    pub fn sync<T: Entity, L: Writable>(
+        self,
+        relation: Relation<E, BelongsToMany<T, L>>,
+        id: E::Key,
+        links: impl IntoIterator<Item = impl Into<Link<T::Key, L, ()>>>,
+    ) -> RepoSync<E, L>
+    where
+        E: Writable,
+    {
+        let of = relation.links_of(id);
+        let links = of.given(links);
+        RepoSync::new(EVERYONE, of, links)
     }
 
     /// The live row whose key is `id`, to change.

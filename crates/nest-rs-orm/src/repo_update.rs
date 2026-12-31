@@ -66,7 +66,7 @@ impl<E: Entity> RepoUpdate<E> {
 }
 
 impl<E: Entity, S> RepoUpdate<E, S> {
-    fn of(scope: RepoScope, asked: Criteria, changes: Changeset) -> Self {
+    pub(crate) fn of(scope: RepoScope, asked: Criteria, changes: Changeset) -> Self {
         Self {
             scope,
             asked,

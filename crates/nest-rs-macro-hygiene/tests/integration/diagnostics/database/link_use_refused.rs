@@ -54,6 +54,7 @@ async fn refused(tag: Tag, ids: Vec<i64>) -> Result<(), RepoError> {
     Repo::attach(Post::tags, 1, ["rust"]).await?;
     Repo::attach(Post::tags, 1, &ids).await?;
     Repo::detach(Post::tags, 1, [Link::to(1)]).await?;
+    Repo::sync(Post::tags, 1, [Link::to(1).set(Tag::name, "rust")]).await?;
     Ok(())
 }
 

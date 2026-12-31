@@ -50,6 +50,7 @@ mod repo_load;
 mod repo_lock;
 mod repo_scope;
 mod repo_select;
+mod repo_sync;
 mod repo_union;
 mod repo_update;
 mod retry;

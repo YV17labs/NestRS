@@ -134,6 +134,14 @@ impl RepoError {
         self
     }
 
+    /// The same, of the one that stood at `places` in the list its call was given.
+    pub(crate) fn of_row_among(mut self, places: &[usize]) -> Self {
+        if let Some(row) = self.row() {
+            *row = row.and_then(|place| places.get(place).copied());
+        }
+        self
+    }
+
     fn row(&mut self) -> Option<&mut Option<usize>> {
         Some(match self {
             Self::Forbidden { row, .. } | Self::UnknownReference { row, .. } => row,

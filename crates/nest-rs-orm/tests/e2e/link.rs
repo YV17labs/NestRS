@@ -39,6 +39,13 @@ pub(crate) async fn held(lab: &mut Lab, post: i64) -> Vec<(i64, i64, bool, i64, 
     .await
 }
 
+pub(crate) fn tags(links: &[PostTag]) -> Vec<(i64, i64)> {
+    links
+        .iter()
+        .map(|link| (link.tag_id, link.position))
+        .collect()
+}
+
 pub(crate) fn refused<T>(answer: Result<T, Failed>) -> String {
     match answer.map(drop) {
         Err(Failed::Repo(met)) => met.to_string(),

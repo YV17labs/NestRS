@@ -1103,6 +1103,109 @@ async fn a_generated_column_that_fails_on_a_row_its_caller_may_not_reach_fails_n
     assert_eq!(asked.await.expect("answers"), (4, 1));
 }
 
+/// Another reading of `comment`, on a post that weighs what the server computes.
+#[expect(dead_code, reason = "a few of its fields are asked of")]
+#[entity(table = "comment")]
+struct Noted {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    post_id: i64,
+    #[relation(on_delete = cascade)]
+    post: BelongsTo<Weighed>,
+    reply_to: Option<i64>,
+    #[relation(key = reply_to, on_delete = cascade)]
+    replied: BelongsTo<Noted>,
+    deleted_at: Option<Timestamp>,
+}
+
+/// Joined to another, a row is computed before what holds it to its reader is asked.
+#[tokio::test]
+async fn a_generated_column_fails_no_row_read_beside_another() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "ALTER TABLE post ADD weight bigint
+             GENERATED ALWAYS AS (coalesce(1 / ((id - 130) * (id - 131)), 0)) VIRTUAL;
+         INSERT INTO author (id, org_id, name) SELECT id, 1 + id % 2, 'one'
+             FROM generate_series(1000, 1099) AS id;
+         INSERT INTO post (id, org_id, author_id, slug, title, created_at, updated_at)
+             SELECT id, 1, 1000 + id % 100, id, 'One', now(), now()
+             FROM generate_series(1000, 1999) AS id;
+         INSERT INTO comment (id, org_id, post_id, reply_to, body)
+             SELECT id, 1, id / 10, nullif(id - 10, 9990), 'one'
+             FROM generate_series(10000, 19999, 10) AS id;
+         ANALYZE",
+    )
+    .await;
+    let by_relation = || Weighed::author.has(Author::org_id.eq(1));
+    let by_select = || {
+        let ours = Repo::<Author>::unscoped().filter(Author::org_id.eq(1));
+        Weighed::author_id.is_in(ours.select(Author::id))
+    };
+    let policies: [&dyn Fn() -> Condition<Weighed>; 2] = [&by_relation, &by_select];
+    let mut failed = Vec::new();
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for (asks, when) in policies.iter().enumerate() {
+            let own = || {
+                For::Caller(ability(|rules| {
+                    rules.can(Read, (Author, Noted));
+                    rules.can((Read, Update), Weighed).when(when());
+                }))
+            };
+            let notes = || Repo::<Noted>::scoped(Read);
+            let posts = || Repo::<Weighed>::scoped(Read);
+            let ways: Vec<(&str, Asking)> = vec![
+                ("beside", all_of(notes().with(Noted::post))),
+                (
+                    "beside one beside",
+                    all_of(notes().with(Noted::replied.with(Noted::post))),
+                ),
+                (
+                    "beside a value",
+                    all_of(notes().select(Noted::id).with(Noted::post)),
+                ),
+                (
+                    "beside one locked",
+                    sent(notes().with(Noted::post).for_update().all()),
+                ),
+                (
+                    "for rows read",
+                    Box::pin(async move {
+                        let read = notes().all().await?;
+                        Repo::<Noted>::load(read, Noted::post).await.map(drop)
+                    }),
+                ),
+                (
+                    "a side of a union",
+                    sent(posts().union(posts()).order_by(Weighed::weight.asc()).all()),
+                ),
+                ("locked", sent(posts().for_update().all())),
+                (
+                    "written",
+                    sent(Repo::<Weighed>::update(110).set(Weighed::title, "New")),
+                ),
+            ];
+            for (said, way) in ways {
+                let read = unit(lab.pool(), own(), way).await;
+                if let Err(why) = read {
+                    failed.push(format!("{plan}: {asks}: {said}: {why:?}"));
+                }
+            }
+        }
+        // Whoever reads, a row no one asked for.
+        let read = unit(lab.pool(), For::Job, async {
+            let others = Noted::post.filter(Weighed::author_id.ne(3));
+            Repo::<Noted>::unscoped().with(others).all().await
+        });
+        match read.await {
+            Ok(read) => assert!(read.iter().any(|(_, post)| post.is_some())),
+            Err(why) => failed.push(format!("{plan}: everyone's: {why:?}")),
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// The server puts the rows of a table in an order before it joins them, where it finds that cheap.
 #[tokio::test]
 async fn a_row_its_caller_may_not_reach_fails_no_order_they_ask() {

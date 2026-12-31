@@ -10,7 +10,7 @@ use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
 use crate::criteria::Criteria;
 use crate::declared::Declared;
-use crate::entity::{Entity, EntityInfo};
+use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
 use crate::relation_kind::{RelationKind, ToMany};
@@ -306,6 +306,17 @@ impl Related {
         columns.add(target, *far);
         asked.asks(target, columns);
         test.iter().for_each(|test| test.asks(target, columns));
+    }
+
+    /// Whether a statement of its own reads them beside a row: a list, or the first of one, would
+    /// answer it once for each. Nor is one joined that its table does not keep whole: the server
+    /// computes the rest before it asks who may read it.
+    pub(crate) fn is_apart(&self) -> bool {
+        let computed = |column: &ColumnInfo| !column.stored;
+        self.many
+            || self.asked.is_ordered()
+            || self.asked.is_of_each_key()
+            || (self.target)().columns.iter().any(computed)
     }
 
     /// Whether asking them of a row may fail.

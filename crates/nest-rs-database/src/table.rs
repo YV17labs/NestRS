@@ -363,8 +363,7 @@ fn selecting(
 }
 
 /// Write `members` of the row read here, one of `entity` whose values start at `from` where all are
-/// answered. Name in `joins` those they join to it, and say what they read apart for it: a list, or
-/// the first of one, would answer a row once for each it reaches.
+/// answered. Name in `joins` those they join to it, and say what they read apart for it.
 fn beside(
     (entity, from): (&'static EntityInfo, Option<usize>),
     members: Vec<Member>,
@@ -379,8 +378,7 @@ fn beside(
             }
             Member::Related(related) => *related,
         };
-        let asked = &mut related.asked;
-        if related.many || asked.is_ordered() || asked.is_of_each_key() || sql.locks() {
+        if related.is_apart() || sql.locks() {
             let near = entity.place(related.near);
             match from {
                 Some(from) => sql.reads_apart(from + near, false, related),
@@ -393,7 +391,7 @@ fn beside(
             }
             continue;
         }
-        let (target, within) = ((related.target)(), mem::take(&mut asked.members));
+        let (target, within) = ((related.target)(), mem::take(&mut related.asked.members));
         let (near, row) = (sql.row(), sql.another());
         joins.push(Join {
             related,

@@ -19,9 +19,10 @@ rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is
   the select's own action. `with_tombstones` widens the rows of the select and nothing a relation
   reaches: an opening is a visible line, for the table it names. `with`, `load`, `has`, `exists` and
   `.of` answer alike.
-- The row a key finds is joined. Any other member costs one statement, however many rows there
-  are, and none where no row holds a key or no rule opens its entity. `load` sends that same
-  statement for rows already held.
+- The row a key finds is joined, unless its entity has a virtual column: the server computes one before
+  it asks whether the row may be read, and fails on a hidden one. Any other member costs one statement,
+  however many rows there are, and none where no row holds a key or no rule opens its entity. `load` sends
+  that same statement for rows already held.
 - A row joined beneath another is joined where that one is there, and the statement says so:
   Postgres 18 before 18.7 may answer it beneath one left out (`.claude/upstream/postgresql.md`).
 - A bound is each parent's own, counted on the rows its caller may read. Without one, every row is

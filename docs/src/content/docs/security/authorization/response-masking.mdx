@@ -104,7 +104,7 @@ matches, the row keeps the columns every undecided one permits.
 
 A row `Repo` did not ask about counts as admitted:
 
-- one a creation inserted, `#[crud]`'s included, its values the server filled with it;
+- one a creation inserted, `#[crud]`'s included, the values the server filled included;
 - one of `Repo::unscoped`, `unscoped_by_id`, `insert_unscoped` or
   `insert_unscoped_or_existing`, the existing one included;
 - one you built, or kept from another request;
@@ -125,6 +125,9 @@ async fn create(&self, input: CreatePaper) -> Result<paper::Model, RepoError> {
         .ok_or(RepoError::NotFound)
 }
 ```
+
+A row its caller may not read then answers `404` and is not kept. To keep it, create it in a
+route of your own that answers no row, under `#[http_code(204)]`.
 
 What the database refused holds for the row, not for a copy of it, until `Repo` reads or
 writes it again:
@@ -149,12 +152,12 @@ one to write as a relation.
 A row the caller's grants refuse never ships as an empty object: in a GraphQL
 mutation's reply it answers its key alone, which names the row the write wrote, and
 refuses every other column `FORBIDDEN`; on any other operation it refuses every
-column, its key included; and elsewhere the reply is refused `403` — a write-only
-caller's write answers its key on GraphQL and nothing on HTTP. On HTTP the refusal
-undoes the write, unless the route sets the status itself: under `Created`,
-`#[http_code]` or a `(StatusCode, Json)`, the reply keeps that status, the refusal as its
-body, and the write stands. A list a body built by hand holding such a row fails the whole reply closed; a `Repo` read never hands
-it one.
+column, its key included; and elsewhere the reply is refused, `403` on HTTP and
+`FORBIDDEN` on the other edges — a write-only caller's write answers its key on GraphQL
+and nothing on HTTP. The refusal undoes the write, unless an HTTP route sets the status
+itself: under `Created`, `#[http_code]` or a `(StatusCode, Json)`, the reply keeps that
+status, the refusal as its body, and the write stands. A list a body built by hand
+holding such a row fails the whole reply closed; a `Repo` read never hands it one.
 
 ## A row answers the caller who judged it
 

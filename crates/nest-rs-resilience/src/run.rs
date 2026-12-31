@@ -698,7 +698,11 @@ impl<'p> Run<'p> {
         let (polled, unseen) = watched(|| match poll() {
             // Past its bound, a call that waits for nothing but the work a commit of its own
             // released has its answer: it is polled once more, for that alone.
-            Poll::Ready(Err(Unanswered::Elapsed(_))) => giving_up(&mut poll),
+            Poll::Ready(Err(elapsed @ Unanswered::Elapsed(_))) => match giving_up(&mut poll) {
+                // Tokio's timers wait too, once a call spent its task's budget.
+                Poll::Pending => Poll::Ready(Err(elapsed)),
+                answered => answered,
+            },
             polled => polled,
         });
         *this.in_doubt |= unseen != Unseen::Nothing;
@@ -3959,6 +3963,64 @@ mod tests {
             error_of(&lines, crate::teller::MOVED).as_deref(),
             Some(PANICKED)
         );
+    }
+
+    /// Tokio makes a task that never waits yield, its timers with it: a call spending all its turns
+    /// has its bound all the same.
+    #[tokio::test]
+    async fn a_call_that_never_waits_is_given_up_at_its_bound() {
+        use tokio::io::AsyncReadExt as _;
+
+        /// What a call has more of each time it asks.
+        #[derive(Clone, Copy, Debug)]
+        enum Ready {
+            Budget,
+            Stream,
+            Channel,
+            Permit,
+        }
+
+        let timeout = Duration::from_millis(50);
+        let policy = policy(ResilienceConfig {
+            timeout,
+            breaker_window: None,
+            ..ResilienceConfig::default()
+        });
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let at = listener.local_addr().expect("it is bound");
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            let (mut client, _) = listener.accept()?;
+            // Until the call that reads it is dropped.
+            while client.write_all(&[0; 1 << 16]).is_ok() {}
+            std::io::Result::Ok(())
+        });
+        let mut stream = tokio::net::TcpStream::connect(at)
+            .await
+            .expect("it listens");
+        let (sender, mut full) = tokio::sync::mpsc::channel(1);
+        let permits = tokio::sync::Semaphore::new(1);
+        for ready in [Ready::Budget, Ready::Stream, Ready::Channel, Ready::Permit] {
+            let call = async || {
+                loop {
+                    match ready {
+                        Ready::Budget => tokio::task::coop::consume_budget().await,
+                        Ready::Stream => drop(stream.read_u8().await.expect("it has more")),
+                        Ready::Channel => {
+                            sender.try_send(()).expect("it has room");
+                            full.recv().await.expect("it is full");
+                        }
+                        Ready::Permit => drop(permits.acquire().await.expect("it is open")),
+                    }
+                    if false {
+                        return Ok::<(), Refused>(());
+                    }
+                }
+            };
+            let ran = tokio::time::timeout(Duration::from_secs(5), policy.run(call)).await;
+            let cut = ran.expect("its policy cuts it");
+            assert!(timed_out_at(&cut, timeout), "{ready:?}: {cut:?}");
+        }
     }
 
     /// An answer that comes in the very poll its bound is due is the answer,

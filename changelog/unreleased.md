@@ -1881,6 +1881,9 @@ A developer runs it on their own machine, like every other provider
 - A commit in doubt inside a unit on the pool files one `error` line, where the unit repeated
   the commit's own. A dead-lettered job's says `its commit was not confirmed`, where `did not
   answer in time` was untrue of a connection lost at once. Also fixed on 7.x after 7.2.0.
+- Under timeouts shorter than a dial, the pool of our own ORM fills: a dial goes on for the pool
+  one second after its caller is cut, where each caller dialled again and left nothing. What
+  refuses a dial nobody waits for is said at `warn`. SeaORM's pool is sqlx's, and is as it was.
 - What a factory opened closes before all it declared it reads, and what a listed provider
   opened before all it injects, whatever the order of `imports`: a client could find its pool
   closed.

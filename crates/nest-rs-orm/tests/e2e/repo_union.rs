@@ -282,7 +282,6 @@ async fn an_order_of_whole_rows_is_asked_of_each_caller() {
 
 /// Another reading of `post`, with every kind of column one answers.
 #[entity(table = "post")]
-#[expect(dead_code, reason = "each is read by its `Debug`")]
 struct Heavy {
     id: i64,
     #[column(tenant)]
@@ -365,7 +364,6 @@ async fn a_page_of_whole_rows_is_one_of_them_all() {
 }
 
 /// One whose titles the database sorts by their bytes.
-#[expect(dead_code, reason = "its columns are what is asked")]
 #[entity]
 struct Song {
     id: i64,
@@ -373,7 +371,6 @@ struct Song {
 }
 
 /// One whose names it sorts as it does any text.
-#[expect(dead_code, reason = "its columns are what is asked")]
 #[entity]
 struct Film {
     id: i64,

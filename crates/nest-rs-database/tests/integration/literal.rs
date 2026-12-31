@@ -6,7 +6,6 @@ use nest_rs_database::__private::{Expression, SqlType, Value};
 use nest_rs_orm::__private::{Repo, unqualified};
 use nest_rs_orm_macros::{condition, entity, expression};
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Post {
     id: i64,

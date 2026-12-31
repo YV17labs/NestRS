@@ -60,6 +60,12 @@ error[E0599]: no associated function or constant named `written_by` found for st
 ...
 76 | pub struct Credit {
    | ----------------- associated function or constant `written_by` not found for this struct
+   |
+help: there is a method `write` with a similar name
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   |     fn write(&self, row: &mut Changeset);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0277]: this key holds a `std::string::String`, and the row it points to is found by a `i64`
   --> tests/integration/diagnostics/database/link_declaration_refused.rs:49:33

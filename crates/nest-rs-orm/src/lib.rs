@@ -81,14 +81,19 @@ pub mod __private {
     pub use crate::retry::retry_on_conflict;
     pub use crate::scratch_database::ScratchDatabase;
     #[cfg(feature = "seed")]
-    pub use crate::seed::{LinkedSeeder, Seeder, run_seed, seed};
+    pub use crate::seed::{
+        Definition, Factory, FactorySettable, Fake, Graph, LinkedSeeder, Making, Parents, Seeder,
+        Told, define, make, make_one, run_seed, seed,
+    };
     pub use crate::slug::resolve_unique_slug;
     pub use crate::synced::Synced;
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
+    #[cfg(feature = "seed")]
+    pub use futures_util::future::BoxFuture;
     pub use nest_rs_database::__private::{RowCondition, RowCount};
     pub use nest_rs_orm_macros::migrations;
     #[cfg(feature = "seed")]
-    pub use nest_rs_orm_macros::seeder;
+    pub use nest_rs_orm_macros::{factory, seeder};
 }

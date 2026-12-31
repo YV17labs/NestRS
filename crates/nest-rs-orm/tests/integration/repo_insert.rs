@@ -25,7 +25,6 @@ fn new() -> NewPost {
     }
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Ticket {
     id: i64,
@@ -343,7 +342,6 @@ struct Origin {
 
 const SKU: u32 = 4 + 4;
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Product {
     id: i64,
@@ -531,7 +529,6 @@ async fn what_the_database_computes_is_sent() {
 }
 
 /// A crate of one region, whose state no insert says and does not fit.
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Pallet {
     id: i64,

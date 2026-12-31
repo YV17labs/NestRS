@@ -7,13 +7,11 @@ use nest_rs_database::__private::{
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Author {
     id: Uuid,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Essay {
     id: Uuid,
@@ -27,7 +25,6 @@ struct Essay {
 }
 
 /// It reads the rows of [`Essay`] too, by a column of its own and by the same key.
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "essay")]
 struct Preview {
     #[column(key)]
@@ -37,7 +34,6 @@ struct Preview {
 }
 
 /// Its unique index finds the ratings of an author too.
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(unique(author_id, score))]
 struct Rating {
     id: Uuid,

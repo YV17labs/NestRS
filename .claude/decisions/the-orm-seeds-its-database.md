@@ -5,7 +5,10 @@
 a test's own database. Security decided what is asked before it writes, correctness what a run that
 fails leaves, elegance how little is written. No app is handed any of it yet.
 
-The rustdoc of `seed`, of `Seeder` and of `TestDatabase::seed` says what each does.
+The rows it makes up are its factories': `#[factory(Post, author = UserFactory)]` makes valid ones from
+one `definition`, with the parents they need, in one tenant, in a seeder and in a test.
+
+The rustdoc of `seed`, `Seeder`, `TestDatabase::seed`, `#[factory]` and `Fake` says what each does.
 
 **What it guarantees** (`nest-rs-orm/src/seed/`):
 
@@ -38,8 +41,32 @@ The rustdoc of `seed`, of `Seeder` and of `TestDatabase::seed` says what each do
   `USAGE, SELECT`, the usual grant, may count and not set: it counts as far as a million, half a second,
   and past it a `warn` names the table, whose counter meets the key after as many rows.
 
+**What a factory guarantees** (`made` runs through `told.rs`, `making.rs` and `graph.rs` there):
+
+- **A definition answers a `New…`**, so a new required column stops the factory's file from compiling.
+- **The same names make the same rows.** A row comes from SHA-256 of who makes it, the seeder or the test
+  running, its table, the number of the call and its place, never from a counter of the process: a test
+  replays alone what it did in the suite, and a seeder finds its rows again. Raising a count adds rows
+  and moves none; `past_days` alone counts back from now.
+- **One tenant a call**, parents included, which Laravel leaves to chance. What was given says it, a key
+  before a new row; it is compared before anything is made, and each row again once `.each` has spoken.
+- **A seeder's factory finds its unique key itself**: the row's key where each says it whole, else the
+  first `unique` each says with no null. One named as a parent has no place to say `.or_existing(…)`.
+  Where neither is said it is refused, since each run would add the rows once more. A row met is refused
+  where it holds another tenant, parent or unique column than its call was told: a loop over users that
+  gained one would otherwise answer each the posts of the one before. Any parent of an `.among` will do,
+  since a user who signs up moves the turn of all.
+- **It is always unscoped**, and says so nowhere: it is no caller. What a role may create is proved
+  through the service.
+- **Nothing made up reaches anyone.** `Fake` is ours over the crate `fake`, whose types appear nowhere,
+  since it breaks yearly. Its telephones could be someone's, so ours are written here.
+- **Factories are behind the feature `seed`**, which a serving binary built by itself does not turn on, and
+  which `cargo build --workspace` turns on for all. A factory called in a handler writes, no grant asked.
+
 **Refused:**
 
+- **A parent for every relation, unasked.** The attribute names those a row cannot be without; an
+  optional one is a state, `self.set(Post::editor, UserFactory::new())`.
 - **`#[seeder(after = …)]`.** The module's list says the order, as it does of listeners: a second place
   could contradict the first.
 - **One named running alone**, as Laravel's `--class` does, over parents that may not be there. The ones
@@ -60,5 +87,16 @@ The rustdoc of `seed`, of `Seeder` and of `TestDatabase::seed` says what each do
 - A sequence no column owns, and one two tables count by: `Seeder` lists what is left alone, and giving
   no key of such a table by hand closes it.
 - MariaDB's counter goes on by itself (`ROADMAP.md`, item 12), so the statement is PostgreSQL's alone.
-- Made-up rows are the factories', which come next, and the CLI's `db seed` and `g seeder` come with
-  the first app handed the ORM (`ROADMAP.md`, item 11).
+- A factory's call added before another of the same table gives new keys to that one's rows: add it
+  after, or start again with `migrate fresh`. Two calls at once are numbered as they are polled, and one
+  in a task the test spawned counts from none, under the runtime's name.
+- A row whose code changed stays as a run before wrote it, and one deleted since fails the seeder. So
+  does one the app changed in a column its call sets, or whose parent an `on_delete = set_null` emptied.
+- Rows found by a pair, as a link is, may gain some once a list of `.among` grew.
+- A page of no org written by a user of one is not a factory's to make: `NewPage { … }` is.
+- A factory makes no children with their parent, nothing after a row, and no row it does not insert: the
+  children take it by `.set(Post::author, &user)` or `.among`, and `NewPost { … }` is the last.
+- A new version of the crate `fake` may change a value, never a `Uuid` key; where the database counts the
+  key, the rows found by a `unique` are written again if that value changed. It speaks English alone.
+- The CLI's `db seed`, `g seeder` and `g factory` come with the first app handed the ORM (`ROADMAP.md`,
+  item 11).

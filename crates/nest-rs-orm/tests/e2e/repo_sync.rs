@@ -622,20 +622,12 @@ struct Reader {
     books: BelongsToMany<Book, Loan>,
 }
 
-#[expect(
-    dead_code,
-    reason = "a row is read whole, and no test looks at all of it"
-)]
 #[entity]
 struct Book {
     id: i64,
 }
 
 /// A link that holds a column of each type.
-#[expect(
-    dead_code,
-    reason = "a row is read whole, and no test looks at all of it"
-)]
 #[entity]
 struct Loan {
     #[column(key)]

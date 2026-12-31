@@ -4,7 +4,6 @@ use nest_rs_database::__private::{Entity, SqlType, Value};
 use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Post {
     id: i64,
@@ -12,7 +11,6 @@ struct Post {
     votes: Option<i64>,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct PostTag {
     #[column(key)]

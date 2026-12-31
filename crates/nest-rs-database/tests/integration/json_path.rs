@@ -8,7 +8,6 @@ use nest_rs_orm::__private::{Repo, unqualified};
 use nest_rs_orm_macros::{column_type, condition, entity};
 use serde::{Deserialize, Serialize};
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct User {
     id: i64,
@@ -191,7 +190,6 @@ impl From<Json<Webhook>> for Hook {
     }
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Account {
     id: i64,

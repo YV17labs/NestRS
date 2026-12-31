@@ -399,10 +399,6 @@ struct Course {
     students: BelongsToMany<Person, Enrollment>,
 }
 
-#[expect(
-    dead_code,
-    reason = "a row is read whole, and no test looks at all of it"
-)]
 #[entity]
 struct Enrollment {
     id: i64,

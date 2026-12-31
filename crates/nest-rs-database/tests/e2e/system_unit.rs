@@ -14,10 +14,6 @@ use tokio::sync::Notify;
 
 use crate::harness::{LONG, boot, holding};
 
-#[expect(
-    dead_code,
-    reason = "a row is read whole, and no test looks at its key"
-)]
 #[entity]
 struct Filing {
     id: i64,

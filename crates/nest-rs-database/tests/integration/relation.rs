@@ -9,7 +9,6 @@ use nest_rs_database::__private::{
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(unique(org_id, slug), index(org_id, votes), index(votes, org_id))]
 struct Post {
     id: i64,
@@ -29,7 +28,6 @@ struct Post {
     cover: BelongsTo<Cover>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct User {
     id: i64,
@@ -38,7 +36,6 @@ struct User {
     pinned: BelongsTo<Post>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Cover {
     id: i64,
@@ -84,7 +81,6 @@ fn a_relation_says_its_key_its_target_and_what_a_delete_does() {
     assert!(std::ptr::eq((user.relations[0].target)(), post));
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Review {
     id: i64,
@@ -108,7 +104,6 @@ fn a_key_finds_the_column_its_relation_names_and_else_the_key() {
     );
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Portrait {
     id: i64,
@@ -148,7 +143,6 @@ struct Seller {
     badge: HasOne<Badge>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Offer {
     id: i64,
@@ -159,7 +153,6 @@ struct Offer {
     deleted_at: Option<Timestamp>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Badge {
     id: i64,
@@ -281,7 +274,6 @@ fn a_rule_that_asks_for_the_rows_a_relation_chooses_is_refused_unsent() {
     assert!(asking(!chosen()).starts_with("NOT (EXISTS (SELECT 1 FROM (SELECT "));
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Bid {
     id: i64,
@@ -332,7 +324,6 @@ struct Room {
     doors: HasMany<Door>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Door {
     id: i64,
@@ -354,14 +345,12 @@ fn a_relation_whose_declaration_asks_itself_is_refused_unsent() {
     }
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Shop {
     id: i64,
     code: String,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Till {
     id: i64,

@@ -51,6 +51,7 @@ fn entities(count: usize) -> Vec<&'static EntityInfo> {
         let name = Box::leak(format!("t{at}").into_boxed_str());
         let index = |columns, unique| IndexInfo { columns, unique };
         let relation = RelationInfo {
+            name: "by",
             key: 1,
             target: TARGETS[at % TARGETS.len()],
             to: None,

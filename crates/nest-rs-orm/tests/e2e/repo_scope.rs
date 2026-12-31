@@ -1361,7 +1361,6 @@ async fn a_row_its_caller_may_not_reach_fails_no_select_they_ask() {
 }
 
 /// Another reading of `post`, with what the server computes as it reads a row.
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 #[entity(table = "post")]
 struct Weighed {
     id: i64,
@@ -1398,7 +1397,6 @@ async fn a_generated_column_that_fails_on_a_row_its_caller_may_not_reach_fails_n
 }
 
 /// Another reading of `comment`, on a post that weighs what the server computes.
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 #[entity(table = "comment")]
 struct Noted {
     id: i64,
@@ -1550,7 +1548,6 @@ async fn a_generated_column_fails_no_row_read_beside_another() {
 }
 
 /// Another reading of `post_tag`, of posts that weigh what the server computes.
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 #[entity(table = "post_tag")]
 struct Filing {
     #[column(key)]
@@ -1568,7 +1565,6 @@ struct Filing {
 }
 
 /// Another reading of `tag`, on those posts.
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 #[entity(table = "tag")]
 struct Theme {
     id: i64,
@@ -2085,7 +2081,6 @@ fn half_told() -> Ability {
 }
 
 /// A comment, whose org its caller may not read.
-#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
 #[entity(table = "comment")]
 struct Note {
     id: i64,
@@ -2098,7 +2093,6 @@ struct Note {
 }
 
 /// The post it is on, whose org they read.
-#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
 #[entity(table = "post")]
 struct Sheet {
     id: i64,

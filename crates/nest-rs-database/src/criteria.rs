@@ -132,7 +132,7 @@ impl Criteria {
     }
 
     /// The rows holding one of `keys` in `column` too.
-    pub(crate) fn one_of(&mut self, column: &'static ColumnInfo, keys: Vec<Value>) {
+    pub fn one_of(&mut self, column: &'static ColumnInfo, keys: Vec<Value>) {
         self.conditions.push(Node::one_of(column, keys));
     }
 

@@ -1554,7 +1554,6 @@ async fn a_relation_asks_a_select_of_the_rows_it_reaches() {
 }
 
 /// A table whose columns bear the words a statement might call by what it puts beside a row.
-#[expect(dead_code, reason = "a column is asked of, or named by hand")]
 #[entity]
 struct Entry {
     id: i64,

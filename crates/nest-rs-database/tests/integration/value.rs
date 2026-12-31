@@ -30,7 +30,6 @@ enum Origin {
     Email,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Ticket {
     id: i64,
@@ -106,7 +105,6 @@ impl TryFrom<String> for Email {
     }
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct User {
     id: i64,

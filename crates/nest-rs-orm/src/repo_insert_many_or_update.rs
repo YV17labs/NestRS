@@ -50,6 +50,7 @@ impl<E: Entity, W> RepoInsertManyOrUpdate<E, W> {
     pub(crate) fn new(insert: RepoInsertMany<E, W>, key: impl UniqueKey<E>) -> Self {
         let meets = Meets {
             key: key.columns(),
+            once: true,
             action: Action::Update,
             said: None,
         };

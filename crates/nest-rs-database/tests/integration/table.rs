@@ -4,7 +4,6 @@ use nest_rs_database::__private::{Criteria, Entity, RowFilter, Statement, Timest
 use nest_rs_orm::__private::{Repo, unqualified};
 use nest_rs_orm_macros::{column_enum, entity};
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity(table = "billing.invoice")]
 struct Invoice {
     id: i64,
@@ -12,7 +11,6 @@ struct Invoice {
     reference: String,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Post {
     id: i64,
@@ -21,7 +19,6 @@ struct Post {
 }
 
 /// The column under another name of the entity's says something else.
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Audit {
     id: i64,
@@ -41,7 +38,6 @@ enum Mood {
 }
 
 /// Its key is not in the order of its columns.
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Seat {
     note: i64,

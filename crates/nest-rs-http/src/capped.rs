@@ -121,7 +121,7 @@ impl http_body::Body for Capped {
                         let bound = limit.saturating_add(RAISE.try_with(|by| *by).unwrap_or(0));
                         let past = this.seen.saturating_sub(bound);
                         if past >= data.len() {
-                            return Poll::Ready(Some(Err(this.stop(Overrun::Cap(bound)))));
+                            return Poll::Ready(Some(Err(this.stop(Overrun::Cap(limit)))));
                         }
                         this.held = data.split_off(data.len() - past);
                         this.seen -= past;

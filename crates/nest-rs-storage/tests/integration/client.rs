@@ -271,6 +271,7 @@ async fn confirm_refuses_what_its_declaration_does_not_take_and_leaves_it_stored
         (PNG, "text/html", 415),
     ] {
         let put = Put::new(content_type);
+        let empty = bytes.is_empty();
         let bytes = bytes.to_vec();
         storage.put_bytes("zzqx", bytes, &put).await.expect("put");
         let refused = storage.confirm::<Cover>("zzqx").await;
@@ -279,6 +280,7 @@ async fn confirm_refuses_what_its_declaration_does_not_take_and_leaves_it_stored
         assert!(!printed.contains("zzqx"), "{printed}");
         let problem = refused.to_problem().expect("the client's own to read");
         assert_eq!(problem.status(), status, "{content_type}: {printed}");
+        assert_eq!(printed.contains("is empty"), empty, "{printed}");
         assert!(storage.head("zzqx").await.expect("head").is_some());
     }
 }

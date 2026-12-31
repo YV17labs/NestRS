@@ -1,7 +1,7 @@
 //! [`Upload`]: a file declared once, its size and its types, held alike by the edge receiving its
 //! bytes and by the store a client sent them to.
 
-use crate::__private::sentence::{FILE_TOO_LARGE, FILE_TYPE_REFUSED};
+use crate::__private::sentence::{FILE_EMPTY, FILE_TOO_LARGE, FILE_TYPE_REFUSED};
 use crate::sentence::Sentence;
 use crate::signature::{check_acceptable, content_type_of};
 use crate::{Problem, code};
@@ -84,6 +84,10 @@ pub fn file_too_large(file: &FileDeclaration) -> Problem {
 
 /// The type the file starting with `head` shows, or its refusal where `file` does not take it.
 pub fn file_type(file: &FileDeclaration, head: &[u8]) -> Result<&'static str, Problem> {
+    if head.is_empty() {
+        return Err(Problem::new(415, code::UNSUPPORTED_MEDIA_TYPE)
+            .__saying(Sentence::new(FILE_EMPTY, [("part", file.part.into())])));
+    }
     content_type_of(head)
         .filter(|shown| file.accept.contains(shown))
         .ok_or_else(|| file_type_refused(file))

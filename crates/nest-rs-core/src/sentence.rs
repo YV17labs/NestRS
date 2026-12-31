@@ -124,6 +124,8 @@ sentences! {
     MESSAGE_REFUSED = "invalid %{what} for `%{event}`: %{why}";
     /// An uploaded file over the size its route takes.
     FILE_TOO_LARGE = "the file `%{part}` is larger than %{max} bytes";
+    /// An uploaded file of no bytes.
+    FILE_EMPTY = "the file `%{part}` is empty";
     /// An uploaded file whose bytes show a type its route does not take.
     FILE_TYPE_REFUSED = "the file `%{part}` is none of the types taken here: %{types}";
 }

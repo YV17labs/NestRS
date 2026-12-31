@@ -177,7 +177,8 @@ async fn read_of_an_endless(start: Vec<u8>, rest: &'static [u8]) -> usize {
         .post("/covers")
         .content_type("multipart/form-data; boundary=x")
         .body(Body::from_stream(endless));
-    refuses(request, StatusCode::PAYLOAD_TOO_LARGE, "larger than").await;
+    let detail = format!("larger than {CAP} bytes");
+    refuses(request, StatusCode::PAYLOAD_TOO_LARGE, &detail).await;
     read.load(Ordering::SeqCst)
 }
 
@@ -220,7 +221,7 @@ async fn a_text_is_refused_before_the_file_is_judged() {
 }
 
 #[tokio::test]
-async fn a_page_declared_as_an_image_is_415_and_never_reaches_the_handler() {
+async fn a_page_declared_as_an_image_or_an_empty_file_is_415_and_never_reaches_the_handler() {
     let client = covers().await;
     let page = TestFormField::bytes(format!("<html>{MARKED}"))
         .name("file")
@@ -230,6 +231,12 @@ async fn a_page_declared_as_an_image_is_415_and_never_reaches_the_handler() {
         .post("/covers")
         .multipart(TestForm::new().text("title", "Ada").field(page));
     refuses(request, StatusCode::UNSUPPORTED_MEDIA_TYPE, "image/png").await;
+    let empty = TestFormField::bytes("").name("file").filename("a.png");
+    let request = client
+        .post("/covers")
+        .multipart(TestForm::new().text("title", "Ada").field(empty));
+    let detail = "the file `file` is empty";
+    refuses(request, StatusCode::UNSUPPORTED_MEDIA_TYPE, detail).await;
     assert_eq!(HANDLED.load(Ordering::SeqCst), 0);
 }
 

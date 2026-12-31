@@ -321,7 +321,8 @@ async fn a_write_of_many_goes_by_no_filter_left_out() {
             for sent in sent.await.expect("statements") {
                 let refused = refusals(&sent);
                 assert_eq!(!refused.is_empty(), left_out, "{said}: {}", sent.text());
-                let meant = |why: &&str| why.contains("`.filter(Condition::always())`");
+                let meant =
+                    |why: &&str| why.contains("put `Condition::always()` in place of the `None`");
                 assert!(refused.iter().all(meant), "{refused:?}");
             }
         }

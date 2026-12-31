@@ -129,6 +129,12 @@ async fn a_walk_answers_what_its_select_does() {
         for (limit, sent) in [(0, 0), (5, 1), (7, 1), (15, 3), (21, 3), (40, 6), (99, 6)] {
             alike(&logs, "a limit", posts().limit(limit), (7, sent)).await?;
         }
+        let from = |id: i64| {
+            let these = Repo::<Author>::scoped(Read).filter(Author::id.gte(id));
+            Post::author_id.is_in(these.select(Author::id))
+        };
+        let by = posts().filter(from(1) & !from(5));
+        alike(&logs, "by a select", by, (3, 3)).await?;
         alike(&logs, "an offset", posts().offset(13), (9, 4)).await?;
         alike(&logs, "past the last", posts().offset(40), (9, 1)).await?;
         let page = || posts().offset(13).limit(20);

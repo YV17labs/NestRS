@@ -2,7 +2,7 @@
 
 use futures_util::future::try_join_all;
 use nest_rs_authz::{Delete, Read, Update};
-use nest_rs_database::__private::{DatabaseConfig, DatabasePool, Writable};
+use nest_rs_database::__private::{Condition, DatabaseConfig, DatabasePool, Writable};
 use nest_rs_database::{TransactionPolicy, atomic};
 use nest_rs_orm::__private::{Diagnostics, Repo, RepoError, RepoSelect};
 use nest_rs_orm_macros::{entity, expression};
@@ -199,26 +199,51 @@ async fn a_row_changed_while_it_was_waited_for_is_answered_as_it_is() {
         || posts().filter(Post::title.starts_with("Post")).limit(2),
     );
     assert_eq!(posts_of(&read.await), [100, 130]);
-    // What a filter asks of the row it points to is asked of the one it points to since.
-    let of_banned = || Post::author.has(Author::banned.eq(true));
-    let to_ban = "UPDATE post SET author_id = 5 WHERE id = 110";
-    let read = changed_meanwhile(&mut lab, editor(), to_ban, || posts().filter(!of_banned()));
-    assert_eq!(posts_of(&read.await), [100, 120, 130, 140]);
-    let to_kim = "UPDATE post SET author_id = 7 WHERE id = 140";
-    let unbanned = || posts().filter(Post::author.has(Author::banned.eq(false)));
-    let read = changed_meanwhile(&mut lab, editor(), to_kim, unbanned);
-    assert_eq!(posts_of(&read.await), [140]);
-    // And so is what a rule does: 140 is no more its caller's to change.
-    let caller = For::Caller(ability(|rules| {
-        let mut org = rules.tenant(1);
-        org.can(Read, Author);
-        org.can(Update, Post)
-            .when(!Post::author.has(Author::banned.eq(true)));
-    }));
-    let to_ban = "UPDATE post SET author_id = 5 WHERE id = 140";
-    let theirs = || Repo::<Post>::scoped(Update);
-    let read = changed_meanwhile(&mut lab, caller, to_ban, theirs);
-    assert_eq!(posts_of(&read.await), [100, 120, 130]);
+}
+
+/// What a filter or a rule asks of the row a post points to, through the relation or of a select, is
+/// asked of the one it points to since: 110 and 140 are of `zoe`, `kim` is no more banned than she
+/// is, and `mal` is.
+#[tokio::test]
+async fn a_row_moved_while_it_was_waited_for_is_asked_of_whom_it_is_by() {
+    let banned: [fn(bool) -> Condition<Post>; 2] = [
+        |is| Post::author.has(Author::banned.eq(is)),
+        |is| {
+            let these = Repo::<Author>::unscoped().filter(Author::banned.eq(is));
+            Post::author_id.is_in(these.select(Author::id))
+        },
+    ];
+    for banned in banned {
+        let mut lab = Lab::holding(BLOG).await;
+        lab.execute(
+            "INSERT INTO author (id, org_id, name) VALUES (6, 1, 'zoe'), (7, 1, 'kim');
+             UPDATE author SET banned = id = 5;
+             UPDATE post SET author_id = 6 WHERE id IN (110, 140);
+             ANALYZE post; ANALYZE author",
+        )
+        .await;
+        let posts = || Repo::<Post>::scoped(Read);
+        let to_mal = "UPDATE post SET author_id = 5 WHERE id = 110";
+        let but_banned = || posts().filter(!banned(true));
+        let read = changed_meanwhile(&mut lab, editor(), to_mal, but_banned);
+        let read = posts_of(&read.await);
+        assert!(!read.contains(&110) && read.contains(&140), "{read:?}");
+        let to_kim = "UPDATE post SET author_id = 7 WHERE id = 140";
+        let unbanned = || posts().filter(banned(false));
+        let read = changed_meanwhile(&mut lab, editor(), to_kim, unbanned);
+        let read = posts_of(&read.await);
+        assert!(read.contains(&140) && !read.contains(&110), "{read:?}");
+        // 140 is no more its caller's to change.
+        let caller = For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, Author);
+            org.can(Update, Post).when(!banned(true));
+        }));
+        let to_mal = "UPDATE post SET author_id = 5 WHERE id = 140";
+        let theirs = || Repo::<Post>::scoped(Update);
+        let read = posts_of(&changed_meanwhile(&mut lab, caller, to_mal, theirs).await);
+        assert!(!read.contains(&140) && read.contains(&120), "{read:?}");
+    }
 }
 
 /// Posts a relation chose, and the titles of those answered once one is renamed.

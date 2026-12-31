@@ -1,13 +1,15 @@
 //! Covers `src/repo_aggregate.rs`: how many rows a select finds, and what they add up to.
 
-use nest_rs_authz::Read;
-use nest_rs_database::__private::{DatabaseConfig, DatabasePool, Date, Decimal, Entity};
-use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
-use nest_rs_orm_macros::expression;
+use nest_rs_authz::{Create, Read, Update};
+use nest_rs_database::__private::{
+    Condition, DatabaseConfig, DatabasePool, Date, Decimal, Entity, Expression,
+};
+use nest_rs_orm::__private::{Repo, RepoAggregate, RepoError, RepoSelect, Upsertion};
+use nest_rs_orm_macros::{condition, expression};
 use nest_rs_testing::printed;
 
 use crate::BLOG;
-use crate::blog::{Author, Failed, For, Post, PostStatus, ability, forbidden, unit};
+use crate::blog::{Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit};
 use crate::lab::Lab;
 use crate::repo_select::of;
 use crate::sales::{Grams, SALES, Sale, Shop};
@@ -332,4 +334,74 @@ async fn a_row_out_of_reach_fails_no_aggregate() {
             assert_eq!(told, (Some(sum), Some(100), rows, rows), "{plan}");
         }
     }
+}
+
+/// The greatest name of a select, or `none`: a title is never null.
+fn titled<E>(name: RepoAggregate<Option<String>>) -> Expression<E, String> {
+    expression!("coalesce({name}, 'none')" as String)
+}
+
+#[tokio::test]
+async fn the_value_of_a_select_stands_wherever_one_does() {
+    let lab = Lab::holding(BLOG).await;
+    let who = For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, (Author, Post));
+        org.can((Create, Update), Post);
+    }));
+    let read = unit(lab.pool(), who, async {
+        // `ada` and `mal` are its authors, 1 and 5; 110 is by the one and 150 by the other.
+        let authors = || Repo::<Author>::scoped(Read);
+        let posts = || Repo::<Post>::scoped(Read);
+        let ids = async |by: Condition<Post>| {
+            let posts = posts().filter(by).order_by(Post::id.asc());
+            posts.select(Post::id).all().await
+        };
+        let last = || authors().aggregate(Author::id.max());
+        let none = || {
+            authors()
+                .filter(Author::id.lt(0))
+                .aggregate(Author::id.max())
+        };
+        // Compared with, and on each side of a `!`: one of no row is a null, which nothing equals.
+        assert_eq!(ids(Post::author_id.eq(last())).await?, [150]);
+        assert_eq!(ids(Post::author_id.lt(authors().count())).await?, [110]);
+        assert!(ids(Post::author_id.eq(none())).await?.is_empty());
+        assert!(ids(!Post::author_id.eq(none())).await?.is_empty());
+        let one = posts().filter(Post::id.eq(110));
+        let banned = authors().filter(Author::banned.eq(one.clone().exists()));
+        assert_eq!(banned.select(Author::id).all().await?, [5]);
+        // In a slot, twice, computed with and chosen.
+        let last_id = last();
+        let between = condition!("{Post::author_id} BETWEEN {last_id} - 1 AND {last_id} + 1");
+        assert_eq!(ids(between).await?, [140, 150]);
+        let ahead = one.select((Post::id, Post::id + authors().count()));
+        assert_eq!(ahead.one().await?, Some((110, 112)));
+        // Of the groups of a select.
+        let groups = posts().group_by(Post::author_id);
+        let groups = groups.having(Post::author_id.max().lt(last())).all();
+        assert_eq!(groups.await?, [Some(1), Some(2), Some(3), Some(4)]);
+        // Set by each write.
+        let first = || authors().filter(Author::id.lt(5));
+        let name = || first().aggregate(Author::name.max());
+        let set = Repo::<Post>::update(110).set(Post::title, titled(name()));
+        assert_eq!(set.await?.title, "ada");
+        let new = |slug: &str| {
+            let (slug, title) = (slug.into(), "New".into());
+            Repo::insert(NewPost { slug, title }).set(Post::author_id, 1)
+        };
+        let made = new("made").set(Post::title, titled(name())).await?;
+        assert_eq!(made.title, "ada");
+        let met = new("p120").or_update(Post::slug);
+        let met = met.set(Post::title, titled(name())).await?;
+        assert!(matches!(met, Upsertion::Updated(met) if met.title == "ada"));
+        // A key is checked as the value given: what is computed is not known to be theirs.
+        let key = nest_rs_database::atomic(async {
+            Repo::<Post>::update(110).set(Post::author_id, last()).await
+        });
+        let key = format!("{:?}", key.await.expect_err("a refusal"));
+        assert!(key.contains("a key is checked as the value given"), "{key}");
+        Ok(())
+    });
+    read.await.expect("answers");
 }

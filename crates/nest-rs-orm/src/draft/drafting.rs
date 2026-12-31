@@ -506,6 +506,13 @@ impl Drafting {
                  expression off in a migration of your own"
                     .into(),
             ),
+            Differing::Stored(_) => (
+                Vec::new(),
+                "nothing drafted: say on the field whether its table keeps it, \
+                 `#[column(generated)]` or `#[column(generated = virtual)]`, or make the column anew \
+                 in a migration of your own"
+                    .into(),
+            ),
             Differing::Unreadable
             | Differing::Unwritable(_)
             | Differing::NoLabel(_)
@@ -649,7 +656,7 @@ impl Drafting {
             }
             Differing::Unfilled if self.is_left_to_a_trigger(met) => Stage::Kept,
             Differing::Defaulted => Stage::Default,
-            Differing::Unfilled | Differing::Generated => Stage::Filled,
+            Differing::Unfilled | Differing::Generated | Differing::Stored(_) => Stage::Filled,
             Differing::OnDelete(..) => Stage::ForeignKey,
             Differing::NoForeignKey(_) => {
                 let mut by = entity.relations.iter();

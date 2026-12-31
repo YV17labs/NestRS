@@ -738,6 +738,7 @@ fn info(name: &'static str, sql: SqlType, nullable: bool) -> ColumnInfo {
         size: None,
         nullable: false,
         generated: false,
+        stored: true,
         granted: false,
         filled: false,
         given: false,

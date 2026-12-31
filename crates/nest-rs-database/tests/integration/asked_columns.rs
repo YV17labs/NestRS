@@ -1,9 +1,14 @@
 //! Covers `src/asked_columns.rs`: what each word of a statement asks of a row, column by column.
 
+use std::sync::Arc;
+
+use nest_rs_authz::Read;
 use nest_rs_database::__private::{
     AskedColumns, BelongsTo, Changeset, ColumnName, Condition, Criteria, Decimal, Entity,
-    EntityInfo, Expression, HasMany, HasOne, Json, Lengthens, ReadAs, Rows, Timestamp,
+    EntityInfo, Expression, HasMany, HasOne, Json, Lengthens, OfCaller, OrderBy, ReadAs, Rows,
+    Said, Subquery, Timestamp,
 };
+use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{column_group, condition, entity, expression};
 use serde::{Deserialize, Serialize};
 
@@ -128,6 +133,130 @@ fn a_condition_asks_for_every_column_it_reads() {
     }
 }
 
+/// Those `condition` asks of a caller's authors, and those it does where the statement is of
+/// everyone's.
+fn both_ways(condition: Condition<Author>) -> [Vec<String>; 2] {
+    let mut asked = Criteria::new();
+    asked.filter(condition);
+    let everyones = AskedColumns::of_everyones().asking(Author::info(), &asked);
+    [
+        named(&AskedColumns::of(Author::info(), &asked)),
+        named(&everyones),
+    ]
+}
+
+#[test]
+fn a_select_in_a_condition_asks_its_own_caller_for_what_it_reads() {
+    let own = || Repo::<Post>::scoped(Read);
+    let every = || Repo::<Post>::unscoped().limit(None);
+    let voted = |posts: RepoSelect<Post>| posts.filter(Post::votes.gt(1));
+    let of_the_groups = || {
+        let groups = own().group_by(Post::author_id);
+        groups.having(Post::score.max().gt(1))
+    };
+    let of_a_select = |posts: RepoSelect<Post>| {
+        let said = Repo::<Comment>::scoped(Read);
+        let said = said.filter(Comment::post_id.is_in(voted(posts).select(Post::id)));
+        Author::id.is_in(said.select(Comment::id))
+    };
+    for (condition, by_a_caller, by_everyone) in [
+        (
+            Author::name.is_in(voted(own()).select(Post::slug)),
+            &["author.name", "post.votes", "post.slug"][..],
+            &["post.votes", "post.slug"][..],
+        ),
+        (
+            !Author::id.not_in(own().order_by(Post::title.asc()).select(Post::author_id)),
+            &["author.id", "post.title", "post.author_id"],
+            &["post.title", "post.author_id"],
+        ),
+        (
+            Author::id.is_in(of_the_groups()),
+            &["author.id", "post.score", "post.author_id"],
+            &["post.score", "post.author_id"],
+        ),
+        // Of everyone's rows it asks nothing, but for a caller's select within it.
+        (
+            Author::name.is_in(voted(every()).select(Post::slug)),
+            &["author.name"],
+            &[],
+        ),
+        (
+            of_a_select(own()),
+            &[
+                "author.id",
+                "comment.post_id",
+                "comment.id",
+                "post.votes",
+                "post.id",
+            ],
+            &["comment.post_id", "comment.id", "post.votes", "post.id"],
+        ),
+        (
+            of_a_select(every()),
+            &["author.id", "comment.post_id", "comment.id"],
+            &["comment.post_id", "comment.id"],
+        ),
+        (
+            Author::posts.has(Post::id.is_in(own().select(Post::votes))),
+            &["author.id", "post.author_id", "post.id", "post.votes"],
+            &["post.votes"],
+        ),
+    ] {
+        let mut asked = both_ways(condition);
+        let mut expected = [by_a_caller, by_everyone].map(|asked| asked.to_vec());
+        asked.iter_mut().for_each(|asked| asked.sort());
+        expected.iter_mut().for_each(|asked| asked.sort_unstable());
+        assert_eq!(asked[0], expected[0]);
+        assert_eq!(asked[1], expected[1]);
+    }
+}
+
+/// An order is asked of the rows a side answers whole: of the values one chose, that side asks it.
+#[test]
+fn a_union_asks_each_side_for_what_it_reads_and_a_whole_row_for_its_order() {
+    type Ask = fn(&mut Criteria);
+    let of_posts = |caller: bool, ask: Ask| {
+        let mut asked = Criteria::new();
+        asked.filter(Post::votes.gt(1));
+        ask(&mut asked);
+        let caller = caller.then(|| Arc::new(|_, _: &_| None) as Arc<OfCaller>);
+        Subquery::new(Post::info(), asked, None, false, caller)
+    };
+    let whole: Ask = |_| {};
+    let slug: Ask = |asked| drop(asked.select::<Post, _>(Post::slug));
+    let asks = |side: Subquery, order: OrderBy<Post, Said>| {
+        let mut union = Criteria::new();
+        union.order_union(&side, order);
+        let first = AskedColumns::of_everyones().of_side(&side, &union);
+        // Another side is everyone's, whichever comes first.
+        let other = of_posts(false, whole);
+        let last = AskedColumns::of_everyones().of_side(&other, &union);
+        let (first, last) = (named(&first), named(&last.of_side(&side, &union)));
+        assert_eq!(first, last);
+        first
+    };
+    let by_title = asks(of_posts(true, whole), Post::title.asc());
+    assert_eq!(by_title, ["post.votes", "post.title"]);
+    let by_slug = asks(of_posts(true, slug), Post::slug.asc());
+    assert_eq!(by_slug, ["post.votes", "post.slug"]);
+    assert_eq!(asks(of_posts(false, whole), Post::title.asc()), [""; 0]);
+    // The value it goes by is the first side's, whatever another's row has under that name.
+    let title: Ask = |asked| drop(asked.select::<Post, _>(Post::title));
+    let mut union = Criteria::new();
+    union.order_union(&of_posts(false, title), Post::title.asc());
+    let other = AskedColumns::of_everyones().of_side(&of_posts(true, slug), &union);
+    assert_eq!(named(&other), ["post.votes", "post.slug"]);
+    // A select its order asks is of a caller of its own.
+    let said = Repo::<Comment>::scoped(Read);
+    let said = said.filter(Comment::body.eq("a")).count();
+    let by: Expression<Post, String> = expression!("left({Post::slug}, {said})" as String);
+    for side in [whole, slug] {
+        let by_said = asks(of_posts(false, side), by.clone().asc());
+        assert_eq!(by_said, ["comment.body"]);
+    }
+}
+
 /// A word of a text is a column where a server reads it as one, and where it may.
 #[test]
 fn a_text_asks_for_the_columns_it_names_by_hand() {
@@ -140,8 +269,21 @@ fn a_text_asks_for_the_columns_it_names_by_hand() {
         ),
         (condition!("post.slug = 'a'"), &["post.slug"]),
         (
-            condition!("home_city = 'votes'"),
-            &["post.home_city", "post.votes"],
+            condition!("home_city = 'votes' OR 'it''s a slug, title' = 'b'"),
+            &["post.home_city"],
+        ),
+        (
+            condition!("'a' || slug = 'b' AND \"it's\" < title AND 'c' = home_city"),
+            &["post.slug", "post.title", "post.home_city"],
+        ),
+        // Nor is a type one.
+        (
+            condition!("title::votes = 'a' OR {Post::slug}:: \"title\" = 'b'"),
+            &["post.title", "post.slug"],
+        ),
+        (
+            condition!("(slug::votes).title > 1"),
+            &["post.slug", "post.title"],
         ),
         (condition!("slug_of(home) > 1 AND slugs = my_slug"), &[]),
         (
@@ -151,6 +293,104 @@ fn a_text_asks_for_the_columns_it_names_by_hand() {
     ] {
         assert_eq!(filter::<Post>(condition), asked);
     }
+}
+
+/// A name the rows of a select or of a relation have no column by is the row's around them, as the
+/// server reads it.
+#[test]
+fn a_text_asks_the_rows_around_for_what_its_own_have_not() {
+    let said = |caller: bool, condition: Condition<Comment>| {
+        let comments = match caller {
+            true => Repo::<Comment>::scoped(Read).filter(condition),
+            false => Repo::<Comment>::unscoped().filter(condition),
+        };
+        comments.select(Comment::id)
+    };
+    let by_hand = || condition!("title = 'a' AND body = 'b'");
+    for (condition, by_a_caller, by_everyone) in [
+        (
+            Post::id.is_in(said(true, by_hand())),
+            &["comment.body", "comment.id", "post.id", "post.title"][..],
+            &["comment.body", "comment.id"][..],
+        ),
+        // Everyone's rows inside, and still the caller's around.
+        (
+            Post::id.is_in(said(false, by_hand())),
+            &["post.id", "post.title"],
+            &[],
+        ),
+        (
+            Post::comments.has(by_hand()),
+            &["comment.body", "comment.post_id", "post.id", "post.title"],
+            &[],
+        ),
+        (
+            Post::comments.filter(by_hand()).exists(),
+            &["comment.body", "comment.post_id", "post.id", "post.title"],
+            &[],
+        ),
+        // The nearest alone, through as many as there are: an author has no title, and a name.
+        (
+            Post::comments.has(Comment::post.has(Post::author.has(condition!("name = body")))),
+            &[
+                "author.id",
+                "author.name",
+                "comment.body",
+                "comment.post_id",
+                "post.author_id",
+                "post.id",
+            ],
+            &[],
+        ),
+        (
+            Post::author.has(condition!("id = 1")),
+            &["author.id", "post.author_id"],
+            &[],
+        ),
+    ] {
+        let mut asked = Criteria::new();
+        asked.filter(condition);
+        let mut by = [
+            named(&AskedColumns::of(Post::info(), &asked)),
+            named(&AskedColumns::of_everyones().asking(Post::info(), &asked)),
+        ];
+        by.iter_mut().for_each(|by| by.sort());
+        assert_eq!(by[0], by_a_caller);
+        assert_eq!(by[1], by_everyone);
+    }
+    // Of a row joined to its own too, at any depth, and of none read apart.
+    fn beside<E: Entity>(member: impl Lengthens<E, E>, by_hand: Condition<E>) -> Vec<String> {
+        let mut asked = Criteria::new();
+        drop(member.lengthen(ReadAs::new(E::read), &mut asked));
+        asked.filter(by_hand);
+        let asked = named(&AskedColumns::of(E::info(), &asked)).into_iter();
+        let by_hand = |name: &String| ["post.title", "author.name"].contains(&&**name);
+        asked.filter(by_hand).collect()
+    }
+    let both = || condition!("title = name");
+    assert_eq!(beside(Comment::post, both()), ["post.title"]);
+    // Of each that has it, the row's own too: a lock reads the joined ones apart.
+    let mut asked = Criteria::new();
+    drop(Post::author.lengthen(ReadAs::new(Post::read), &mut asked));
+    asked.filter::<Post>(condition!("id = 1"));
+    let asked = named(&AskedColumns::of(Post::info(), &asked));
+    assert_eq!(asked, ["author.id", "post.id", "post.author_id"]);
+    let authored = beside(Comment::post.with(Post::author), both());
+    assert_eq!(authored, ["post.title", "author.name"]);
+    let apart = beside(Author::posts, condition!("title = name"));
+    assert_eq!(apart, ["author.name"]);
+    // And a value told of them, and what a write sets.
+    let counted = said(true, condition!("votes > 1"));
+    let mut changes = Changeset::default();
+    let counted = Repo::<Comment>::scoped(Read)
+        .filter(Comment::id.is_in(counted))
+        .count();
+    changes.set_if_some::<Post, Post, _, _>(
+        Post::title,
+        Some::<Expression<Post, String>>(expression!("{counted}::text" as String)),
+    );
+    let asked = AskedColumns::of(Post::info(), &Criteria::new()).and(Post::info(), &changes);
+    assert_eq!(named(&asked), ["comment.id", "post.votes"]);
 }
 
 #[test]
@@ -248,7 +488,7 @@ fn a_relation_asks_for_the_columns_it_goes_by_and_for_all_it_is_asked() {
     );
     let of_one = of::<Post>(|asked| asked.of(Author::posts.filter(Post::votes.gt(1)), 1));
     assert_eq!(of_one, ["post.votes", "post.author_id", "author.id"]);
-    let loaded = named(&AskedColumns::through(&Post::author.filter(banned())));
+    let loaded = named(&AskedColumns::default().through(&Post::author.filter(banned())));
     assert_eq!(loaded, both);
 }
 

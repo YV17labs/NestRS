@@ -1,8 +1,11 @@
 //! [`RepoRows`] — which rows a select asks for, and whose.
 
+use std::sync::Arc;
+
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Criteria, EngineError, EntityInfo, RowReader, Statement, UnitTurn,
+    AskedColumns, Criteria, EngineError, EntityInfo, OfCaller, RowReader, Statement, Subquery,
+    UnitTurn,
 };
 
 use crate::error::RepoError;
@@ -19,6 +22,7 @@ pub(crate) struct RepoRows {
 }
 
 /// What is answered of them.
+#[derive(Clone)]
 pub(crate) enum Told {
     /// Each.
     Rows,
@@ -61,6 +65,16 @@ impl RepoRows {
             Told::Any => Statement::exists(entity, filter, asked),
         };
         Ok((statement, reaches))
+    }
+
+    /// The select of them, or of what `groups` asks of them, that another statement writes inside
+    /// itself, its rows held there to the same caller.
+    pub(crate) fn subquery(self, groups: Option<Box<Criteria>>) -> Subquery {
+        let scope = self.scope;
+        let caller = matches!(scope, RepoScope::Caller(_)).then(|| -> Arc<OfCaller> {
+            Arc::new(move |entity, asked: &AskedColumns| scope.reaching(entity, asked).ok())
+        });
+        Subquery::new(self.entity, self.asked, groups, self.deleted, caller)
     }
 
     /// Every row that statement answers, each as `read` reads it.

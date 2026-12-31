@@ -34,6 +34,7 @@ fn column(name: &'static str, sql: SqlType) -> ColumnInfo {
         size: None,
         nullable: false,
         generated: false,
+        stored: true,
         granted: false,
         filled: name == "id",
         given: name != "id",

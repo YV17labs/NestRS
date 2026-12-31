@@ -149,7 +149,7 @@ help: the trait `nest_rs::database::__private::ColumnType` is not implemented fo
 note: required by a bound in `nest_rs::database::__private::generated`
   --> $WORKSPACE/crates/nest-rs-database/src/expression.rs
    |
-   | pub const fn generated<E, T: ColumnType>(name: &'static str, key: bool) -> Expression<E, T> {
+   | pub const fn generated<E, T: ColumnType>(name: &'static str, stored: bool) -> Expression<E, T> {
    |                              ^^^^^^^^^^ required by this bound in `generated`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 

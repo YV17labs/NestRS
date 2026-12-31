@@ -108,3 +108,17 @@ The dev container's database server; not a dependency of any crate.
   > never evaluated `100 / w` for row 2, which its predicate excludes, but the recheck does, as it does
   > for a btree index once the bitmap is lossy. A sequential scan answers row 1. Rechecking the
   > predicate first would avoid it.
+
+## What is none of a select is asked row by row past what the server hashes
+
+- **Seen** — 18.7 and 19.0: `NOT (x = ANY (SELECT …))` is hashed while the values fit in `work_mem` times
+  `hash_mem_multiplier`, and past it the select is read again for each row. 19.0 joins it where neither
+  side may be null.
+- **Effect** — none on a nestrs user. Written plainly, `not_in` of a select on a column that may be null
+  does not end over a million values.
+- **Our side** — `outside` in `crates/nest-rs-database/src/table.rs` asks it by two `NOT EXISTS`, each of
+  which the server joins.
+- **Canary** — none: it changes a plan, and no answer.
+- **Upstream** — not filed: a plan, which 19.0 already improves.
+- **When fixed** — once the oldest server supported joins it where a side may be null, `outside` goes and
+  a `!` writes itself. An hour.

@@ -152,6 +152,7 @@ impl Node {
                 nodes.iter().for_each(|node| node.columns(columns));
             }
             Self::Not(node) => node.columns(columns),
+            Self::Among(held, ..) => held.columns(columns),
             Self::Related(related) => columns.push(related.near),
             Self::ReachedFrom(origin) => columns.push(origin.related.far),
             Self::After { key, .. } => columns.extend(key.iter().map(|(column, _)| column.name)),

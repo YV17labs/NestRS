@@ -33,4 +33,14 @@ pub struct Region {
     pub code: String,
 }
 
+/// A generated column takes one word, SQL's own: any other is stored, which says none.
+#[entity]
+pub struct Total {
+    pub id: i64,
+    #[column(generated = stored)]
+    pub sum: i64,
+    #[column(generated = "virtual")]
+    pub share: i64,
+}
+
 fn main() {}

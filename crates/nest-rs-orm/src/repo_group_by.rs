@@ -3,12 +3,13 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Aggregated, Condition, Criteria, Entity, Groupable, Grouped, NullsSaid, OrderBy, ReadAs,
-    RowCount, Rows, Statement,
+    Aggregated, Condition, Criteria, Entity, Expr, Groupable, Grouped, Listed, NullsSaid, OneValue,
+    OrderBy, ReadAs, RowCount, Rows, Statement, Subquery, UnionRow, Values,
 };
 
 use crate::error::RepoError;
 use crate::repo_rows::{RepoRows, Told};
+use crate::repo_union::{RepoUnion, UnionSide};
 
 /// A row for each group of those a select asks for, the ones holding the same keys: what stands
 /// before `group_by` says which rows, their bounds among them, and what stands after, which groups.
@@ -111,6 +112,22 @@ impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
         self
     }
 
+    /// The groups it answers and what `other` does, two alike among them all being one.
+    pub fn union(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+    where
+        R: UnionRow,
+    {
+        RepoUnion::of(self.rows.subquery(Some(self.groups)), self.read).union(other)
+    }
+
+    /// The groups it answers and what `other` does, each of them.
+    pub fn union_all(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+    where
+        R: UnionRow,
+    {
+        RepoUnion::of(self.rows.subquery(Some(self.groups)), self.read).union_all(other)
+    }
+
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
@@ -132,5 +149,19 @@ impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
         let read = self.read;
         let groups = Told::Groups(*self.groups);
         self.rows.all(groups, |row| read.read(row)).await
+    }
+}
+
+impl<F: Entity, R> UnionSide<R> for RepoGroupBy<F, R> {
+    fn side(self) -> Subquery {
+        self.rows.subquery(Some(self.groups))
+    }
+}
+
+/// What a condition looks in: the key of each group.
+#[diagnostic::do_not_recommend]
+impl<F: Entity, T: Listed, R: OneValue<T>> Values<T> for RepoGroupBy<F, R> {
+    fn hold<E>(self, held: Expr, nullable: bool) -> Condition<E> {
+        self.rows.subquery(Some(self.groups)).holds(held, nullable)
     }
 }

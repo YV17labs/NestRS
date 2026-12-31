@@ -55,6 +55,7 @@ fn column(field: &'static str, name: &'static str, sql: SqlType, nullable: bool)
         size: None,
         nullable,
         generated: false,
+        stored: true,
         granted: false,
         filled: false,
         given: true,

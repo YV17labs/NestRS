@@ -179,17 +179,21 @@ async fn what_a_row_can_fail_is_asked_of_the_live_ones_whoever_asks() {
     assert!(lines.contains(r#" WHERE t1."each" > $1::int8"#), "{lines}");
 }
 
-/// The server computes a generated column as it reads it, unless its table stores it, which it does
-/// of a key.
+/// The server computes a virtual column as it reads it, and finds a stored one by its index, which a
+/// `CASE` would hide.
 #[tokio::test]
-async fn a_generated_column_can_fail_and_a_generated_key_cannot() {
+async fn a_virtual_column_can_fail_and_a_stored_one_cannot() {
     let asked = unserved(caller_of_lines(), async {
         let lines = || Repo::<Line>::scoped(Read);
         let by = lines().filter(Line::each.gt(1)).order_by(Line::each.asc());
         let key = lines().filter(Line::id.eq(1)).order_by(Line::id.asc());
-        Ok([by.statement()?, key.statement()?])
+        let total = Line::total.is_in(lines().select(Line::total));
+        let total = lines().filter(total).order_by(Line::total.asc());
+        let both = lines().union_all(lines()).order_by(Line::each.asc());
+        let both = both.limit(5).statement()?;
+        Ok([by.statement()?, key.statement()?, total.statement()?, both])
     });
-    let [by, key] = asked.await.expect("statements");
+    let [by, key, total, both] = asked.await.expect("statements");
     let shield = |org: u8, asked: &str| {
         format!(r#"CASE WHEN t1."org_id" = ${org}::int8 THEN t1."each"{asked} END"#)
     };
@@ -200,6 +204,16 @@ async fn a_generated_column_can_fail_and_a_generated_key_cannot() {
     let key = unqualified(key.text());
     let end = r#" AND t1."id" = $2::int8 ORDER BY t1."id" ASC"#;
     assert!(key.ends_with(end), "{key}");
+    let total = unqualified(total.text());
+    assert!(
+        !total.contains("CASE") && !total.contains("OFFSET"),
+        "{total}"
+    );
+    let end = r#" ORDER BY t1."total" ASC, t1."id" ASC"#;
+    assert!(total.ends_with(end), "{total}");
+    // Nor is a row put in an order by it before its caller is known to reach it.
+    let both = unqualified(both.text());
+    assert_eq!(both.matches(" OFFSET 0)").count(), 2, "{both}");
 }
 
 #[entity]
@@ -208,8 +222,10 @@ struct Line {
     id: i64,
     #[column(tenant)]
     org_id: i64,
-    #[column(generated)]
+    #[column(generated = virtual)]
     each: i64,
+    #[column(generated)]
+    total: i64,
 }
 
 fn caller_of_lines() -> For {

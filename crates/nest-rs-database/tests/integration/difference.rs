@@ -107,7 +107,7 @@ struct Product {
     #[column(precision = 12, scale = 4)]
     price: Decimal,
     rate: Option<Decimal>,
-    #[column(generated)]
+    #[column(generated = virtual)]
     total: Decimal,
     made_in: Place,
 }
@@ -143,6 +143,7 @@ fn unknown(name: &str) -> ColumnShape {
         nullable: true,
         required: false,
         generated: false,
+        stored: true,
         filled: false,
         defaulted: false,
         readable: true,
@@ -152,7 +153,7 @@ fn unknown(name: &str) -> ColumnShape {
 #[test]
 fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold() {
     type Case = (fn(&mut TableShape), &'static [(&'static str, bool)]);
-    let cases: [Case; 31] = [
+    let cases: [Case; 32] = [
         (|_| {}, &[]),
         (
             |post| post.view = true,
@@ -206,6 +207,17 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             |post| column(post, "votes").generated = true,
             &[(
                 "Post.votes: the column is generated, and the field does not say so",
+                true,
+            )],
+        ),
+        (
+            |post| {
+                let words = column(post, "words");
+                (words.generated, words.stored) = (true, false);
+            },
+            &[(
+                "Post.words: the column is computed as it is read, which may fail, and the field \
+                 does not say so: write `#[column(generated = virtual)]`",
                 true,
             )],
         ),
@@ -493,6 +505,17 @@ fn a_column_that_rounds_what_its_field_takes_refuses_the_boot_and_any_other_size
     let line = "Product.name: the column is numeric, and the field reads text";
     let met = met(&[Product::info()], &[Some(product)]);
     assert_eq!(met, [(line.to_owned(), true)]);
+}
+
+/// It fails no statement: it loses its index alone.
+#[test]
+fn a_column_stored_that_its_field_calls_virtual_is_told_and_passes() {
+    let mut product = TableShape::from(Product::info());
+    column(&mut product, "total").stored = true;
+    let line = "Product.total: the table stores the column, and the field says it is computed as it \
+                is read: write `#[column(generated)]`";
+    let met = met(&[Product::info()], &[Some(product)]);
+    assert_eq!(met, [(line.to_owned(), false)]);
 }
 
 #[test]

@@ -207,6 +207,7 @@ fn new(code: &str, label: &str) -> NewParcel {
 fn met_by_the_crate() -> Vec<Condition<Parcel>> {
     let (code, tags) = (Parcel::code, Parcel::tags);
     let (weight, details) = (Parcel::weight, Parcel::details);
+    let parcels = || Repo::<Parcel>::scoped(Read);
     vec![
         code.eq("crate"),
         code.ne("box"),
@@ -241,6 +242,18 @@ fn met_by_the_crate() -> Vec<Condition<Parcel>> {
         !Parcel::holder.has(code.eq("crate")),
         condition!("{code} OPERATOR(pg_catalog.=) {\"crate\"}"),
         expression!("pg_catalog.length({code})" as i32).eq(5),
+        // The values of a select, never null and not, and the one value of another.
+        code.is_in(parcels().filter(weight.gt(1)).select(code)),
+        code.not_in(parcels().filter(weight.lt(2)).select(code)),
+        code.is_in(parcels().select(Parcel::inside)),
+        Parcel::inside.is_null() | Parcel::inside.not_in(parcels().select(code)),
+        code.is_in(parcels().group_by(code).having(weight.sum().gt(1))),
+        code.ignore_case()
+            .is_in(parcels().filter(weight.gt(1)).select(code)),
+        Parcel::stage.is_in(parcels().filter(weight.gt(1)).select(Parcel::stage)),
+        code.eq(parcels().aggregate(code.max())),
+        weight.eq(parcels().aggregate(weight.max())),
+        (weight - 1).eq(parcels().count()),
     ]
 }
 

@@ -464,7 +464,8 @@ async fn whenever_it_is_stopped_a_table_stands_exactly_when_it_is_recorded() {
         let command = if round % 4 == 3 { "down 3" } else { "up" };
         let mut running = migrate.start(command);
         tokio::time::sleep(Duration::from_millis(round * 7919 % 300)).await;
-        running.signal("TERM");
+        // It may end first.
+        running.signalled("TERM");
         running.0.wait().expect("it ends");
         let created = lab.is("to_regclass('nestrs_migrations') IS NOT NULL").await;
         let applied = if created {

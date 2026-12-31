@@ -59,6 +59,8 @@ text may say.
 
 - The functions a literal refuses are a list, not a proof: one an app creates may read a
   table. Review holds it.
+- A column a text names by hand is ambiguous to the server where another row stands beside its own with
+  one of that name: in an `.or_update`, and in a select joined to a relation. Write it in a slot.
 - No field reads a `citext` or a `char(n)`: make the column a `text`, and compare with
   `.ignore_case()`. A column type of its own would close the first.
 - A select that answers no row checks no column's type but a native enum's, and a collation that folds case

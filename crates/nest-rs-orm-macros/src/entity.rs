@@ -1,8 +1,10 @@
 //! `#[entity(table = "…")]` — the columns, the names and the key a struct declares.
 
-use nest_rs_codegen::__private::{item_shape, parse_each, repeating, site, written_attr};
+use nest_rs_codegen::__private::{
+    item_shape, parse_each, repeating, site, unknown_value, written_attr,
+};
 use nest_rs_codegen::{Grammar, Refusals, repeated_attribute, snake_case};
-use proc_macro2::{Ident, Span, TokenStream};
+use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::{ToTokens as _, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser as _};
@@ -51,6 +53,13 @@ const DATES: [(&str, &str); 3] = [
 pub(crate) const LONGEST_NAME: usize = 63;
 
 const MOST_KEYS: usize = 4;
+
+/// What `generated` takes, where the table keeps nothing of what it computes.
+const VIRTUAL: &str = "virtual";
+
+/// What a statement's own names start with, those of what it puts beside a row: a column of an app's
+/// that a text names by hand is never one of these.
+pub(crate) const RESERVED: &str = "nestrs_";
 
 pub(crate) fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(args, input).unwrap_or_else(|refusal| refusal.to_compile_error())
@@ -162,6 +171,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 (self, next)
             }
         }
+
+        impl ::nest_rs_database::__private::UnionRow for #entity {}
 
         impl ::nest_rs_database::__private::RowOf for #entity {
             type Of = Self;
@@ -475,6 +486,8 @@ pub(crate) struct Column {
     tenant: Option<Span>,
     /// Where `generated` is written.
     generated: Option<Span>,
+    /// Whether its table keeps it: any but one `generated = virtual`.
+    stored: bool,
     /// Where `unique` is written.
     pub(crate) unique: Option<Span>,
     /// Where `index` is written.
@@ -554,6 +567,7 @@ impl Column {
         let mut name = (ident.unraw().to_string(), ident.span());
         let (mut key, mut generated, mut unique, mut index) = (false, None, None, None);
         let (mut default, mut granted, mut tenant) = (None, None, None);
+        let mut stored = true;
         if !taken(&mut field.attrs, "relation", refusals).is_empty() {
             refusals.push(syn::Error::new(
                 ident.span(),
@@ -578,7 +592,19 @@ impl Column {
                         }
                         "granted" => granted = Some(arg.ident().span()),
                         "tenant" => tenant = Some(arg.ident().span()),
-                        "generated" => generated = Some(arg.ident().span()),
+                        "generated" => {
+                            generated = Some(arg.ident().span());
+                            if arg.input().peek(Token![=]) {
+                                let how: TokenTree = arg.value()?.parse()?;
+                                let written = how.to_string();
+                                if written != VIRTUAL {
+                                    let why =
+                                        unknown_value("column", "generated", &written, &[VIRTUAL]);
+                                    return Err(syn::Error::new(how.span(), why));
+                                }
+                                stored = false;
+                            }
+                        }
                         "unique" => unique = Some(arg.ident().span()),
                         "index" => index = Some(arg.ident().span()),
                         "length" | "precision" | "scale" => size.read(&arg)?,
@@ -601,6 +627,15 @@ impl Column {
                     site("column", Some("name"))
                 ),
             ));
+        } else if name.to_lowercase().starts_with(RESERVED) {
+            refusals.push(syn::Error::new(
+                at,
+                format!(
+                    "{}: `{name}` starts with `{RESERVED}`, as what a statement puts beside a row \
+                     does — give the column another name",
+                    site("column", Some("name"))
+                ),
+            ));
         }
         let column = Self {
             ident,
@@ -614,6 +649,7 @@ impl Column {
             granted,
             tenant,
             generated,
+            stored,
             unique,
             index,
             size: size.of(&field.ty, refusals),
@@ -718,6 +754,21 @@ impl Column {
         ));
     }
 
+    /// Refuse at `at` that `by` looks for a row by this column, where its table does not keep it.
+    pub(crate) fn found_by(&self, by: &str, at: Span, refusals: &mut Refusals) {
+        if self.stored {
+            return;
+        }
+        refusals.push(syn::Error::new(
+            at,
+            format!(
+                "{by}: `{}` is computed each time it is read, and the database indexes no such \
+                 column — have its table keep it, `#[column(generated)]`",
+                self.ident.unraw()
+            ),
+        ));
+    }
+
     /// Its type, and where what is asked of it is said.
     pub(crate) fn ty(&self) -> (&Type, Span) {
         (&self.ty, Span::call_site().located_at(self.ty.span()))
@@ -734,8 +785,11 @@ impl Column {
         let database = quote_spanned!(at=> ::nest_rs_database::__private);
         let (kind, named) = if self.generated.is_some() {
             let kind = quote_spanned!(at=> #database::Expression<#entity, #ty>);
-            let key = self.key;
-            (kind, quote_spanned!(at=> #database::generated(#name, #key)))
+            let stored = self.stored;
+            (
+                kind,
+                quote_spanned!(at=> #database::generated(#name, #stored)),
+            )
         } else {
             let whose = self.granted.is_some() || self.tenant.is_some();
             let kind = if self.key && whose {
@@ -760,7 +814,7 @@ impl Column {
     fn info(&self) -> TokenStream {
         let (field, name) = (self.ident.unraw().to_string(), &self.name);
         let (ty, at) = self.ty();
-        let generated = self.generated.is_some();
+        let (generated, stored) = (self.generated.is_some(), self.stored);
         let granted = self.granted.is_some() || self.tenant.is_some();
         let by_its_table = |asked: &str| {
             let asked = Ident::new(asked, at);
@@ -786,6 +840,7 @@ impl Column {
                 size: #size,
                 nullable: <#ty as ::nest_rs_database::__private::Field>::NULLABLE,
                 generated: #generated,
+                stored: #stored,
                 granted: #granted,
                 filled: #filled,
                 given: #given,
@@ -862,6 +917,11 @@ fn key(entity: &Ident, columns: &[Column], refusals: &mut Refusals) -> Vec<usize
             entity.span(),
             format!("`{entity_name}` has no key — name a field `id`, or mark one `#[column(key)]`"),
         ));
+    }
+    for place in &key {
+        let column = &columns[*place];
+        let by = format!("the key of `{entity_name}`");
+        column.found_by(&by, column.ident.span(), refusals);
     }
     if let Some(past) = key.get(MOST_KEYS) {
         refusals.push(syn::Error::new(

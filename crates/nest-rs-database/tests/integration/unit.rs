@@ -16,7 +16,9 @@ use nest_rs_core::{
     Registering, RequestContinuation, hooks, injectable, module,
 };
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::with_job_executor;
+use nest_rs_database::__private::{
+    AskedRow, WithheldRows, with_executor, with_job_executor, withheld_rows,
+};
 use nest_rs_database::{
     AtomicBlock, BACKEND_REMEDY, Executor, ExecutorScope, HeldPool, Holds, OpenUnit, OutboxKept,
     Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, UnseenCommit,
@@ -289,6 +291,135 @@ async fn a_job_unit_opened_inside_a_request_runs_under_the_request() {
             >= 3,
         "each job unit is opened as the edge declared it",
     );
+}
+
+/// `body` as a unit of `binding` under `scope`, undone where it answers `false`.
+async fn unit(
+    binding: &Arc<dyn UnitOfWork>,
+    scope: ExecutorScope,
+    body: impl Future<Output = bool> + Send,
+) -> bool {
+    run_unit(Some(binding), spec(scope), body, |ok| *ok, |_| false).await
+}
+
+/// One row, as one caller's rules were asked of it.
+pub(crate) fn asked(key: &str) -> AskedRow {
+    AskedRow {
+        ability: 1,
+        entity: std::any::TypeId::of::<()>(),
+        key: key.to_owned(),
+    }
+}
+
+/// The rows the running unit keeps what it learnt of in.
+fn learnt() -> Arc<WithheldRows> {
+    withheld_rows().expect("a unit runs here")
+}
+
+/// A row is judged where its reply is built, which may not be where it was read.
+#[tokio::test]
+async fn what_a_unit_learns_of_its_rows_is_known_wherever_it_continues_and_to_no_other_unit() {
+    let (binding, _) = Stub::answering(Settlement::Settled);
+    let known = || async { learnt().holds(&asked("closed")) };
+    let captured = |into| RequestContinuation::capture(into).expect("the unit crosses");
+    let request = ExecutorScope::Request;
+    assert!(withheld_rows().is_none());
+
+    unit(&binding, request, async {
+        let handle = || current_executor().expect("the unit's executor");
+        assert!(!known().await);
+        learnt().keep(asked("closed"), false);
+        assert!(with_executor(handle(), known()).await);
+        assert!(with_job_executor(handle(), known()).await);
+        assert!(unit(&binding, request, known()).await);
+        for into in [
+            Continuation::Body,
+            Continuation::Batch,
+            Continuation::Commit,
+            Continuation::Task,
+        ] {
+            assert!(captured(into).scope(known()).await, "{into:?}");
+            let again = async { captured(Continuation::Body).scope(known()).await };
+            assert!(captured(into).scope(again).await, "{into:?}, then a body");
+        }
+        true
+    })
+    .await;
+    assert!(!unit(&binding, request, known()).await);
+
+    // A capture runs as the request it is re-entered in, and keeps what its own unit learnt. A
+    // task's is lent no executor there: it opens a unit of its own.
+    for (scope, into, runs) in [
+        (ExecutorScope::Job, Continuation::Body, true),
+        (request, Continuation::Task, false),
+    ] {
+        let mut carried = None;
+        unit(&binding, scope, async {
+            learnt().keep(asked("closed"), false);
+            carried = Some(captured(into));
+            true
+        })
+        .await;
+        let carried = carried.expect("a capture");
+        if !runs {
+            // What a task opens is in no other unit, and so is what its own body opens.
+            let opened = || {
+                unit(&binding, ExecutorScope::Job, async {
+                    current_executor_scope() == Some(ExecutorScope::Job) && known().await
+                })
+            };
+            assert!(carried.scope(opened()).await);
+            let body = async { captured(Continuation::Body).scope(opened()).await };
+            assert!(carried.scope(body).await);
+        }
+        let reentered = carried.scope(async {
+            assert_eq!(current_executor_scope(), runs.then_some(request));
+            assert_eq!(current_executor().is_some(), runs);
+            assert_eq!(current_unit_of_work().is_some(), runs);
+            known().await
+        });
+        assert!(unit(&binding, request, reentered).await, "{into:?}");
+    }
+}
+
+/// A unit inside another is a block of it: its refusals are both's at once, its grants once kept.
+#[tokio::test]
+async fn what_a_unit_inside_learns_is_the_outers_once_it_is_kept() {
+    let request = ExecutorScope::Request;
+    let doubted = Settlement::Unhonoured(UnhonouredError::IN_DOUBT);
+    // In doubt, by its own commit or by one its body saw no answer to, it may be kept or not.
+    for (answer, unseen, ok, kept) in [
+        (Settlement::Settled, false, true, true),
+        (Settlement::Settled, false, false, false),
+        (doubted, false, true, false),
+        (Settlement::Settled, true, false, false),
+    ] {
+        let (outer, _) = Stub::answering(Settlement::Settled);
+        let (inner, _) = Stub::answering(answer);
+        unit(&outer, request, async {
+            learnt().keep(asked("was closed"), false);
+            let mut left = None;
+            unit(&inner, request, async {
+                learnt().keep(asked("was closed"), true);
+                learnt().keep(asked("closed"), false);
+                assert!(!learnt().holds(&asked("was closed")));
+                assert!(learnt().holds(&asked("closed")));
+                left = Some(learnt());
+                if unseen {
+                    drop(UnseenCommit::sent());
+                }
+                ok
+            })
+            .await;
+            for rows in [learnt(), left.expect("the inner unit's")] {
+                assert_eq!(rows.holds(&asked("was closed")), !kept);
+                assert!(rows.holds(&asked("closed")));
+                assert!(!rows.is_empty());
+            }
+            true
+        })
+        .await;
+    }
 }
 
 #[tokio::test]

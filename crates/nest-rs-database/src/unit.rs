@@ -16,6 +16,7 @@ use crate::error::UnhonouredError;
 use crate::executor::{Executor, ExecutorScope, install_unit};
 use crate::target::ORM;
 use crate::unseen_commit::{Unseen, Watched};
+use crate::withheld::WithheldRows;
 
 /// What one unit of work is, as the edge running it declares it.
 ///
@@ -368,8 +369,20 @@ where
         unit: spec.unit,
     };
     let (unit, deadline) = (spec.unit, spec.deadline);
-    let ran = Watched::new(install_unit(open.executor(), spec.scope, bound, body));
-    Either::Right(ran.then(move |ran| settle(open, unit, ran, ok, unhonoured, deadline)))
+    let withheld = Arc::<WithheldRows>::default();
+    let learnt = Arc::clone(&withheld);
+    let ran = Watched::new(install_unit(
+        open.executor(),
+        spec.scope,
+        bound,
+        learnt,
+        body,
+    ));
+    Either::Right(ran.then(move |ran| async move {
+        let settled = settle(open, unit, ran, ok, unhonoured, deadline).await;
+        withheld.settle(ok(&settled));
+        settled
+    }))
 }
 
 /// [`run_unit`] for a unit no edge deadline bounds — a queue attempt, a

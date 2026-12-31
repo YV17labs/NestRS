@@ -1845,6 +1845,54 @@ A developer runs it on their own machine, like every other provider
   Also fixed in 7.2.0, but for `cx.peer()`'s `proxy` and an HTTP/2 stream cut at the send
   deadline, which 7.x has not.
   ([Tracing a request to its source](https://nestrs.dev/main/logging/#tracing-a-request-to-its-source))
+- **A reply shows a changed row only to who may read it.** Over SeaORM, a row reached to change
+  it was shown to its caller without asking whether that caller may read it, where the `Read`
+  rule is one the database alone decides, on a relation most often: the reply of `#[crud]`'s
+  create and update, on HTTP and GraphQL, and that of any service answering a row of
+  `Repo::scoped(Action::Update)`, `scoped(Action::Delete)`, `with_tombstones`,
+  `CrudService::access` or `Repo::update`, on every edge. A read of the same row refused it.
+  `Repo` now asks the database which of those rows the caller may read, and a reply holding any
+  other is refused, as it already was where a column of the row decides: `403` on HTTP and
+  `FORBIDDEN` elsewhere. The refusal undoes the write on HTTP, WebSocket and MCP. A GraphQL
+  mutation undoes it where the `null` reaches the root field, and keeps it where the client
+  selected the key, or nullable columns, alone
+  ([one unit per operation](https://nestrs.dev/main/database/#graphql-one-unit-per-operation)).
+  Also fixed on 7.x after 7.2.0, but for a creation's reply.
+  ([What a reply shows of a row](https://nestrs.dev/main/authz/#what-a-grant-may-withhold--exposenullable))
+  Exposed: since 7.0.0, an app whose `AbilityFactory` lets a caller `Create`, `Update` or
+  `Delete` rows it does not let them `Read`, and that answers such a row, where the `Read` grant
+  or denial is written with `related`, or compares a column with a value of another type (`7_i64`
+  on an `i32`) or by an order on a type such as `Decimal`. No line told of it. Once upgraded,
+  each reply refused files `a reply's row is withheld from its caller` at `warn`, with
+  `reason="row_not_granted"`, the entity and the handler: one named there for the first time
+  showed such rows before.
+  Not covered: a route of yours answering the row it inserted shows it, the values the server
+  filled included, to a caller whose `Read` rule, one of those above, does not admit it. Nor is
+  `Repo` asked of a row that `Repo::unscoped`, `unscoped_by_id`, `insert_unscoped`,
+  `insert_unscoped_or_existing` or `upsert_unscoped` answered, the existing one included, of one
+  built by hand or kept, of one read under another ability, or of one of an entity with no
+  primary key. Read such a row again through `Repo::scoped(Action::Read)` before you answer it. A
+  `#[ComplexObject]` written by hand on a wire type, `{:?}` on a row and GraphQL's `__typename`
+  ask nobody's grants, as before.
+  Upgrading: nothing to edit where who changes a row may read it after the change. An update of
+  `#[crud]`, its `PUT` or its GraphQL mutation, that moves a row out of its caller's own sight, a
+  transfer or an archive, answered the row and is now refused, the `PUT` writing nothing, and so
+  is a creation whose reader is granted after its service returned (upgrading, step 52). In a
+  route of yours, a row that a later write of the same request makes readable is refused too, and
+  so is one an `atomic` block took out of its caller's sight before it was undone: read it again
+  before you answer it. Behind `#[crud]`'s update, so is one that an `after_commit`, a listener or
+  a deferred trigger makes readable, whose service inserted a new version of the row for one:
+  write what grants the reading in the service. Where the row does not decide its `Read` rule, each
+  statement reaching it to change it sends one more, which reads those rows whole, and `#[crud]`'s
+  create and update send another as the service returns: three more for a `PUT`, one for a `POST`.
+- **A refused reply answers its refusal, whatever status its route set.** A reply holding a row its
+  caller may not read answered `201` under a `Created`, or the status of `#[http_code]` or of a
+  `(StatusCode, Json)`, its body the refusal's document, and the write was committed: `#[crud]`'s
+  create filed a row for a caller who may not read it, and `Location` named it. It now answers
+  `403`, undoes the write and sends no header the route wrote, over every rule of `Read`. Not on
+  7.x, where such a route keeps its status.
+  ([What a reply shows of a row](https://nestrs.dev/main/authz/#what-a-grant-may-withhold--exposenullable))
+  Upgrading: grant who creates a row its `Read`, or answer no row (upgrading, step 52).
 
 ### Fixed
 

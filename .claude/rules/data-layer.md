@@ -359,7 +359,7 @@ another overlaps it, and refuses at the derive what it can read there.
 **A wire row is judged once, on its whole `Model`, where `From<&Model>` builds
 it** (`nest-rs-authz`'s `judged.rs`): the ability installed there decides at
 `Read` which rows the caller may read and which columns, a rule the row cannot
-decide counting as the `Repo` read that admitted it counted it, and as nothing on
+decide counting as the last statement of `Repo` that reached it found it, and as nothing on
 a subscription's push. A column its grants withhold is no value in the row — an
 `Option` column, or one `#[expose(nullable)]` declares, reads `None` — so no shape
 a body puts the row in ships it; a grant on `Read` or `Manage` withholding any

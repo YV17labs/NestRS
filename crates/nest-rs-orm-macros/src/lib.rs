@@ -125,7 +125,9 @@ mod seeder;
 ///   ability is built.
 /// - `embed` — on a relation, which goes out no other way: its row goes out inside, `null` where
 ///   there is none its reader may read, or its list. Two that would add the same to a row are
-///   refused, and two entities that embed each other do not compile.
+///   refused, and two entities that embed each other do not compile. In a row read by `unscoped()`
+///   nobody judges the link of a `BelongsToMany`, the row linked alone: read the links beside,
+///   `.with(Post::tags.with(PostTag))`, and answer a DTO of what each may show.
 /// - `complexity = 5` — what GraphQL counts for the field, `1` when unsaid.
 ///
 /// On the struct:
@@ -235,7 +237,8 @@ pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
 /// A member says its size as a field of [`macro@entity`] does, `#[column(length = 2)] pub country:
 /// String`, and nothing else.
 ///
-/// A group is no key, stands in no index, is not generated, and holds no group nor document.
+/// A group is no key, stands in no index, is not generated, and holds no group nor document. One that
+/// is exposed goes out whole: a member added to it goes out at once.
 ///
 /// It gets `Clone` and `Debug`, and `AddressColumns` beside it, what stands under the
 /// field's name on the entity.

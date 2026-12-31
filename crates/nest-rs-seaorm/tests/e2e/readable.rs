@@ -7,19 +7,21 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use futures_util::future::Either;
+use nest_rs_authz::__private::install_ability;
 use nest_rs_authz::{
     Ability, AbilityBuilder, AbilityFactory, Action, AuthzGuard, Predicate, Update, with_ability,
 };
 use nest_rs_core::{TaskContext, async_trait, code, injectable, module};
-use nest_rs_database::atomic;
+use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, atomic, run_unit};
 use nest_rs_graphql::{
     DataLoader, GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
 };
 use nest_rs_http::{EndpointGuards, controller};
 use nest_rs_seaorm::__private::written_for_replies;
 use nest_rs_seaorm::{
-    Access, Creatable, CreateModel, CrudService, Repo, RepoError, SeaOrmDatabaseModule, Updatable,
-    UpdateModel, expose,
+    Access, Creatable, CreateModel, CrudService, Repo, RepoError, SeaOrmConfig,
+    SeaOrmDatabaseModule, SeaOrmUnitOfWork, Updatable, UpdateModel, expose,
 };
 use nest_rs_testing::ws::{WsFrame, WsSocket};
 use nest_rs_testing::{EphemeralDatabase, TestApp};
@@ -30,10 +32,11 @@ use sea_orm::{
     Set,
 };
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 
 use crate::Anyone;
 use crate::always_authenticated::AlwaysAuthenticated;
+use crate::executor::REQUEST;
 use crate::harness::{ProbeMigrator, ProbeTables, granting, under};
 
 mod folder {
@@ -699,6 +702,67 @@ async fn a_row_is_shown_by_no_block_beside_the_one_that_was_refused_it() {
         }
     })
     .await;
+}
+
+async fn in_a_unit(
+    binding: Arc<dyn UnitOfWork>,
+    policy: TransactionPolicy,
+    work: impl Future<Output = ()> + Send,
+) {
+    let spec = UnitSpec::new(REQUEST, ExecutorScope::Request, policy);
+    let unkept = |why| panic!("{why}");
+    run_unit(Some(&binding), spec, work, |()| true, unkept).await;
+}
+
+/// A unit inside another, on a task it started or on one a block of it left, reads a row as it stood
+/// before that one closed it: the closed row stays refused.
+#[tokio::test]
+async fn a_row_a_unit_closed_is_shown_by_no_read_of_a_unit_inside_it() {
+    let own = EphemeralDatabase::create::<ProbeMigrator<Papers>>().await;
+    let own = own.expect("a database");
+    let binding = SeaOrmUnitOfWork::new(own.connection(), &SeaOrmConfig::default());
+    let binding: Arc<dyn UnitOfWork> = Arc::new(binding);
+    let [ability, _] = by_folder();
+    let (_, papers) = seed(&own.connection(), true, 6).await;
+    let (closed, _) = seed(&own.connection(), false, 0).await;
+    let policies = [TransactionPolicy::PerUnit, TransactionPolicy::Pool];
+    let ways = ["the unit", "a task", "a task of a block"];
+    let cases = policies
+        .iter()
+        .flat_map(|policy| ways.map(|from| (*policy, from)));
+    let mut shows = Vec::new();
+    for ((policy, from), id) in cases.zip(papers) {
+        let work = async {
+            let (tell, told) = oneshot::channel();
+            let read = in_a_unit(Arc::clone(&binding), policy, async move {
+                let row = reached(0, id).await.expect("a read").expect("the paper");
+                assert!(shown(&row), "as it stood");
+            });
+            let read = async move {
+                told.await.expect("it is closed");
+                read.await;
+            };
+            let on_a_task = |read| tokio::spawn(TaskContext::current().carry(read));
+            let read = match from {
+                "the unit" => Either::Left(read),
+                "a task" => Either::Right(on_a_task(read)),
+                _ => {
+                    let left = async { Ok::<_, RepoError>(on_a_task(read)) };
+                    Either::Right(atomic(left).await.expect("it is kept"))
+                }
+            };
+            let row = moved(id, closed, true).await;
+            tell.send(()).expect("it is read then");
+            match read {
+                Either::Left(read) => read.await,
+                Either::Right(read) => read.await.expect("the task"),
+            }
+            shows.extend(shown(&row).then_some((policy, from)));
+        };
+        let work = Box::pin(install_ability(Arc::clone(&ability), work));
+        in_a_unit(Arc::clone(&binding), TransactionPolicy::PerUnit, work).await;
+    }
+    assert_eq!(shows, [], "closed, and read as it stood");
 }
 
 /// A row read in a block can be answered though the block is undone, and so can one read in a

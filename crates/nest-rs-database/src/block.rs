@@ -69,6 +69,13 @@ impl Within {
         blocks.all(|block| block.kept.get().is_none() && !here.is_in(block))
     }
 
+    /// That the commit everything it wrote waited for has landed.
+    pub(crate) fn landed(&self) {
+        for block in self.and_around() {
+            block.kept.get_or_init(|| true);
+        }
+    }
+
     pub(crate) fn is_undone(&self) -> bool {
         (self.and_around()).any(|block| block.kept.get() == Some(&false))
     }
@@ -78,11 +85,27 @@ impl Within {
 pub(crate) struct OpenBlock(Arc<Block>);
 
 impl OpenBlock {
-    /// One that opens here, and the context of what runs in it, which carries `value` too.
-    pub(crate) fn with<T: AmbientValue>(value: Arc<T>) -> (ExtendedContext, Self) {
-        let block = Self::inside(Within::here());
-        let context = ExtendedContext::with_both(value, Arc::clone(&block.0));
-        (context, block)
+    /// One in what runs here: a savepoint, or a transaction on the pool.
+    pub(crate) fn here() -> Self {
+        Self::inside(Within::here())
+    }
+
+    /// That of a unit in a transaction, inside none: its statements read nothing of what runs around it.
+    pub(crate) fn transaction() -> Self {
+        Self::inside(Within::default())
+    }
+
+    /// That of a unit on the pool, each statement of which is kept as it ends.
+    pub(crate) fn on_the_pool() -> Self {
+        let block = Self::transaction();
+        block.settle(true);
+        block
+    }
+
+    /// It, and the context of what runs in it, which carries `value` too.
+    pub(crate) fn carrying<T: AmbientValue>(self, value: Arc<T>) -> (ExtendedContext, Self) {
+        let context = ExtendedContext::with_both(value, Arc::clone(&self.0));
+        (context, self)
     }
 
     fn inside(around: Within) -> Self {
@@ -104,10 +127,17 @@ impl Drop for OpenBlock {
     }
 }
 
-/// Run `unit` as one that can be undone, and answer its block too, open still. What it hears is of the
+/// Run `unit` in the block it `open`s, and answer that too, not settled yet. What it hears is of the
 /// answer it runs in, or of its own where it runs in none.
-pub(crate) fn undoable<F: Future>(unit: F) -> impl Future<Output = (F::Output, OpenBlock)> {
-    Undoable { unit, opened: None }
+pub(crate) fn undoable<F: Future>(
+    open: fn() -> OpenBlock,
+    unit: F,
+) -> impl Future<Output = (F::Output, OpenBlock)> {
+    Undoable {
+        unit,
+        open,
+        opened: None,
+    }
 }
 
 pin_project_lite::pin_project! {
@@ -115,6 +145,7 @@ pin_project_lite::pin_project! {
     struct Undoable<F> {
         #[pin]
         unit: F,
+        open: fn() -> OpenBlock,
         opened: Option<(ExtendedContext, OpenBlock)>,
     }
 }
@@ -125,7 +156,7 @@ impl<F: Future> Future for Undoable<F> {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.project();
         let opened = this.opened.take();
-        let (context, block) = opened.unwrap_or_else(|| OpenBlock::with(RowNotes::here()));
+        let (context, block) = opened.unwrap_or_else(|| (this.open)().carrying(RowNotes::here()));
         match context.enter(|| this.unit.poll(cx)) {
             Poll::Ready(ran) => Poll::Ready((ran, block)),
             Poll::Pending => {
@@ -163,7 +194,7 @@ pub(crate) mod tests {
                 (1, Some(false), Some(false)),
                 (2, None, Some(false)),
             ] {
-                let ((), block) = undoable(async {
+                let ((), block) = undoable(OpenBlock::here, async {
                     rows().told(row, true);
                     assert_eq!(rows().known(row), Some(true));
                 })
@@ -173,7 +204,7 @@ pub(crate) mod tests {
                 drop(block);
                 assert_eq!(rows().known(row), known, "{ended:?}");
             }
-            let mut cut = Box::pin(undoable(async {
+            let mut cut = Box::pin(undoable(OpenBlock::here, async {
                 rows().told(3, true);
                 pending::<()>().await;
             }));
@@ -190,7 +221,7 @@ pub(crate) mod tests {
         let rows = || readable_rows().expect("a unit runs");
         let answer = with_ambient(Arc::<RowNotes>::default(), async {
             let task = || RequestContinuation::capture(Continuation::Task).expect("it crosses");
-            let (task, block) = undoable(async { task() }).await;
+            let (task, block) = undoable(OpenBlock::here, async { task() }).await;
             block.settle(false);
             task.enter(|| rows().told(0, true));
             assert_eq!(rows().known(0), Some(true));

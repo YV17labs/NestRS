@@ -6,21 +6,25 @@ use std::fmt::Debug;
 use std::future::poll_fn;
 use std::sync::Arc;
 
+use futures_util::future::Either;
 use nest_rs_authz::__private::{RowJudge, RowRules, install_ability};
 use nest_rs_authz::{Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_core::__private::as_pushed;
-use nest_rs_core::{Continuation, RequestContinuation};
+use nest_rs_core::{Continuation, RequestContinuation, TaskContext};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{DatabasePool, Entity, InstalledSavepoint};
-use nest_rs_database::{TransactionPolicy, atomic};
+use nest_rs_database::{
+    ExecutorScope, TransactionPolicy, UnitSpec, after_commit, atomic, current_unit_of_work,
+    run_unit,
+};
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, Upsertion};
 use nest_rs_orm_macros::condition;
 use nest_rs_testing::LogCapture;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 
 use crate::BLOG;
 use crate::blog::{
-    Author, Comment, For, NewPost, Post, PostStatus, Vote, ability, unit, unit_under,
+    Author, Comment, For, NewPost, Post, PostStatus, REQUEST, Vote, ability, unit, unit_under,
 };
 use crate::lab::{Lab, run};
 use crate::repo_chunks::WAITS_FOR_A_LOCK;
@@ -508,16 +512,10 @@ const BLOCKS: &[(&str, bool)] = &[
     ("an attempt undone", false),
     ("an attempt kept", true),
     ("an attempt over a refused statement", false),
-    ("a unit undone", false),
-    ("a unit kept", true),
 ];
 
 /// Whether `work` is kept, run in that `block` of the unit running here.
-async fn kept_in(
-    block: &str,
-    pool: DatabasePool,
-    work: impl Future<Output = Result<(), RepoError>> + Send,
-) -> bool {
+async fn kept_in(block: &str, work: impl Future<Output = Result<(), RepoError>> + Send) -> bool {
     let undone = Err::<(), _>(RepoError::NotFound);
     match block {
         "a block undone" => atomic(async { work.await.and(undone) }).await.is_ok(),
@@ -530,11 +528,6 @@ async fn kept_in(
         "an attempt undone" => attempted(work, false).await,
         "an attempt kept" => attempted(work, true).await,
         "an attempt over a refused statement" => attempted(refused(work), true).await,
-        "a unit undone" => {
-            let inside = unit(pool, For::Nobody, async { work.await.and(undone) });
-            inside.await.is_ok()
-        }
-        "a unit kept" => unit(pool, For::Nobody, work).await.is_ok(),
         other => panic!("a block: {other}"),
     }
 }
@@ -564,11 +557,9 @@ async fn attempted(work: impl Future<Output = Result<(), RepoError>> + Send, kee
 /// Who is banned changes in it, and so who reads which.
 #[tokio::test]
 async fn a_block_undone_takes_back_the_row_it_opened_and_no_refusal() {
-    let mut lab = Lab::holding(BLOG).await;
+    let lab = Lab::holding(BLOG).await;
     let (_, rules) = BANNED[0];
     for &(block, kept) in BLOCKS {
-        // What a unit of its own wrote stands.
-        lab.execute("UPDATE author SET banned = (id = 5)").await;
         let undone = unit(lab.pool(), For::Caller(ability(rules)), async {
             let theirs = Repo::<Post>::scoped(Update).filter(Post::id.is_in([110, 130, 150]));
             let read = theirs.order_by(Post::id.asc()).all().await?;
@@ -586,7 +577,7 @@ async fn a_block_undone_takes_back_the_row_it_opened_and_no_refusal() {
                 goes_on = RequestContinuation::capture(Continuation::Task);
                 Ok(())
             };
-            assert_eq!(kept_in(block, lab.pool(), changed).await, kept, "{block}");
+            assert_eq!(kept_in(block, changed).await, kept, "{block}");
             assert_eq!(says(), [false, true, kept], "{block}");
             let goes_on = goes_on.expect("captured in it");
             let said = goes_on.scope(async { says() }).await;
@@ -718,6 +709,132 @@ async fn a_row_read_beside_a_block_is_shown_though_the_block_is_undone() {
         Ok(())
     });
     answered.await.expect("a post");
+}
+
+/// `work` by a unit of its own, inside the one running where it is polled.
+fn on_its_own<T: Send>(
+    policy: TransactionPolicy,
+    work: impl Future<Output = Result<T, RepoError>> + Send,
+) -> impl Future<Output = Result<T, RepoError>> + Send {
+    let binding = current_unit_of_work().expect("a unit runs");
+    let spec = UnitSpec::new(REQUEST, ExecutorScope::Request, policy);
+    async move {
+        let unkept = |_| Err(RepoError::NotFound);
+        run_unit(Some(&binding), spec, work, Result::is_ok, unkept).await
+    }
+}
+
+/// A unit inside another reads nothing of what that one wrote, in it, on a task it started or on one a
+/// block of it left.
+#[tokio::test]
+async fn a_unit_shows_no_row_it_closed_that_one_inside_it_read_as_it_stood() {
+    let lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    let mut shows = Vec::new();
+    for policy in [TransactionPolicy::PerUnit, TransactionPolicy::Pool] {
+        for from in ["the unit", "a task", "a task of a block"] {
+            let answered = unit(lab.pool(), For::Caller(ability(rules)), async {
+                let (closed, once_closed) = oneshot::channel();
+                let read = on_its_own(policy, async {
+                    let row = found().await?.expect("one of the org");
+                    assert!(shown(&row), "as it stood");
+                    Ok(())
+                });
+                let read = async move {
+                    once_closed.await.expect("it is closed");
+                    read.await
+                };
+                let on_a_task = |read| tokio::spawn(TaskContext::current().carry(read));
+                let read = match from {
+                    "the unit" => Either::Left(read),
+                    "a task" => Either::Right(on_a_task(read)),
+                    _ => {
+                        let left = async { Ok::<_, RepoError>(on_a_task(read)) };
+                        Either::Right(atomic(left).await?)
+                    }
+                };
+                let row = closes().await?;
+                closed.send(()).expect("it is read then");
+                match read {
+                    Either::Left(read) => read.await?,
+                    Either::Right(read) => read.await.expect("the task")?,
+                }
+                shows.extend(shown(&row).then_some((policy, from)));
+                Err::<(), _>(RepoError::NotFound)
+            });
+            answered.await.expect_err("nothing is kept");
+        }
+    }
+    assert_eq!(shows, [], "closed, and read as it stood");
+}
+
+/// An operation of GraphQL's or MCP's is a unit inside its request's, which is on the pool; one inside a
+/// transaction cannot read what that wrote.
+#[tokio::test]
+async fn a_row_read_around_a_unit_is_shown_in_it_once_what_read_it_is_kept() {
+    let lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    for around in [TransactionPolicy::Pool, TransactionPolicy::PerUnit] {
+        for inside in [TransactionPolicy::Pool, TransactionPolicy::PerUnit] {
+            let person = For::Caller(ability(rules));
+            let answered = unit_under(around, lab.pool(), person, async {
+                let row = found().await?.expect("one of the org");
+                let told = on_its_own(inside, async { Ok(shown(&row)) }).await?;
+                let kept = around == TransactionPolicy::Pool;
+                assert_eq!(told, kept, "{inside:?} inside {around:?}");
+                Ok(())
+            });
+            answered.await.expect("a post");
+        }
+    }
+}
+
+/// Two queries of a batch, inside their request, and a row the first hands to the second.
+#[tokio::test]
+async fn a_row_a_unit_on_the_pool_read_is_shown_beside_it_while_it_runs() {
+    let lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    let person = For::Caller(ability(rules));
+    let answered = unit_under(TransactionPolicy::Pool, lab.pool(), person, async {
+        let (hand, handed) = oneshot::channel();
+        let answers = Notify::new();
+        let reads = on_its_own(TransactionPolicy::Pool, async {
+            let row = found().await?.expect("one of the org");
+            hand.send(row).expect("the other waits for it");
+            answers.notified().await;
+            Ok(())
+        });
+        let beside = on_its_own(TransactionPolicy::Pool, async {
+            let row = handed.await.expect("the first reads it");
+            assert!(shown(&row));
+            answers.notify_one();
+            Ok(())
+        });
+        tokio::try_join!(reads, beside)?;
+        Ok(())
+    });
+    answered.await.expect("a post");
+}
+
+/// A listener is a unit of its own, called once the emitter's commit is.
+#[tokio::test]
+async fn a_row_of_a_unit_is_shown_by_what_waited_for_its_commit() {
+    let lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    let (tell, told) = oneshot::channel();
+    let answered = unit(lab.pool(), For::Caller(ability(rules)), async {
+        let row = atomic(found()).await?.expect("one of the org");
+        after_commit(async move {
+            let said = async { Ok(shown(&row)) };
+            let said = on_its_own(TransactionPolicy::PerUnit, said).await;
+            tell.send((said, shown(&row))).expect("it is listened to");
+        })
+        .await;
+        Ok(())
+    });
+    answered.await.expect("a post");
+    let (listener, waited) = told.await.expect("the unit is kept");
+    assert_eq!((listener.expect("it is kept"), waited), (true, true));
 }
 
 /// A unit keeps 65,536 of them past the statement that read them, one of a block too, and each of those

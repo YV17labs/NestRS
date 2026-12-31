@@ -152,8 +152,8 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   they last.
 - A row refused in a block that is undone stays refused until it is read again, though the block's own
   write may be what refused it: the database does not say which it was.
-- A row read in a unit is known beside it once that is kept: a query of an HTTP batch that hands one to
-  another, by a state the app shares, may see it refused there while the first runs.
+- A row read in a transaction is known beside it once that is committed: a unit of its own, opened inside
+  that one or by a task it started, is refused it meanwhile.
 - A row said readable in this answer, then read again by `unscoped()`, is shown as it stands then,
   whoever closed it since. Closing it would refuse a row read for its caller because a helper looked at
   it.

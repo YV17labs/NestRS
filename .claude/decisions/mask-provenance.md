@@ -804,6 +804,11 @@ them. The last statement that reached a row is believed: a read held to `Read` s
   block: a loader's batch, on the pool, another operation of the same socket, the other branch of a
   `join!`. It shows the row where it was heard, until that block ends. Any other "yes" answers each "no"
   before it, and none after.
+- **A unit stands in no block**, a unit around it included: its statements read nothing of what that one
+  wrote, so what it reads is read beside it. On the pool it is kept from its start, each statement being
+  so: an operation of GraphQL or MCP knows what its request read. What waited for a commit finds its unit
+  kept, though that settles last: a listener knows the row its event holds. The cost fails closed: a unit
+  opened inside a transaction is refused what that read, until it commits.
 - **A task takes the notes and no executor**: it opens a unit of its own, as before.
 - **`#[crud]`'s create and update ask once the service returned**, never at the `INSERT` alone: the
   common shape creates a row and then adds the membership its reading goes by. One added later, by a

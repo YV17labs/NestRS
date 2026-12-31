@@ -12,7 +12,7 @@ use nest_rs_core::operation_log::Unit;
 use nest_rs_core::{Container, ContainerBuilder, Edge, FactoryInputs};
 use tokio::time::Instant;
 
-use crate::block::undoable;
+use crate::block::{OpenBlock, undoable};
 use crate::error::UnhonouredError;
 use crate::executor::{Executor, ExecutorScope, install_unit};
 use crate::target::ORM;
@@ -369,8 +369,12 @@ where
         unit: spec.unit,
     };
     let (unit, deadline) = (spec.unit, spec.deadline);
+    let block = match spec.policy {
+        TransactionPolicy::PerUnit => OpenBlock::transaction,
+        TransactionPolicy::Pool => OpenBlock::on_the_pool,
+    };
     let ran = Watched::new(install_unit(open.executor(), spec.scope, bound, body));
-    Either::Right(undoable(ran).then(move |(ran, block)| async move {
+    Either::Right(undoable(block, ran).then(move |(ran, block)| async move {
         let settled = settle(open, unit, ran, ok, unhonoured, deadline).await;
         block.settle(ok(&settled));
         settled

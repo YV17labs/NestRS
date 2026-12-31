@@ -146,7 +146,7 @@ where
                     };
                     let installed: Arc<dyn Executor> = block.clone();
                     *this = Atomic::Running {
-                        work: Box::pin(undoable(with_executor(installed, work))),
+                        work: Box::pin(undoable(OpenBlock::here, with_executor(installed, work))),
                         block,
                     };
                 }

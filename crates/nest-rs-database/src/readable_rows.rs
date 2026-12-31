@@ -347,7 +347,8 @@ pub(crate) mod tests {
     }
 
     /// Whatever is said, and whatever is kept, in up to `DEEP` steps: by a unit, a block of it, and
-    /// another in that block, beside it, or outside every one as a batch is.
+    /// another in that block, beside it, outside every one as a batch or a unit on the pool is, or a unit
+    /// of its own.
     #[test]
     fn a_row_is_shown_by_a_yes_known_where_it_is_shown_that_answers_each_no() {
         const DEEP: usize = 5;
@@ -355,6 +356,7 @@ pub(crate) mod tests {
             [&[0][..], &[1, 0], &[2, 1, 0]],
             [&[0], &[1, 0], &[2, 0]],
             [&[0], &[1, 0], &[]],
+            [&[0], &[1, 0], &[2]],
         ] {
             let mut runs = vec![Vec::new()];
             while let Some(steps) = runs.pop() {
@@ -392,6 +394,7 @@ pub(crate) mod tests {
         let (block, a_block) = unit.opening();
         let (last, another) = match told.around[2] {
             [_, 1, ..] => block.opening(),
+            [2] => Within::default().opening(),
             _ => unit.opening(),
         };
         let last = match told.around[2] {

@@ -8,7 +8,7 @@ use nest_rs_core::__private::ExtendedContext;
 use nest_rs_core::{AmbientValue, Continuation};
 
 use crate::atomic::AtomicBlock;
-use crate::block::OpenBlock;
+use crate::block::{OpenBlock, Within};
 use crate::outbox::{Outbox, OutboxKept};
 use crate::readable_rows::learning;
 use crate::unit::Bound;
@@ -215,7 +215,11 @@ where
     match executor.holds() {
         Holds::Pool(_) => Some(work),
         Holds::Transaction(transaction) => {
-            transaction.after_commit(Box::pin(work));
+            transaction.after_commit(Box::pin(async move {
+                // The unit settles once this has run.
+                Within::here().landed();
+                work.await;
+            }));
             None
         }
     }
@@ -434,7 +438,7 @@ impl InstalledSavepoint {
             Holds::Transaction(transaction) => transaction.savepoint(),
             Holds::Pool(_) => return None,
         };
-        let (context, opened) = OpenBlock::with(Arc::new(AmbientExecutor {
+        let (context, opened) = OpenBlock::here().carrying(Arc::new(AmbientExecutor {
             executor: Handle::Block(block),
             scope: running.scope,
             bound: running.bound.clone(),

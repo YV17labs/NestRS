@@ -2,10 +2,12 @@
 //! the macro *emits* must compile with nothing but `nest-rs-seaorm`'s own
 //! `graphql` feature turned on, its `DateTime*` `InputType` impls included. The
 //! rules an input declares hold at the edge that decodes it, a hand-written
-//! create's included, and an id it carries takes a UUID of any version.
+//! create's included, and an id it carries takes a UUID of any version. A column's
+//! pipes run in both inputs.
 
 use std::sync::Arc;
 
+use async_graphql::{InputType, Value as GraphqlValue};
 use nest_rs_authz::{AbilityBuilder, Create};
 use nest_rs_core::{Layer, UnitContext, async_trait, injectable, module};
 use nest_rs_graphql::{GraphqlModule, operations, resolver};
@@ -14,6 +16,7 @@ use nest_rs_http::{Json, StatusCode, controller, routes};
 use nest_rs_seaorm::{Creatable, CrudService, Deletable, Updatable, expose};
 use nest_rs_testing::TestApp;
 use sea_orm::entity::prelude::*;
+use validator::Validate;
 
 mod booking {
     use super::*;
@@ -76,6 +79,47 @@ fn a_graphql_input_carries_an_instant_as_its_column_and_an_id_as_the_wire_reads_
         label: "window seat".into(),
     });
     assert_eq!(Uuid::from(wire.id), guest_id);
+}
+
+mod guest {
+    use super::*;
+    use nest_rs_pipes::{Lowercase, Trim};
+
+    #[expose(name = "Guest", graphql)]
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "guests")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        #[expose]
+        pub id: Uuid,
+        #[expose(input(create, update), pipe(Trim, Lowercase), validate(email))]
+        pub email: String,
+        #[expose(input(create, update), pipe(Trim))]
+        pub nickname: Option<String>,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+#[test]
+fn a_column_naming_pipes_is_normalized_in_both_inputs_over_rest_and_graphql() {
+    fn read<I: serde::de::DeserializeOwned + InputType + Validate>(input: fn(I) -> [String; 2]) {
+        let sent = serde_json::json!({ "email": " Ada@X.com ", "nickname": " ada " });
+        let rest: I = serde_json::from_value(sent.clone()).expect("decoded over REST");
+        let value = GraphqlValue::from_json(sent).expect("a GraphQL value");
+        let Ok(graphql) = I::parse(Some(value)) else {
+            panic!("decoded over GraphQL");
+        };
+        for decoded in [rest, graphql] {
+            assert!(decoded.validate().is_ok());
+            assert_eq!(input(decoded), ["ada@x.com", "ada"]);
+        }
+    }
+    read(|guest: guest::CreateGuest| [guest.email, guest.nickname.unwrap_or_default()]);
+    read(|guest: guest::UpdateGuest| [guest.email, guest.nickname.unwrap_or_default()]);
 }
 
 mod ticket {

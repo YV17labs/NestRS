@@ -367,6 +367,31 @@ macro_rules! __i18n {
     ($($items:tt)*) => {};
 }
 
+// An `#[input]` whose fields name pipes, and which saw no `InputObject` derived beneath it: one
+// derived above, or under another name, runs none of them. It implements `InputObjectType`, so the
+// two impls conflict, and the trait's name is what the compiler says.
+
+#[cfg(feature = "graphql")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __no_input_object {
+    ([$($generics:tt)*] [$($input:tt)*] [$($bounds:tt)*]) => {
+        const _: () = {
+            trait InputObjectIsDerivedBeneathInput {}
+            impl<__T: $crate::graphql::async_graphql::InputObjectType>
+                InputObjectIsDerivedBeneathInput for __T {}
+            impl $($generics)* InputObjectIsDerivedBeneathInput for $($input)* $($bounds)* {}
+        };
+    };
+}
+
+#[cfg(not(feature = "graphql"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __no_input_object {
+    ($($input:tt)*) => {};
+}
+
 /// The everyday import — covers the decorators and types an app reaches for
 /// on every controller, service, and module.
 ///

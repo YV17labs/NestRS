@@ -136,6 +136,11 @@ pub fn module(args: TokenStream, input: TokenStream) -> TokenStream {
 /// once they passed: `nested` is refused, and `skip` runs neither. A type that declares rules is
 /// refused where none of them would run, a map's key among others.
 ///
+/// `#[pipe(Trim, Lowercase)]` on a field normalizes it as it is decoded, before its rules, on every
+/// edge: each names a [`FieldPipe`]. An `InputObject` is derived beneath this decorator.
+///
+/// [`FieldPipe`]: https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/trait.FieldPipe.html
+///
 /// Each `#[validate(…)]` rule says what it refuses, quoting a bound the source writes and
 /// never one it reads; `message = "…"` says it otherwise, and `message = t!("…")` in each
 /// language of the app.

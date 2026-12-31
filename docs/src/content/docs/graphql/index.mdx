@@ -359,10 +359,12 @@ An argument is held to the `validator` rules of
 ```rust title="crates/features/src/users/graphql/inputs/name.rs"
 use async_graphql::InputObject;
 use nest_rs::core::input;
+use nest_rs::pipes::Trim;
 
-#[derive(InputObject)]
 #[input]
+#[derive(InputObject)]
 pub struct NameInput {
+    #[pipe(Trim)]
     #[validate(length(min = 1))]
     pub name: String,
 }
@@ -377,6 +379,9 @@ async fn named(&self, input: NameInput) -> nest_rs::graphql::async_graphql::Resu
     Ok(input.name)
 }
 ```
+
+Write `#[input]` above `#[derive(InputObject)]`: in the other order, a field naming a
+[pipe](/pipes/#normalizing-a-field) does not compile.
 
 A transform binds a [pipe](/pipes/) per parameter, `Piped<P>`, whose
 input the SDL shows. A rejection answers `INVALID_ARGUMENT`, the body never run

@@ -158,13 +158,27 @@ fn umbrella() -> Option<Umbrella> {
 /// features. Nothing at a framework crate's own call site, which speaks no
 /// language of its own.
 pub fn with_i18n(items: TokenStream) -> TokenStream {
-    match umbrella() {
-        Some(umbrella) => {
-            let root = root_prefix(&umbrella);
-            quote! { #root::__i18n! { #items } }
-        }
-        None => TokenStream::new(),
-    }
+    through_umbrella("__i18n", items)
+}
+
+/// Refuses `item` where an app built with the `graphql` feature derives its `InputObject` out of
+/// `#[input]`'s sight, by [`with_i18n`]'s means.
+pub fn no_input_object(item: &syn::ItemStruct) -> TokenStream {
+    let name = &item.ident;
+    let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
+    through_umbrella(
+        "__no_input_object",
+        quote!([#impl_generics] [#name #ty_generics] [#where_clause]),
+    )
+}
+
+fn through_umbrella(name: &str, items: TokenStream) -> TokenStream {
+    let Some(umbrella) = umbrella() else {
+        return TokenStream::new();
+    };
+    let root = root_prefix(&umbrella);
+    let name = Ident::new(name, Span::call_site());
+    quote! { #root::#name! { #items } }
 }
 
 /// `true` when the manifest was readable and does not declare `krate`; a build

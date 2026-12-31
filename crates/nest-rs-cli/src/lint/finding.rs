@@ -305,7 +305,7 @@ impl Fact {
         let clause = match self {
             Self::NotItsRole { .. } | Self::Misfiled { .. } => LAST_WORD,
             Self::ArgumentPipeMisfiled { .. } => {
-                "an argument's pipe takes a file of its own in `pipes/`"
+                "an argument's or a field's pipe takes a file of its own in `pipes/`"
             }
             Self::SaysPipe => return None,
             Self::NestedConfig => "a struct nested in a config is vocabulary",
@@ -335,7 +335,9 @@ impl fmt::Display for Fact {
             Self::Misfiled { shown }
             | Self::ArgumentPipeMisfiled { shown }
             | Self::RepeatsItsFolder { shown } => write!(f, "stands in `{shown}`"),
-            Self::SaysPipe => f.write_str("is an argument's pipe, which `Piped<…>` already says"),
+            Self::SaysPipe => f.write_str(
+                "is an argument's or a field's pipe, which `Piped<…>` and `#[pipe(…)]` already say",
+            ),
             Self::NestedConfig => f.write_str("ends in `Config` and carries no `#[config]`"),
             Self::AnotherEdge {
                 stands: Some(edge), ..

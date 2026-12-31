@@ -1,19 +1,19 @@
-use crate::{PipeError, pipe::Pipe};
+use crate::FieldPipe;
 
 /// Strip surrounding whitespace from a `String`.
 pub struct Trim;
 
-impl Pipe for Trim {
-    type In = String;
-    type Out = String;
-    fn transform(input: String) -> Result<String, PipeError> {
-        Ok(input.trim().to_string())
+impl FieldPipe for Trim {
+    type Value = String;
+    fn normalize(value: &mut String) {
+        *value = value.trim().to_owned();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Pipe;
 
     #[test]
     fn trim_strips_surrounding_whitespace() {

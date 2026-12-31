@@ -1,0 +1,37 @@
+error: #[pipe] names no pipe: name one, `#[pipe(Trim)]`, or take it off
+ --> tests/integration/diagnostics/core/input_pipe_refused.rs:8:5
+  |
+8 |     #[pipe()]
+  |     ^^^^^^^^^
+
+error: #[pipe] takes a list of pipe types, e.g. `#[pipe(Trim)]`
+  --> tests/integration/diagnostics/core/input_pipe_refused.rs:10:12
+   |
+10 |     #[pipe("trim")]
+   |            ^^^^^^
+
+error: at most one `#[pipe(...)]` is allowed; list every pipe in it
+  --> tests/integration/diagnostics/core/input_pipe_refused.rs:12:5
+   |
+12 |     #[pipe(Trim)]
+   |     ^^^^^^^^^^^^^
+
+error: #[input]: a pipe runs as serde decodes the field, and under `skip` it never does: take one of the two off
+  --> tests/integration/diagnostics/core/input_pipe_refused.rs:15:5
+   |
+15 |     #[pipe(Trim)]
+   |     ^^^^^^^^^^^^^
+
+error: #[input]: a pipe runs as serde decodes the field, and under `from` it never does: take one of the two off
+  --> tests/integration/diagnostics/core/input_pipe_refused.rs:23:5
+   |
+23 |     #[pipe(Trim)]
+   |     ^^^^^^^^^^^^^
+
+warning: unused import: `nest_rs::pipes::Trim`
+ --> tests/integration/diagnostics/core/input_pipe_refused.rs:4:5
+  |
+4 | use nest_rs::pipes::Trim;
+  |     ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

@@ -197,7 +197,7 @@ impl Role {
             Self::Interceptor => "an interceptor",
             Self::ExceptionFilter => "an exception filter",
             Self::Pipe => "an app-wide pipe",
-            Self::ArgumentPipe => "an argument's pipe",
+            Self::ArgumentPipe => "an argument's or a field's pipe",
             Self::Strategy => "a strategy",
             Self::Dto => "a transfer object",
             Self::Command => "a queue payload",

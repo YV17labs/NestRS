@@ -251,13 +251,15 @@ error frame.
 
 ### Validating the payload
 
-A `#[validate]` rule on a field runs as the payload decodes:
+A field's [pipes](/pipes/#normalizing-a-field) run as the payload decodes, then its rules:
 
 ```rust title="crates/features/src/chat/dtos/send_message.rs"
 use nest_rs::core::input;
+use nest_rs::pipes::Trim;
 
 #[input]
 pub struct SendMessageDto {
+    #[pipe(Trim)]
     #[validate(length(min = 1, message = "text must not be empty"))]
     pub text: String,
 }

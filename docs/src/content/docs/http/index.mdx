@@ -309,11 +309,13 @@ rules the type declares:
 
 ```rust title="crates/features/src/users/dtos/create_user.rs"
 use nest_rs::core::input;
+use nest_rs::pipes::Trim;
 
 #[input]
 pub struct CreateUserDto {
     #[validate(length(min = 1))]
     pub name: String,
+    #[pipe(Trim)]
     #[validate(email)]
     pub email: String,
 }

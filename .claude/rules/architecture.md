@@ -201,7 +201,7 @@ type reads from its end**:
 1. **Its last word is its file**: `PostsController` is in `controller.rs`. A
    provider always says its role, since `providers` lists every kind side by
    side and a log line prints the name alone; what no module lists is bare where
-   its use says what it is: an entity, a capability, an argument's pipe.
+   its use says what it is: an entity, a capability, an argument's or a field's pipe.
 2. **The word before it is the folder, where several folders may hold that
    file**: `AuditHttpInterceptor` is in `http/interceptor.rs`, `PostAuthorGuard`
    at the module's root. A role one edge alone has names that edge, and never
@@ -234,7 +234,7 @@ type reads from its end**:
 | Exception filter | `DomainExceptionFilter` | `exception_filter.rs`, `exception_filters/` | `DomainFilter` |
 | Strategy | `AuthnStrategy`, `JwtStrategy` | `strategy.rs`, `strategies/jwt.rs` | `AuthnJwt` |
 | App-wide pipe (`GlobalPipe`) | `NoNulPipe` | `pipe.rs`, `pipes/` | `NoNul` |
-| An argument's pipe (`Piped<Trim, …>`) | `Trim` | `pipes/trim.rs` | `TrimPipe` |
+| An argument's or a field's pipe (`Piped<Trim, …>`, `#[pipe(Trim)]`) | `Trim` | `pipes/trim.rs` | `TrimPipe` |
 | Entity, the `Model`'s `#[expose]`d struct | `User` | `entity.rs`, `entities/user.rs` | `UserModel` |
 | Capability (`#[capability]`) | `City`; `Transcoding` | `capability.rs` for the port's; `transcoding.rs` for one named for what it grants | `blog/blog.rs`, a module inside its namesake |
 | Transfer object, queue payload, GraphQL input | `LoginDto`, `TranscodeCommand`, `NameInput` | `dto.rs`, `dtos/login.rs`, `commands/transcode.rs`, `graphql/inputs/name.rs` | `dtos/login_dto.rs` |

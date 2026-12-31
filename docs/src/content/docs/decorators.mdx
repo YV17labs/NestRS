@@ -174,11 +174,12 @@ pub struct PersonDto {
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
 | `#[input]` | struct | Marks a type you receive: validated, unknown fields refused | [Accepting a JSON body](/http/#accepting-a-json-body) |
+| `#[pipe]` | field of an `#[input]` | Normalizes the field before its rules run | [Normalizing a field](/pipes/#normalizing-a-field) |
 | `#[output]` | struct, enum | Marks a type you only send | [Returning JSON](/http/#returning-json) |
 | `#[wire_enum]` | enum | Marks an enum you receive and send; `graphql` adds GraphQL | [Enum columns](/seaorm/#enum-columns) |
 
 An HTTP body, a GraphQL input, a queue payload, a WebSocket message and a tool's arguments
-all take the same three, from `nest_rs::core` or the prelude.
+all take `#[input]`, `#[output]` and `#[wire_enum]`, from `nest_rs::core` or the prelude.
 
 ## GraphQL
 

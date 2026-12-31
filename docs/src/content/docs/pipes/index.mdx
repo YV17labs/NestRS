@@ -1,12 +1,20 @@
 ---
 title: Pipes
-description: "What runs between decoding an input and the handler: validation on every edge, the built-in pipes, your own, and one pipe over the whole app."
+description: "What runs on an input before the handler: rules on every edge, the pipes a field names, those of an argument, and one pipe over the whole app."
 sidebar:
   order: 1
 ---
 
-A pipe runs between decoding an argument and the handler: it converts the value,
-or refuses the request. Name it where the argument is written:
+A pipe changes a value before the handler reads it, and where you name it says which:
+
+| You write | On | It runs |
+|---|---|---|
+| `#[pipe(Trim)]` | [a field](#normalizing-a-field) of an `#[input]` | as the field is decoded, before its rules |
+| `pipe(Trim)` in `#[expose]` | [an entity's column](/seaorm/#taking-input) | the same, in the inputs it generates |
+| `Piped<Trim, Path<String>>` | [an argument](#binding-to-one-extractor) | after the argument's rules; it may refuse the value or change its type |
+| `#[use_pipes(NoNulPipe)]` | [a controller or a route](#binding-to-one-controller-or-route) | over the raw JSON, before anything decodes it |
+
+An argument's pipe converts what the handler receives:
 
 ```rust title="crates/features/src/users/http/controller.rs"
 use nest_rs::http::Path;
@@ -47,9 +55,11 @@ declaration:
 
 ```rust title="crates/features/src/users/dtos/create_user.rs"
 use nest_rs::core::{Secret, input};
+use nest_rs::pipes::Trim;
 
 #[input]
 pub struct CreateUserDto {
+    #[pipe(Trim)]
     #[validate(email)]
     pub email: String,
     #[validate(length(min = 8))]
@@ -153,6 +163,93 @@ A service building an input itself, from a seed or a provider's profile, calls
 `validate()` on it and converts the failure with
 [`PipeError::from`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/struct.PipeError.html).
 
+## Normalizing a field
+
+An email typed with a space at its end is the same email. The field names the pipes that
+clean it, and its rules judge the result:
+
+```rust title="crates/features/src/users/dtos/sign_up.rs"
+use nest_rs::core::{Secret, input};
+use nest_rs::pipes::{Lowercase, Trim};
+
+#[input]
+pub struct SignUpDto {
+    #[pipe(Trim, Lowercase)]
+    #[validate(email)]
+    pub email: String,
+    #[pipe(Trim)]
+    #[validate(length(max = 40))]
+    pub nickname: Option<String>,
+    #[validate(length(min = 8))]
+    #[schemars(with = "String")]
+    pub password: Secret<String>,
+}
+```
+
+`" Ada@Example.com "` reaches the handler as `"ada@example.com"`, on every edge that
+takes the DTO, while the password keeps each character it was sent. Pipes run in the order
+you write them, and the schema stays the one the field had.
+
+A pipe reaches what an `Option`, a `Vec`, a `Secret` or GraphQL's `MaybeUndefined` holds, one
+inside another, and another shape does not compile. A nested `#[input]` names its own.
+
+An entity's column takes the same list, as
+[`pipe(Trim)` in its `#[expose]`](/seaorm/#taking-input).
+
+### Normalizing a value of your own
+
+A service holding a value no edge decoded runs the pipe itself:
+
+```rust title="crates/features/src/users/service.rs"
+use nest_rs::pipes::{FieldPipe, Lowercase, Trim};
+
+pub async fn find_by_email(&self, mut email: String) -> Result<Option<Model>, ServiceError> {
+    Trim::normalize(&mut email);
+    Lowercase::normalize(&mut email);
+    // …
+}
+```
+
+Normalize an identifier alike at registration and at sign-in, or one finds no row the other
+wrote. Rows stored before you added a pipe keep the value they had.
+
+### Writing a field's pipe
+
+A pipe that keeps the value's type and refuses nothing is a
+[`FieldPipe`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/trait.FieldPipe.html):
+
+```rust title="crates/features/src/posts/pipes/slug.rs"
+use nest_rs::pipes::FieldPipe;
+
+pub struct Slug;
+
+impl FieldPipe for Slug {
+    type Value = String;
+    fn normalize(value: &mut String) {
+        *value = value.to_lowercase().replace(' ', "-");
+    }
+}
+```
+
+`#[pipe(Trim, Slug)]` names it on a field, and `Piped<Slug>` binds it to an argument. Write one
+that changes nothing when run a second time, since a client sends back what it read. To refuse a
+value, write a rule.
+
+A pipe may take the whole `Option`, here to read a text left blank as none:
+
+```rust title="crates/features/src/posts/pipes/blank_to_none.rs"
+use nest_rs::pipes::FieldPipe;
+
+pub struct BlankToNone;
+
+impl FieldPipe for BlankToNone {
+    type Value = Option<String>;
+    fn normalize(value: &mut Option<String>) {
+        *value = value.take().filter(|text| !text.trim().is_empty());
+    }
+}
+```
+
 ## Transforming input
 
 The built-in pipes cover the common conversions:
@@ -163,7 +260,7 @@ The built-in pipes cover the common conversions:
 | `ParseUuid` | `String → Uuid` | a UUID of any version |
 | `ParseUuidV3`, `V4`, `V5`, `V7` | `String → Uuid` | a UUID of that version |
 | `ParseArray<T>` | `String → Vec<T>` (any `FromStr`) | a comma-separated list; a refused item is named by its position (`item 2 must be a valid u64`), never quoted |
-| `Trim`, `Lowercase`, `Uppercase` | `String → String` | normalization |
+| `Trim`, `Lowercase`, `Uppercase` | `String → String` | normalization, of an argument or of [a field](#normalizing-a-field) |
 
 ### Using a built-in pipe
 
@@ -198,23 +295,23 @@ pub trait Pipe {
 }
 ```
 
-`PipeError::new` refuses with a sentence, and `PipeError::with_details` adds
-structured field errors:
+This one reads the id a post's address ends with, its hyphens left out. `PipeError::new`
+refuses with a sentence, and `PipeError::with_details` adds structured field errors:
 
-```rust title="crates/features/src/users/pipes/non_empty.rs"
-use nest_rs::pipes::{Pipe, PipeError};
+```rust title="crates/features/src/posts/pipes/id_from_slug.rs"
+use nest_rs::pipes::{ParseUuidV7, Pipe, PipeError};
+use uuid::Uuid;
 
-pub struct NonEmpty;
+pub struct IdFromSlug;
 
-impl Pipe for NonEmpty {
+impl Pipe for IdFromSlug {
     type In = String;
-    type Out = String;
-    fn transform(input: String) -> Result<String, PipeError> {
-        if input.trim().is_empty() {
-            Err(PipeError::new("must not be empty"))
-        } else {
-            Ok(input)
-        }
+    type Out = Uuid;
+    fn transform(input: String) -> Result<Uuid, PipeError> {
+        let Some((_, id)) = input.rsplit_once('-') else {
+            return Err(PipeError::new("must end with the post's id"));
+        };
+        ParseUuidV7::transform(id.to_owned())
     }
 }
 ```
@@ -255,10 +352,10 @@ data layer, where the same `ParseUuidV7` binds on any edge.
 
 On HTTP the carrier names the extractor the pipe reads:
 
-```rust title="crates/features/src/users/http/controller.rs"
-#[post("/")]
-async fn create(&self, Piped(name): Piped<NonEmpty, Json<String>>) -> &'static str {
-    "ok"
+```rust title="crates/features/src/posts/http/controller.rs"
+#[get("/read/{slug}")]
+async fn read(&self, Piped(id): Piped<IdFromSlug, Path<String>>) -> Result<Json<Post>> {
+    Ok(Json(self.svc.find(id).await?))
 }
 ```
 
@@ -308,7 +405,7 @@ fn holds_nul(input: &Value) -> bool {
 
 A Postgres `text` cannot hold U+0000, so the pipe refuses one at any depth, and it
 alters nothing. A global pipe reads every field, a password among them: rewrite a
-value with [a pipe on its extractor](#binding-to-one-extractor).
+value with [the pipe its field names](#normalizing-a-field).
 
 The module the app boots lists it once, and the pool registers it unless the app
 already does:
@@ -377,7 +474,8 @@ Its rules still run: the attribute drops the global pipes alone.
 
 ## On every edge
 
-GraphQL, WebSockets, MCP and the queue decode the argument themselves, so the
+A field's own pipes run wherever its DTO is decoded, a JSON column read back included,
+with nothing to write on the handler. GraphQL, WebSockets, MCP and the queue decode the argument themselves, so the
 carrier is `Piped<P>` and the wire value is the pipe's `In`. The rules of every
 value it carries run first, as on HTTP, and a refusal reads in the edge's own
 form:
@@ -480,8 +578,8 @@ A refused input is a request and a status, the app's own pipes running:
         .assert_status(StatusCode::BAD_REQUEST);
 ```
 
-A pipe of yours needs no app: call `NonEmpty::transform` on a value in a unit
-test.
+A pipe of yours needs no app: call `IdFromSlug::transform` on a value in a
+unit test, or `BlankToNone::normalize`.
 
 ## Limits
 
@@ -490,6 +588,9 @@ test.
   argument there; their rules run all the same.
 - **A WebSocket message no handler reads meets no pipe**: an event none serves,
   or a frame no envelope holds.
+- **A field's pipe runs as the field is decoded**, so an absent field's default and a value
+  your code builds stay as written, and a pushed job is stored as it was pushed until its
+  worker reads it.
 - **A set's or a map's failing item is numbered in the order it is walked**,
   which is not the order the client sent.
 - **A global pipe reads a `serde_json::Value`.** Nothing is decoded yet, so there
@@ -499,6 +600,9 @@ test.
 
 | What you wrote | What refuses it |
 |---|---|
+| `#[pipe(Trim)]` on a number, or `#[pipe(ParseInt)]` on any field | the compiler, naming the pipe and the field's type |
+| `#[pipe(…)]` on a field serde skips or decodes `with` a function of yours, or in a struct it reads `from` another type | the compiler: the pipe would not run |
+| `#[pipe(…)]` on a field typed by an alias of an `Option` | a request leaving the field out, with a `400`: spell the `Option` |
 | `#[use_pipes]` on a GraphQL operation, an MCP tool, a WebSocket connection hook or a queue processor | the compiler, saying to bind a per-argument pipe; a hook has no payload |
 | A `Piped<P, E>` behind a type alias | the compiler: it is no extractor |
 | A global pipe whose dependency the root does not import | the boot, naming the pipe, whether or not the app serves HTTP |

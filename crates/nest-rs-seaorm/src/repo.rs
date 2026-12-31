@@ -22,7 +22,7 @@ use crate::contained::contained_values;
 use crate::error::{RepoError, write_refused};
 use crate::executor::{SeaOrmExecutor, current_executor};
 use crate::insertion::Insertion;
-use crate::readable::kept_for_replies;
+use crate::readable::{Reached, kept_for_replies};
 use crate::select::RepoSelect;
 use crate::soft_delete::{live_condition_of, tombstone_column};
 
@@ -281,7 +281,8 @@ impl<E: EntityTrait> Repo<E> {
     ///
     /// A reply shows a row found for another action only where the caller may
     /// [`Read`](Action::Read) it: where its columns do not say, one statement more asks,
-    /// for each 500 rows, by their keys.
+    /// for each 500 rows, by their keys. Those rules are the ones this was called under: run
+    /// inside [`with_ability`](nest_rs_authz::with_ability), it asks.
     pub fn scoped(action: Action) -> RepoSelect<E> {
         RepoSelect::new(E::find()).held_to(action, scope_for::<E>(action))
     }
@@ -510,7 +511,7 @@ impl<E: EntityTrait> Repo<E> {
         E::Model: IntoActiveModel<A>,
     {
         let row = Self::scoped_save(active, None).await?;
-        kept_for_replies::<E>(Action::Update, slice::from_ref(&row)).await?;
+        kept_for_replies::<E>(Reached::ByWriting, slice::from_ref(&row)).await?;
         Ok(row)
     }
 

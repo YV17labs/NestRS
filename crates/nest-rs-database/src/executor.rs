@@ -201,6 +201,19 @@ enum Handle {
     /// unit of the same binding, opened when something reads it, so carrying
     /// one costs nothing until it is used.
     Pool(OnceLock<Option<Arc<dyn Executor>>>),
+    /// A task's, which runs outside its unit: none, beside what that unit learnt of its rows.
+    Left,
+}
+
+impl Handle {
+    /// The same, its pool opened under the scope it now runs under.
+    fn opened_anew(&self) -> Self {
+        match self {
+            Handle::Installed(executor) => Handle::Installed(Arc::clone(executor)),
+            Handle::Pool(_) => Handle::Pool(OnceLock::new()),
+            Handle::Left => Handle::Left,
+        }
+    }
 }
 
 impl AmbientExecutor {
@@ -213,6 +226,7 @@ impl AmbientExecutor {
                     bound.pool(self.scope.unwrap_or(ExecutorScope::Request))
                 })
                 .clone(),
+            Handle::Left => None,
         }
     }
 }
@@ -222,9 +236,24 @@ impl AmbientValue for AmbientExecutor {
     /// the binding that opened it — a body is polled after the commit, a batch
     /// serves every field, held work runs once the transaction is gone; one that
     /// opens its own unit (a task, a connection's next message, a job) gets
-    /// none, so a detached write cannot run outside a unit of work.
+    /// none, so a detached write cannot run outside a unit of work. A task may still answer a
+    /// row its unit read: what that unit learnt of its rows crosses alone.
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
         match into {
+            Continuation::Body
+            | Continuation::Batch
+            | Continuation::Commit
+            | Continuation::Task
+                if matches!(self.executor, Handle::Left) =>
+            {
+                Some(self)
+            }
+            Continuation::Task => Some(Arc::new(Self {
+                executor: Handle::Left,
+                scope: None,
+                bound: None,
+                withheld: Arc::clone(&self.withheld),
+            })),
             Continuation::Body | Continuation::Batch | Continuation::Commit => {
                 Some(Arc::new(Self {
                     executor: Handle::Pool(OnceLock::new()),
@@ -238,22 +267,27 @@ impl AmbientValue for AmbientExecutor {
     }
 
     /// Re-entered inside another unit, a capture runs under no wider scope
-    /// than that unit's: a job's capture inside a request runs as the request.
+    /// than that unit's: a job's capture inside a request runs as the request. A task's
+    /// runs on that unit's executor.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
+        let running = running();
+        if let (Handle::Left, Some(running)) = (&self.executor, &running) {
+            return Some(Arc::new(Self {
+                executor: running.executor.opened_anew(),
+                scope: running.scope,
+                bound: running.bound.clone(),
+                withheld: Arc::clone(&self.withheld),
+            }));
+        }
         let Some(scope) = self.scope else {
             return Some(self);
         };
-        let running = nest_rs_core::ambient::<AmbientExecutor>();
         let installed = within(running.as_deref(), scope);
         if installed == scope {
             return Some(self);
         }
         Some(Arc::new(Self {
-            executor: match &self.executor {
-                Handle::Installed(executor) => Handle::Installed(Arc::clone(executor)),
-                // Its pool opens under the scope it now runs under.
-                Handle::Pool(_) => Handle::Pool(OnceLock::new()),
-            },
+            executor: self.executor.opened_anew(),
             scope: Some(installed),
             bound: self.bound.clone(),
             withheld: Arc::clone(&self.withheld),
@@ -274,7 +308,13 @@ fn within(running: Option<&AmbientExecutor>, scope: ExecutorScope) -> ExecutorSc
 /// The scope an install of `scope` is tagged with where this runs: never wider
 /// than the running unit's.
 pub fn installed_scope(scope: ExecutorScope) -> ExecutorScope {
-    within(nest_rs_core::ambient::<AmbientExecutor>().as_deref(), scope)
+    within(running().as_deref(), scope)
+}
+
+/// The unit this runs in, and none on a task that left it.
+fn running() -> Option<Arc<AmbientExecutor>> {
+    nest_rs_core::ambient::<AmbientExecutor>()
+        .filter(|ambient| !matches!(ambient.executor, Handle::Left))
 }
 
 /// The rows the running unit found its caller may not read, or `None` outside any scope.
@@ -306,17 +346,35 @@ pub fn with_executor<F: Future>(
     fut: F,
 ) -> impl Future<Output = F::Output> {
     nest_rs_core::__private::with_ambient_from(
+        move || untagged(executor, withheld_rows().unwrap_or_default()),
+        fut,
+    )
+}
+
+/// [`with_executor`] for a block that may be undone, which keeps what it learns in `withheld`.
+pub(crate) fn with_block<F: Future>(
+    executor: Arc<dyn Executor>,
+    withheld: Arc<WithheldRows>,
+    fut: F,
+) -> impl Future<Output = F::Output> {
+    nest_rs_core::__private::with_ambient_from(
         move || {
-            let running = nest_rs_core::ambient::<AmbientExecutor>();
-            Arc::new(AmbientExecutor {
-                executor: Handle::Installed(executor),
-                scope: running.as_ref().and_then(|ambient| ambient.scope),
-                withheld: withheld_rows().unwrap_or_default(),
-                bound: running.and_then(|ambient| ambient.bound.clone()),
-            })
+            withheld.open_in(withheld_rows());
+            untagged(executor, withheld)
         },
         fut,
     )
+}
+
+/// `executor` under the scope and the binding of the running unit.
+fn untagged(executor: Arc<dyn Executor>, withheld: Arc<WithheldRows>) -> Arc<AmbientExecutor> {
+    let running = running();
+    Arc::new(AmbientExecutor {
+        executor: Handle::Installed(executor),
+        scope: running.as_ref().and_then(|ambient| ambient.scope),
+        withheld,
+        bound: running.and_then(|ambient| ambient.bound.clone()),
+    })
 }
 
 /// Install `executor` and tag the scope as a request — the path on which a
@@ -358,7 +416,7 @@ fn install<F: Future>(
 ) -> impl Future<Output = F::Output> {
     nest_rs_core::__private::with_ambient_from(
         move || {
-            let running = nest_rs_core::ambient::<AmbientExecutor>();
+            let running = running();
             Arc::new(AmbientExecutor {
                 executor: Handle::Installed(executor),
                 scope: Some(within(running.as_deref(), scope)),
@@ -371,20 +429,25 @@ fn install<F: Future>(
 }
 
 /// Install a unit's `executor` under `scope`, with the binding that opened it,
-/// never wider than the unit it opens in, as [`install`].
+/// never wider than the unit it opens in, as [`install`]. One that can be undone keeps what it
+/// learns in `withheld`.
 pub(crate) fn install_unit<F: Future>(
     executor: Arc<dyn Executor>,
     scope: ExecutorScope,
     bound: Bound,
+    withheld: Option<Arc<WithheldRows>>,
     fut: F,
 ) -> impl Future<Output = F::Output> {
     nest_rs_core::__private::with_ambient_from(
         move || {
-            let running = nest_rs_core::ambient::<AmbientExecutor>();
+            let running = running();
+            if let Some(withheld) = &withheld {
+                withheld.open_in(withheld_rows());
+            }
             Arc::new(AmbientExecutor {
                 executor: Handle::Installed(executor),
                 scope: Some(within(running.as_deref(), scope)),
-                withheld: withheld_rows().unwrap_or_default(),
+                withheld: withheld.or_else(withheld_rows).unwrap_or_default(),
                 bound: Some(bound),
             })
         },
@@ -580,13 +643,11 @@ mod tests {
 
     #[test]
     fn a_continuation_that_opens_its_own_unit_carries_no_executor() {
-        for into in [
-            Continuation::Task,
-            Continuation::Connection,
-            Continuation::Envelope,
-        ] {
+        for into in [Continuation::Connection, Continuation::Envelope] {
             assert!(crossing(stub(), into).is_none(), "{into:?}");
         }
+        let task = crossing(stub(), Continuation::Task).expect("what its unit learnt crosses");
+        assert!(task.executor().is_none() && task.scope.is_none() && task.bound.is_none());
     }
 
     #[test]

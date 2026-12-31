@@ -637,7 +637,8 @@ async fn one_run_at_a_time_fills_a_database() {
 
     let runs = [(); 2].map(|()| seed.start("shop"));
     let both = "(SELECT count(*) = 2 FROM pg_stat_activity WHERE datname = current_database() \
-                AND application_name = 'nestrs seed' AND query LIKE '%pg_try_advisory_lock%')";
+                AND application_name = 'nestrs seed' AND state = 'idle' \
+                AND query LIKE '%pg_try_advisory_lock%')";
     lab.until_true(both).await;
     assert!(lab.codes().await.is_empty());
     lab.execute("SELECT pg_advisory_unlock_all()").await;

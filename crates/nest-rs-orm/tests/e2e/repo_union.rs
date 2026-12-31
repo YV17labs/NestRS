@@ -228,6 +228,16 @@ async fn each_side_of_a_union_is_held_to_its_own_caller() {
     let by: Expression<Post, i64> = expression!("{Post::id} * {slug}" as i64);
     let ordered = every().union_all(every()).order_by(by.asc());
     assert_eq!(withheld(&lab, ordered.all()).await, ["slug"]);
+    // Everyone's stand on either side with nothing more said of them.
+    let whole = unit(lab.pool(), of_all(1), async {
+        let every = || Repo::<Post>::unscoped();
+        Ok([
+            every().union_all(every()).count().await?,
+            every().union(posts()).count().await?,
+            posts().union(every()).count().await?,
+        ])
+    });
+    assert_eq!(whole.await.expect("answers"), [24, 12, 12]);
     let nobody = unit(lab.pool(), For::Nobody, async {
         let none = own().union_all(own()).all().await?.len();
         Ok([none, own().union(every()).all().await?.len()])
@@ -345,6 +355,78 @@ async fn a_page_of_whole_rows_is_one_of_them_all() {
             paged.extend(posts_of(&page.all().await?));
         }
         assert_eq!(paged, every);
+        Ok(())
+    });
+    read.await.expect("answers");
+}
+
+/// One whose titles the database sorts by their bytes.
+#[expect(dead_code, reason = "its columns are what is asked")]
+#[entity]
+struct Song {
+    id: i64,
+    title: String,
+}
+
+/// One whose names it sorts as it does any text.
+#[expect(dead_code, reason = "its columns are what is asked")]
+#[entity]
+struct Film {
+    id: i64,
+    name: String,
+}
+
+const LIBRARY: &str = "
+CREATE TABLE song (id bigint PRIMARY KEY, title text COLLATE \"C\" NOT NULL);
+CREATE TABLE film (id bigint PRIMARY KEY, name varchar NOT NULL);
+INSERT INTO song VALUES (1, 'b'), (2, 'Z'), (3, 'a'), (4, 'C');
+INSERT INTO film VALUES (1, 'd'), (2, 'A'), (3, 'c'), (4, 'B'), (5, 'z')";
+
+/// The rows of `$union` in its order, which its pages of two are.
+macro_rules! paged {
+    ($union:expr) => {{
+        let union = $union;
+        let every = union.clone().all().await?;
+        let mut paged = Vec::new();
+        for page in 0..=every.len() as u64 / 2 {
+            let page = union.clone().limit(2).offset(page * 2);
+            paged.extend(page.all().await?);
+        }
+        assert_eq!(paged, every);
+        every
+    }};
+}
+
+/// Each side would sort its texts in an order of its own, and a page hold the first of neither.
+#[tokio::test]
+async fn the_pages_of_two_collations_are_the_rows_of_them_all() {
+    let mut lab = Lab::new().await;
+    lab.execute(LIBRARY).await;
+    let read = unit(lab.pool(), For::Job, async {
+        let songs = || Repo::<Song>::unscoped();
+        let films = || Repo::<Film>::unscoped();
+        let titles = || songs().select(Song::title);
+        let names = || films().select(Film::name);
+        let up = paged!(titles().union_all(names()).order_by(Song::title.asc()));
+        assert_eq!(up, ["a", "A", "b", "B", "c", "C", "d", "z", "Z"]);
+        let turned = names().union_all(titles());
+        assert_eq!(paged!(turned.order_by(Film::name.asc())), up);
+        let mut down = paged!(titles().union_all(names()).order_by(Song::title.desc()));
+        down.reverse();
+        assert_eq!(down, up);
+        assert_eq!(
+            paged!(titles().union(names()).order_by(Song::title.asc())),
+            up
+        );
+        // What closes an order is a text too.
+        let keyed = songs().select((Song::id, Song::title));
+        let keyed = keyed.union_all(films().select((Film::id, Film::name)));
+        paged!(keyed.order_by(Song::id.asc()));
+        let grouped = songs().group_by(Song::title.ignore_case());
+        let grouped = grouped.having(Song::title.ignore_case().max().ne(""));
+        let films = films().group_by(Film::name.ignore_case());
+        let grouped = grouped.union_all(films);
+        paged!(grouped.order_by(Song::title.ignore_case().asc()));
         Ok(())
     });
     read.await.expect("answers");

@@ -158,6 +158,9 @@ the server joins each. `not_in` of the second takes two `NOT EXISTS`, because Po
   of them all.
 - An order goes by a value the first side answers, or by what is computed of them. The key of a whole
   row, or each other value, closes it, so that pages lose no row and repeat none.
+- The texts among the values of a union sort as the database does, whatever the collation of the column
+  each comes from: a side that sorted by its own gave a page other rows than the next. The rows of one
+  entity, whole, sort as their column does.
 - A page of `union_all` asks each side for its first `limit + offset` rows alone, but for a side that is
   bounded already or answers what can fail.
 
@@ -173,7 +176,10 @@ the server joins each. `not_in` of the second takes two `NOT EXISTS`, because Po
   Option<String>)`.
 - A page whose order is computed, or of a side that answers what can fail, reads each side whole. A bound
   on each side closes it by hand.
-- Two texts of two collations are the server's refusal, in a union as compared.
+- A page ordered by a text of another collation than the database's sorts the side it comes from: 144 ms
+  over two tables of a million rows, against 0.1 ms by the index of one that has the database's. An index
+  on the column `COLLATE "default"` closes it.
+- Two texts of two collations, compared, are the server's refusal.
 - A union is no side of another, and has no `first`, `exists` or `aggregate`: `.limit(1).all()` and
   `.count()` say the first two.
 

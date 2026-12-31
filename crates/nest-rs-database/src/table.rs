@@ -235,6 +235,9 @@ impl Statement {
         } else {
             names.iter().copied().map(Expr::Column).collect()
         };
+        // The texts of one column alone are of one collation for sure.
+        let text = |member: &Member| member.sql() == SqlType::Text;
+        let collated = !whole && answered.iter().any(text);
         // The server reads every row of each side for a page of them all, which the first of each make.
         let all = sides.iter().all(|(distinct, _)| !distinct);
         let first = all.then(|| asked.of_each_side(&names)).flatten();
@@ -245,7 +248,12 @@ impl Statement {
                 (_, false) => " UNION ALL ",
             });
             let bounded = select.is_bounded();
-            inside(select, &mut sql);
+            if collated {
+                let values = names.iter().zip(&answered);
+                one_collation(select, values, &mut sql);
+            } else {
+                inside(select, &mut sql);
+            }
             if let Some(first) = first.clone().filter(|_| !bounded) {
                 first.write_order(last.clone(), &mut sql, |by, sql| {
                     let place = names.iter().position(|name| by.plain() == Some(*name));
@@ -256,13 +264,7 @@ impl Statement {
         }
         let row = sql.row();
         sql.called(")", row);
-        let mut joint = " (";
-        for name in &names {
-            sql.push(joint);
-            sql.name(*name);
-            joint = ", ";
-        }
-        sql.push(")");
+        listing(names.iter(), &mut sql);
         asked.write_order(last, &mut sql, |by, sql| by.write(sql));
         if counted {
             let counted = sql.another();
@@ -443,6 +445,42 @@ fn by_group(
         meeting(sql);
     }
     grouped(&keys, groups, sql);
+}
+
+/// Write `select`, a side of a union, from its `(` on, each text among its `values` under the collation
+/// of the database: two sides that sort by one of their own would each give a page other rows.
+fn one_collation<'v>(
+    select: Subquery,
+    values: impl Iterator<Item = (&'v ColumnName, &'v Member)> + Clone,
+    sql: &mut Sql,
+) {
+    let row = sql.another();
+    let mut joint = "(SELECT ";
+    sql.off(row, |sql| {
+        for (name, member) in values.clone() {
+            sql.push(joint);
+            sql.column(*name);
+            if member.sql() == SqlType::Text {
+                sql.push("::pg_catalog.text COLLATE pg_catalog.\"default\"");
+            }
+            joint = ", ";
+        }
+    });
+    sql.push(" FROM ");
+    inside(select, sql);
+    sql.called(")", row);
+    listing(values.map(|(name, _)| name), sql);
+}
+
+/// Write `names`, the columns of what is called last, between parentheses.
+fn listing<'n>(names: impl Iterator<Item = &'n ColumnName>, sql: &mut Sql) {
+    let mut joint = " (";
+    for name in names {
+        sql.push(joint);
+        sql.name(*name);
+        joint = ", ";
+    }
+    sql.push(")");
 }
 
 const NO_VALUE: &str = "a select inside a statement answers values, and no row of a relation";

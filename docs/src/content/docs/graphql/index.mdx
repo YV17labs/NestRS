@@ -963,8 +963,10 @@ These keys answer otherwise:
 | The key | Answers |
 |---|---|
 | of an input declaring `rename_fields = "snake_case"` | in that spelling |
+| under a JSON scalar, a `Json<T>` or a map | as its rules name it |
 | no input serves, `__all__`, or of a field `#[graphql(name = "…")]` renamed | as it was said |
-| two inputs spell differently | in its own spelling when it is one of theirs, else the first by input name |
+| two inputs spell differently, of an argument | as that argument's input spells it |
+| two inputs spell differently, of a conflict or a problem | in its own spelling when it is one of theirs, else the first by input name |
 | in a [variable pipe](/pipes/#running-a-pipe-on-every-route)'s map | as the pipe wrote it |
 
 ### Hiding an error the client is not owed

@@ -7,12 +7,18 @@
 //! is matched to those, never re-cased, so an input under any rule answers in the
 //! spelling it declares. A column a refusal names without any selection naming it,
 //! a primary key a cursor reads, is matched to the objects' names the same way.
+//!
+//! What an argument's rules refused is read along the type the schema gives that
+//! argument: only the type tells an input's fields from what a JSON scalar holds,
+//! whose keys no schema spells.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use async_graphql::registry::{MetaType, Registry};
+use async_graphql::registry::{MetaType, MetaTypeName, Registry};
 use async_graphql::{Context, Error, Name, Value};
+use nest_rs_core::Failure;
 
 use crate::error::FIELD_ERRORS_EXTENSION;
 
@@ -29,16 +35,37 @@ pub(crate) struct FieldSpellings {
     outputs: OnceLock<Index>,
 }
 
+/// The argument whose rules wrote an error's field map, carried as that error's `source`
+/// from the check to [`spelled_by_schema`], which takes it.
+pub(crate) struct RefusedArgument {
+    /// The type the schema gives it, as the registry names it: `[BadgeFilter!]`, `JSON`.
+    pub(crate) ty: Cow<'static, str>,
+    /// The failure the error answers.
+    pub(crate) refused: Failure,
+}
+
+impl RefusedArgument {
+    pub(crate) fn of(error: &Error) -> Option<&Self> {
+        error.source.as_deref()?.downcast_ref()
+    }
+}
+
 /// `error`, the keys of its field map spelled as `ctx`'s schema spells them.
 pub(crate) fn spelled_by_schema(ctx: &Context<'_>, mut error: Error) -> Error {
+    let argument = RefusedArgument::of(&error).map(|argument| argument.ty.clone());
+    if argument.is_some() {
+        error.source = None;
+    }
     if let Some(extensions) = error.extensions.as_mut()
         && let Some(fields) = extensions.get(FIELD_ERRORS_EXTENSION)
         && let Some(spellings) = ctx.data_opt::<FieldSpellings>()
     {
-        let index = spellings
-            .inputs
-            .get_or_init(|| inputs_of(&ctx.schema_env.registry));
-        let spelled = respelled(fields, index);
+        let registry = &ctx.schema_env.registry;
+        let index = spellings.inputs.get_or_init(|| inputs_of(registry));
+        let spelled = match argument {
+            Some(ty) => spelled_along(fields, &ty, registry, index),
+            None => respelled(fields, index),
+        };
         extensions.set(FIELD_ERRORS_EXTENSION, spelled);
     }
     error
@@ -118,6 +145,46 @@ fn respelled(fields: &Value, index: &Index) -> Value {
     }
 }
 
+/// A field map spelled along `ty`, the type the registry gives what it describes: an
+/// input object's fields and a list's items each along their own, while under a scalar
+/// or an enum nothing is the schema's to spell. A key `ty` does not place, a field
+/// `#[graphql(name)]` or `#[graphql(flatten)]` moved, is spelled through `index`, and
+/// so is all a type the registry does not hold: async-graphql registers none that an
+/// `#[entity]`'s arguments alone name.
+fn spelled_along(fields: &Value, ty: &str, registry: &Registry, index: &Index) -> Value {
+    let Value::Object(map) = fields else {
+        return fields.clone();
+    };
+    let along = |said, ty| spelled_along(said, ty, registry, index);
+    let elsewhere = |key, said| (spelled(key, index), respelled(said, index));
+    Value::Object(match MetaTypeName::create(ty) {
+        MetaTypeName::NonNull(ty) => return along(fields, ty),
+        MetaTypeName::List(item) => map
+            .iter()
+            .map(|(key, said)| match is_position(key) {
+                true => (key.clone(), along(said, item)),
+                false => elsewhere(key, said),
+            })
+            .collect(),
+        MetaTypeName::Named(name) => match registry.types.get(name) {
+            Some(MetaType::InputObject { input_fields, .. }) => {
+                let own = index_of(input_fields.keys());
+                map.iter()
+                    .map(|(key, said)| {
+                        let field = spelled(key, &own);
+                        match input_fields.get(field.as_str()) {
+                            Some(input) => (field, along(said, &input.ty)),
+                            None => elsewhere(key, said),
+                        }
+                    })
+                    .collect()
+            }
+            Some(_) => return fields.clone(),
+            None => return respelled(fields, index),
+        },
+    })
+}
+
 /// `key` as the schema spells it, or as it was said when no input spells it.
 /// GraphQL reserves `__`, so `__all__`, validator's key for a rule over a whole
 /// struct, is no field whatever its word; nor is a list's position, whatever
@@ -174,13 +241,27 @@ mod tests {
         second: String,
     }
 
-    /// What a schema declaring `inputs` serves.
-    fn index(inputs: &[fn(&mut Registry) -> String]) -> Index {
+    #[derive(InputObject)]
+    struct OrderInput {
+        line_items: Vec<CamelInput>,
+        legacy: Option<SnakeInput>,
+        extra_data: async_graphql::Json<serde_json::Value>,
+        #[graphql(name = "shipTo")]
+        home_address: CamelInput,
+    }
+
+    /// The registry of a schema declaring `inputs`.
+    fn registry(inputs: &[fn(&mut Registry) -> String]) -> Registry {
         let mut registry = Registry::default();
         for register in inputs {
             register(&mut registry);
         }
-        inputs_of(&registry)
+        registry
+    }
+
+    /// What a schema declaring `inputs` serves.
+    fn index(inputs: &[fn(&mut Registry) -> String]) -> Index {
+        inputs_of(&registry(inputs))
     }
 
     fn field_map(json: serde_json::Value) -> Value {
@@ -285,5 +366,46 @@ mod tests {
 
         assert_eq!(spelled(&Name::new("org_id"), &index).as_str(), "org_id");
         assert_eq!(spelled(&Name::new("tax_code"), &index).as_str(), "tax_code");
+    }
+
+    #[test]
+    fn a_refused_arguments_keys_are_read_along_its_type() {
+        let registry = registry(&[OrderInput::create_type_info]);
+        let index = inputs_of(&registry);
+        let along = |fields, ty| {
+            spelled_along(&field_map(fields), ty, &registry, &index)
+                .into_json()
+                .expect("converts back")
+        };
+        let refused = serde_json::json!({ "1": { "org_id": [{ "code": "length" }] } });
+        let served = serde_json::json!({ "1": { "orgId": [{ "code": "length" }] } });
+
+        let held = serde_json::json!({ "1": { "get_2fa": [{ "code": "length" }] } });
+
+        for scalar in ["JSON", "[JSON!]", "[JSON!]!"] {
+            assert_eq!(along(held.clone(), scalar), held, "along {scalar}");
+        }
+        assert_eq!(along(refused.clone(), "[SnakeInput!]"), refused);
+        assert_eq!(along(refused.clone(), "[CamelInput!]!"), served);
+        assert_eq!(
+            along(
+                serde_json::json!({
+                    "__all__": [{ "code": "order" }],
+                    "line_items": refused,
+                    "legacy": { "org_id": [] },
+                    "extra_data": held,
+                    "home_address": { "tax_code": [], "get_2fa": [] },
+                }),
+                "OrderInput!",
+            ),
+            serde_json::json!({
+                "__all__": [{ "code": "order" }],
+                "lineItems": served,
+                "legacy": { "org_id": [] },
+                "extraData": held,
+                "home_address": { "tax_code": [], "get2Fa": [] },
+            }),
+            "what `#[graphql(name)]` moved is spelled off every input",
+        );
     }
 }

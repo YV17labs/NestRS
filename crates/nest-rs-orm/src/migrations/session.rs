@@ -13,7 +13,7 @@ use sqlx::postgres::{PgConnection, PgRow, Postgres};
 use sqlx::{Connection as _, Execute, Executor as _, FromRow};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
-use super::failure::{lost, server};
+use super::failure::{lost, said, server};
 use super::run::Waits;
 
 /// How long the goodbye waits for the server.
@@ -256,7 +256,7 @@ impl Session {
         };
         let error = match timeout(GOODBYE, goodbye).await {
             Ok(Ok(())) => return,
-            Ok(Err(met)) => error_message(&met),
+            Ok(Err(met)) => said(&met),
             Err(late) => error_message(&late),
         };
         tracing::warn!(target: ORM, error, "connection closed without a goodbye");

@@ -2,8 +2,9 @@
 //! named to destroy it, or to write demonstration rows there.
 
 use nest_rs_config::Environment;
+use sqlx::AssertSqlSafe;
 
-use super::record::{HELD, OTHER_RECORD, Record};
+use super::record::{HELD, OTHER_RECORDS, Record};
 #[cfg(feature = "seed")]
 use super::record::{OWNER, READ};
 use super::run::Run;
@@ -30,9 +31,14 @@ pub(crate) fn higher(one: Environment, other: Environment) -> Environment {
 impl Record {
     /// Where it was applied. A word not known is production.
     pub(crate) fn environment(&self) -> Environment {
-        let known = ORDER.iter().find(|one| one.as_str() == self.environment);
-        known.copied().unwrap_or(Environment::Production)
+        read_as(&self.environment)
     }
+}
+
+/// The environment a record writes as `word`.
+fn read_as(word: &str) -> Environment {
+    let known = ORDER.iter().find(|one| one.as_str() == word);
+    known.copied().unwrap_or(Environment::Production)
 }
 
 /// The last applied of `records` in the highest environment among them.
@@ -61,13 +67,29 @@ impl FoundEnvironment {
         })
     }
 
-    /// The same of all it holds, for what reaches past the session's own schema: where another holds
-    /// a record too, nothing says whose the whole is.
+    /// The same of all it holds, for what reaches past the session's own schema: the highest its
+    /// other schemas' records say too, and where one says none, or may not be read, nothing says
+    /// whose the whole is.
     pub(crate) async fn whole(self, session: &mut Session) -> Result<Self, Halt> {
-        Ok(match session.holds(OTHER_RECORD).await? {
-            true => Self::Undeclared,
-            false => self,
-        })
+        let others: Vec<(Option<String>,)> = session.ask(sqlx::raw_sql(OTHER_RECORDS)).await?;
+        let mut whole = self;
+        for (read,) in others {
+            let words: Vec<(Option<String>,)> = match read {
+                Some(read) => session.ask(sqlx::raw_sql(AssertSqlSafe(read))).await?,
+                None => Vec::new(),
+            };
+            let words: Option<Vec<String>> = words.into_iter().map(|(word,)| word).collect();
+            let words = words.unwrap_or_default();
+            let Some(highest) = words.iter().map(|word| read_as(word)).reduce(higher) else {
+                return Ok(Self::Undeclared);
+            };
+            whole = match whole {
+                Self::Undeclared => Self::Undeclared,
+                Self::Nothing => Self::Applied(highest),
+                Self::Applied(one) => Self::Applied(higher(one, highest)),
+            };
+        }
+        Ok(whole)
     }
 
     /// The same, its record read first. One another role made is not: its rows are of none.

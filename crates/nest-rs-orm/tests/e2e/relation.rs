@@ -837,8 +837,9 @@ async fn a_row_joined_beside_fails_nothing_its_caller_may_not_reach() {
                     assert!(kept.iter().all(|(_, author)| author.is_some()));
                     let by_some = posts(word).filter(writer().gt(""));
                     let ordered = by_some.clone().order_by(each.clone().asc().nulls_last());
-                    let ordered = ordered.with(Post::author).all().await?;
-                    assert_eq!(ordered.len(), by_some.all().await?.len());
+                    let ordered = ordered.with(Post::author);
+                    assert_eq!(ordered.clone().limit(1).all().await?.len(), 1);
+                    assert_eq!(ordered.all().await?.len(), by_some.all().await?.len());
                 }
                 Ok(())
             });

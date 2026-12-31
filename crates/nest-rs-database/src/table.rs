@@ -850,7 +850,7 @@ fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql
         if !by.can_fail() {
             by.write(sql);
         } else if filter.own.is_always() {
-            // A row is found live before it is put in an order, which an index of it may be read in.
+            // The server may sort the joined row before what holds it to its reader.
             sql.without_joined(|sql| by.write(sql));
         } else {
             shielded(entity, filter, sql, |sql| by.write(sql));

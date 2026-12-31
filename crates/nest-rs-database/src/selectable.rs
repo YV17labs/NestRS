@@ -48,7 +48,7 @@ impl<E, T: ColumnType> Selectable<E> for Expression<E, T> {
     }
 }
 
-/// Whether each meets it, one of which it is unknown not doing: those `filter` keeps.
+/// Whether each meets it, `false` where it is unknown, as `filter` takes it.
 impl<E> Selectable<E> for Condition<E> {
     type Value = bool;
 

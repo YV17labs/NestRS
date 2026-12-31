@@ -796,6 +796,8 @@ them. The last statement that reached a row is believed: a read held to `Read` s
   alone was lost by each. It is told again at the commit, since a read beside the block may have
   taken it back. The cost fails closed: a readable row that an undone block had hidden is refused
   until read again.
+- **A "yes" takes back the "no" it answered, by its number, and no later one**: a block that found
+  the row readable commits after a write beside it that hid the row.
 - **A task takes the notes and no executor**: it opens a unit of its own, as before.
 - **`#[crud]`'s create asks once the service returned**, never at the `INSERT`: the common shape
   creates a row and then adds the membership its reading goes by. One added later, by a listener,
@@ -833,6 +835,7 @@ them. The last statement that reached a row is believed: a read held to `Read` s
 - **A hand-written `#[ComplexObject]`, `Debug` and `__typename`** ask no judgement. Closing them
   takes GraphQL impls of our own in place of async-graphql's derive.
 - **A unit's notes are not bounded**, one for each unreadable row the app itself reached: a bound
-  would show what it forgot.
+  would show what it forgot. A graphql-ws socket whose ability is built for each operation keeps
+  each one's until it closes: a note names its ability by id, in a crate that knows no ability.
 - **A body that fails to serialize for another reason** still answers under its wrapper's status, a
   `201` over an `INTERNAL` document: the app's own defect, filed at `error`.

@@ -1852,8 +1852,9 @@ A developer runs it on their own machine, like every other provider
   `Repo::scoped(Action::Update)`, `scoped(Action::Delete)`, `with_tombstones`,
   `CrudService::access` or `Repo::update`, on every edge. A read of the same row refused it.
   `Repo` now asks the database which of those rows the caller may read, and a reply holding any
-  other is refused, as it already was where a column of the row decides: `403` on HTTP, the write
-  undone, and `FORBIDDEN` elsewhere. Also fixed on 7.x after 7.2.0, but for a creation's reply.
+  other is refused, as it already was where a column of the row decides: `403` on HTTP and
+  `FORBIDDEN` elsewhere, the write undone. Also fixed on 7.x after 7.2.0, but for a creation's
+  reply.
   ([What a reply shows of a row](https://nestrs.dev/main/authz/#what-a-grant-may-withhold--exposenullable))
   Exposed: since 7.0.0, an app whose `AbilityFactory` lets a caller `Create`, `Update` or
   `Delete` rows it does not let them `Read`, and that answers such a row, where the `Read` grant
@@ -1870,13 +1871,14 @@ A developer runs it on their own machine, like every other provider
   primary key. Read such a row again through `Repo::scoped(Action::Read)` before you answer it. A
   `#[ComplexObject]` written by hand on a wire type, `{:?}` on a row and GraphQL's `__typename`
   ask nobody's grants, as before.
-  Upgrading: nothing to edit where who changes a row may read it after the change. A `PUT` of
-  `#[crud]` that moves a row out of its caller's own sight, a transfer or an archive, answered
-  `200` and now answers `403` and writes nothing, and so does a creation whose reader is granted
-  after its service returned (upgrading, step 52). A row an `atomic` block took out of its
-  caller's sight before it was undone is refused until `Repo` reads it again. Where the row does
-  not decide its `Read` rule, each statement reaching it to change it sends one more, which reads
-  those rows whole.
+  Upgrading: nothing to edit where who changes a row may read it after the change. An update of
+  `#[crud]`, its `PUT` or its GraphQL mutation, that moves a row out of its caller's own sight, a
+  transfer or an archive, answered the row and is now refused, writing nothing, and so is a
+  creation whose reader is granted after its service returned (upgrading, step 52). A row that a
+  later write of the same request makes readable is refused too: read it again before you answer
+  it. So is one an `atomic` block took out of its caller's sight before it was undone. Where the
+  row does not decide its `Read` rule, each statement reaching it to change it sends one more,
+  which reads those rows whole.
 - **A refused reply answers its refusal, whatever status its route set.** A reply holding a row its
   caller may not read answered `201` under a `Created`, or the status of `#[http_code]` or of a
   `(StatusCode, Json)`, its body the refusal's document, and the write was committed: `#[crud]`'s

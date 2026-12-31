@@ -1039,7 +1039,8 @@ the columns every undecided one permits.
 
 A row `Repo` did not ask about counts as admitted:
 
-- one a service of yours inserted and a route of yours answers;
+- one a service of yours inserted and a route of yours answers, the values the server
+  filled included;
 - one of `Repo::unscoped`, `unscoped_by_id`, `insert_unscoped`,
   `insert_unscoped_or_existing`, the existing one included, or `upsert_unscoped`;
 - one you built, or kept from another request;
@@ -1078,12 +1079,12 @@ one to write as a relation.
 A row the caller's grants refuse never ships as an empty object: in a GraphQL
 mutation's reply it answers its key alone, which names the row the write wrote, and
 refuses every other column `FORBIDDEN`; on any other operation it refuses every
-column, its key included; and elsewhere the reply is refused `403`, so a write-only
-caller's write answers its key on GraphQL and nothing on HTTP. On HTTP the refusal
-undoes the write and takes the place of any status the route set, a `Created`'s,
-`#[http_code]`'s or a `(StatusCode, Json)`'s. A list a body built
-by hand holding such a row fails the whole reply closed, and a `Repo` read never
-hands it one.
+column, its key included; and elsewhere the reply is refused, `403` on HTTP and
+`FORBIDDEN` on the other edges, so a write-only caller's write answers its key on GraphQL
+and nothing on HTTP. The refusal undoes the write, and on HTTP takes the place of any
+status the route set, a `Created`'s, `#[http_code]`'s or a `(StatusCode, Json)`'s. A list
+a body built by hand holding such a row fails the whole reply closed, and a `Repo` read
+never hands it one.
 
 ### A row answers the caller who judged it
 

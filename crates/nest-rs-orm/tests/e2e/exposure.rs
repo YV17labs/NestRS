@@ -1,11 +1,12 @@
 //! Covers `src/exposure.rs` against the server: what a row embeds is read with it and goes out
 //! inside it.
 
+use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema};
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::Read;
-use nest_rs_database::__private::{BelongsTo, HasMany, Timestamp};
+use nest_rs_authz::{Read, Update};
+use nest_rs_database::__private::{BelongsTo, BelongsToMany, HasMany, Timestamp};
 use nest_rs_orm::__private::{Expose, Repo, RepoError};
-use nest_rs_orm_macros::entity;
+use nest_rs_orm_macros::{condition, entity};
 use nest_rs_testing::LogCapture;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -163,4 +164,86 @@ async fn a_row_in_hand_goes_out_once_what_it_embeds_is_read_beside_it() {
         answered.await.expect("one"),
         json!({ "id": 10, "author": ada, "title": "a", "tags": tags })
     );
+}
+
+#[entity]
+#[expose(graphql)]
+struct Course {
+    #[expose]
+    id: i64,
+    #[expose(embed)]
+    pupils: BelongsToMany<Pupil, Lesson>,
+}
+
+#[entity]
+#[expose(graphql)]
+struct Pupil {
+    #[expose]
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+}
+
+#[entity]
+struct Lesson {
+    #[column(key)]
+    course_id: i64,
+    course: BelongsTo<Course>,
+    #[column(key)]
+    pupil_id: i64,
+    pupil: BelongsTo<Pupil>,
+    secret: bool,
+}
+
+const TAUGHT: &str = "\
+CREATE TABLE course (id bigint PRIMARY KEY);
+CREATE TABLE pupil (id bigint PRIMARY KEY, org_id bigint NOT NULL);
+CREATE TABLE lesson (course_id bigint, pupil_id bigint, secret boolean NOT NULL,
+    PRIMARY KEY (course_id, pupil_id));
+INSERT INTO course VALUES (1), (2);
+INSERT INTO pupil VALUES (10, 1), (11, 1), (12, 2), (13, 1);
+INSERT INTO lesson VALUES (1, 10, false), (1, 11, true), (1, 12, false), (1, 13, false),
+    (2, 11, true)";
+
+struct Taught(Vec<ExposedCourse>);
+
+#[Object]
+impl Taught {
+    async fn courses(&self) -> Vec<ExposedCourse> {
+        self.0.clone()
+    }
+}
+
+/// Of the pupils of the course 1, the link to one is secret, one is of another org, and one is held back
+/// by what the database alone finds; of those of the course 2, the only link is secret.
+#[tokio::test]
+async fn a_linked_row_goes_out_where_its_reader_may_read_it_and_its_link() {
+    let mut lab = Lab::new().await;
+    lab.execute(TAUGHT).await;
+    let teacher = For::Caller(ability(|rules: &mut RowRules<'_>| {
+        rules.can(Read, Course);
+        rules.can(Update, Course);
+        rules
+            .can(Read, Lesson)
+            .when(condition!("NOT {Lesson::secret}"));
+        let named = condition!("{Pupil::id} <> 13");
+        rules.tenant(1).can(Read, Pupil).when(named);
+    }));
+    let answered = unit(lab.pool(), teacher, async {
+        let found = Repo::<Course>::scoped(Update).with(Course::pupils);
+        let found = found.order_by(Course::id.asc()).all().await?.expose();
+        let courses = Repo::<Course>::scoped(Read).with(Course::pupils);
+        let courses = courses.order_by(Course::id.asc()).all().await?.expose();
+        let said = json(&courses);
+        assert_eq!(json(&found), said);
+        let schema = Schema::build(Taught(courses), EmptyMutation, EmptySubscription).finish();
+        let asked = schema.execute("{ courses { id pupils { id } } }").await;
+        Ok((said, json(&asked)))
+    });
+    let (said, asked) = answered.await.expect("the courses");
+    assert_eq!(
+        said,
+        json!([{ "id": 1, "pupils": [{ "id": 10 }] }, { "id": 2, "pupils": [] }])
+    );
+    assert_eq!(asked["data"]["courses"], said, "{asked}");
 }

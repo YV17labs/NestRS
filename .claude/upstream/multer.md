@@ -12,9 +12,10 @@
   headers that never end cost the square of their length, one search a read off
   the socket: 16 MiB sent plain takes seconds in a debug build.
 - **Our side** — `crates/nest-rs-http/src/multipart.rs`: `Metered` and `Room` give
-  the parser 64 KiB past what its reader took, and as much again as it holds while
-  it searches; `Dropped` reads a part let go before its end. The search repeated
-  at each read of a slow body stays, bounded by `max_body_bytes` alone.
+  the parser 64 KiB past what its reader took, and refuse a body where that many
+  hold no part, nor the end of its headers; `Dropped` reads a part let go before
+  its end. The search repeated at each read of a slow body stays, over 64 KiB at
+  most: 60 ms of a release build where each read brings one byte.
 - **Canary** — none: what it takes is bounded by our own wrapper.
 - **Upstream** — not filed.
 - **When fixed** — `Room`, `Metered` and `Dropped` go, and `Field` holds its part

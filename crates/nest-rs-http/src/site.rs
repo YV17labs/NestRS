@@ -78,19 +78,34 @@ impl SiteTail for EndpointTail {
 /// addressed is at hand — a `Created`'s `Location`, a
 /// `Paginated`'s `Link` — whoever answered it: every tail
 /// running a developer's code calls it on its answer. `caller` is read only
-/// for an answer carrying one.
+/// for an answer carrying one. A reply whose row refused carries neither: each
+/// names a row by its key.
 pub(crate) fn stamp_answer<'a>(caller: impl Fn() -> &'a Uri, response: &mut Response) {
+    if response.extensions().get::<RefusedAnswer>().is_some() {
+        return;
+    }
     crate::created::stamp_location(|| caller().path(), response);
     crate::paginated::stamp_next_link(caller, response);
 }
 
-/// File the refusal a reply's wire row met as it serialized (`Json`), at the unit
-/// `handler` dispatches, served at `served`: once, by the first stage holding the
-/// answer that names the unit.
-fn file_refused_reply(handler: &Handler, served: ServedAddress<'_>, response: &mut Response) {
-    if let Some(refused) = response.extensions_mut().remove::<RefusedAnswer>() {
+/// The refusal a reply's wire row met as it serialized (`Json`), taken once. The reply
+/// answers that refusal's status, by which its unit rolls back, and not the one a wrapper
+/// wrote over it before: a `Created`, `#[http_code]`, a status paired with the body.
+pub(crate) fn take_refusal(response: &mut Response) -> Option<RefusedAnswer> {
+    let refused = response.extensions_mut().remove::<RefusedAnswer>()?;
+    response.set_status(problem_response(&refused.refusal().problem()).status());
+    Some(refused)
+}
+
+/// Refuse a reply whose wire row refused ([`take_refusal`]), its line filed at the unit
+/// `handler` dispatches, served at `served`, by the first stage holding the answer that
+/// names the unit, and say whether it did.
+fn refuse_reply(handler: &Handler, served: ServedAddress<'_>, response: &mut Response) -> bool {
+    let refused = take_refusal(response);
+    if let Some(refused) = &refused {
         refused.file_at(Some(handler), served);
     }
+    refused.is_some()
 }
 
 /// How the unit of work a request runs is settled.
@@ -165,7 +180,7 @@ impl<T: SiteTail> Endpoint for SiteEndpoint<T> {
             None if self.chains.shape() == Shape::Bare => {
                 let mut response = self.tail.answer(&mut req).await?;
                 let served = ServedAddress::route(req.verb(), req.route());
-                file_refused_reply(self.handler, served, &mut response);
+                refuse_reply(self.handler, served, &mut response);
                 Ok(response)
             }
             None => self.dispatched(req).await.response,
@@ -224,7 +239,7 @@ impl<T: SiteTail> SiteEndpoint<T> {
             return match self.tail.answer(&mut req).await {
                 Ok(mut response) => {
                     let served = ServedAddress::route(req.verb(), req.route());
-                    file_refused_reply(self.handler, served, &mut response);
+                    refuse_reply(self.handler, served, &mut response);
                     refuse_interim(&mut response, version);
                     Answered {
                         commits: !is_error(&response),
@@ -254,9 +269,9 @@ impl<T: SiteTail> SiteEndpoint<T> {
         let mut response = render(self.handler, &mut view, outcome, version);
         // What a layer answered around the tail: an exception filter's own reply.
         let served = view.served_address().unwrap_or_default();
-        file_refused_reply(self.handler, served, &mut response);
+        let refused = refuse_reply(self.handler, served, &mut response);
         // What a layer answered over the unit, refused once every layer returned.
-        let refused = refuse_interim(&mut response, version);
+        let refused = refuse_interim(&mut response, version) || refused;
         Answered {
             response: Ok(response),
             commits: commits && !refused,
@@ -318,7 +333,7 @@ impl<T: SiteTail> Tail for Running<'_, T> {
             match answered {
                 Ok(mut response) => {
                     let served = view.served_address().unwrap_or_default();
-                    file_refused_reply(handler, served, &mut response);
+                    refuse_reply(handler, served, &mut response);
                     refuse_interim(&mut response, version);
                     let status = response.status();
                     let failed = is_error(&response);

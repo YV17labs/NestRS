@@ -392,10 +392,7 @@ impl<E: Endpoint> Endpoint for EdgeEndpoint<E> {
             false => resp,
         };
         // A reply answered outside every site, whose row refused as it serialized.
-        if let Some(refused) = resp
-            .extensions_mut()
-            .remove::<nest_rs_core::__private::RefusedAnswer>()
-        {
+        if let Some(refused) = crate::site::take_refusal(&mut resp) {
             span.in_scope(|| {
                 continuation.enter(|| {
                     let path = matched.route();

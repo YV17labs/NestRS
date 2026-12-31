@@ -1,5 +1,6 @@
 //! What a site makes of an answer no client is sent: an interim status is its
-//! unit's failure, answered `500` and rolled back, whoever wrote it.
+//! unit's failure, answered `500` and rolled back, whoever wrote it; and of a reply
+//! whose row refused, answered with the refusal's status whatever its wrapper set.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -7,7 +8,10 @@ use nest_rs_core::{
     Caught, ExceptionFilter, Interceptor, Layer, Next, Outcome, UnitContext, async_trait,
 };
 use nest_rs_core::{injectable, interceptor, module};
-use nest_rs_http::{HttpError, HttpView, Response, StatusCode, controller, routes};
+use nest_rs_http::{
+    Created, HttpError, HttpView, IntoResponse, Json, Response, StatusCode, controller, header,
+    routes,
+};
 use nest_rs_testing::LogCapture;
 
 use crate::boot;
@@ -301,5 +305,92 @@ async fn the_chain_behind_an_errors_interim_status_is_filed_naming_its_route() {
                 ]
             );
         }
+    }
+}
+
+/// A wire row the caller's grants refuse, as one refuses while it is written.
+#[derive(schemars::JsonSchema)]
+struct Refusing;
+
+impl serde::Serialize for Refusing {
+    fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+        use nest_rs_core::__private::{AnswerRefusal, RefusedAnswer, refuse_answer};
+
+        refuse_answer(RefusedAnswer::new(
+            AnswerRefusal::Withheld,
+            "widgets",
+            "row_not_granted",
+            |_, _, _| {},
+        ));
+        Err(serde::ser::Error::custom("refused"))
+    }
+}
+
+/// Answers a refused row in place of the handler.
+#[injectable]
+#[derive(Default, Layer)]
+struct Replacing;
+
+#[async_trait]
+impl Interceptor for Replacing {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let _replaced = next.run(cx).await?;
+        let created = Created::at(7, Json(Refusing)).into_response();
+        Ok(HttpView::of(cx)?.respond(created))
+    }
+}
+
+#[controller(path = "/refused")]
+struct RefusedController;
+
+#[routes]
+impl RefusedController {
+    #[post("/created")]
+    #[public]
+    async fn created(&self) -> Created<Json<Refusing>> {
+        Created::at(7, Json(Refusing))
+    }
+
+    #[post("/coded")]
+    #[public]
+    #[http_code(202)]
+    async fn coded(&self) -> Json<Refusing> {
+        Json(Refusing)
+    }
+
+    #[post("/paired")]
+    #[public]
+    async fn paired(&self) -> (StatusCode, Json<Refusing>) {
+        (StatusCode::ACCEPTED, Json(Refusing))
+    }
+
+    #[post("/layered")]
+    #[public]
+    #[use_interceptors(Auditing)]
+    async fn layered(&self) -> Created<Json<Refusing>> {
+        Created::at(7, Json(Refusing))
+    }
+
+    #[post("/replaced")]
+    #[public]
+    #[use_interceptors(Replacing)]
+    async fn replaced(&self) -> &'static str {
+        "written"
+    }
+}
+
+#[module(providers = [Auditing, Replacing, RefusedController, RecordedUnits])]
+struct RefusedModule;
+
+#[tokio::test]
+async fn a_reply_whose_row_refused_answers_403_and_rolls_back_whatever_status_wraps_it() {
+    let client = boot::<RefusedModule>().await;
+    for shape in ["created", "coded", "paired", "layered", "replaced"] {
+        let answer = client.post(format!("/refused/{shape}")).send().await;
+
+        assert_eq!(answer.0.status(), StatusCode::FORBIDDEN, "{shape}");
+        let location = answer.0.headers().get(header::LOCATION);
+        assert_eq!(location, None, "{shape} names the row it undid");
+        assert_eq!(settled(), [false], "{shape}");
     }
 }

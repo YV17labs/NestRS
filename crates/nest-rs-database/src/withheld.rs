@@ -60,7 +60,7 @@ impl WithheldRows {
 
     fn hear(&self, row: AskedRow, readable: bool, refusal: u64) {
         let around = self.around.get();
-        if let Some(around) = around.filter(|_| true) {
+        if !readable && let Some(around) = around {
             around.hear(row.clone(), false, refusal);
         }
         let mut rows = self.rows();
@@ -135,25 +135,27 @@ mod tests {
     #[test]
     fn a_grant_heard_in_a_block_takes_back_the_refusal_it_answered_and_no_later_one() {
         use Heard::{Beside, Inside};
-        for (heard, refused) in [
-            ([Inside(true), Beside(false)].as_slice(), true),
-            (&[Beside(false), Inside(true)], false),
-            (&[Beside(false), Inside(true), Beside(false)], true),
-            (&[Inside(false), Beside(true)], true),
-            (&[Inside(false), Beside(true), Inside(true)], false),
-            (&[Inside(false), Beside(false), Inside(true)], false),
+        for (heard, kept, undone) in [
+            ([Inside(true), Beside(false)].as_slice(), true, true),
+            (&[Beside(false), Inside(true)], false, true),
+            (&[Beside(false), Inside(true), Beside(false)], true, true),
+            (&[Inside(false), Beside(true)], true, false),
+            (&[Inside(false), Beside(true), Inside(true)], false, false),
+            (&[Inside(false), Beside(false), Inside(true)], false, true),
         ] {
-            let unit = Arc::<WithheldRows>::default();
-            let block = block_in(&unit);
-            for heard in heard {
-                match *heard {
-                    Beside(readable) => unit.keep(asked(), readable),
-                    Inside(readable) => block.keep(asked(), readable),
+            for (settles, refused) in [(true, kept), (false, undone)] {
+                let unit = Arc::<WithheldRows>::default();
+                let block = block_in(&unit);
+                for heard in heard {
+                    match *heard {
+                        Beside(readable) => unit.keep(asked(), readable),
+                        Inside(readable) => block.keep(asked(), readable),
+                    }
                 }
+                assert_eq!(block.holds(&asked()), kept, "in the block, {heard:?}");
+                block.settle(settles);
+                assert_eq!(unit.holds(&asked()), refused, "kept {settles}, {heard:?}");
             }
-            assert_eq!(block.holds(&asked()), refused, "in the block, {heard:?}");
-            block.settle(true);
-            assert_eq!(unit.holds(&asked()), refused, "after it, {heard:?}");
         }
     }
 

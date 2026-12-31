@@ -593,6 +593,49 @@ async fn a_unit_that_gave_up_on_its_block_is_in_doubt_until_the_block_answers() 
     );
 }
 
+/// A unit that swallowed a refused statement can only roll back: one whose `ROLLBACK` nothing
+/// answers kept nothing all the same, and is worth another run.
+#[tokio::test]
+async fn a_rollback_nothing_answers_leaves_no_doubt_over_a_swallowed_failure() {
+    let clock = StillClock::hold();
+    for (policy, retryable) in [
+        (TransactionPolicy::PerUnit, Some(true)),
+        // Its block says it, and its body fails on it.
+        (TransactionPolicy::Pool, None),
+    ] {
+        let reached = Arc::new(AtomicBool::new(false));
+        let rolling = Arc::clone(&reached);
+        let meets = move |statement: &str| match statement {
+            "ROLLBACK" => {
+                rolling.store(true, Ordering::Relaxed);
+                Reply::Held(Arc::default(), Arc::default())
+            }
+            "INSERT INTO notes DEFAULT VALUES" => {
+                Reply::Refused(vec![(b'S', "ERROR"), (b'C', "40001"), (b'M', "refused")])
+            }
+            _ => Reply::Done,
+        };
+        let swallowed = async {
+            write().await.expect_err("it is refused");
+            Ok::<_, ServiceError>(())
+        };
+        let job = job_on(policy, meets, async {
+            match policy {
+                TransactionPolicy::Pool => {
+                    let met = atomic(swallowed).await.expect_err("it is undone");
+                    let why = find_in_chain::<UnhonouredError>(&met);
+                    assert_ne!(why, Some(&UnhonouredError::IN_DOUBT), "{met:?}");
+                    Err(met)
+                }
+                _ => swallowed.await,
+            }
+        });
+        let told = clock.elapse_once(|| reached.load(Ordering::Relaxed), job);
+        let why = told.await.expect_err("nothing it wrote stands");
+        assert_eq!(why.map(|why| why.retryable), retryable, "{policy:?}");
+    }
+}
+
 /// A block on the pool answers what it committed as its unit's time ends, in place of being cut
 /// there: a unit whose own timeout is its deadline, a job's, succeeds.
 #[tokio::test]

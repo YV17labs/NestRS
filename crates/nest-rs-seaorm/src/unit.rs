@@ -215,10 +215,12 @@ impl Settles {
     /// Commit `lazy`, an atomic block's own transaction, then wait for the work
     /// it held.
     pub(crate) async fn commit(&self, lazy: Arc<LazyTransaction>) -> FinalizeOutcome {
-        let transport = lazy.transport();
+        let (transport, undone) = (lazy.transport(), lazy.undone());
         let (answered, finished) = self.settling(lazy, true, std::convert::identity);
-        let Some(outcome) = heard(true, transport, self.net, answered).await else {
-            return FinalizeOutcome::InDoubt;
+        let Some(outcome) = heard(undone.is_none(), transport, self.net, answered).await else {
+            return undone.map_or(FinalizeOutcome::InDoubt, |retryable| {
+                FinalizeOutcome::Poisoned { retryable }
+            });
         };
         if let FinalizeOutcome::Committed | FinalizeOutcome::NoTransaction = outcome {
             wait_for_held_work(finished, None, transport).await;
@@ -280,6 +282,11 @@ impl OpenUnit for InTransaction {
             settles,
         } = *self;
         let transport = lazy.transport();
+        let unheard = match lazy.undone() {
+            _ if !ok => Settlement::Settled,
+            None => Settlement::Unhonoured(UnhonouredError::IN_DOUBT),
+            Some(retryable) => Settlement::Unhonoured(UnhonouredError::new(POISONED, retryable)),
+        };
         // Nothing to send and nothing to run: settled here, without a task.
         if !lazy.is_opened() && !lazy.holds_work() {
             return Box::pin(async move {
@@ -291,23 +298,24 @@ impl OpenUnit for InTransaction {
             classify(outcome, ok, transport, observe_conflicts)
         });
         let net = settles.net;
-        Box::pin(told(ok, transport, net, deadline, answered, finished))
+        Box::pin(told(unheard, transport, net, deadline, answered, finished))
     }
 }
 
 /// What a settle running on its task tells the edge: the transaction's answer
-/// within `net` — in doubt past it where it `commits` — then the end of the
-/// work it held for the commit, waited for until the unit's `deadline`.
+/// within `net`, `unheard` past it, then the end of the work it held for the
+/// commit, waited for until the unit's `deadline`.
 async fn told(
-    commits: bool,
+    unheard: Settlement,
     transport: &'static str,
     net: Duration,
     deadline: Option<Instant>,
     answered: impl Future<Output = Result<(Settlement, bool), oneshot::error::RecvError>>,
     finished: impl Future,
 ) -> Settlement {
+    let commits = unheard == Settlement::Unhonoured(UnhonouredError::IN_DOUBT);
     let Some(settlement) = heard(commits, transport, net, answered).await else {
-        return unanswered(commits);
+        return unheard;
     };
     if commits && settlement == Settlement::Settled {
         wait_for_held_work(finished, deadline, transport).await;
@@ -355,16 +363,6 @@ async fn heard<T>(
         );
     }
     None
-}
-
-/// What a settle that never answered means: a commit that may have landed, or
-/// a rollback, whose failure stands.
-fn unanswered(commits: bool) -> Settlement {
-    if commits {
-        Settlement::Unhonoured(UnhonouredError::IN_DOUBT)
-    } else {
-        Settlement::Settled
-    }
 }
 
 /// The settlement a finalized boundary means for its unit.
@@ -490,6 +488,7 @@ mod tests {
     }
 
     const NET: Duration = Duration::from_secs(16);
+    const DOUBT: Settlement = Settlement::Unhonoured(UnhonouredError::IN_DOUBT);
 
     /// An answer `after` from now, as the settle's task tells it.
     async fn answering(
@@ -505,7 +504,7 @@ mod tests {
         let logs = nest_rs_testing::LogCapture::install();
         let started = Instant::now();
         let settled = told(
-            true,
+            DOUBT,
             "ws",
             NET,
             Some(started + Duration::from_secs(1)),
@@ -513,7 +512,7 @@ mod tests {
             std::future::pending::<()>(),
         )
         .await;
-        assert_eq!(settled, Settlement::Unhonoured(UnhonouredError::IN_DOUBT));
+        assert_eq!(settled, DOUBT);
         assert_eq!(started.elapsed(), NET, "never cut at the deadline");
         let line = logs.expect_one(
             crate::target::ORM,
@@ -527,7 +526,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_rollback_that_never_answers_lets_the_failure_stand() {
         let settled = told(
-            false,
+            Settlement::Settled,
             "queue",
             NET,
             None,
@@ -542,7 +541,7 @@ mod tests {
     async fn a_commit_answered_past_the_deadline_is_told_without_the_work_it_held() {
         let started = Instant::now();
         let settled = told(
-            true,
+            DOUBT,
             "http",
             NET,
             Some(started + Duration::from_millis(100)),
@@ -564,7 +563,7 @@ mod tests {
         let logs = nest_rs_testing::LogCapture::install();
         let started = Instant::now();
         let settled = told(
-            true,
+            DOUBT,
             "queue",
             NET,
             Some(started + Duration::from_secs(1)),
@@ -586,7 +585,7 @@ mod tests {
 
         let started = Instant::now();
         let settled = told(
-            true,
+            DOUBT,
             "queue",
             NET,
             None,

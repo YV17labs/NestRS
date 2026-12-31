@@ -1,5 +1,6 @@
 //! What a policy makes of a call whose commit is in doubt, over the framework's own ORM.
 
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -329,6 +330,10 @@ enum Did {
     Failed,
     /// It wrote, and a handle on it outlives it.
     Escaped,
+    /// It wrote and holds work, and answers over a statement the server refused.
+    Refused,
+    /// The same, over one it gave up on.
+    Dropped,
 }
 
 /// An attempt whose block leaves nothing to make twice is sent again, wherever it is cut; work held
@@ -337,7 +342,14 @@ enum Did {
 async fn an_attempt_whose_block_left_nothing_is_sent_again() {
     let clock = StillClock::hold();
     let (_app, policy) = impatient().await;
-    for did in [Did::Read, Did::ReadAndHeld, Did::Failed, Did::Escaped] {
+    for did in [
+        Did::Read,
+        Did::ReadAndHeld,
+        Did::Failed,
+        Did::Escaped,
+        Did::Refused,
+        Did::Dropped,
+    ] {
         let (attempts, answer) = match did {
             Did::ReadAndHeld => (1, Err(UnhonouredError::IN_DOUBT)),
             _ => (3, Ok(false)),
@@ -345,6 +357,10 @@ async fn an_attempt_whose_block_left_nothing_is_sent_again() {
         let peer = PostgresPeer::start().await;
         peer.script(|script| {
             script.replies = vec![("COMMIT", Reply::Silent), ("ROLLBACK", Reply::Silent)];
+            if did == Did::Refused {
+                let refused = Reply::Refused(Refusal::error("40001"));
+                script.replies.push(("SELECT 1", refused));
+            }
         });
         let made = Arc::new(AtomicU32::new(0));
         let unit = {
@@ -358,7 +374,7 @@ async fn an_attempt_whose_block_left_nothing_is_sent_again() {
                             Did::Read | Did::ReadAndHeld => {
                                 asked().await.expect("a server that answers");
                             }
-                            Did::Failed | Did::Escaped => write().await,
+                            _ => write().await,
                         }
                         match did {
                             Did::Read => {}
@@ -367,6 +383,14 @@ async fn an_attempt_whose_block_left_nothing_is_sent_again() {
                             Did::Escaped => {
                                 let handle = current_executor().expect("a block runs here");
                                 escaped.lock().unwrap().push(handle);
+                            }
+                            Did::Refused => {
+                                after_commit(async {}).await;
+                                asked().await.expect_err("it is refused");
+                            }
+                            Did::Dropped => {
+                                after_commit(async {}).await;
+                                assert!(futures_util::poll!(pin!(write())).is_pending());
                             }
                         }
                         Ok(())
@@ -385,5 +409,7 @@ async fn an_attempt_whose_block_left_nothing_is_sent_again() {
         let told = unit.await.expect("a unit that ends");
         assert_eq!(told, answer, "{did:?}");
         assert_eq!(made.load(Ordering::Relaxed), attempts, "{did:?}");
+        let commits = matches!(did, Did::Read | Did::ReadAndHeld);
+        assert_eq!(sent(&peer, "COMMIT"), commits, "{did:?}");
     }
 }

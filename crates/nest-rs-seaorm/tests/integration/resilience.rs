@@ -136,6 +136,8 @@ async fn a_call_whose_blocks_commit_is_in_doubt_is_never_sent_again() {
 enum CutAt {
     /// Its `COMMIT` not sent.
     Writing,
+    /// Its `ROLLBACK` sent, its block answering over a statement the server refused.
+    RollingBack,
     /// Its `COMMIT` sent, and not answered.
     Committing,
     /// Its `COMMIT` answered, what it held running.
@@ -170,6 +172,7 @@ async fn an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was() {
     let policy = policy.expect("its module built it");
     for (cut_at, attempts, told) in [
         (CutAt::Writing, 3, Err(None)),
+        (CutAt::RollingBack, 3, Err(None)),
         (CutAt::Committing, 1, Err(Some(UnhonouredError::IN_DOUBT))),
         (CutAt::Listening, 1, Ok(())),
         (CutAt::Calling, 1, Err(Some(UnhonouredError::IN_DOUBT))),
@@ -184,7 +187,11 @@ async fn an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was() {
         let meets = {
             let reached = Arc::clone(&reached);
             move |statement: &str| match (cut_at, statement) {
+                (CutAt::RollingBack, "INSERT INTO notes DEFAULT VALUES") => {
+                    Reply::Refused(vec![(b'S', "ERROR"), (b'C', "40001"), (b'M', "refused")])
+                }
                 (CutAt::Committing, "COMMIT")
+                | (CutAt::RollingBack, "ROLLBACK")
                 | (CutAt::Writing, "INSERT INTO notes DEFAULT VALUES") => {
                     reached.store(true, Ordering::Relaxed);
                     Reply::Held(Arc::default(), Arc::default())
@@ -198,7 +205,10 @@ async fn an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was() {
             let post = || async {
                 making.fetch_add(1, Ordering::Relaxed);
                 let block = atomic(async {
-                    write().await?;
+                    let written = write().await;
+                    if cut_at != CutAt::RollingBack {
+                        written?;
+                    }
                     let running = Arc::clone(&listening);
                     after_commit(async move {
                         running.store(true, Ordering::Relaxed);
@@ -224,7 +234,7 @@ async fn an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was() {
             };
             assert_eq!(
                 matches!(failed, ResilienceError::InDoubt),
-                cut_at != CutAt::Writing,
+                !matches!(cut_at, CutAt::Writing | CutAt::RollingBack),
                 "{failed:?}"
             );
             Err(ServiceError::internal("the post failed"))

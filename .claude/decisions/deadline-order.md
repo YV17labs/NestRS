@@ -175,7 +175,8 @@ Correctness decided, for whatever runs a call again:
   what cuts the caller next is that same end.
 - **A block that left nothing to make twice leaves no doubt**: over our own pool, which
   knows what it sent, one that only read and held no work is worth another run. Held work
-  counts as a write does: its listeners would run twice.
+  counts as a write does: its listeners would run twice. Over both, so is one that can only
+  roll back, whatever it wrote.
 - **The policy's last poll adds an answer and never takes the cut away**: Tokio's timers
   wait too once a call spent its task's budget, so the first poll's timeout stands.
 - **A run dropped past its unit's deadline is read once more for its breaker**, and what
@@ -198,8 +199,11 @@ Correctness decided, for whatever runs a call again:
 takes the connection and sends in one call, so a value held there would call in doubt a
 write that waited for a connection. A transaction the caller opens itself, over sea-orm's
 `begin()`, is the same cut in its `COMMIT`: the framework never holds it, and `atomic` is
-the one that tells. Our own ORM hands an app no transaction to open. A commit made by a task the body spawned is told by
-that task's unit alone, or by the error it hands back.
+the one that tells. Our own ORM hands an app no transaction to open. Over it, a read whose
+SQL does not show that it writes, of a view calling a function that inserts or of a table
+whose row policy does, is taken for a read: cut in its `COMMIT`, it is sent again. A commit
+made by a task the body spawned is told by that task's unit alone, or by the error it hands
+back.
 
 Held by `an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was` and
 `a_block_answers_as_its_units_time_ends_while_what_it_held_runs` over both drivers,

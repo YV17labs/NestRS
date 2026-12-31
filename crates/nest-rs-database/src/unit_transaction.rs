@@ -232,16 +232,13 @@ impl UnitTransaction {
         held.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether its commit would leave something to run again: what it may have written, or work held
-    /// for it.
+    /// Whether its commit would leave something to run again.
     fn leaves(&self) -> bool {
-        let writes = match self.stands.try_lock().as_deref_mut() {
-            Ok(Stands::Begun(begun)) => begun.lease().may_have_written(),
-            Ok(Stands::Unbegun { .. }) => false,
-            // Something of it still runs.
-            Err(_) => true,
-        };
-        writes || self.held().as_ref().is_some_and(|held| !held.is_empty())
+        let held = self.held().as_ref().is_some_and(|held| !held.is_empty());
+        match self.stands.try_lock().as_deref_mut() {
+            Ok(Stands::Begun(begun)) => begun.lease().leaves(held),
+            _ => held,
+        }
     }
 
     /// Settle it on a task no caller cuts, which then runs what it held: how it ended, said at once

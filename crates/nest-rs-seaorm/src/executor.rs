@@ -255,6 +255,12 @@ impl LazyTransaction {
         record_failure(&self.poisoned, result)
     }
 
+    /// Whether this can only roll back, and then whether another run may pass.
+    pub(crate) fn undone(&self) -> Option<bool> {
+        let flag = self.poisoned.load(Ordering::Relaxed);
+        (flag != POISON_CLEAN).then_some(flag == POISON_TRANSIENT)
+    }
+
     /// What a failed statement left this transaction, for a block whose own
     /// settle failed on it.
     pub(crate) fn poisoned(&self) -> &AtomicU8 {
@@ -351,8 +357,7 @@ impl LazyTransaction {
                 return FinalizeOutcome::Escaped;
             }
         };
-        let flag = lazy.poisoned.load(Ordering::Relaxed);
-        let poisoned = (success && flag != POISON_CLEAN).then_some(flag == POISON_TRANSIENT);
+        let poisoned = lazy.undone().filter(|_| success);
         // Set as the transaction began: a boundary that opened none reads nothing.
         let statements = lazy.statements.get().cloned().unwrap_or_default();
         let Some(txn) = lazy.into_opened() else {

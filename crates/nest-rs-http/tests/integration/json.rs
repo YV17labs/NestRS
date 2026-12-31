@@ -1,7 +1,10 @@
 //! `src/json.rs`: `Json<T>` read and answered through a mounted route.
 
+use nest_rs_core::module;
 use nest_rs_http::StatusCode;
-use nest_rs_http::{FromRequest, HttpConfig, IntoResponse, Json, Method};
+use nest_rs_http::{
+    FromRequest, HttpConfig, IntoResponse, Json, Method, Result, controller, routes,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -78,5 +81,52 @@ async fn each_refusal_answers_a_problem_that_never_quotes_the_request() {
         assert!(!said.contains("sk_live"), "{status}: {said}");
         let problem: serde_json::Value = serde_json::from_str(&said).expect("a problem");
         assert_eq!(problem["code"], class, "{status}: {said}");
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema, validator::Validate)]
+struct Basket {
+    #[validate(range(min = 1))]
+    quantity: u32,
+}
+
+#[controller(path = "/baskets")]
+#[derive(Default)]
+struct BasketsController;
+
+#[routes]
+impl BasketsController {
+    #[post("/")]
+    #[public]
+    async fn create(&self, basket: Result<Json<Basket>>) -> String {
+        match basket {
+            Ok(Json(basket)) => format!("took {}", basket.quantity),
+            Err(refused) => format!("refused {}", refused.status().as_u16()),
+        }
+    }
+}
+
+#[module(providers = [BasketsController])]
+struct BasketsModule;
+
+/// The handler answers what its extractor refuses, and never sees a value its
+/// rules refuse.
+#[tokio::test]
+async fn a_route_takes_the_result_of_its_extractor() {
+    let client = crate::boot::<BasketsModule>().await;
+    for (body, status, said) in [
+        (r#"{"quantity":2}"#, StatusCode::OK, "took 2"),
+        (r#"{"quantity":"two"}"#, StatusCode::OK, "refused 400"),
+        (r#"{"quantity":0}"#, StatusCode::BAD_REQUEST, "quantity"),
+    ] {
+        let resp = client
+            .post("/baskets")
+            .content_type("application/json")
+            .body(body)
+            .send()
+            .await;
+        resp.assert_status(status);
+        let answered = resp.0.into_body().into_string().await.expect("a body");
+        assert!(answered.contains(said), "{body}: {answered}");
     }
 }

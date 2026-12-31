@@ -1959,6 +1959,21 @@ A developer runs it on their own machine, like every other provider
   ahead of a slow store, up to `max_body_bytes` a request; one sent plain was held back by its
   connection. Also fixed on 7.x after 7.2.0.
   ([Streaming the part into storage](https://nestrs.dev/main/http/#streaming-the-part-into-storage))
+- A request's own body that is cut, does not decompress or ends inside a form's part answers
+  `400`, as an extractor does, and files no line, where the route read it and handed the failure
+  to `.opaque()`, returned it in an `anyhow` chain or through an error whose `to_problem` answers
+  `None`. It answered `500` and filed `request failed` at `error`: any client could fill an app's
+  error alerts. One past the cap or stalled, already answered `413` and `408`, files none either.
+  A status stated by hand, `HttpError::new(e, StatusCode::BAD_GATEWAY)`, stays the answer; its
+  `500` is nobody's choice, as over a `Denial`. The `500` of a body read from another service
+  stays, with its line, and so does that of a text that is not UTF-8 under
+  `into_string().opaque()`, or of a body past the route's own `into_bytes_limit(n)` or
+  `extract_with_limit` in an `anyhow` route. Also fixed on 7.x after 7.2.0, where a `500` stated
+  by hand stands too.
+  ([Keeping a failure from the client](https://nestrs.dev/main/http/#keeping-a-failure-from-the-client))
+- A form's next part asked for while the one before is still held, two parts kept in a `Vec` for
+  instance, answers `500` on every route, its line saying to read or drop the first. It answered
+  the client `400` where the route returned the failure as it came. Also fixed on 7.x after 7.2.0.
 - A pass of the outbox's relay, and a call of `push_many`, hold 16 MiB of jobs at most, where
   a hundred large ones took their whole size in memory several times over.
 - Static files answer `.ics`, `.vcf`, `.docx`, `.xlsx`, `.epub`, `.heic` and eleven other

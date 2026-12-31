@@ -23,7 +23,7 @@ use nest_rs_guards::Denial;
 use crate::client_ip::ClientOrigin;
 use crate::deadline::RequestDeadline;
 use crate::endpoint::{BoxEndpoint, Endpoint};
-use crate::error::{HttpError, Result, file};
+use crate::error::{HttpError, Result, body_refusal, file};
 use crate::guard_stage::denial_response;
 use crate::location::caller_uri;
 use crate::problem::{ProblemDetails, problem_response};
@@ -436,9 +436,10 @@ fn failure_response(failure: &Failure) -> Response {
 }
 
 /// What a failure no layer answered renders: a refusal, a problem in its
-/// structured form — a pipe's refusal carries one — anything else the opaque
-/// `500`, a decode failure among them: an interceptor's, an upstream's answer
-/// or a stored value that did not decode is the server's failure.
+/// structured form — a pipe's refusal carries one — the request's own body that
+/// could not be read, anything else the opaque `500`, a decode failure among
+/// them: an interceptor's, an upstream's answer or a stored value that did not
+/// decode is the server's failure.
 fn unanswered(failure: &Failure) -> Response {
     if let Some(denial) = failure.find::<Denial>() {
         return denial_response(denial);
@@ -449,7 +450,7 @@ fn unanswered(failure: &Failure) -> Response {
     if let Some(error) = failure.find::<HttpError>() {
         return error.rendered_ref();
     }
-    ProblemDetails::internal().into_response()
+    body_refusal(failure.error()).unwrap_or_else(|| ProblemDetails::internal().into_response())
 }
 
 #[cfg(test)]

@@ -1883,8 +1883,8 @@ A developer runs it on their own machine, like every other provider
   caller may not read answered `201` under a `Created`, or the status of `#[http_code]` or of a
   `(StatusCode, Json)`, its body the refusal's document, and the write was committed: `#[crud]`'s
   create filed a row for a caller who may not read it, and `Location` named it. It now answers
-  `403`, undoes the write and names no row, over every rule of `Read`. Not on 7.x, where such a
-  route keeps its status.
+  `403`, undoes the write and sends no header the route wrote, over every rule of `Read`. Not on
+  7.x, where such a route keeps its status.
   ([What a reply shows of a row](https://nestrs.dev/main/authz/#what-a-grant-may-withhold--exposenullable))
   Upgrading: grant who creates a row its `Read`, or answer no row (upgrading, step 52).
 

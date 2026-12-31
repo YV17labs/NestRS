@@ -799,12 +799,14 @@ them. The last statement that reached a row is believed: a read held to `Read` s
 - **A "yes" takes back the "no" it answered, by its number, and no later one**: a block that found
   the row readable commits after a write beside it that hid the row.
 - **A task takes the notes and no executor**: it opens a unit of its own, as before.
-- **`#[crud]`'s create asks once the service returned**, never at the `INSERT`: the common shape
-  creates a row and then adds the membership its reading goes by. One added later, by a listener,
-  an interceptor or a deferred trigger, comes too late, so 7.x judges a creation as before.
+- **`#[crud]`'s create and update ask once the service returned**, never at the `INSERT` alone: the
+  common shape creates a row and then adds the membership its reading goes by. One added later, by a
+  listener, an interceptor or a deferred trigger, comes too late, so 7.x judges a creation as
+  before.
 - **A refused reply answers its refusal's status**, whatever a `Created`, `#[http_code]` or a status
-  paired with the body set over it, since that status decides whether the unit commits. It names no
-  row either: no `Location`, no `Link`. 7.x keeps the wrapper's status, a patch changing none.
+  paired with the body set over it, since that status decides whether the unit commits. No header
+  its route wrote is sent either: one names the row, or has it cached. 7.x keeps the wrapper's
+  status, a patch changing none.
 - **A query is held to the rules it was built under**: `scoped(Read)` built outside `with_ability`
   and run inside is asked as any other.
 

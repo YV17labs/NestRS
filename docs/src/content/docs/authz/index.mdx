@@ -1032,10 +1032,10 @@ A rule the row cannot decide — a relation, two value types only the database
 compares — counts as the last statement of `Repo` that reached the row found it. One
 held to `Read` admitted it. After any other, `scoped(Update)`, `access` or
 `Repo::update`, `Repo` asks the database which of its rows the caller may read, in
-one statement of their keys, and the others are refused; `#[crud]`'s create asks once
-your service returned, so a membership it adds beside the row counts, and one a listener
-or a deferred trigger adds comes too late. When no decided grant matches, the row keeps
-the columns every undecided one permits.
+one statement of their keys, and the others are refused; `#[crud]`'s create and update
+ask once your service returned, so a membership it adds beside the row counts, and one
+a listener or a deferred trigger adds comes too late. When no decided grant matches,
+the row keeps the columns every undecided one permits.
 
 A row `Repo` did not ask about counts as admitted:
 
@@ -1064,8 +1064,8 @@ writes it again:
 - a row that something else you wrote then made readable is refused until read again;
 - the operations of one GraphQL batch, or of one graphql-ws socket, share it, so a row
   of `unscoped` is refused in one where `Repo` refused it in another;
-- a row an `atomic` block took out of the caller's sight before it was undone is refused
-  until read again;
+- a row an `atomic` block, or an attempt of a `#[resilient]` method, took out of the caller's
+  sight before it was undone is refused until read again;
 - a read running beside the update or a block, on no transaction, may find the row before
   it and answer after: it takes the refusal back.
 
@@ -1081,10 +1081,10 @@ mutation's reply it answers its key alone, which names the row the write wrote, 
 refuses every other column `FORBIDDEN`; on any other operation it refuses every
 column, its key included; and elsewhere the reply is refused, `403` on HTTP and
 `FORBIDDEN` on the other edges, so a write-only caller's write answers its key on GraphQL
-and nothing on HTTP. The refusal undoes the write, and on HTTP takes the place of any
-status the route set, a `Created`'s, `#[http_code]`'s or a `(StatusCode, Json)`'s. A list
-a body built by hand holding such a row fails the whole reply closed, and a `Repo` read
-never hands it one.
+and nothing on HTTP. The refusal undoes the write, and on HTTP takes the place of the
+whole reply, its headers and any status the route set, a `Created`'s, `#[http_code]`'s
+or a `(StatusCode, Json)`'s. A list a body built by hand holding such a row fails the
+whole reply closed, and a `Repo` read never hands it one.
 
 ### A row answers the caller who judged it
 

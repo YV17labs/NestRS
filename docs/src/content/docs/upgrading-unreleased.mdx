@@ -2632,9 +2632,10 @@ error[E0277]: nothing says which rules a `Vec<T>` is held to
 
 **What to search for:** an `#[input]` or a `#[config]` with a type parameter
 
-## 52. Answer a change to who may read the row it leaves
+## 52. Answer a changed row only to who may read it
 
-Each entry is for an app letting a caller create, update or delete rows it does not let them read.
+Each entry is for an app whose `Read` rule refuses a row to the caller who changes it, even for a
+moment.
 
 ### Moving a row out of its caller's sight
 
@@ -2661,17 +2662,21 @@ send the row from a queue job, which answers no caller
 
 ### Adding a membership after the creation
 
-`#[crud]`'s create asks once your service returned. A membership added later, by a listener, an
-interceptor or a deferred trigger, comes too late: the creation answers `403`, `FORBIDDEN` on
-GraphQL, and writes nothing. Add the membership in `Creatable::create`, beside the row, or select
-the key alone, which GraphQL answers whoever wrote the row. A `create` answering a row it never
-stored is refused too: answer the one it stored.
+`#[crud]`'s create and update ask once your service returned. A membership added later, by a
+listener, an interceptor or a deferred trigger, comes too late: the creation answers `403`,
+`FORBIDDEN` on GraphQL, and writes nothing. Add the membership in `Creatable::create`, beside the
+row, or select the key alone, which GraphQL answers whoever wrote the row.
+
+A `create` or an `update` answering a row it never stored, or removed, is refused too: answer the
+one it stored, or answer its id from a route of your own, under `#[http_code(202)]`, where a worker
+stores it later. An archive by a `PUT` takes a route answering no row, as the transfer above.
 
 ### Creating a row its caller may not read
 
 A refused reply kept the status its route set, a `Created`'s `201`, `#[http_code]`'s or a
 `(StatusCode, Json)`'s, and its write. It answers the refusal's `403` now, and undoes the write.
-Grant who creates a row its `Read`, or answer no row:
+Grant who creates a row its `Read`, or answer no row. Where `#[crud]` creates it, take `create` out
+of its `ops` and write the route:
 
 ```diff lang="rust" title="crates/features/src/reports/http/controller.rs"
  #[post("/")]
@@ -2765,7 +2770,7 @@ Grant who creates a row its `Read`, or answer no row:
 | A body, a job or the boot is refused for a field inside another | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
 | The build says nothing knows which rules a field's type is held to | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
 | The build says a type holds a value whose rules nothing would run | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
-| A `PUT` or a `POST` answers `403` and writes nothing, `a reply's row is withheld from its caller` in the log | [Step 52](#52-answer-a-change-to-who-may-read-the-row-it-leaves) |
+| A `PUT` or a `POST` answers `403` and writes nothing, `a reply's row is withheld from its caller` in the log | [Step 52](#52-answer-a-changed-row-only-to-who-may-read-it) |
 
 ## Going further
 

@@ -84,23 +84,15 @@ pub(crate) fn stamp_answer<'a>(caller: impl Fn() -> &'a Uri, response: &mut Resp
     crate::paginated::stamp_next_link(caller, response);
 }
 
-/// The refusal a reply's wire row met as it serialized (`Json`), taken once. The reply
-/// answers that refusal's status, by which its unit rolls back, and not the one a wrapper
-/// wrote over it before: a `Created`, `#[http_code]`, a status paired with the body.
-pub(crate) fn take_refusal(response: &mut Response) -> Option<RefusedAnswer> {
-    let refused = response.extensions_mut().remove::<RefusedAnswer>()?;
-    response.set_status(problem_response(&refused.refusal().problem()).status());
-    Some(refused)
-}
-
-/// A reply [`replace_refused`] answered in place of one refused: what it holds since is of the
+/// A refusal [`replace_refused`] answers in place of a reply: what it holds since is of the
 /// layers around it.
 #[derive(Clone, Copy)]
 struct Replaced;
 
-/// Answer the refusal of a reply whose wire row refused in place of the whole reply, whose
-/// headers may name the row or have it cached, still to be filed ([`refuse_reply`]). Done once:
-/// a layer around the one that answered writes its headers over the refusal.
+/// Answer the refusal a reply's wire row met as it serialized (`Json`) in place of the whole
+/// reply, whose headers may name the row or have it cached, still to be filed
+/// ([`take_refusal`]). Every stage a reply is handed over at runs it, and the first does it: the
+/// layers around write their headers over the refusal.
 pub(crate) fn replace_refused(response: &mut Response) {
     let extensions = response.extensions();
     let Some(refused) = extensions.get::<RefusedAnswer>().copied() else {
@@ -113,12 +105,24 @@ pub(crate) fn replace_refused(response: &mut Response) {
     }
 }
 
-/// Answer the refusal of a reply whose wire row refused ([`replace_refused`]), and say whether
-/// it did. Its line is filed at the unit `handler` dispatches, served at `served`, by the first
+/// The refusal `response` answers in place of a reply ([`replace_refused`]), taken once, to be
+/// filed. It goes out under the refusal's own status, by which its unit rolls back, whatever a
+/// layer around wrote over it.
+pub(crate) fn take_refusal(response: &mut Response) -> Option<RefusedAnswer> {
+    replace_refused(response);
+    let extensions = response.extensions_mut();
+    let refused = extensions.remove::<RefusedAnswer>()?;
+    extensions.remove::<Replaced>();
+    let status = problem_response(&refused.refusal().problem()).status();
+    response.set_status(status);
+    Some(refused)
+}
+
+/// Answer the refusal of a reply whose wire row refused ([`take_refusal`]), and say whether it
+/// did. Its line is filed at the unit `handler` dispatches, served at `served`, by the first
 /// stage holding the answer that names the unit.
 fn refuse_reply(handler: &Handler, served: ServedAddress<'_>, response: &mut Response) -> bool {
-    replace_refused(response);
-    let Some(refused) = response.extensions_mut().remove::<RefusedAnswer>() else {
+    let Some(refused) = take_refusal(response) else {
         return false;
     };
     refused.file_at(Some(handler), served);

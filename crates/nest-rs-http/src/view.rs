@@ -148,7 +148,8 @@ impl HttpView {
     }
 
     /// Answer the unit with `response`, in place of whatever it held: the proof
-    /// an interceptor that answers instead of running the rest returns.
+    /// an interceptor that answers instead of running the rest returns. A reply
+    /// holding a row its caller may not read is replaced by its refusal.
     ///
     /// A guard refusing in its protocol's own words — RFC 6749 §5.2's
     /// `400 invalid_client`, which no [`Denial`] renders — writes its error

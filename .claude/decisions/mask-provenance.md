@@ -768,3 +768,15 @@ would read the spelling.
 past the sixteenth type. A type of the app's says nothing of what it holds until a decorator is
 written on it. A type declaring a lifetime of its own, `for<'a> fn(&'a T)`, cannot be named in
 the probe, so it is asked through the types it spells.
+
+## 2026-12-31 — main's own ORM believes no provenance
+
+Security. `Provenance` says of a row whether `Repo` read it, and a rule the row does not decide counts
+as that read counted it. Of a row an update answered, or one found under another action, that is a
+guess, and it showed rows their caller may not read. The framework's own ORM asks instead: the
+statement says of each row whether its caller may read it, and what nobody asked is withheld
+(`the-orm-exposes-its-rows.md`). The provenance stays where a row is SeaORM's.
+
+The refusal of 2026-11-06, a hand-written `OutputType`, is taken back there for the outer object alone.
+async-graphql's derive answers `__typename` and an app's own fields without asking a guard, so no
+`guard` closes them. The derive still writes every column, on a private struct lent the row.

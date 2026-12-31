@@ -98,9 +98,16 @@ impl<T: Exposes> Exposes for Option<T> {
 
 /// `.expose()`, of whatever is a row.
 ///
-/// The row is judged here, for whoever the unit of work answers, by their grants for `Read`
+/// The row is judged here, for whoever the unit of work answers, by their rules for `Read`
 /// whatever found it: a field those withhold is `null`, and a row they may not read answers no one.
 /// A job holding no ability answers every field exposed. It asks nothing of the database.
+///
+/// Where the row does not tell those rules, a relation being asked, an SQL text or the order of two
+/// texts, it is shown only if the database said, for the answer being given, that its caller may read
+/// it. `Repo` asks that beside the columns of each row it finds or writes for them, whatever the
+/// action. It asks nothing of a row `unscoped()` reads, of one a job reads, of one received from a
+/// bus or built by hand, and a row changed in its key or in a column those rules read is another one:
+/// each is withheld. So read a row by `Repo::scoped(Read)` where you expose it.
 ///
 /// ```
 /// use nest_rs_orm::__private::Expose;

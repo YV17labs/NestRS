@@ -120,7 +120,8 @@ mod relation;
 ///
 /// - `graphql` — `ExposedPost` is a GraphQL object too, named `Post` as in every schema. It
 ///   needs the feature `graphql`.
-/// - `complex` — an app adds fields to that object, by a `#[ComplexObject]` on `ExposedPost`.
+/// - `complex` — an app adds fields to that object, by a `#[ComplexObject]` on `ExposedPost`. They
+///   answer where the row does.
 ///
 /// A column goes out as its type does:
 ///

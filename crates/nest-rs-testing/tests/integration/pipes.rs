@@ -346,3 +346,69 @@ async fn a_pipe_on_a_route_is_handed_the_body_as_the_routes_unit() {
         "one call, on the route's body, with the route's handler and view",
     );
 }
+
+/// The global pipe the docs print: it refuses U+0000 and alters nothing.
+#[injectable]
+#[derive(Layer)]
+struct NoNulPipe;
+
+impl GlobalPipe for NoNulPipe {
+    fn transform(
+        &self,
+        _cx: &UnitContext<'_>,
+        _argument: ArgumentKind,
+        input: &mut Value,
+    ) -> Result<(), PipeError> {
+        if holds_nul(input) {
+            return Err(PipeError::new("a text holds U+0000"));
+        }
+        Ok(())
+    }
+}
+
+fn holds_nul(input: &Value) -> bool {
+    match input {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, value)| name.contains('\0') || holds_nul(value)),
+        _ => false,
+    }
+}
+
+#[module(providers = [GlobalPipes<(NoNulPipe,)>, GlobalScope])]
+struct NoNulModule;
+
+#[tokio::test]
+async fn the_published_global_pipe_refuses_a_nul_at_any_depth_and_alters_nothing() {
+    let app = TestApp::for_module::<NoNulModule>().await.expect("boots");
+    for refused in [
+        json!("a\0b"),
+        json!({ "title": "a\0b" }),
+        json!({ "author": { "names": ["ada", "love\0lace"] } }),
+        json!({ "tags": { "a\0b": 1 } }),
+    ] {
+        let resp = app
+            .http()
+            .post("/global/echo")
+            .body_json(&refused)
+            .send()
+            .await;
+        resp.assert_status(StatusCode::BAD_REQUEST);
+    }
+
+    let whole = json!({
+        "email": "ada@example.com",
+        "password": " secret12 ",
+        "author": { "names": [" ada ", "\tlovelace"] },
+    });
+    let resp = app
+        .http()
+        .post("/global/echo")
+        .body_json(&whole)
+        .send()
+        .await;
+    resp.assert_status_is_ok();
+    resp.assert_json(whole).await;
+}

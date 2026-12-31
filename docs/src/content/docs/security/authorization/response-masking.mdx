@@ -99,19 +99,54 @@ A rule the row cannot decide — a relation, two value types only the database
 compares — counts as the last statement of `Repo` that reached the row found it. One
 held to `Read` admitted it. After any other, `scoped(Update)`, `access` or
 `Repo::update`, `Repo` asks the database which of its rows the caller may read, in
-one statement of their keys, and the others are refused. When no decided grant
-matches, the row keeps the columns every undecided one permits.
+one statement of their keys, and the others are refused; `#[crud]`'s create asks once
+your service returned, so a membership it adds beside the row counts. When no decided
+grant matches, the row keeps the columns every undecided one permits.
 
-A row `Repo` did not ask about counts as admitted: one a create inserted, one of
-`Repo::unscoped`, one you built or kept, one read under another ability, one of an
-entity with no primary key. Where the caller may not read it and its `Read` rule goes
-by a relation, read it again with `Repo::find_by_id` before you answer it.
+A row `Repo` did not ask about counts as admitted:
+
+- one a service of yours inserted and a route of yours answers;
+- one of `Repo::unscoped`, `unscoped_by_id`, `insert_unscoped` or
+  `insert_unscoped_or_existing`, the existing one included;
+- one you built, or kept from another request;
+- one read under another ability, a narrower one of `with_ability` included;
+- one of an entity with no primary key.
+
+Where its `Read` rule goes by a relation, read it again before you answer it:
+
+```rust
+Repo::<paper::Entity>::scoped(Action::Read)
+    .filter(paper::Column::Id.eq(paper.id))
+    .one()
+    .await?
+```
+
+What the database refused holds for the row, not for a copy of it, until `Repo` reads or
+writes it again:
+
+- the copy you read before an update that took the row out of the caller's sight is
+  refused with the new one;
+- a row that something else you wrote then made readable is refused until read again;
+- the operations of one GraphQL batch, or of one graphql-ws socket, share it, so a row
+  of `unscoped` is refused in one where `Repo` refused it in another;
+- one running beside the update, on no transaction, may have read the row before it and
+  answered after: such a read takes the refusal back.
+
+It holds wherever the row is written, not in a reply alone: a refused row put in the
+body of a webhook fails to serialize, and the `?` on it answers `500`.
+
+The question adds the keys of its rows, 500 at most, to what your `Read` rule binds, and
+PostgreSQL takes 65,535 values a statement: a rule naming more ids than that leaves is
+one to write as a relation.
 
 A row the caller's grants refuse never ships as an empty object: in a GraphQL
 mutation's reply it answers its key alone, which names the row the write wrote, and
 refuses every other column `FORBIDDEN`; on any other operation it refuses every
 column, its key included; and elsewhere the reply is refused `403` — a write-only
-caller's write answers its key on GraphQL and nothing on HTTP. A list a body built
+caller's write answers its key on GraphQL and nothing on HTTP. On HTTP the refusal
+undoes the write, unless the route sets the status itself: under `Created`, which
+`#[crud]`'s create answers, `#[http_code]` or a `(StatusCode, Json)`, the reply keeps that
+status, the refusal as its body, and the write stands. A list a body built
 by hand holding such a row fails the whole reply closed; a `Repo` read never hands
 it one.
 

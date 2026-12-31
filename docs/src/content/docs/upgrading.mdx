@@ -1544,6 +1544,31 @@ in these too, and in the configs you pin in code:
 
 Rotate each credential you drop: every URL and every token already handed out holds it.
 
+**A reply holding a row its caller may not read.** Where a `Read` rule goes by a relation,
+or by a comparison only the database makes, the row a caller changed was shown to them
+unasked. It is now refused, as it is where a column of the row decides, so a change that
+takes a row out of its caller's own sight, a transfer or an archive, answers `403` and
+writes nothing when a `PUT` of `#[crud]` makes it. Give that change a route of its own,
+which answers no row:
+
+```rust title="crates/features/src/papers/http/controller.rs"
+#[post("/{id}/transfer")]
+#[http_code(204)]
+#[authorize(Update, paper::Entity)]
+async fn transfer(&self, id: Path<Uuid>, body: Json<TransferDto>) -> Result<()> {
+    self.svc.transfer(id.0, body.into_inner()).await?;
+    Ok(())
+}
+```
+
+Or grant the `Read` of what it becomes. The copy read before the change is refused with
+the row, and so is a row a later write of yours made readable, until `Repo` reads it
+again: answer what `Repo::scoped(Action::Read)` finds. A row your code serializes for
+somewhere else, a webhook or a file, is refused alike: read it there under the ability of who
+receives it, or send its id.
+[Each row is judged on its whole row](/security/authorization/response-masking/#each-row-is-judged-on-its-whole-row)
+holds the rule.
+
 **An update taking its row out of its grant.** A rule's `.when` held the row an update
 found, and not the one it wrote, so a caller could hand a row to another org. It now holds
 both, and such an update answers `403` and undoes its transaction. An app whose rule names

@@ -756,11 +756,20 @@ them. The last statement that reached a row is believed: a read held to `Read` s
   built by hand, which apps answer today, and a patch breaks no app.
 - **Beside the executor, not in the ability.** A graphql-ws socket holds one ability for its whole
   life, where a note would outlive its statement. The executor's value crosses to a body, a batch
-  and a commit, and to nothing else.
+  and a commit; to a task, what was learnt crosses alone, with no executor.
 - **A statement of its own.** A column more on the row's own statement would be the app's
-  `Model`'s.
+  `Model`'s. It answers whole rows, since only the model says what type its key reads back as, and a
+  text key is asked without its trailing spaces too, a `char(n)` equalling no text that holds them:
+  the keys answered are compared whole.
 - **Inside `Repo`**, by every way a row is reached: a check in `#[crud]`'s handler would leave each
   service its own.
+- **A block keeps its own notes over its unit's**, an atomic block and a unit inside another alike.
+  Undone, what it wrote of a row is forgotten and what the unit knew stands; a "no" its reads met
+  outlives it, since the row read may leave the block.
+- **`#[crud]`'s create asks once the service returned**, never at the `INSERT`: the common shape
+  creates a row and then adds the membership its reading goes by.
+- **A query is held to the rules it was built under**: `scoped(Read)` built outside `with_ability`
+  and run inside is asked as any other.
 
 **Refused:**
 
@@ -770,15 +779,25 @@ them. The last statement that reached a row is believed: a read held to `Read` s
 
 **Left, and told**
 
-- **A creation's reply** is judged as before. Asked right after the `INSERT`, it would refuse the
-  common shape that creates a row and then adds the membership its reading goes by.
+- **A route of an app answering its own insert** is judged as before: `Repo` cannot tell the last
+  write of the unit. It reads the row again.
 - **A row a later write of the unit makes readable** is refused until `Repo` reads it again.
-- **A note names a row by its key, not by its version**: a copy read before an update that made
-  the row readable is shown from then on, even where a block undid that update.
-- **What no statement of `Repo` asked about** counts as admitted: `unscoped`, a row built by hand or
-  kept, one read under another ability, a job's, one exposed on a task spawned from the unit, and
+- **A note names a row by its key, not by its version**: the copy read before an update that hid the
+  row is refused with it, and one read before an update that showed it is shown.
+- **What no statement of `Repo` asked about** counts as admitted: `unscoped` and `unscoped_by_id`,
+  `insert_unscoped` and `insert_unscoped_or_existing`, a row built by hand or kept, a job's, and
   one of an entity with no primary key, which no statement can name.
+- **A narrower ability is another**: a "no" heard under one is not known inside `with_ability`.
+  Narrowing only refuses more, so knowing it there would be right; it takes notes kept by rule set.
+- **A read begun before an update that hides the row, and ended after**, takes the "no" back. It
+  needs two statements at once, on the pool: a `join!`, a batch, a graphql-ws socket.
+- **The operations of one batch or one socket share their notes**: a "no" of one refuses another's
+  `unscoped` row until `Repo` reads it again. It fails closed.
+- **A `Read` rule binding some 65,000 values** passes a read and fails once the keys are added,
+  PostgreSQL taking 65,535: the statement errors, and nothing is shown.
 - **A hand-written `#[ComplexObject]`, `Debug` and `__typename`** ask no judgement. Closing them
   takes GraphQL impls of our own in place of async-graphql's derive.
 - **A unit's notes are not bounded**, one for each unreadable row the app itself reached: a bound
   would show what it forgot.
+- **A route that sets its own status keeps it** on a refused reply, `#[crud]`'s create among them,
+  and commits: a change of status is more than a patch takes.

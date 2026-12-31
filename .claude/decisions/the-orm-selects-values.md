@@ -27,6 +27,7 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
   counted by none, and the one that is missing, deleted or out of reach is `None`, the three alike. It
   goes wherever a value does. A column of the row that `with` joins beside is read off that row.
 - A condition is a value too, whether each row meets it, `false` where it is unknown: what `filter` keeps.
+  It goes wherever one does, `.set(Post::answered, Post::comments.exists())` among them.
 - A computed value of another type than its `as`, or a null one where it says no `Option`, is an
   error that says so.
 - An aggregate is of the rows the select asks for, its bounds included:

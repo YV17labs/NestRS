@@ -227,9 +227,10 @@ impl Expr {
                 sql.bind(Value::Refused(SqlType::Bool, MET_OF_A_RULE));
             }
             Self::Met(node) => {
-                sql.push("(");
+                // `IS` binds less than an operator does: bare, it would be asked of a whole comparison.
+                sql.push("((");
                 node.write(sql);
-                sql.push(") IS TRUE");
+                sql.push(") IS TRUE)");
             }
             Self::Position(list, held) => {
                 sql.push("pg_catalog.array_position(");

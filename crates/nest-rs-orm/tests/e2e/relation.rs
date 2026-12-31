@@ -423,6 +423,43 @@ async fn a_write_sets_what_its_caller_may_read_of_a_relation() {
     set.await.expect("titles");
 }
 
+/// Whether a row meets a condition is a value beside another, held to who asks: a column becomes it, is
+/// compared with it, and one written by hand reads it. Each author wrote posts, and the caller reads those
+/// of 3 alone.
+#[tokio::test]
+async fn a_condition_is_set_and_compared_as_what_it_answers() {
+    let lab = Lab::holding(BLOG).await;
+    let caller = For::Caller(ability(|rules| {
+        rules.can((Read, Update), Author);
+        rules.can(Read, Post).when(Post::author_id.eq(3));
+    }));
+    let set = unit(lab.pool(), caller, async {
+        let wrote = || Author::posts.exists();
+        let authors = || Repo::<Author>::scoped(Read);
+        let by_id = |met: Condition<Author>| {
+            let met = authors().filter(met).order_by(Author::id.asc());
+            met.select(Author::id).all()
+        };
+        // `mal`, 5, alone is banned, and 3 alone wrote one they read.
+        assert_eq!(by_id(Author::banned.ne(wrote())).await?, [3, 5]);
+        assert_eq!(by_id(Author::banned.eq(wrote())).await?, [1]);
+        let met = wrote();
+        let by_hand = condition!("{Author::banned} IS DISTINCT FROM {met}");
+        assert_eq!(by_id(by_hand).await?, [3, 5]);
+        // Of who wrote none it is unknown, which is a no.
+        let far = || Author::posts.aggregate(Post::id.max()).gt(0);
+        assert_eq!(by_id(Author::banned.eq(far())).await?, [1]);
+        assert_eq!(by_id(!Author::banned.ne(far())).await?, [1]);
+        let one = Repo::<Author>::update(1).set(Author::banned, wrote());
+        assert!(!one.await?.banned);
+        let many = Repo::<Author>::update_many(Condition::always());
+        many.set(Author::banned, wrote()).await?;
+        assert_eq!(by_id(Author::banned.eq(true)).await?, [3]);
+        Ok(())
+    });
+    set.await.expect("whether each wrote one they read");
+}
+
 /// A row it is asked of in an order that is not sent tells nothing of it.
 #[tokio::test]
 async fn an_order_no_statement_sends_asks_for_no_column() {

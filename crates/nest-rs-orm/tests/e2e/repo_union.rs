@@ -404,12 +404,8 @@ async fn a_side_that_answers_no_text_is_refused_as_its_select_is() {
     lab.execute(LIBRARY).await;
     lab.execute("CREATE TYPE mood AS ENUM ('sad'); CREATE DOMAIN tag AS text")
         .await;
-    let said = |text: fn() -> Expression<Song, String>| {
-        let songs = move || Repo::<Song>::unscoped().select(text());
-        let ordered = move || songs().union_all(songs()).order_by(text().asc()).limit(8);
-        (songs, ordered)
-    };
-    let ways: [(&str, bool, fn() -> Expression<Song, String>); 8] = [
+    type Computed = fn() -> Expression<Song, String>;
+    let ways: [(&str, bool, Computed); 8] = [
         ("a text", true, || {
             expression!("{Song::title} || 'a'" as String)
         }),
@@ -430,10 +426,11 @@ async fn a_side_that_answers_no_text_is_refused_as_its_select_is() {
         }),
     ];
     for (way, answered, text) in ways {
-        let (songs, ordered) = said(text);
+        let songs = || Repo::<Song>::unscoped().select(text());
         let alone = unit(lab.pool(), For::Job, songs().all()).await;
         assert_eq!(alone.is_ok(), answered, "{way}: {alone:?}");
-        let both = unit(lab.pool(), For::Job, ordered().all()).await;
+        let both = songs().union_all(songs()).order_by(text().asc());
+        let both = unit(lab.pool(), For::Job, both.limit(8).all()).await;
         assert_eq!(both.is_ok(), answered, "{way}: {both:?}");
     }
 }

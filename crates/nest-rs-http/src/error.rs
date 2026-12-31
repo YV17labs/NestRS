@@ -11,7 +11,9 @@ use std::time::Duration;
 use http::{Extensions, StatusCode, Version};
 
 use nest_rs_config::Namespaced as _;
-use nest_rs_core::__private::{KeptCause, Withheld, find_in_chain};
+use nest_rs_core::__private::{
+    KeptCause, Withheld, find_in_chain, held_by_io, kept_links, link_as,
+};
 use nest_rs_core::{DecodeError, Problem, ServedAddress, ToProblem, code};
 use nest_rs_guards::Denial;
 
@@ -89,6 +91,21 @@ impl ResponseError for BodyError {
     fn as_response(&self) -> Response {
         refusal_response(self.status(), self)
     }
+}
+
+/// The answer owed where `failure` is, at bottom, the request's own body that
+/// could not be read: its `413`, `408` or `400`, which says nothing of what
+/// holds it. Looked for past an opaque cause, as [`kept_links`] reads one.
+///
+/// The edge's wrapper holds that body's [`BodyError`] in an `io::Error`; one
+/// held by anything else is another body's, an upstream's, and answers nothing.
+pub(crate) fn body_refusal(failure: &(dyn Error + 'static)) -> Option<Response> {
+    kept_links(failure).find_map(|link| {
+        if let Some(refused) = link_as::<MultipartError>(link) {
+            return Some(refused.as_response());
+        }
+        Some(link_as::<BodyError>(held_by_io(link)?)?.as_response())
+    })
 }
 
 /// An error that builds its own HTTP answer, so `?` on it answers its status.
@@ -169,7 +186,8 @@ pub trait ResponseError {
 /// A [`ToProblem`] error — a [`Problem`] among them — answers the problem it
 /// says: its status, and its document with its `type`, `title` and `code`
 /// member, its `detail` and field map on a `4xx`, and its `Retry-After` — or,
-/// when it says none, the opaque `500`. So `?` on one in a body answering an
+/// when it says none, the opaque `500`, or the body's own refusal where what
+/// failed is reading the request's body. So `?` on one in a body answering an
 /// [`HttpError`] answers it, as a route returning it does, and the error stays
 /// the cause, for an exception filter and for the operator: the chain a `5xx`
 /// answer withholds is filed once the answer is final, as on every edge.
@@ -197,15 +215,20 @@ pub trait ResponseError {
 /// ```
 impl<E: ToProblem> ResponseError for E {
     fn status(&self) -> StatusCode {
-        self.to_problem()
-            .as_ref()
-            .map_or(StatusCode::INTERNAL_SERVER_ERROR, status_of)
+        match self.to_problem() {
+            Some(problem) => status_of(&problem),
+            None => body_refusal(self).map_or(StatusCode::INTERNAL_SERVER_ERROR, |refusal| {
+                refusal.status()
+            }),
+        }
     }
 
     fn as_response(&self) -> Response {
         match self.to_problem() {
             Some(problem) => problem_response(&problem),
-            None => ProblemDetails::from_status(StatusCode::INTERNAL_SERVER_ERROR).into_response(),
+            None => body_refusal(self).unwrap_or_else(|| {
+                ProblemDetails::from_status(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+            }),
         }
     }
 }
@@ -322,7 +345,8 @@ impl HttpError {
 
     /// The opaque `500` a route's error answers when it neither says a problem
     /// nor renders itself — an `anyhow` chain among them: what the chain
-    /// carries is read for a [`Denial`] and a [`Problem`], and the rest is filed, never answered.
+    /// carries is read for a [`Denial`] and a [`Problem`], then for the request's own
+    /// body that could not be read, and the rest is filed, never answered.
     pub(crate) fn failed(error: BoxError) -> Self {
         Self::with(StatusCode::INTERNAL_SERVER_ERROR, Cause::Error(error))
     }
@@ -544,18 +568,21 @@ impl HttpError {
     }
 
     /// The response [`answer_at`](Self::answer_at) renders, from a borrow,
-    /// filing nothing. A denial is answered behind a `500` alone, which nobody
-    /// chose: any other status is the handler's answer.
+    /// filing nothing. A denial, and the request's own body that could not be
+    /// read, are answered behind a `500` alone, which nobody chose: any other
+    /// status is the handler's answer.
     pub(crate) fn rendered_ref(&self) -> Response {
-        let denial = self
-            .chain()
-            .filter(|_| self.0.status == StatusCode::INTERNAL_SERVER_ERROR)
-            .and_then(find_in_chain::<Denial>);
-        let problem = self.chain().and_then(find_in_chain::<Problem>);
+        let chain = self.chain();
+        let unchosen = chain.filter(|_| self.0.status == StatusCode::INTERNAL_SERVER_ERROR);
+        let denial = unchosen.and_then(find_in_chain::<Denial>);
+        let problem = chain.and_then(find_in_chain::<Problem>);
         let mut response = match (denial, problem) {
             (Some(denial), _) => denial_response(denial),
             (None, Some(problem)) => problem_response(problem),
-            (None, None) => self.0.cause.rendered(self.0.status),
+            (None, None) => unchosen
+                .or_else(|| self.opaque_failure())
+                .and_then(body_refusal)
+                .unwrap_or_else(|| self.0.cause.rendered(self.0.status)),
         };
         response.extensions_mut().extend(self.0.extensions.clone());
         response
@@ -580,10 +607,17 @@ impl HttpError {
             Cause::Typed { error, .. } => &**error,
             _ => self.chain()?,
         };
-        if nest_rs_core::__private::link_as::<Problem>(chain).is_some() {
+        if link_as::<Problem>(chain).is_some() {
             return None;
         }
         Withheld::behind(status.as_u16(), chain)
+    }
+
+    /// What `.opaque()` kept where a ready response answers it, which a borrow
+    /// cannot hand on.
+    fn opaque_failure(&self) -> Option<&(dyn Error + 'static)> {
+        let failure = self.0.failure.as_deref()?;
+        matches!(self.0.cause, Cause::Response(_)).then_some(failure)
     }
 
     /// The error chain this error renders from, when it is one the edge reads:
@@ -1016,6 +1050,13 @@ pub(crate) enum MultipartError {
     /// the field, the header and the bytes the client sent.
     #[error("the multipart body is malformed: {0}")]
     Malformed(std::borrow::Cow<'static, str>),
+    /// The next part was asked for with one still held, the handler's mistake:
+    /// `500`.
+    #[error(
+        "a form's next part was asked for while the one before is still held: a form is read in \
+         order, one part at a time, so read it or drop it first"
+    )]
+    PartHeld,
 }
 
 impl ResponseError for MultipartError {
@@ -1023,6 +1064,7 @@ impl ResponseError for MultipartError {
         match self {
             Self::MediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::Malformed(_) => StatusCode::BAD_REQUEST,
+            Self::PartHeld => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
@@ -1790,6 +1832,37 @@ mod tests {
             Some(&Untouched),
             "a value of another type stays",
         );
+    }
+
+    /// The status an error is read by before it renders is the one it answers,
+    /// a body's failure held behind a pointer included.
+    #[test]
+    fn an_error_saying_no_problem_has_the_status_it_answers() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("the upload failed")]
+        struct Silent(#[source] std::sync::Arc<std::io::Error>);
+
+        impl ToProblem for Silent {
+            fn to_problem(&self) -> Option<Problem> {
+                None
+            }
+        }
+
+        let refused = BodyError::TooLarge { limit: 64 };
+        for (failed, status) in [
+            (
+                std::io::Error::other(refused),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                std::io::Error::other("db-primary refused"),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        ] {
+            let error = HttpError::from(Silent(std::sync::Arc::new(failed)));
+            assert_eq!(error.status(), status);
+            assert_eq!(error.rendered_ref().status(), status);
+        }
     }
 
     #[test]

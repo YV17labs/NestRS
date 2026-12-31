@@ -83,6 +83,33 @@ note: required by a bound in `ContextBase::<'a, &'a Positioned<nest_rs::graphql:
    |                           ^^^^^^^^^ required by this bound in `ContextBase::<'a, &Positioned<Field>>::param_value`
    = note: this error originates in the attribute macro `expose` (in Nightly builds, run with -Z macro-backtrace for more info)
 
+error[E0277]: a row crosses no wire: `fn(post::Model) -> Post` builds what a reply answers, and a write takes the input `#[expose(input(..))]` declares
+  --> tests/integration/diagnostics/seaorm/resolver_carrying_a_model.rs:29:1
+   |
+29 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs::seaorm::__private::AModelCrossesNoWire<fn(post::Model) -> Post>` is not implemented for `nest_rs::seaorm::__private::HiddenColumns<'__row>`
+help: the trait `InputType` is conditionally implemented for `post::Model`
+  --> tests/integration/diagnostics/seaorm/resolver_carrying_a_model.rs:8:5
+   |
+ 8 |     #[expose(name = "Post", graphql)]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs::seaorm::__private::HiddenColumns<'__row>: nest_rs::seaorm::__private::AModelCrossesNoWire<fn(post::Model) -> Post>`
+note: required for `post::Model` to implement `InputType`
+  --> tests/integration/diagnostics/seaorm/resolver_carrying_a_model.rs:8:5
+   |
+ 8 |     #[expose(name = "Post", graphql)]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced here
+...
+11 |     pub struct Model {
+   |                ^^^^^
+note: required by a bound in `nest_rs::graphql::__private::refused_argument`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/error.rs
+   |
+   | pub fn refused_argument<T: InputType>(
+   |                            ^^^^^^^^^ required by this bound in `refused_argument`
+   = note: this error originates in the attribute macro `operations` which comes from the expansion of the attribute macro `expose` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0277]: a row crosses no wire: `post::Model` holds every column of its table, the ones no reply answers included
   --> tests/integration/diagnostics/seaorm/resolver_carrying_a_model.rs:33:33
    |

@@ -229,7 +229,7 @@ type reads from its end**:
 | Interceptor | `AuditHttpInterceptor` | `interceptor.rs`, `interceptors/` | `AuditInterceptor` under `http/` |
 | Exception filter | `DomainExceptionFilter` | `exception_filter.rs`, `exception_filters/` | `DomainFilter` |
 | Strategy | `AuthnStrategy`, `JwtStrategy` | `strategy.rs`, `strategies/jwt.rs` | `AuthnJwt` |
-| App-wide pipe (`GlobalPipe`) | `TrimStringsPipe` | `pipe.rs`, `pipes/` | `TrimStrings` |
+| App-wide pipe (`GlobalPipe`) | `NoNulPipe` | `pipe.rs`, `pipes/` | `NoNul` |
 | An argument's pipe (`Piped<Trim, …>`) | `Trim` | `pipes/trim.rs` | `TrimPipe` |
 | Entity, the `Model`'s `#[expose]`d struct | `User` | `entity.rs`, `entities/user.rs` | `UserModel` |
 | Capability (`#[capability]`) | `City`; `Transcoding` | `capability.rs` for the port's; `transcoding.rs` for one named for what it grants | `blog/blog.rs`, a module inside its namesake |

@@ -2,6 +2,8 @@
 //! key of `extensions.errors` to the field it sent: under the rename rule its
 //! input declares, on every path a field map reaches the wire by.
 
+use std::collections::BTreeMap;
+
 use async_graphql::futures_util::stream::{self, Stream};
 use async_graphql::{InputObject, SimpleObject};
 use nest_rs_core::code;
@@ -38,10 +40,32 @@ struct BadgeFilter {
     name_prefix: String,
 }
 
+/// An `#[entity]`'s alone, whose arguments async-graphql registers no type of.
+#[derive(InputObject, Validate)]
+struct BadgeSlot {
+    #[validate(length(min = 1))]
+    display_name: String,
+}
+
 #[derive(InputObject)]
 struct BadgeSlots {
     #[graphql(name = "_1")]
     second: Option<String>,
+}
+
+#[derive(
+    nest_rs_core::__private::serde::Deserialize, nest_rs_core::__private::serde::Serialize, Validate,
+)]
+#[serde(crate = "nest_rs_core::__private::serde")]
+struct BadgeLabel {
+    #[validate(length(min = 1))]
+    display_name: String,
+}
+
+#[derive(InputObject, Validate)]
+struct TagBadges {
+    #[validate(nested)]
+    badge_labels: BTreeMap<String, BadgeLabel>,
 }
 
 #[derive(SimpleObject)]
@@ -81,6 +105,18 @@ impl BadgesResolver {
         true
     }
 
+    #[mutation]
+    #[public]
+    async fn label_badge(&self, label: async_graphql::Json<BadgeLabel>) -> bool {
+        label.0.display_name.is_empty()
+    }
+
+    #[mutation]
+    #[public]
+    async fn tag_badges(&self, input: TagBadges) -> bool {
+        input.badge_labels.is_empty()
+    }
+
     /// Answers what a `#[crud]` write answers when a unique key refuses it.
     #[mutation]
     #[public]
@@ -106,6 +142,13 @@ impl BadgesResolver {
         Err(Problem::new(409, code::CONFLICT).with_errors(json!({
             "display_name": [{ "code": "unique" }],
         })))
+    }
+
+    #[entity]
+    #[public]
+    async fn find_badge_by_slot(&self, slot: BadgeSlot) -> Badge {
+        let BadgeSlot { .. } = slot;
+        Badge { id: 1 }
     }
 
     #[field_resolver]
@@ -216,6 +259,17 @@ async fn an_entitys_field_map_names_the_field_as_the_schema_spells_it() {
 }
 
 #[tokio::test]
+async fn an_entitys_refused_argument_names_the_field_as_the_schema_spells_it() {
+    let errors = field_errors(
+        r#"{ _entities(representations: [{ __typename: "Badge", slot: { displayName: "" } }]) { ... on Badge { id } } }"#,
+    )
+    .await;
+
+    assert_eq!(errors["displayName"][0]["code"], "length", "{errors}");
+    assert!(errors.get("display_name").is_none(), "{errors}");
+}
+
+#[tokio::test]
 async fn a_list_argument_names_each_failing_item_by_its_position() {
     let errors = field_errors(
         r#"mutation { createBadges(inputs: [{ namePrefix: "x" }, { namePrefix: "" }]) }"#,
@@ -226,5 +280,21 @@ async fn a_list_argument_names_each_failing_item_by_its_position() {
         errors,
         json!({ "1": { "namePrefix": [{ "code": "length" }] } }),
         "{errors}"
+    );
+}
+
+/// `CreateBadge` serves `displayName`, and says nothing of what a JSON value holds.
+#[tokio::test]
+async fn what_a_json_scalar_holds_keeps_the_keys_its_client_sent() {
+    assert_eq!(
+        field_errors(r#"mutation { labelBadge(label: { display_name: "" }) }"#).await,
+        json!({ "display_name": [{ "code": "length" }] }),
+    );
+    assert_eq!(
+        field_errors(
+            r#"mutation { tagBadges(input: { badgeLabels: { draft: { display_name: "" } } }) }"#
+        )
+        .await,
+        json!({ "badgeLabels": { "0": { "display_name": [{ "code": "length" }] } } }),
     );
 }

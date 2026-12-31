@@ -11,8 +11,8 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34, 42, 43, 48 and 52, part of step 3,
-one entry each of steps 14, 17, 38 and 41, two each of steps 19, 26, 29 and 45, and three each of
-steps 35, 36, 40 and 51 change behaviour alone, so no compiler sends you there.
+one entry each of steps 14, 17, 38 and 41, two each of steps 19, 26, 29 and 45, three each of
+steps 35, 36 and 40, and four of step 51 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -2630,6 +2630,21 @@ No compile error: a refusal of `r#type` names it `type`, as the client sent it.
 
 **What to search for:** `r#` in a client's or a test's expected errors
 
+### Reading the field a JSON argument refuses
+
+No compile error: a GraphQL refusal under a `Json<T>` or a map names the Rust field, where it took
+the spelling of any input serving that word. A `T` under `#[serde(rename_all = "camelCase")]`
+answered what its client sent wherever such an input stood beside it:
+
+```diff lang="json"
+-{ "extensions": { "errors": { "displayName": [{ "code": "length" }] } } }
++{ "extensions": { "errors": { "display_name": [{ "code": "length" }] } } }
+```
+
+An `#[input]` in place of the `Json<T>` answers in the schema's spelling.
+
+**What to search for:** a `Json<` or a `HashMap<` argument of a GraphQL operation
+
 ### Bounding a generic input
 
 A field whose type names a parameter compiles where the parameter is `Validate`, or where the
@@ -2790,6 +2805,7 @@ of its `ops` and write the route:
 | A body, a job or the boot is refused for a field inside another | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
 | The build says nothing knows which rules a field's type is held to | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
 | The build says a type holds a value whose rules nothing would run | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
+| A client reads `display_name` where it read `displayName` | [Step 51](#51-let-an-input-run-the-rules-it-holds) |
 | A `PUT` or a `POST` answers `403` and writes nothing, `a reply's row is withheld from its caller` in the log | [Step 52](#52-answer-a-changed-row-only-to-who-may-read-it) |
 
 ## Going further

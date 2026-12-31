@@ -276,6 +276,25 @@ async fn audio_upload_transcode_and_result_round_trips_through_real_storage() {
 }
 
 #[tokio::test]
+async fn an_upload_cut_before_its_end_is_the_clients_400_and_no_failure_of_ours() {
+    let app = boot().await;
+    let bearer = sign(&app, ORG_ID, Role::Admin);
+    let logs = LogCapture::install();
+
+    let cut = app
+        .http()
+        .post("/audio/uploads/direct")
+        .header(header::AUTHORIZATION, &bearer)
+        .content_type("multipart/form-data; boundary=x")
+        .body("--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a\"\r\n\r\nabc")
+        .send()
+        .await;
+
+    cut.assert_status(StatusCode::BAD_REQUEST);
+    logs.expect_none(nest_rs::http::target::HTTP, "request failed");
+}
+
+#[tokio::test]
 async fn audio_multipart_upload_and_streamed_download_round_trip() {
     let app = boot_on(RedisDatabase::AudioMultipart).await;
 

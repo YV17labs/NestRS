@@ -517,8 +517,12 @@ where
                     failure,
                     reply: Some(reply),
                 }) => {
+                    let unanswered = reply.refuses_argument(&failure);
                     *slot = Some(Err(reply));
-                    Err(failure.answered(settled()))
+                    Err(match unanswered {
+                        true => failure,
+                        false => failure.answered(settled()),
+                    })
                 }
                 Err(FieldFailure {
                     failure,
@@ -687,6 +691,23 @@ mod tests {
         )
         .expect("no guard to resolve");
         assert!(stage.is_none());
+    }
+
+    /// An app's layer that skips what is answered still reads a refused argument.
+    #[tokio::test]
+    async fn a_refused_argument_leaves_its_tail_unanswered() {
+        let mut slot = None;
+        let mut tail = FieldTail {
+            run: Some(|| async {
+                let refused = nest_rs_pipes::PipeError::new("validation failed");
+                Err::<(), _>(crate::error::refused_argument(&1_i32)(refused))
+            }),
+            slot: &mut slot,
+        };
+        let mut view = GraphqlView::new("field", OperationType::Query, FieldRole::RootField);
+        let mut cx = new_unit_context(&FIELD, &mut view, None, None);
+        let failure = tail.call(&mut cx).await.expect_err("it is refused");
+        assert!(!failure.is_answered());
     }
 
     /// What a field's site adds to the future of a tail holding `N` bytes:

@@ -1953,6 +1953,36 @@ A developer runs it on their own machine, like every other provider
   off an HTTP unit, is filed as every other error, its whole chain, where HTTP, GraphQL,
   WebSocket and MCP answered `500` with no line saying why. What the client reads does not
   change.
+- A part of a `multipart/form-data` body handed to a store with `into_byte_stream()` is read no
+  more than 64 KiB, and the frame reaching them, past what the store took, and so is a part the
+  app skips. With `compression` on, a body that compresses well was held in memory, decoded,
+  ahead of a slow store, up to `max_body_bytes` a request; one sent plain was held back by its
+  connection. Also fixed on 7.x after 7.2.0.
+  ([Streaming the part into storage](https://nestrs.dev/main/http/#streaming-the-part-into-storage))
+- A request's own body that is cut, does not decompress or ends inside a form's part answers
+  `400`, as an extractor does, and files no line, where the route read it and handed the failure
+  to `.opaque()`, returned it in an `anyhow` chain or through an error whose `to_problem` answers
+  `None`. It answered `500` and filed `request failed` at `error`: any client could fill an app's
+  error alerts. One past the cap or stalled, already answered `413` and `408`, files none either.
+  A status stated by hand, `HttpError::new(e, StatusCode::BAD_GATEWAY)`, stays the answer; its
+  `500` is nobody's choice, as over a `Denial`. The `500` of a body read from another service
+  stays, with its line, and so does that of a text that is not UTF-8 under
+  `into_string().opaque()`, or of a body past the route's own `into_bytes_limit(n)` or
+  `extract_with_limit` in an `anyhow` route. Also fixed on 7.x after 7.2.0, where a `500` stated
+  by hand stands too.
+  ([Keeping a failure from the client](https://nestrs.dev/main/http/#keeping-a-failure-from-the-client))
+- `/mcp` answers a request's body it cannot read `400`, `408` or `413`, whether or not its
+  sessions are all taken. It answered `500` to one cut on the way with a place left. The `detail`
+  of its `413` reads as every other route's. Also fixed on 7.x after 7.2.0.
+- A form's next part asked for while the one before is still held, two parts kept in a `Vec` for
+  instance, answers `500` on every route, its line saying to read or drop the first. It answered
+  the client `400` where the route returned the failure as it came. Also fixed on 7.x after 7.2.0.
+- The global pipe the docs print refuses U+0000 at any depth and alters nothing. The one before
+  it trimmed every text at the top of a JSON body, a password too: an app that copied
+  `TrimStringsPipe` replaces it, and trims a value with a pipe on the argument that wants it.
+  Whoever registered with a space at either end of their password then signs in without it, or
+  resets it. Also fixed on 7.x after 7.2.0.
+  ([Running a pipe on every route](https://nestrs.dev/main/pipes/#running-a-pipe-on-every-route))
 - A pass of the outbox's relay, and a call of `push_many`, hold 16 MiB of jobs at most, where
   a hundred large ones took their whole size in memory several times over.
 - Static files answer `.ics`, `.vcf`, `.docx`, `.xlsx`, `.epub`, `.heic` and eleven other
@@ -2169,3 +2199,13 @@ A developer runs it on their own machine, like every other provider
   ([Booting on a throwaway database](https://nestrs.dev/main/testing/#booting-on-a-throwaway-database))
 - A `#[config]` its `schema(function = "…")` refuses names its namespace,
   `<PREFIX>_HTTP__*`, where the boot error named a variable `__ALL__` nothing reads.
+- A refused GraphQL argument is spelled along its own type: an input's key takes that input's
+  spelling, and one under a JSON scalar, a `Json<T>` or a map, stays as its rules name it, where it
+  took the spelling of any other input serving that word. **Breaking** for a client reading such a
+  key: `displayName`, right by chance under a `T` serde renames, is now the Rust field's
+  `display_name` (upgrading, step 51).
+  ([Reading the field errors](https://nestrs.dev/main/graphql/#reading-the-field-errors))
+- `nestrs g` writes a file it changes beside it, then puts it in its place, so a full disk or an
+  error half way leaves what was there, where it left the file cut. It is still written in place
+  where no other can take its place: mounted alone, of several hard links, or of an owner the
+  sandbox does not map. Also fixed on 7.x after 7.2.0.

@@ -1953,6 +1953,12 @@ A developer runs it on their own machine, like every other provider
   off an HTTP unit, is filed as every other error, its whole chain, where HTTP, GraphQL,
   WebSocket and MCP answered `500` with no line saying why. What the client reads does not
   change.
+- A part of a `multipart/form-data` body handed to a store with `into_byte_stream()` is read no
+  more than 64 KiB, and the frame reaching them, past what the store took, and so is a part the
+  app skips. With `compression` on, a body that compresses well was held in memory, decoded,
+  ahead of a slow store, up to `max_body_bytes` a request; one sent plain was held back by its
+  connection. Also fixed on 7.x after 7.2.0.
+  ([Streaming the part into storage](https://nestrs.dev/main/http/#streaming-the-part-into-storage))
 - A pass of the outbox's relay, and a call of `push_many`, hold 16 MiB of jobs at most, where
   a hundred large ones took their whole size in memory several times over.
 - Static files answer `.ics`, `.vcf`, `.docx`, `.xlsx`, `.epub`, `.heic` and eleven other

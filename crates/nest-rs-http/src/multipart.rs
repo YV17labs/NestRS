@@ -10,18 +10,123 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::future::poll_fn;
 use std::io::{self, Result as IoResult};
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll, ready};
 
 use bytes::Bytes;
-use futures_util::{Stream, TryStreamExt};
-use tokio::io::AsyncRead;
-use tokio_util::io::{ReaderStream, StreamReader};
+use futures_util::{Stream, StreamExt};
 
+use crate::body::Collected;
 use crate::error::{BodyError, HttpError, MultipartError, Result};
 use crate::media_type::{MediaType, Unparsed, media_type};
 use crate::request::{FromRequest, Request, RequestBody};
+
+/// How many of the body's bytes the parser takes at once, past the frame
+/// reaching it.
+const READ_AHEAD: usize = 64 * 1024;
+
+/// How far the parser may read the body, shared by the body it reads
+/// ([`Metered`]) and whoever polls it.
+///
+/// multer takes every frame that is ready each time it is polled, whatever it
+/// already holds, so a client sending faster than a part is read would have it
+/// hold the whole body.
+#[derive(Clone, Default)]
+struct Room(Arc<Allowance>);
+
+#[derive(Default)]
+struct Allowance {
+    /// How many bytes the parser may still take.
+    left: AtomicUsize,
+    /// How many it took since a part was last read.
+    sought: AtomicUsize,
+}
+
+impl Room {
+    /// `parser` polled on a part's bytes, which it lets go as it answers them:
+    /// on what it holds, then, only if it lacks bytes, on the next
+    /// [`READ_AHEAD`] of the body.
+    fn reading<T>(
+        &self,
+        cx: &mut Context<'_>,
+        mut parser: impl FnMut(&mut Context<'_>) -> Poll<T>,
+    ) -> Poll<T> {
+        let mut read = self.poll(cx, 0, &mut parser);
+        if read.is_pending() {
+            read = self.poll(cx, READ_AHEAD, &mut parser);
+        }
+        self.0.sought.store(0, Ordering::Relaxed);
+        read
+    }
+
+    /// `parser` polled for the next part, on what it holds first.
+    ///
+    /// Until it finds one it keeps all it read, and searches it whole at each
+    /// poll: it is given as much again, and polled on more alone, so a body
+    /// holding no part is searched a few times, not once every [`READ_AHEAD`].
+    fn seeking<T>(
+        &self,
+        cx: &mut Context<'_>,
+        mut parser: impl FnMut(&mut Context<'_>) -> Poll<T>,
+    ) -> Poll<T> {
+        let searched = self.0.sought.load(Ordering::Relaxed);
+        if searched < READ_AHEAD
+            && let Poll::Ready(held) = self.poll(cx, 0, &mut parser)
+        {
+            return Poll::Ready(held);
+        }
+        self.poll(cx, READ_AHEAD.max(searched), &mut parser)
+    }
+
+    fn poll<T>(
+        &self,
+        cx: &mut Context<'_>,
+        ahead: usize,
+        parser: &mut impl FnMut(&mut Context<'_>) -> Poll<T>,
+    ) -> Poll<T> {
+        self.0.left.store(ahead, Ordering::Relaxed);
+        parser(cx)
+    }
+}
+
+/// The body as the parser reads it: pending once the [`Room`] is spent.
+struct Metered<S> {
+    body: S,
+    room: Room,
+}
+
+impl<S: Stream<Item = IoResult<Bytes>> + Unpin> Stream for Metered<S> {
+    type Item = IoResult<Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let room = self.room.0.left.load(Ordering::Relaxed);
+        if room == 0 {
+            return Poll::Pending;
+        }
+        let polled = self.body.poll_next_unpin(cx);
+        // Bytes are counted, never frames: the parser searches all it holds at
+        // each poll, so a pause a frame would let a client sending one byte a
+        // frame spend the server's processor.
+        let left = match &polled {
+            Poll::Ready(Some(Ok(frame))) => {
+                self.room.0.sought.fetch_add(frame.len(), Ordering::Relaxed);
+                room.saturating_sub(frame.len())
+            }
+            Poll::Ready(_) => room,
+            Poll::Pending => 0,
+        };
+        self.room.0.left.store(left, Ordering::Relaxed);
+        if left == 0 && polled.is_ready() {
+            // The parser goes back pending with no frame awaited to wake it.
+            cx.waker().wake_by_ref();
+        }
+        polled
+    }
+}
 
 /// A `multipart/form-data` body, read one part at a time as it arrives.
 ///
@@ -48,17 +153,47 @@ use crate::request::{FromRequest, Request, RequestBody};
 /// ```
 pub struct Multipart {
     parts: multer::Multipart<'static>,
+    room: Room,
+    dropped: Dropped,
 }
+
+/// Where a [`Field`] dropped before its end hands its part back, for the form to
+/// read the rest off: asked for the next part instead, the parser would gather
+/// what it skips as it does what it searches.
+type Dropped = Arc<Mutex<Option<multer::Field<'static>>>>;
 
 impl Multipart {
     /// The next part, or `None` past the last; a part not read whole is
-    /// skipped.
+    /// skipped once dropped.
     pub async fn next_field(&mut self) -> Result<Option<Field>> {
-        self.parts
-            .next_field()
-            .await
-            .map(|part| part.map(|part| Field { part }))
-            .map_err(malformed)
+        let part = poll_fn(|cx| {
+            ready!(self.poll_skipped(cx))?;
+            let Self { parts, room, .. } = self;
+            room.seeking(cx, |cx| parts.poll_next_field(cx))
+        })
+        .await
+        .map_err(malformed)?;
+        Ok(part.map(|part| Field {
+            part: Some(part),
+            room: self.room.clone(),
+            dropped: Arc::clone(&self.dropped),
+        }))
+    }
+
+    /// The rest of a part dropped before its end, read and let go.
+    fn poll_skipped(&self, cx: &mut Context<'_>) -> Poll<std::result::Result<(), multer::Error>> {
+        let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(part) = dropped.as_mut() else {
+            return Poll::Ready(Ok(()));
+        };
+        let read = ready!(self.room.reading(cx, |cx| part.poll_next_unpin(cx)));
+        if let Some(Ok(_)) = read {
+            // Others run between two chunks of a part that may be the whole body.
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        *dropped = None;
+        Poll::Ready(read.map_or(Ok(()), |last| last.map(drop)))
     }
 }
 
@@ -80,8 +215,15 @@ impl<'a> FromRequest<'a> for Multipart {
             return Err(MultipartError::MediaType.into());
         };
         let boundary = boundary_of(&media).map_err(MultipartError::from)?;
+        let room = Room::default();
+        let metered = Metered {
+            body: body.take()?.into_stream(),
+            room: room.clone(),
+        };
         Ok(Self {
-            parts: multer::Multipart::new(body.take()?.into_stream(), boundary),
+            parts: multer::Multipart::new(metered, boundary),
+            room,
+            dropped: Dropped::default(),
         })
     }
 }
@@ -171,6 +313,7 @@ fn by_kind(refused: multer::Error) -> MultipartError {
         Refused::IncompleteStream => "the body ends before its closing boundary",
         Refused::FieldSizeExceeded { .. } => "a part is larger than its limit",
         Refused::StreamSizeExceeded { .. } => "the body is larger than its limit",
+        // What is left reads a `Content-Type` or a part's JSON, neither done here.
         _ => "its parts do not parse",
     };
     MultipartError::Malformed(said.into())
@@ -205,29 +348,56 @@ fn unreadable(refused: multer::Error) -> io::Error {
 /// One part of a [`Multipart`] body: its name, its file name and media type
 /// when the client sent them, and its bytes.
 pub struct Field {
-    part: multer::Field<'static>,
+    /// `None` past its end, or its failure.
+    part: Option<multer::Field<'static>>,
+    room: Room,
+    dropped: Dropped,
 }
 
 impl Field {
+    /// The part's next bytes, never an empty chunk, and `None` for good past the
+    /// last or its failure: the form reads its next part once this one is let go.
+    fn poll_chunk(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<std::result::Result<Bytes, multer::Error>>> {
+        while let Some(part) = &mut self.part {
+            match ready!(self.room.reading(cx, |cx| part.poll_next_unpin(cx))) {
+                Some(Ok(chunk)) if chunk.is_empty() => {}
+                Some(Ok(chunk)) => return Poll::Ready(Some(Ok(chunk))),
+                last => {
+                    self.part = None;
+                    return Poll::Ready(last);
+                }
+            }
+        }
+        Poll::Ready(None)
+    }
+
     /// The form field's name.
     pub fn name(&self) -> Option<&str> {
-        self.part.name()
+        self.part.as_ref()?.name()
     }
 
     /// The file name a client sent with the part, as it sent it: never a path
     /// to write to as is.
     pub fn file_name(&self) -> Option<&str> {
-        self.part.file_name()
+        self.part.as_ref()?.file_name()
     }
 
     /// The part's media type, its parameters dropped.
     pub fn content_type(&self) -> Option<&str> {
-        self.part.content_type().map(|media| media.essence_str())
+        let media = self.part.as_ref()?.content_type()?;
+        Some(media.essence_str())
     }
 
     /// The whole part, buffered.
-    pub async fn bytes(self) -> Result<Bytes> {
-        self.part.bytes().await.map_err(malformed)
+    pub async fn bytes(mut self) -> Result<Bytes> {
+        let mut read = Collected::default();
+        while let Some(chunk) = poll_fn(|cx| self.poll_chunk(cx)).await {
+            read.push(chunk.map_err(malformed)?);
+        }
+        Ok(read.into_bytes())
     }
 
     /// The whole part, buffered, as UTF-8 text; a part that is not answers
@@ -251,8 +421,16 @@ impl Field {
     /// [`bytes`](Self::bytes) would; a body that cannot be read fails it with
     /// the body's own error.
     pub fn into_byte_stream(self) -> PartStream {
-        let read = StreamReader::new(self.part.map_err(unreadable));
-        PartStream(ReaderStream::new(Box::pin(read)))
+        PartStream(self)
+    }
+}
+
+impl Drop for Field {
+    fn drop(&mut self) {
+        // One already at its end leaves in place what a later part handed back.
+        if let Some(rest) = self.part.take() {
+            *self.dropped.lock().unwrap_or_else(PoisonError::into_inner) = Some(rest);
+        }
     }
 }
 
@@ -262,20 +440,25 @@ impl fmt::Debug for Field {
     }
 }
 
-/// One multipart part's bytes, as they arrive. Yielded chunks are whatever the
-/// transport read — never a whole part.
-pub struct PartStream(ReaderStream<Pin<Box<dyn AsyncRead + Send>>>);
+/// One multipart part's bytes, as they arrive: a chunk is what the transport
+/// read, and the body is read no further than 64 KiB and one frame past what
+/// the reader took. It ends at its first error.
+pub struct PartStream(Field);
 
 impl Stream for PartStream {
     type Item = IoResult<Bytes>;
 
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Pin::new(&mut self.get_mut().0).poll_next(cx)
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let read = ready!(self.0.poll_chunk(cx));
+        Poll::Ready(read.map(|chunk| chunk.map_err(unreadable)))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use futures_util::StreamExt;
     use http::{HeaderValue, StatusCode, header};
 
@@ -297,33 +480,200 @@ mod tests {
             .split()
     }
 
-    /// The `file` part read as a stream: how many chunks, how many bytes.
-    async fn streamed(payload: &[u8]) -> (usize, usize) {
-        let (request, mut body) = upload(payload);
-        let mut form = Multipart::from_request(&request, &mut body)
+    const PART_START: &[u8] =
+        b"--x\r\ncontent-disposition: form-data; name=\"file\"; filename=\"a\"\r\n\r\n";
+
+    /// A form whose whole body is ready at once, in frames of `frame` bytes, and
+    /// how many of its bytes were handed over so far.
+    async fn all_ready(body: Vec<u8>, frame: usize) -> (Arc<AtomicUsize>, Multipart) {
+        let handed = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&handed);
+        let mut body = Bytes::from(body);
+        let frames = futures_util::stream::poll_fn(move |_| {
+            let next = body.split_to(frame.min(body.len()));
+            count.fetch_add(next.len(), Ordering::Relaxed);
+            Poll::Ready((!next.is_empty()).then_some(Ok::<_, io::Error>(next)))
+        });
+        let (request, mut body) = Request::builder()
+            .header(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("multipart/form-data; boundary=x"),
+            )
+            .body(crate::body::Body::from_stream(frames))
+            .split();
+        let form = Multipart::from_request(&request, &mut body)
             .await
             .expect("a form");
-        let field = form.next_field().await.expect("parts").expect("one part");
-        let mut stream = field.into_byte_stream();
-        let (mut chunks, mut bytes) = (0, 0);
-        while let Some(chunk) = stream.next().await {
-            chunks += 1;
-            bytes += chunk.expect("a chunk").len();
-        }
-        (chunks, bytes)
+        (handed, form)
+    }
+
+    /// One `file` part of `len` bytes, then the closing boundary.
+    fn one_part(len: usize) -> Vec<u8> {
+        [PART_START, &vec![b'a'; len], b"\r\n--x--\r\n"].concat()
     }
 
     #[tokio::test]
-    async fn a_part_streams_its_bytes_without_being_buffered_whole() {
-        let payload = vec![b'a'; 512 * 1024];
-        let (chunks, bytes) = streamed(&payload).await;
-        assert_eq!(bytes, payload.len(), "every byte arrives");
-        assert!(chunks > 1, "and they arrive in pieces, not one buffer");
+    async fn a_part_is_read_as_its_reader_asks_never_ahead_of_it() {
+        const FRAME: usize = 1024;
+        const LEN: usize = 512 * 1024;
+        let (handed, mut form) = all_ready(one_part(LEN), FRAME).await;
+        let field = form.next_field().await.expect("parts").expect("one part");
+        let mut stream = field.into_byte_stream();
+        let mut taken = 0;
+        while let Some(chunk) = stream.next().await {
+            let ahead = handed.load(Ordering::Relaxed) - taken;
+            assert!(
+                ahead <= READ_AHEAD + FRAME + PART_START.len(),
+                "{ahead} bytes read past the {taken} its reader took"
+            );
+            taken += chunk.expect("a chunk").len();
+        }
+        assert_eq!(taken, LEN, "every byte arrives");
+    }
+
+    /// A part the parser already holds is answered without reading on, so a form
+    /// of many small parts is held no further ahead than one large part.
+    #[tokio::test]
+    async fn small_parts_are_read_no_further_ahead_than_a_large_one() {
+        const FRAME: usize = 1024;
+        let part = [PART_START, b"abc\r\n"].concat();
+        let body = [part.repeat(8192), b"--x--\r\n".to_vec()].concat();
+        let (handed, mut form) = all_ready(body, FRAME).await;
+        let mut taken = 0;
+        while let Some(field) = form.next_field().await.expect("parts") {
+            assert_eq!(field.bytes().await.expect("a part"), "abc");
+            taken += part.len();
+            let ahead = handed.load(Ordering::Relaxed).saturating_sub(taken);
+            assert!(
+                ahead <= READ_AHEAD + FRAME,
+                "{ahead} bytes read past the {taken} its reader took"
+            );
+        }
+        assert_eq!(taken, 8192 * part.len(), "every part arrives");
+    }
+
+    /// The bound counts bytes, never frames: a client sending one byte a frame
+    /// has the parser search what it holds no more often than any other.
+    #[tokio::test]
+    async fn one_byte_frames_cost_no_more_polls_than_large_ones() {
+        const LEN: usize = 256 * 1024;
+        let (_, mut form) = all_ready(one_part(LEN), 1).await;
+        let field = form.next_field().await.expect("parts").expect("one part");
+        let mut stream = field.into_byte_stream();
+        let (mut polls, mut taken) = (0, 0);
+        while let Some(chunk) = std::future::poll_fn(|cx| {
+            polls += 1;
+            stream.poll_next_unpin(cx)
+        })
+        .await
+        {
+            taken += chunk.expect("a chunk").len();
+        }
+        assert_eq!(taken, LEN);
+        assert!(polls <= 2 * (LEN / READ_AHEAD + 1), "{polls} polls");
+    }
+
+    /// RFC 2046 §5.1.1: what precedes the first boundary is ignored, however
+    /// long it is.
+    #[tokio::test]
+    async fn a_preamble_longer_than_what_is_read_at_once_is_skipped() {
+        for len in [READ_AHEAD - 2, READ_AHEAD, 3 * READ_AHEAD] {
+            let body = [&vec![b'p'; len][..], b"\r\n", &one_part(3)].concat();
+            let (_, mut form) = all_ready(body, 1024).await;
+            let field = form.next_field().await.expect("parts").expect("one part");
+            assert_eq!(field.bytes().await.expect("a part"), "aaa");
+            assert!(form.next_field().await.expect("the end").is_none());
+        }
+    }
+
+    async fn next(form: &mut Multipart) -> Field {
+        form.next_field().await.expect("parts").expect("a part")
+    }
+
+    /// The next part of `form`, how many polls finding it took, and the most of
+    /// the body one of them read.
+    async fn found(
+        form: &mut Multipart,
+        handed: &AtomicUsize,
+    ) -> (Result<Option<Field>>, usize, usize) {
+        let (mut polls, mut most) = (0, 0);
+        let mut found = std::pin::pin!(form.next_field());
+        let part = poll_fn(|cx| {
+            let before = handed.load(Ordering::Relaxed);
+            let polled = found.as_mut().poll(cx);
+            polls += 1;
+            most = most.max(handed.load(Ordering::Relaxed) - before);
+            polled
+        })
+        .await;
+        (part, polls, most)
+    }
+
+    /// Until it finds a part, the parser searches all it read at each poll, so
+    /// what it is given grows with what it holds: a client would otherwise have
+    /// a body searched once for each 64 KiB of it.
+    #[tokio::test]
+    async fn a_body_holding_no_part_is_searched_a_few_times_whatever_its_length() {
+        const LEN: usize = 8 * 1024 * 1024;
+        let endless = b"\r\n\r".repeat(LEN / 3);
+        for (what, skipped, head) in [
+            ("a preamble", false, &b""[..]),
+            ("a part's headers", false, b"--x\r\n"),
+            (
+                "headers past a part never read",
+                true,
+                &[PART_START, b"abc\r\n--x\r\n"].concat(),
+            ),
+        ] {
+            let (handed, mut form) = all_ready([head, &endless].concat(), 1024).await;
+            if skipped {
+                drop(next(&mut form).await);
+            }
+            let (refused, polls, _) = found(&mut form, &handed).await;
+            let refused = refused.expect_err("no part");
+            assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "{what}");
+            assert!(polls <= 16, "{what}: searched {polls} times");
+        }
+    }
+
+    /// A part dropped unread is let go as it is read, never gathered.
+    #[tokio::test]
+    async fn a_part_never_read_is_skipped_no_further_ahead_than_one_read() {
+        const FRAME: usize = 1024;
+        let large = [PART_START, &vec![b'a'; 8 * 1024 * 1024]].concat();
+        let body = [PART_START, b"abc\r\n", &large, b"\r\n", &one_part(3)].concat();
+        let (handed, mut form) = all_ready(body, FRAME).await;
+        let mut read = next(&mut form).await.into_byte_stream();
+        while let Some(chunk) = read.next().await {
+            chunk.expect("a chunk");
+        }
+        let mut large = next(&mut form).await.into_byte_stream();
+        large.next().await.expect("bytes").expect("a chunk");
+        drop(large);
+        // Past its end, it has nothing left to hand back.
+        drop(read);
+        let (part, _, most) = found(&mut form, &handed).await;
+        assert!(most <= READ_AHEAD + FRAME, "{most} bytes held at once");
+        let part = part.expect("parts").expect("a last part");
+        assert_eq!(part.bytes().await.expect("a part"), "aaa");
+    }
+
+    /// A stream read past its failure ends, so a reader that polls on never
+    /// spins on it.
+    #[tokio::test]
+    async fn a_part_that_failed_ends_its_stream() {
+        let (_, mut form) = all_ready([PART_START, b"abc"].concat(), 1024).await;
+        let field = form.next_field().await.expect("parts").expect("one part");
+        let mut stream = field.into_byte_stream();
+        while stream.next().await.expect("its failure").is_ok() {}
+        assert!(stream.next().await.is_none());
     }
 
     #[tokio::test]
     async fn an_empty_part_yields_no_bytes_rather_than_failing() {
-        assert_eq!(streamed(&[]).await.1, 0);
+        let (_, mut form) = all_ready(one_part(0), 1024).await;
+        let field = form.next_field().await.expect("parts").expect("one part");
+        assert!(field.into_byte_stream().next().await.is_none());
     }
 
     const FORM: &str = "--x\r\n\

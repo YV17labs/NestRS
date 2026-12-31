@@ -13,7 +13,8 @@ use crate::declared::Declared;
 use crate::entity::{Entity, EntityInfo};
 use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
-use crate::relation_kind::{RelationKind, ToMany};
+use crate::relation_info::RelationInfo;
+use crate::relation_kind::{BelongsTo, RelationKind, ToMany};
 use crate::row_condition::RowCondition;
 use crate::row_count::RowCount;
 use crate::row_with::Lengthens;
@@ -151,6 +152,16 @@ impl<E, K: RelationKind> Relation<E, K> {
         let mut related = self.clone().related();
         related.asked.any();
         Condition::new(Node::Related(Box::new(related)))
+    }
+}
+
+impl<E: Entity, T: Entity> Relation<E, BelongsTo<T>> {
+    /// What its entity says of it.
+    pub fn info(&self) -> &'static RelationInfo {
+        let entity = E::info();
+        let goes_by = |relation: &&RelationInfo| entity.columns[relation.key].name != self.near;
+        let before = entity.relations.iter().take_while(goes_by);
+        &entity.relations[before.count()]
     }
 }
 

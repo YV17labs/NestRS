@@ -270,7 +270,6 @@ enum Mood {
 }
 
 /// Apart from the blog, whose every deletion reads the tables pointing to its own.
-#[expect(dead_code, reason = "none of its rows is read")]
 #[entity]
 struct Diarist {
     id: i64,
@@ -368,7 +367,6 @@ async fn a_key_is_asked_for_whichever_entity_of_its_table_says_what_it_points_to
 }
 
 /// Another reading of `post`, each by the author 2, who is deleted, where nothing else is said.
-#[expect(dead_code, reason = "none of its rows is kept")]
 #[entity(table = "post")]
 struct Byline {
     id: i64,
@@ -479,7 +477,6 @@ async fn a_row_is_looked_for_by_the_key_its_relation_points_to() {
 }
 
 /// What the pages stand on. Another's delete looks for no row of theirs, the blog's holding none.
-#[expect(dead_code, reason = "none is read")]
 #[entity]
 struct Shelf {
     id: i64,
@@ -490,7 +487,6 @@ struct Shelf {
 
 /// A page is met by its code, or by its slug, which its table lets no two hold, one deleted among
 /// them.
-#[expect(dead_code, reason = "none is read")]
 #[entity]
 struct Page {
     #[column(key)]

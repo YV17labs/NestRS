@@ -28,7 +28,8 @@ async fn on<T: Send>(
 }
 
 impl Lab {
-    async fn made<T: Send>(
+    /// What `body` makes in a unit of system work, kept.
+    pub(crate) async fn made<T: Send>(
         &self,
         body: impl Future<Output = Result<T, RepoError>> + Send,
     ) -> Result<T, RepoError> {

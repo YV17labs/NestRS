@@ -22,7 +22,6 @@ struct Quota {
     limit: i64,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Post {
     id: i64,

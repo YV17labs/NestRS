@@ -909,7 +909,6 @@ async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
 }
 
 /// Another reading of `post`, with what the server computes as it reads a row.
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 #[entity(table = "post")]
 struct Weighed {
     id: i64,

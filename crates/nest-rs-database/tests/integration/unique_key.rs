@@ -7,7 +7,6 @@ use nest_rs_orm_macros::entity;
 use crate::on_pool::OnPool as _;
 use crate::postgres_peer::PostgresPeer;
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity(unique(org_id, slug))]
 struct Post {
     id: i64,
@@ -119,7 +118,6 @@ fn a_row_is_met_by_what_no_two_hold_alike_and_the_insert_gives() {
     assert!(why.contains("give it with `.set`"), "{why}");
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity(unique(code, slug))]
 struct Coupon {
     id: i64,

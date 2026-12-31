@@ -11,7 +11,6 @@ struct Address {
     floor: Option<i32>,
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Customer {
     id: i64,
@@ -108,7 +107,6 @@ mod named_as_a_parameter {
     }
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Place {
     id: i64,
@@ -128,7 +126,6 @@ fn a_member_s_type_bears_any_name() {
     );
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(index(customer_id, email))]
 struct Order {
     shipping: Address,

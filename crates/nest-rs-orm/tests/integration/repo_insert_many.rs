@@ -10,7 +10,6 @@ use nest_rs_orm_macros::entity;
 use crate::blog::{Author, Comment, Failed, For, NewComment, NewPost, Post, PostStatus, ability};
 use crate::unserved;
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Label {
     id: i64,
@@ -158,7 +157,6 @@ async fn rows_go_apart_where_they_say_other_columns_and_not_where_one_is_null() 
     assert_eq!(held, [4, 6]);
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Shelf {
     id: i64,
@@ -277,7 +275,6 @@ async fn a_list_of_no_row_sends_nothing() {
 }
 
 #[entity]
-#[expect(dead_code, reason = "its statement is read, never a row")]
 struct Tag {
     id: i64,
     #[column(unique)]

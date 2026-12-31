@@ -19,6 +19,12 @@ error[E0599]: no associated function or constant named `writer_id` found for str
 ...
 27 | pub struct Post {
    | --------------- associated function or constant `writer_id` not found for this struct
+   |
+help: there is a method `write` with a similar name
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   |     fn write(&self, row: &mut Changeset);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0277]: this key holds a `std::string::String`, and the row it points to is found by a `i64`
   --> tests/integration/diagnostics/database/relation_declaration_refused.rs:14:22

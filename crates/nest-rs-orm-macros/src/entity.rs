@@ -127,6 +127,13 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     };
     let idents = columns.iter().map(|column| &column.ident);
     let reads = columns.iter().map(Column::read_from);
+    let writes = columns.iter().map(|column| {
+        let ident = &column.ident;
+        column.write_into(
+            quote!(::core::clone::Clone::clone(&self.#ident)),
+            &quote!(row),
+        )
+    });
     Ok(quote! {
         #[derive(::core::clone::Clone, ::core::fmt::Debug)]
         #item
@@ -199,6 +206,10 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 })
             }
 
+            fn write(&self, row: &mut ::nest_rs_database::__private::Changeset) {
+                #(#writes)*
+            }
+
             fn constants(row: &mut ::nest_rs_database::__private::Changeset) {
                 let _ = &row;
                 #(#by_constant)*
@@ -240,15 +251,10 @@ fn new_row(item: &ItemStruct, columns: &[Column]) -> TokenStream {
         let doc = format!("The `{name}` column.");
         quote!(#[doc = #doc] #vis #ident: #ty)
     });
-    let writes = given.iter().zip(&idents).map(|(column, ident)| {
-        let (name, (ty, at)) = (&column.name, column.ty());
-        // Named, then called: rustc points at an argument too, and would refuse a type that is
-        // no column's a second time.
-        quote_spanned! {at=> {
-            let write = <#ty as ::nest_rs_database::__private::Field>::write;
-            write(self.#ident, #name, changes);
-        }}
-    });
+    let writes = given
+        .iter()
+        .zip(&idents)
+        .map(|(column, ident)| column.write_into(quote!(self.#ident), &quote!(changes)));
     let said = |name: &str| quiet(&Ident::new(name, entity.span()));
     let [set, set_if_some, what, value] = ["set", "set_if_some", "what", "value"].map(said);
     quote! {
@@ -796,6 +802,17 @@ impl Column {
                 ::core::clone::Clone::clone(&row.#ident)
             )
         }
+    }
+
+    /// `value`, of its type, set in the changeset `into`.
+    fn write_into(&self, value: TokenStream, into: &TokenStream) -> TokenStream {
+        let (name, (ty, at)) = (&self.name, self.ty());
+        // Named, then called: rustc points at an argument too, and would refuse a type that is
+        // no column's a second time.
+        quote_spanned! {at=> {
+            let write = <#ty as ::nest_rs_database::__private::Field>::write;
+            write(#value, #name, #into);
+        }}
     }
 
     /// The next value of its type in `row`.

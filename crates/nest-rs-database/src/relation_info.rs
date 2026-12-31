@@ -9,6 +9,8 @@ use crate::on_delete::OnDelete;
 /// What an entity says of one relation to the row it points to.
 #[derive(Debug)]
 pub struct RelationInfo {
+    /// Its field.
+    pub name: &'static str,
     /// The place of its key among the entity's columns.
     pub key: usize,
     /// What it points to: asked for, since two entities may point to each other.

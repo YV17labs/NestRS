@@ -51,6 +51,9 @@ pub trait Entity: Sized + Send + Sync + 'static {
     /// The next row of `row`, its columns in the order of the fields.
     fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError>;
 
+    /// Set in `row` each column to what this one holds in it.
+    fn write(&self, row: &mut Changeset);
+
     /// Set in `row` each default the entity says as a constant: a literal, or a path to one. It
     /// runs no code of the app's.
     fn constants(row: &mut Changeset);

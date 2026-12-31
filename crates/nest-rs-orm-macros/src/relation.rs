@@ -322,7 +322,9 @@ fn pointing(
     };
     let near = columns[key].near(at);
     let named = quote_spanned!(at=> #near, #to, ::core::option::Option::None);
+    let said = name.to_string();
     let info = quote!(::nest_rs_database::__private::RelationInfo {
+        name: #said,
         key: ::nest_rs_database::__private::place(FIELDS, #key),
         target: #points,
         to: #to,

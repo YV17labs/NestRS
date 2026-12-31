@@ -677,6 +677,7 @@ impl Drawn {
         let relations = read.iter().enumerate().filter_map(|(key, column)| {
             let (to, by_second, on_delete) = column.points?;
             Some(RelationInfo {
+                name: "points",
                 key,
                 target: SLOTS[self::slot(to, by_second)].info,
                 to: None,

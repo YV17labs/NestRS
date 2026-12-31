@@ -18,7 +18,6 @@ use crate::sales::{SALES, Sale};
 
 #[entity]
 struct Purse {
-    #[expect(dead_code, reason = "a row is read whole")]
     id: i64,
     coins: i64,
 }

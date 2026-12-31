@@ -75,8 +75,8 @@ pub mod __private {
     pub use crate::scratch_database::ScratchDatabase;
     #[cfg(feature = "seed")]
     pub use crate::seed::{
-        Definition, Factory, FactorySettable, Fake, LinkedSeeder, Making, Seeder, Told, define,
-        run_seed, seed,
+        Definition, Factory, FactorySettable, Fake, Graph, LinkedSeeder, Making, Parents, Seeder,
+        Told, define, make, make_one, run_seed, seed,
     };
     pub use crate::slug::resolve_unique_slug;
     #[cfg(feature = "test-support")]

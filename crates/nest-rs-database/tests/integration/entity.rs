@@ -9,7 +9,6 @@ use nest_rs_database::__private::{
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "billing.invoice")]
 struct Invoice {
     #[column(key, generated)]
@@ -21,7 +20,6 @@ struct Invoice {
     token: Secret<String>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct CountryCode {
     #[column(key)]
@@ -31,7 +29,6 @@ struct CountryCode {
     folded: Option<String>,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct PostTag {
     #[column(key)]
@@ -44,7 +41,6 @@ struct PostTag {
 /// An `Option` the macro does not see.
 type Deleted = Option<Timestamp>;
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Draft {
     id: Uuid,
@@ -155,7 +151,6 @@ fn code() -> i32 {
     panic!("a default that is a call is not known without it")
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Parcel {
     id: Uuid,
@@ -195,7 +190,6 @@ struct Parcel {
 /// An entity a macro of the app's writes, its default handed over.
 macro_rules! crates_of {
     ($size:expr) => {
-        #[expect(dead_code, reason = "what the struct declares is read, never a row")]
         #[entity]
         struct Crate {
             id: Uuid,

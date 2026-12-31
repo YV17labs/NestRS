@@ -226,7 +226,6 @@ async fn a_row_met_that_is_gone_by_the_read_is_sent_again_alone() {
 }
 
 #[entity]
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 struct Rate {
     id: i64,
     #[column(unique)]

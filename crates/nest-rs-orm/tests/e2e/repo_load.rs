@@ -317,7 +317,6 @@ struct Rider {
     helmet: HasOne<Helmet>,
 }
 
-#[expect(dead_code, reason = "what a helmet holds is read by the database")]
 #[entity]
 struct Helmet {
     id: i64,
@@ -389,7 +388,6 @@ struct Crew {
     pulled: HasMany<Hand>,
 }
 
-#[expect(dead_code, reason = "what a hand holds is read by the database")]
 #[entity]
 struct Hand {
     id: i64,

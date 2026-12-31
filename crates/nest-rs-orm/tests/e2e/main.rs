@@ -29,6 +29,7 @@ mod factory;
 #[path = "../harness/lab.rs"]
 mod lab;
 mod migrations;
+mod parents;
 #[path = "../harness/press.rs"]
 #[expect(
     dead_code,

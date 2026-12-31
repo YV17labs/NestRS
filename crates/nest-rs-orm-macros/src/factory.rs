@@ -1,19 +1,39 @@
-//! `#[factory(Post)]` — what makes rows of an entity, told what they say.
+//! `#[factory(Post, author = UserFactory)]` — what makes rows of an entity, and those they point to.
 
 use nest_rs_codegen::__private::item_shape;
 use proc_macro2::{Span, TokenStream};
-use quote::{quote, quote_spanned};
+use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
-use syn::{Fields, Item, ItemStruct, Path};
+use syn::spanned::Spanned as _;
+use syn::{Fields, Ident, Item, ItemStruct, Path, Token};
 
 pub(crate) fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(args, input).unwrap_or_else(|refusal| refusal.to_compile_error())
 }
 
+/// How many parents a definition reads at most.
+const MOST: usize = 6;
+
 /// What `#[factory(…)]` says.
 struct FactoryArgs {
     entity: Path,
+    parents: Vec<Parent>,
+}
+
+/// `author = UserFactory`: a relation, and what makes the row it points to.
+struct Parent {
+    relation: Ident,
+    factory: Path,
+}
+
+impl Parse for Parent {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let relation = input.call(Ident::parse_any)?;
+        input.parse::<Token![=]>()?;
+        let factory = input.parse()?;
+        Ok(Self { relation, factory })
+    }
 }
 
 impl Parse for FactoryArgs {
@@ -25,13 +45,31 @@ impl Parse for FactoryArgs {
             ));
         }
         let entity = input.parse()?;
-        Ok(Self { entity })
+        let mut parents: Vec<Parent> = Vec::new();
+        while !input.is_empty() {
+            input.parse::<Token![,]>()?;
+            if input.is_empty() {
+                break;
+            }
+            let parent: Parent = input.parse()?;
+            let Parent { relation, .. } = &parent;
+            let why = if parents.iter().any(|named| named.relation == *relation) {
+                format!("`{relation}` is named twice: a relation has one factory")
+            } else if parents.len() == MOST {
+                format!("#[factory] names {MOST} parents at most: give this one by `.set`")
+            } else {
+                parents.push(parent);
+                continue;
+            };
+            return Err(syn::Error::new(relation.span(), why));
+        }
+        Ok(Self { entity, parents })
     }
 }
 
 fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let item = declared(syn::parse2(input)?)?;
-    let FactoryArgs { entity } = syn::parse2(args)?;
+    let FactoryArgs { entity, parents } = syn::parse2(args)?;
     let ItemStruct {
         attrs, vis, ident, ..
     } = &item;
@@ -40,6 +78,16 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     // Where it is missing, or of another shape, the struct is what says so.
     let at = Span::call_site().located_at(ident.span());
     let definition = quote_spanned!(at=> Self::definition);
+    let relations: Vec<&Ident> = parents.iter().map(|parent| &parent.relation).collect();
+    let rows = (0..parents.len()).map(|place| format_ident!("parents_{place}"));
+    let rows: Vec<Ident> = rows.collect();
+    let made = parents.iter().zip(&rows).map(|(parent, rows)| {
+        let Parent { relation, factory } = parent;
+        let at = Span::call_site().located_at(factory.span());
+        quote_spanned!(at=>
+            let #rows = making.parents(#entity::#relation, #factory::new).await?;
+        )
+    });
     Ok(quote! {
         #(#attrs)*
         #[must_use = "it makes nothing until `insert` or `insert_many`"]
@@ -61,8 +109,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 }
             }
 
-            /// `what`, a column or a group whole, becomes `value` in every row, whatever the definition
-            /// says of it.
+            /// `what` becomes `value` in every row, whatever the definition says of it: a column, a
+            /// group whole, or a relation, to the row it points to or to the factory that makes it.
             #vis fn set<V, S>(
                 mut self,
                 what: impl ::nest_rs_orm::__private::FactorySettable<#entity, V, S>,
@@ -86,11 +134,20 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 self
             }
 
+            /// Each `T` its rows and their parents point to is one of `rows`, in turn.
+            #vis fn among<T: ::nest_rs_database::__private::Entity + ::core::clone::Clone>(
+                mut self,
+                rows: &[T],
+            ) -> Self {
+                self.told.among(rows);
+                self
+            }
+
             /// Make one row, and answer it.
             #vis async fn insert(
                 self,
             ) -> ::core::result::Result<#entity, ::nest_rs_orm::__private::RepoError> {
-                ::nest_rs_orm::__private::Factory::made_one(self).await
+                ::nest_rs_orm::__private::make_one(self).await
             }
 
             /// Make `count` rows, and answer them in their order.
@@ -101,26 +158,42 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 ::std::vec::Vec<#entity>,
                 ::nest_rs_orm::__private::RepoError,
             > {
-                ::nest_rs_orm::__private::Factory::made(self, count).await
+                ::nest_rs_orm::__private::make(self, count).await
             }
         }
 
         impl ::nest_rs_orm::__private::Factory<#entity> for #ident {
-            fn made(
+            fn told(&self) -> &::nest_rs_orm::__private::Told<#entity> {
+                &self.told
+            }
+
+            fn made<'g>(
                 self,
                 count: usize,
+                graph: &'g mut ::nest_rs_orm::__private::Graph,
             ) -> ::nest_rs_orm::__private::BoxFuture<
-                'static,
+                'g,
                 ::core::result::Result<
                     ::std::vec::Vec<#entity>,
                     ::nest_rs_orm::__private::RepoError,
                 >,
             > {
                 ::std::boxed::Box::pin(async move {
-                    let making = self.told.begin(count)?;
+                    let ::core::option::Option::Some(mut making) = self.told.begin(count, graph)?
+                    else {
+                        return ::core::result::Result::Ok(::std::vec::Vec::new());
+                    };
+                    // What is said of one tells whose the others are.
+                    #(making.find(#entity::#relations).await?;)*
+                    #(#made)*
                     making
-                        .insert(|_, fake| {
-                            ::nest_rs_orm::__private::define::<#entity, _>(#definition, fake)
+                        .insert(|place, fake| {
+                            let _ = place;
+                            ::nest_rs_orm::__private::define::<#entity, _, _>(
+                                #definition,
+                                fake,
+                                (#(#rows.at(place),)*),
+                            )
                         })
                         .await
                 })
@@ -192,5 +265,31 @@ mod tests {
                 .to_string();
             assert!(refused.contains(why), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_parent_is_named_once_and_six_are_at_most() {
+        let refused = |args| {
+            let factory = quote!(
+                struct PostFactory;
+            );
+            expand(args, factory).expect_err("no factory").to_string()
+        };
+        let twice = refused(quote!(Post, author = UserFactory, author = UserFactory));
+        assert_eq!(twice, "`author` is named twice: a relation has one factory");
+        let seven = refused(quote!(
+            Post,
+            a = F,
+            b = F,
+            c = F,
+            d = F,
+            e = F,
+            f = F,
+            g = F
+        ));
+        assert_eq!(
+            seven,
+            "#[factory] names 6 parents at most: give this one by `.set`"
+        );
     }
 }

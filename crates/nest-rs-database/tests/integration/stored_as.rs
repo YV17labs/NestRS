@@ -51,7 +51,6 @@ impl TryFrom<Vec<String>> for Labels {
     }
 }
 
-#[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Ticket {
     id: TicketId,
@@ -59,7 +58,6 @@ struct Ticket {
     labels: Labels,
 }
 
-#[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Reply {
     id: i64,
@@ -147,7 +145,6 @@ struct Access {
     key: ApiKey,
 }
 
-#[expect(dead_code, reason = "it is printed, and no field of it read alone")]
 #[entity]
 struct Client {
     id: i64,

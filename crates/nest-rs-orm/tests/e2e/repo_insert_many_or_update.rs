@@ -14,7 +14,6 @@ use crate::blog::{
 use crate::lab::Lab;
 
 #[entity(unique(page_id, day))]
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 struct Visit {
     id: i64,
     page_id: i64,
@@ -144,7 +143,6 @@ async fn what_a_row_leaves_unsaid_is_never_read_off_its_neighbour() {
 }
 
 #[entity]
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 struct Rate {
     id: i64,
     #[column(unique)]
@@ -153,7 +151,6 @@ struct Rate {
 }
 
 #[entity]
-#[expect(dead_code, reason = "a few of its fields are asked of")]
 struct Handle {
     id: i64,
     #[column(unique)]

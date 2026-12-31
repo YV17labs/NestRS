@@ -10,10 +10,12 @@ use nest_rs_authz::__private::{RowJudge, RowRules, install_ability};
 use nest_rs_authz::{Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_core::__private::as_pushed;
 use nest_rs_core::{Continuation, RequestContinuation};
+use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{DatabasePool, Entity, InstalledSavepoint};
 use nest_rs_database::atomic;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, Upsertion};
 use nest_rs_orm_macros::condition;
+use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
 use crate::blog::{Author, Comment, For, NewPost, Post, PostStatus, ability, unit};
@@ -259,6 +261,26 @@ async fn a_row_is_shown_where_its_caller_may_read_it_whatever_found_it() {
     }
 }
 
+/// Those a relation reaches are held to what their caller may read already.
+#[tokio::test]
+async fn a_row_a_relation_reaches_is_asked_nothing_more() {
+    let lab = Lab::holding(BLOG).await;
+    let logs = LogCapture::install();
+    let (_, rules) = BANNED[0];
+    let asks = async |way: &str| {
+        let past = logs.find(ORM, "statement").len();
+        let read = unit(lab.pool(), For::Caller(ability(rules)), held(way, 1)).await;
+        assert!(!read.expect("posts").is_empty(), "{way}");
+        let sent = logs.find(ORM, "statement").into_iter().skip(past);
+        let mut sent = sent.filter_map(|line| line.field("text"));
+        sent.any(|text| text.contains(") IS TRUE"))
+    };
+    assert!(asks("found by its key").await);
+    for way in ["joined", "beside its author", "loaded"] {
+        assert!(!asks(way).await, "{way}");
+    }
+}
+
 /// What a rule reads of a row is its org and its author, and what says that they may read it is not
 /// in it.
 #[tokio::test]
@@ -427,6 +449,31 @@ async fn a_block_undone_takes_back_the_row_it_opened_and_no_refusal() {
         });
         undone.await.expect_err("nothing is kept");
     }
+}
+
+/// A loader's batch reads on the pool, beside the block that awaits it.
+#[tokio::test]
+async fn a_block_kept_takes_back_no_refusal_heard_after_what_it_read() {
+    let mut lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    let read = unit(lab.pool(), For::Caller(ability(rules)), async {
+        let found = || Repo::<Post>::scoped(Update).find_by_id(110);
+        let batch = RequestContinuation::capture(Continuation::Batch).expect("a unit runs");
+        let read = atomic(async {
+            let read = found().await?.expect("one of the org");
+            assert!(shown(&read));
+            // Another's, which stands.
+            lab.execute("UPDATE author SET banned = true WHERE id = 1")
+                .await;
+            batch.scope(found()).await?;
+            assert!(!shown(&read), "in the block");
+            Ok::<_, RepoError>(read)
+        });
+        let read = read.await?;
+        assert!(!shown(&read), "once it is kept");
+        Ok(())
+    });
+    read.await.expect("a post");
 }
 
 /// A unit keeps 65,536 of them past the statement that read them, one of a block too, and each of those

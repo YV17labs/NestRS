@@ -49,8 +49,9 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   its items, each event of an `#[sse]` stream. A pushed row follows the same rule.
 - What can be undone inside a unit, an `atomic` block, an attempt a policy makes, a unit in another,
   knows at once what it is told. Its unit is told each refusal as it is heard, and that a row may be
-  read once the block is kept. A unit keeps 65,536 rows past the statement that read them, then
-  forgets them all.
+  read once the block is kept, which takes back no refusal the unit heard after it. A unit keeps 65,536
+  rows past the statement that read them, and each block in it as many; past that, nothing heard before
+  counts, in the unit nor in its blocks.
 - An exposed row answers the one it was judged for. Kept, sent to other connections, or answered in
   another unit, it is refused, and `Debug` prints the name of a refused one alone.
 - Each embedded row is judged on its own entity's rules. A relation to one row is `null` where there
@@ -75,7 +76,8 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 - **Each answer of a unit that lives on learns its own.** Security: a yes would hold for hours.
 - **What can be undone learns in a home of its own, over its unit's, and a refusal goes to both.**
   Security: a yes said of what it undid would show a row no committed state opens, while a refusal may
-  come of another's commit. Elegance: one rule over both layers.
+  come of another's commit. Each answer is numbered as it is heard, and the later counts, since two homes
+  settle in another order than they heard. Elegance: one rule over both layers.
 - **The GraphQL object is a private struct lent the row, and the row asks whom it answers before
   it.** Correctness: async-graphql's derive answers `__typename` and an app's own fields with no
   guard, and an `ObjectType` written by hand drifts at each of its versions.
@@ -132,7 +134,8 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 
 - A column given by a grant the row alone does not decide, beside a narrower grant it meets, reads
   `null` though its caller may read it, never the reverse. Closing it: one boolean for each grant.
-- A row made theirs by a later write of the unit is withheld until `Repo` reads it again.
+- A row made theirs by a later write of the unit is withheld until `Repo` reads it again, and one such a
+  write takes from them is shown as `Repo` last found it.
 - A statement sees the other rows as they were before it. A row whose rule asks of another row the same
   statement writes, a tree's parent, is said by what stood before: barred by it, it is still shown in
   that one answer. Closing it: a second read of what was written.

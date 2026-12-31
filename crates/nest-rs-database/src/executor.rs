@@ -2,6 +2,7 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll, ready};
 
 use nest_rs_core::__private::ExtendedContext;
 use nest_rs_core::{AmbientValue, Continuation};
@@ -497,10 +498,7 @@ impl InstalledSavepoint {
     /// The savepoint settling, as [`AtomicBlock::settle`] says. What ran under
     /// it is gone by then: the context goes first, so a handle on the block
     /// still held past here is one that escaped.
-    pub fn settle(
-        self,
-        keep: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), crate::AtomicError>> + Send>> {
+    pub fn settle(self, keep: bool) -> SettlingSavepoint {
         let installed = self.0.get::<AmbientExecutor>();
         let opened = installed.and_then(|installed| match &installed.executor {
             Handle::Block(block) => Some((Arc::clone(block), Arc::clone(&installed.withheld))),
@@ -510,12 +508,29 @@ impl InstalledSavepoint {
         let Some((block, withheld)) = opened else {
             unreachable!("an installed savepoint's context carries the block it was opened with");
         };
-        let settled = block.settle(keep);
-        Box::pin(async move {
-            let settled = settled.await;
-            withheld.settle(keep && settled.is_ok());
-            settled
-        })
+        SettlingSavepoint {
+            block: block.settle(keep),
+            keep,
+            withheld,
+        }
+    }
+}
+
+/// An [`InstalledSavepoint`] settling, and with it the rows withheld under it:
+/// a type of its own, so an attempt waits in no box but its driver's.
+pub struct SettlingSavepoint {
+    block: Pin<Box<dyn Future<Output = Result<(), crate::AtomicError>> + Send>>,
+    keep: bool,
+    withheld: Arc<WithheldRows>,
+}
+
+impl Future for SettlingSavepoint {
+    type Output = Result<(), crate::AtomicError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let settled = ready!(self.block.as_mut().poll(cx));
+        self.withheld.settle(self.keep && settled.is_ok());
+        Poll::Ready(settled)
     }
 }
 

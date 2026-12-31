@@ -259,7 +259,7 @@ pub mod __private {
 
     pub use crate::error::{is_in_doubt, said_above_doubt};
     pub use crate::executor::{
-        InstalledSavepoint, installed_scope, with_executor, with_job_executor,
+        InstalledSavepoint, SettlingSavepoint, installed_scope, with_executor, with_job_executor,
         with_request_executor, withheld_rows,
     };
     pub use crate::held_work::giving_up;

@@ -15,7 +15,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
-use nest_rs_database::__private::InstalledSavepoint;
+use nest_rs_database::__private::{InstalledSavepoint, SettlingSavepoint};
 use nest_rs_database::AtomicError;
 
 use crate::error::ResilienceRefusal;
@@ -86,14 +86,14 @@ pub(crate) enum Then {
 /// A savepoint settling before its run goes on, in a box of its own: a run
 /// that opens none reserves no room for it.
 pub(crate) struct Settling {
-    settle: Pin<Box<dyn Future<Output = Result<(), AtomicError>> + Send>>,
+    settle: SettlingSavepoint,
     then: Option<Then>,
 }
 
 impl Settling {
     /// What the run does then, once its savepoint settled, and how it did.
     pub(crate) fn poll(&mut self, cx: &mut Context<'_>) -> Poll<(Then, Result<(), AtomicError>)> {
-        let settled = ready!(self.settle.as_mut().poll(cx));
+        let settled = ready!(Pin::new(&mut self.settle).poll(cx));
         let Some(then) = self.then.take() else {
             unreachable!("a savepoint is polled after it settled");
         };

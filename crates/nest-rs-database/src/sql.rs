@@ -35,7 +35,7 @@ pub(crate) fn quoted(name: &str) -> String {
 }
 
 /// The row a column is read off.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Row {
     /// The one of the `n`th table the statement names, its own being the first.
     Of(usize),
@@ -106,6 +106,8 @@ pub(crate) struct Sql {
     unsaid: Option<Vec<&'static ColumnInfo>>,
     /// Whether the rows it finds are locked, as a write's are.
     locks: bool,
+    /// The row whose groups are asked for.
+    grouped: Option<Row>,
 }
 
 const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and this \
@@ -133,6 +135,7 @@ impl Sql {
             voice: Voice::Asked,
             unsaid: None,
             locks: kind == Kind::Write,
+            grouped: None,
         }
     }
 
@@ -346,6 +349,16 @@ impl Sql {
         let around = mem::replace(&mut self.row, row);
         write(self);
         self.row = around;
+    }
+
+    /// Say that what is asked of the row read here is asked of its groups from now on.
+    pub(crate) fn groups(&mut self) {
+        self.grouped = Some(self.row);
+    }
+
+    /// Whether what is written here is asked of a group, and of no row.
+    pub(crate) fn is_of_a_group(&self) -> bool {
+        self.grouped == Some(self.row)
     }
 
     /// What the rows of a table it reaches from here are held to.

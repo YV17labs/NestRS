@@ -316,7 +316,10 @@ impl Node {
             Self::All(nodes) => group(nodes, " AND ", "TRUE", sql),
             Self::Any(nodes) => group(nodes, " OR ", "FALSE", sql),
             Self::Not(node) => match *node {
-                Self::Among(held, true, select) => table::outside(held, *select, sql),
+                // Inside the select, an aggregate would be one of its own rows.
+                Self::Among(held, true, select) if !sql.is_of_a_group() => {
+                    table::outside(held, *select, sql);
+                }
                 node => {
                     sql.push("NOT (");
                     sql.negated(|sql| node.write(sql));

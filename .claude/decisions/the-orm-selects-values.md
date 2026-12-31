@@ -126,7 +126,8 @@ time of fifty that read their rows.
 
 A column that is never null is looked for by `EXISTS`, and one that may be by `= ANY`, past the nulls:
 the server joins each. `not_in` of the second takes two `NOT EXISTS`, because PostgreSQL asks a
-`NOT (x = ANY (SELECT …))` row by row past what it hashes (`.claude/upstream/postgresql.md`).
+`NOT (x = ANY (SELECT …))` row by row past what it hashes (`.claude/upstream/postgresql.md`). In a `having`
+it is that `NOT` all the same: inside an `EXISTS`, what a group adds up to is an aggregate of the select.
 
 **Refused:**
 

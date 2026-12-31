@@ -621,6 +621,7 @@ fn grouped(keys: &[Expr], mut groups: Criteria, sql: &mut Sql) {
         write(key.clone(), sql);
         joint = ", ";
     }
+    sql.groups();
     let mut joint = " HAVING ";
     for condition in mem::take(&mut groups.conditions) {
         sql.push(joint);

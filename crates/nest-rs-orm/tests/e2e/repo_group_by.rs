@@ -235,3 +235,34 @@ async fn an_order_of_groups_goes_by_a_key_of_theirs() {
     });
     refused.await.expect("nothing was sent");
 }
+
+/// Asked inside the select, a text that reads no column of the group would add up the rows of that one.
+#[tokio::test]
+async fn what_a_group_adds_up_to_is_looked_for_in_a_select_as_in_a_list() {
+    let mut lab = Lab::new().await;
+    lab.execute(SALES).await;
+    let read = unit(lab.pool(), seller(), async {
+        let having = |asked| sales().group_by(Sale::stage).having(asked).all();
+        let ids = || sales().filter(Sale::id.eq(3)).select(Sale::id);
+        let by_hand = || -> Expression<Rows<Sale>, i64> { expression!("count(*)" as i64) };
+        assert_eq!(having(by_hand().is_in(ids())).await?, [Stage::Sent]);
+        assert_eq!(having(by_hand().not_in([3])).await?, [Stage::Packed]);
+        let count = Sale::id.count();
+        assert_eq!(having(count.not_in(ids())).await?, [Stage::Packed]);
+        let some = || -> Expression<Rows<Sale>, i64> {
+            expression!("count(*) FILTER (WHERE {Sale::id} > 0)" as i64)
+        };
+        assert_eq!(having(some().not_in(ids())).await?, [Stage::Packed]);
+        for asked in [by_hand().not_in(ids()), !by_hand().is_in(ids())] {
+            assert_eq!(having(asked).await?, [Stage::Packed]);
+        }
+        // Of none it is none, a null too: no sale of a stage packed was refunded.
+        let none = || sales().filter(Sale::id.eq(0)).select(Sale::refund);
+        let refund = || Sale::refund.max();
+        assert_eq!(having(refund().not_in(none())).await?.len(), 2);
+        let some = || sales().filter(Sale::id.gt(0)).select(Sale::refund);
+        assert_eq!(having(refund().not_in(some())).await?.len(), 0);
+        Ok(())
+    });
+    read.await.expect("their sales");
+}

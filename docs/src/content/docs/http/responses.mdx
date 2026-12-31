@@ -117,6 +117,8 @@ renamed on import, or a `type Outcome<T> = Result<T, MyError>`, short-circuits
 the same way. Mutually exclusive with `#[redirect]` — the two macros cannot both
 decorate the same handler.
 
+A `204`, a `205` or a `304` is sent without a body, whatever the handler returned.
+
 ### `#[response_header("name", "value")]`
 
 Sets a header on the response, over any value the handler set; `set-cookie` alone

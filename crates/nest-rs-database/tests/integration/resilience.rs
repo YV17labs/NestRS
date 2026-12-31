@@ -239,16 +239,34 @@ async fn an_attempt_whose_commit_was_answered_answers_it_while_what_it_held_runs
         .await;
 }
 
-/// An attempt that gave up on its block, or whose last poll does not reach it, was not told that it
-/// committed: it is not sent again, and says so.
+/// How an attempt meets what its block committed, a listener of it running on.
+#[derive(Clone, Copy, Debug)]
+enum Meets {
+    /// It gave up on the block itself.
+    GivenUp,
+    /// Its last poll does not reach the block.
+    AmongOthers,
+    /// It goes on to a call that does not answer.
+    ThenACall,
+    /// Its block runs beside such a call.
+    BesideACall,
+}
+
+/// An attempt cut over what its block committed, whether or not the block could tell it, is not
+/// sent again, and says so.
 #[tokio::test]
-async fn an_attempt_that_was_not_told_its_commit_is_in_doubt_though_it_was_answered() {
+async fn an_attempt_cut_over_what_its_block_committed_is_in_doubt() {
     use futures_util::StreamExt as _;
     use futures_util::stream::FuturesUnordered;
 
     let clock = StillClock::hold();
     let (_app, policy) = impatient().await;
-    for among_others in [true, false] {
+    for meets in [
+        Meets::GivenUp,
+        Meets::AmongOthers,
+        Meets::ThenACall,
+        Meets::BesideACall,
+    ] {
         let peer = PostgresPeer::start().await;
         let made = Arc::new(AtomicU32::new(0));
         let started = Arc::new(tokio::sync::Notify::new());
@@ -268,13 +286,24 @@ async fn an_attempt_that_was_not_told_its_commit_is_in_doubt_though_it_was_answe
                         after_commit(held).await;
                         Ok::<_, AtomicError>(())
                     });
-                    if among_others {
-                        let mut blocks: FuturesUnordered<_> = std::iter::once(block).collect();
-                        while blocks.next().await.is_some() {}
-                        return Ok(());
+                    let call = std::future::pending::<()>();
+                    match meets {
+                        Meets::GivenUp => {
+                            let cut = tokio::time::timeout(Duration::from_millis(200), block);
+                            cut.await.expect_err("what it held never ends");
+                            return Err(LedgerFailed("it gave up".into()));
+                        }
+                        Meets::AmongOthers => {
+                            let mut blocks: FuturesUnordered<_> = std::iter::once(block).collect();
+                            while blocks.next().await.is_some() {}
+                        }
+                        Meets::ThenACall => {
+                            block.await.expect("its commit is answered");
+                            call.await;
+                        }
+                        Meets::BesideACall => drop(tokio::join!(block, call)),
                     }
-                    let given_up = tokio::time::timeout(Duration::from_millis(200), block).await;
-                    given_up.map_or_else(|late| Err(LedgerFailed(late.into())), |_| Ok(()))
+                    Ok(())
                 };
                 let ran = policy.run_idempotent(posting).await;
                 assert!(matches!(ran, Err(ResilienceError::InDoubt)), "{ran:?}");
@@ -284,11 +313,7 @@ async fn an_attempt_that_was_not_told_its_commit_is_in_doubt_though_it_was_answe
         started.notified().await;
         clock.advance_until(|| unit.is_finished()).await;
         let told = unit.await.expect("a unit that ends");
-        assert_eq!(told, Err(UnhonouredError::IN_DOUBT));
-        assert_eq!(
-            made.load(Ordering::Relaxed),
-            1,
-            "among others: {among_others}"
-        );
+        assert_eq!(told, Err(UnhonouredError::IN_DOUBT), "{meets:?}");
+        assert_eq!(made.load(Ordering::Relaxed), 1, "{meets:?}");
     }
 }

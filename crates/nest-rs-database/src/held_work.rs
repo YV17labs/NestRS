@@ -21,8 +21,10 @@ thread_local! {
 /// runs in. That work runs on past it, so a slow listener never turns what was committed into a
 /// failure.
 ///
-/// `transport` names that caller in the line saying so, as it does in the driver's others. Dropped
-/// before it ends, it leaves its caller in doubt, as an [`UnseenCommit`] does: nothing told it.
+/// Over before that work is, it leaves its caller in doubt, as an [`UnseenCommit`] dropped does: one
+/// that answers at once succeeds, and one cut next, by what it goes on to or runs beside, is not run
+/// again over what was committed. `transport` names that caller in the line saying so, as it does in
+/// the driver's others.
 pub async fn wait_for_held_work(
     ran: impl Future,
     deadline: Option<Instant>,
@@ -50,14 +52,14 @@ pub async fn wait_for_held_work(
             false => cut.as_mut().poll(cx).map(|()| false),
         }
     });
-    if !ran.await {
-        tracing::debug!(
-            target: ORM,
-            transport,
-            "after-commit work outlived the time its caller had",
-        );
+    if ran.await {
+        return commit.answered();
     }
-    commit.answered();
+    tracing::debug!(
+        target: ORM,
+        transport,
+        "after-commit work outlived the time its caller had",
+    );
 }
 
 /// What `step` answers, the last poll of some work given up on: a

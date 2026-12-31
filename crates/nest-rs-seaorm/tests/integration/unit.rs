@@ -106,6 +106,59 @@ async fn a_request_whose_listener_outlives_its_timeout_is_answered_at_the_deadli
     }
 }
 
+#[controller(path = "/posted")]
+struct PostedController;
+
+#[routes]
+impl PostedController {
+    /// A block that commits, then a call that outlives the request.
+    #[get("/then")]
+    #[public]
+    async fn then(&self) -> StatusCode {
+        posted(true).await.expect("its commit is answered");
+        std::future::pending().await
+    }
+
+    /// The same, the call beside the block.
+    #[get("/beside")]
+    #[public]
+    async fn beside(&self) -> StatusCode {
+        let (answered, status) = tokio::join!(posted(true), std::future::pending());
+        answered.expect("its commit is answered");
+        status
+    }
+}
+
+#[module(
+    imports = [
+        HttpModule::for_root(HttpConfig {
+            request_timeout: Some(Duration::from_secs(1)),
+            ..HttpConfig::default()
+        }),
+        SeaOrmDatabaseModule,
+    ],
+    providers = [PostedController],
+)]
+struct PostedModule;
+
+/// A `503` with `Retry-After` invites a client to send again what the request committed.
+#[tokio::test]
+async fn a_safe_request_cut_over_what_its_block_committed_invites_no_retry() {
+    let (db, _root) = double(|_| Reply::Done).await;
+    let app = TestApp::builder()
+        .provide(db)
+        .provide(SeaOrmConfig::default())
+        .module::<PostedModule>()
+        .build()
+        .await
+        .expect("the binding boots over a seeded pool");
+    for path in ["/posted/then", "/posted/beside"] {
+        let answered = app.http().get(path).send().await;
+        answered.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(answered.0.headers().get("retry-after").is_none(), "{path}");
+    }
+}
+
 /// Whether what the running unit's handle holds downcasts, through the port's
 /// reader, to a type a service can name — the executor, or sea-orm's own pool
 /// or transaction: one it could run an unfiltered statement on.
@@ -191,17 +244,25 @@ async fn no_handle_a_unit_installs_downcasts_to_an_executor_a_service_can_name()
 async fn binding_on(
     meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
 ) -> (Arc<dyn UnitOfWork>, tempfile::NamedTempFile) {
+    let (db, root) = double(meets).await;
+    let config = SeaOrmConfig {
+        statement_timeout: Duration::from_secs(1),
+        ..SeaOrmConfig::default()
+    };
+    (Arc::new(SeaOrmUnitOfWork::new(Arc::new(db), &config)), root)
+}
+
+/// A pool over a Postgres double meeting its statements with what `meets` answers.
+async fn double(
+    meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
+) -> (DatabaseConnection, tempfile::NamedTempFile) {
     let (url, root) = crate::postgres_double(meets).await;
     let mut options = sea_orm::ConnectOptions::new(url);
     options.connect_lazy(true).sqlx_logging(false);
     let db = sea_orm::Database::connect(options)
         .await
         .expect("a lazy pool dials nothing");
-    let config = SeaOrmConfig {
-        statement_timeout: Duration::from_secs(1),
-        ..SeaOrmConfig::default()
-    };
-    (Arc::new(SeaOrmUnitOfWork::new(Arc::new(db), &config)), root)
+    (db, root)
 }
 
 /// What a unit of a job answers over a Postgres double meeting its statements
@@ -226,6 +287,18 @@ pub(crate) async fn write() -> Result<(), ServiceError> {
         .execute_unprepared("INSERT INTO notes DEFAULT VALUES")
         .await?;
     Ok(())
+}
+
+/// A block that `writes` or holds work alone, and whose listener runs on past any caller.
+async fn posted(writes: bool) -> Result<&'static str, ServiceError> {
+    let block = atomic(async {
+        if writes {
+            write().await?;
+        }
+        after_commit(std::future::pending()).await;
+        Ok("posted")
+    });
+    block.await
 }
 
 /// A double meeting the `COMMIT` alone with `reply`.
@@ -401,6 +474,69 @@ async fn what_a_block_on_the_pool_held_runs_though_its_caller_is_cut_as_it_commi
         go.notify_one();
         wait_until(Duration::from_secs(5), || ran.load(Ordering::SeqCst)).await;
     }
+}
+
+/// A block that ran out of its unit's time answers its body, whose own answer may still not come:
+/// cut then, by what follows the block or runs beside it, the unit is in doubt, for what the block
+/// wrote or held stands. One the database undid leaves nothing to doubt.
+#[tokio::test]
+async fn a_unit_cut_past_a_block_that_ran_out_of_time_is_in_doubt() {
+    #[derive(Clone, Copy, Debug)]
+    enum Slow {
+        Follows,
+        Beside,
+    }
+
+    for (slow, writes) in [
+        (Slow::Follows, true),
+        (Slow::Beside, true),
+        (Slow::Follows, false),
+    ] {
+        let (binding, _root) = binding_on(|_| Reply::Done).await;
+        let told = run_unit_bounded(
+            Some(&binding),
+            UnitSpec::new(
+                nest_rs_core::unit::HOOK,
+                ExecutorScope::Job,
+                TransactionPolicy::Pool,
+            ),
+            Instant::now() + Duration::from_millis(300),
+            async {
+                let partner = std::future::pending::<()>();
+                let posted = async { posted(writes).await.map_err(|_failed| None) };
+                match slow {
+                    Slow::Follows => {
+                        posted.await?;
+                        partner.await;
+                    }
+                    Slow::Beside => tokio::join!(posted, partner).0.map(drop)?,
+                }
+                Ok(())
+            },
+            Result::is_ok,
+            |why| Err(Some(why)),
+            || Err(None),
+        );
+        assert_eq!(
+            told.await,
+            Err(Some(UnhonouredError::IN_DOUBT)),
+            "{slow:?} {writes}"
+        );
+    }
+
+    let refused = || Reply::Refused(vec![(b'S', "ERROR"), (b'C', "40001"), (b'M', "refused")]);
+    let (binding, _root) = binding_on(committing(refused)).await;
+    let spec = UnitSpec::new(
+        nest_rs_core::unit::HOOK,
+        ExecutorScope::Job,
+        TransactionPolicy::Pool,
+    )
+    .with_deadline(Instant::now());
+    let body = async { atomic(write()).await.map_err(|_failed| None) };
+    let told = run_unit(Some(&binding), spec, body, Result::is_ok, |why| {
+        Err(Some(why))
+    });
+    assert_eq!(told.await, Err(None), "nothing it wrote stands");
 }
 
 /// A body that gives up on its block itself is not told what the block did, which stands: its unit

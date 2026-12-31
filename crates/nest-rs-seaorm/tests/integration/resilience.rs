@@ -140,10 +140,15 @@ enum CutAt {
     Committing,
     /// Its `COMMIT` answered, what it held running.
     Listening,
+    /// The same, its body gone on to a call that does not answer.
+    Calling,
+    /// The same, that call beside its block.
+    CallingBeside,
 }
 
 /// Cut before its `COMMIT` an attempt wrote nothing, and is sent again; cut as it waits for the
-/// answer it is in doubt; and once answered it has its answer, whatever the work it held still does.
+/// answer it is in doubt; and once answered it has its answer, whatever the work it held still does,
+/// but where it waits for more than its block: it is in doubt then too.
 #[tokio::test]
 async fn an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was() {
     #[module(imports = [ResilienceModule])]
@@ -167,6 +172,12 @@ async fn an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was() {
         (CutAt::Writing, 3, Err(None)),
         (CutAt::Committing, 1, Err(Some(UnhonouredError::IN_DOUBT))),
         (CutAt::Listening, 1, Ok(())),
+        (CutAt::Calling, 1, Err(Some(UnhonouredError::IN_DOUBT))),
+        (
+            CutAt::CallingBeside,
+            1,
+            Err(Some(UnhonouredError::IN_DOUBT)),
+        ),
     ] {
         let made = Arc::new(AtomicU32::new(0));
         let reached = Arc::new(AtomicBool::new(false));
@@ -196,7 +207,16 @@ async fn an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was() {
                     .await;
                     Ok::<_, ServiceError>(())
                 });
-                block.await
+                let call = std::future::pending::<()>();
+                match cut_at {
+                    CutAt::Calling => {
+                        block.await?;
+                        call.await;
+                        Ok(())
+                    }
+                    CutAt::CallingBeside => tokio::join!(block, call).0,
+                    _ => block.await,
+                }
             };
             let failed = match policy.run_idempotent(post).await {
                 Ok(()) => return Ok(()),
@@ -204,7 +224,7 @@ async fn an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was() {
             };
             assert_eq!(
                 matches!(failed, ResilienceError::InDoubt),
-                cut_at == CutAt::Committing,
+                cut_at != CutAt::Writing,
                 "{failed:?}"
             );
             Err(ServiceError::internal("the post failed"))

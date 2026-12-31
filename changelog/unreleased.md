@@ -1860,8 +1860,9 @@ A developer runs it on their own machine, like every other provider
   `ReqwestError`, which 7.x has not.
 - An `atomic` block on the pool whose `COMMIT` was answered answers it as its caller's time ends,
   while what it held runs on: a `transactional = false` job that ends on it succeeds, where a slow
-  listener had it dead-lettered in doubt, and a safe request answers in place of a `503`. A block
-  that sent no statement leaves nothing in doubt. Also fixed on 7.x after 7.2.0. **Breaking** for a database driver of your own: `run_unit` reads no
+  listener had it dead-lettered in doubt, and a safe request answers in place of a `503`. One that
+  goes on past its block, or runs a call beside it, is in doubt there: dead-lettered, or a `500`. A
+  block that sent no statement and held no work leaves nothing in doubt. Also fixed on 7.x after 7.2.0. **Breaking** for a database driver of your own: `run_unit` reads no
   `UnhonouredError::IN_DOUBT` off a failed unit's settle, but an `UnseenCommit` its driver held
   (upgrading, step 5).
 - A commit in doubt inside a unit on the pool files one `error` line, where the unit repeated

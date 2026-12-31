@@ -267,8 +267,10 @@ Nothing replays the unit: the request answers `500` without `Retry-After`, the
 job is dead-lettered, and the tick is reported `retryable=false`.
 
 An [atomic block](#atomic-blocks) on the pool commits while its body still runs, so
-the deadline may land on its `COMMIT`: unanswered, it leaves the unit in doubt too;
-answered, the block answers it there, and a body that ends on it succeeds.
+the deadline may land on its `COMMIT`: unanswered, it leaves the unit in doubt too. If
+the `COMMIT` was already answered, the block returns `Ok` at the deadline, and a job that
+ends there succeeds; one that goes on past its block, or runs a call beside it, is in
+doubt.
 
 ## What waits for the commit
 

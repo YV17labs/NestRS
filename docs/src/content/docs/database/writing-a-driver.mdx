@@ -168,7 +168,8 @@ What your binding owes:
   retried.
 - **Wait for the held work with `wait_for_held_work`**, a unit's and a block's:
   it ends as their caller's time does and lets that work run on, so a slow
-  listener never fails a committed unit.
+  listener never fails a committed unit. A caller that goes on once its time is
+  over is in doubt.
 - **Fail closed on an escaped handle.** `settle` is called once the body and its
   executor are dropped, so a handle still alive was carried off by a spawned
   task: answer `Settlement::Unhonoured` on a success.

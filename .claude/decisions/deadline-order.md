@@ -154,7 +154,8 @@ Correctness decided, for whatever runs a call again:
 |---|---|---|---|
 | before the `COMMIT` is sent | nothing | sent again, within its retries | retried |
 | while it is unanswered | nobody knows | `ResilienceError::InDoubt` | dead-lettered, `outcome="in_doubt"` |
-| once answered, what the block held still running | the writes | its own `Ok` | succeeds, where it ends there |
+| once answered, what the block held still running, the caller ending on its block | the writes | its own `Ok` | succeeds |
+| the same, the caller going on past its block, or running a call beside it | the writes | `ResilienceError::InDoubt` | dead-lettered, `outcome="in_doubt"` |
 
 - **Who waits for a commit holds a value that says, dropped, that it was not told**
   (`UnseenCommit`). It counts on the thread, and whoever polls some work compares the
@@ -168,8 +169,12 @@ Correctness decided, for whatever runs a call again:
   attempt past its bound once more, for that alone.
 - **A body that gives up on its block by itself is in doubt**, though the `COMMIT` was
   answered: nothing told it. So is one whose block its last poll does not reach.
-- **A commit its caller saw answered never forbids a retry**: `idempotent` is the
-  developer's word, written for a method that writes on the pool, then calls a partner.
+- **A commit its caller saw answered with time left never forbids a retry**: `idempotent`
+  is the developer's word, written for a method that writes on the pool, then calls a
+  partner, or beside it. A block answered as its caller's time ended leaves the doubt:
+  what cuts the caller next is that same end.
+- **The policy's last poll adds an answer and never takes the cut away**: Tokio's timers
+  wait too once a call spent its task's budget, so the first poll's timeout stands.
 - **A run dropped past its unit's deadline is read once more for its breaker**, and what
   is answered in that read alone is left unseen: nobody hears it.
 
@@ -188,9 +193,14 @@ Correctness decided, for whatever runs a call again:
 
 **Limit, named:** a SeaORM write alone on the pool, cut in flight, is sent again: sea-orm
 takes the connection and sends in one call, so a value held there would call in doubt a
-write that waited for a connection. A commit made by a task the body spawned is told by
+write that waited for a connection. A transaction the caller opens itself, over sea-orm's
+`begin()`, is the same cut in its `COMMIT`: the framework never holds it, and `atomic` is
+the one that tells. Our own ORM hands an app no transaction to open. A commit made by a task the body spawned is told by
 that task's unit alone, or by the error it hands back.
 
 Held by `an_attempt_its_timeout_cuts_is_sent_again_only_where_no_commit_was` and
-`a_block_answers_as_its_units_time_ends_while_what_it_held_runs` over both drivers, and
+`a_block_answers_as_its_units_time_ends_while_what_it_held_runs` over both drivers,
+`a_job_cut_over_what_its_block_committed_is_never_run_again` and
+`a_job_whose_listener_outlives_its_timeout_is_not_retried` for a job over each,
+`a_call_that_never_waits_is_given_up_at_its_bound` for the last poll, and
 `a_failure_stands_unless_its_body_left_a_commit_in_doubt` for the port.

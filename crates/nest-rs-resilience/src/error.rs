@@ -138,8 +138,8 @@ pub enum ResilienceError<E> {
         #[doc(hidden)]
         __cause: Arc<AtomicError>,
     },
-    /// An attempt failed over a commit of its own, an atomic block's or a write's on its unit's
-    /// pool, that nothing confirmed to it: its timeout cut it as it committed, or the database's
+    /// An attempt failed over an atomic block's own commit that nothing confirmed to it: its
+    /// timeout cut it as the block committed or waited for what listens to it, or the database's
     /// answer was lost. What it wrote may stand, so the run ends there, whatever the attempt
     /// failed on, and is not attempted again. No refusal of the policy's, so every edge answers
     /// it as the server's own failure, opaquely, and no fallback answers in its place; its source

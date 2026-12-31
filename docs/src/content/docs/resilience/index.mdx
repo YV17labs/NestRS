@@ -238,8 +238,12 @@ over a commit of its own nobody confirmed ends its run on `ResilienceError::InDo
 whatever it failed on, its own timeout included: look for the row before you ask again.
 
 An attempt whose block committed answers it as its timeout is met, the listeners of the
-block's events running on. One that writes on the pool, then fails on the call that
-follows, is sent again: give such a write an idempotency key.
+block's events running on; one that waits there for more than its block ends on `InDoubt`.
+
+One that writes on the pool, then fails on the call that follows, or runs beside it, is
+sent again: give such a write an idempotency key. Over SeaORM, give one to a write you
+make outside `atomic` too, or in a transaction you open with `begin()`: neither tells a
+policy that it was cut as it committed.
 
 A timeout is always a failure. An `Err` counted in neither direction is no success
 either: a probe answering it leaves the breaker half-open. An answer that is no

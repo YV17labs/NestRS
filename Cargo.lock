@@ -3273,6 +3273,7 @@ dependencies = [
  "nest-rs-http",
  "nest-rs-orm",
  "nest-rs-orm-macros",
+ "nest-rs-queue",
  "nest-rs-resilience",
  "nest-rs-schedule",
  "nest-rs-seaorm",

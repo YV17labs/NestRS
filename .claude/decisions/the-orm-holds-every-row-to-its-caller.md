@@ -44,7 +44,9 @@ of its builders and of `RowRules` says how each is written.
 - A rule asks no select that has a bound, groups or an aggregate, and no relation with an order or a bound,
   whichever way it stands. `strikes.count().lt(1)` and the latest post being a draft open where few are
   found, or where one is not: deleting a row would open what it closes. What is left, `is_in` of a plain
-  select, `has` and `exists`, opens fewer rows once one is deleted.
+  select, `has` and `exists`, opens fewer rows once one is deleted. So a rule asks a relation by the
+  last two alone: never by a value of it, null or one less once a row is deleted, nor by a condition
+  answered as a value, `false` then.
 - A row out of reach fails nothing its caller asks. The server asks the conditions of a `WHERE` in
   the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition

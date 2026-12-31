@@ -21,6 +21,12 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
   its column has. A relation beside them answers as beside a row, and one that is absent is `None`
   though a value computed beside it is not null.
 - A value added by `with` is computed over the rows within reach: a window counts no hidden row.
+- A value asked of a relation, `Customer::orders.count()`, `.aggregate(Order::total.sum())` or
+  `Order::customer.select(Customer::name)`, is what a select of the related rows answers for each row,
+  held to what `with` holds them to (`the-orm-loads-its-relations.md`, *Whose rows*): a hidden one is
+  counted by none, and the one that is missing, deleted or out of reach is `None`, the three alike. It
+  goes wherever a value does. A column of the row that `with` joins beside is read off that row.
+- A condition is a value too, whether each row meets it, `false` where it is unknown: what `filter` keeps.
 - A computed value of another type than its `as`, or a null one where it says no `Option`, is an
   error that says so.
 - An aggregate is of the rows the select asks for, its bounds included:
@@ -41,6 +47,12 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
 
 **Refused:**
 
+- **A join of groups in place of a value asked of each row's own.** Two and a half times slower over all
+  of 98,000 customers of a million orders, 294 ms against 120, and faster only where a tenant holds many
+  of them, 65 against 98 over 10,000. It adds up every group before a row is left out, and answers a null
+  where a count is zero.
+- **A value of a relation, or a condition as a value, in a rule**
+  (`the-orm-holds-every-row-to-its-caller.md`).
 - **A `CASE` around the arguments, in place of the fence.** It is faster under some grants, and holds
   neither a text written by hand nor a `having` with no aggregate, which PostgreSQL 18.6 asks of a
   hidden row; 19 adds up below a join, before the rule. The fence is one rule for them all, and is
@@ -65,8 +77,13 @@ may be asked. The rustdoc of `RepoSelect`, `RepoGroupBy` and `Rows` says how eac
 
 - A row answered whole holds the columns its caller's grants withhold: a service is handed them, and
   the edge masks them.
-- A relation answers rows and no value: neither the count of each row's own nor its parent's name
-  alone, to choose or to order by. A group by the key, `with(Post::author)` or a view stands in.
+- A filter or an order by a value of a relation asks for it of every row found, by the index of the
+  column it goes by. On a busy server, the first twenty of the million posts of 100,000 authors, by their
+  author's name, take 2.9 s alone, and 0.5 with the author beside, whose row they are then read off. The
+  rows whose parent meets a condition are found by `has`, which goes by the parent's index: 7 ms, where
+  comparing a value of it takes 2.3 s.
+- A value of a relation both chosen and put in an order is asked twice of each row answered, 293 ms
+  against 113 for 10,000 rows with no `limit`. An order by its place among what is chosen closes it.
 - The number of groups of several keys, and a total beside a page of groups, take a view.
 - A tuple holds eight values at most, and no struct stands in its place. A `#[column_group]` is chosen
   member by member.
@@ -188,7 +205,8 @@ it is that `NOT` all the same: inside an `EXISTS`, what a group adds up to is an
 
 **What holds it.** `nest-rs-database/tests/integration/asked_columns.rs`, word by word;
 `nest-rs-orm/tests/e2e/`: `repo_scope.rs`, whose table of paths counts, adds up and groups,
+`relation.rs`, which holds each value of a relation to a select of the rows it reaches,
 `repo_aggregate.rs` and `repo_group_by.rs`, which leave a row that fails out of reach, `repo_select.rs`,
 which holds a select in a condition to the list of its answers, and `repo_union.rs`, which holds a union
-to its sides done by hand. A random tester
-held a million calls to a model of them on schemas drawn at random, and found no difference left.
+to its sides done by hand. A random tester held a million calls to a model of them on schemas drawn at
+random, and found no difference left.

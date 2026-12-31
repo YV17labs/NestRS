@@ -37,11 +37,12 @@ syn.workspace = true
 # `span-locations`: the line a refused port file is named by, which syn's error
 # carries only through proc-macro2's span.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
+# A file a generator changes is written beside it, then renamed over it.
+tempfile.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 # The doctor's parity tests run the loader it mirrors beside it. Path-only
 # dev-dependencies: they never reach `cargo install`, so the command still links
 # no framework crate, and publishing strips them.

@@ -3,6 +3,8 @@
 
 use std::process::Command;
 
+use crate::harness::write_fake_workspace;
+
 #[test]
 fn version_prints_single_line() {
     let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
@@ -80,5 +82,56 @@ fn version_is_also_reachable_through_the_conventional_flags() {
             stdout.trim().starts_with("NestRS "),
             "`nestrs {flag}` must print the same line as `nestrs version`: {stdout}",
         );
+    }
+}
+
+/// `nestrs info | head -3`: the reader has read what it wanted.
+#[test]
+fn a_command_whose_reader_left_is_done_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    for args in [
+        &["info"][..],
+        &["--version"],
+        &["about"],
+        &["g", "feature", "posts"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
+            .args(args)
+            .current_dir(dir.path())
+            .stdout(writer)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {said}");
+        assert!(!said.contains("stdout"), "{args:?}: {said}");
+    }
+    assert!(
+        dir.path()
+            .join("crates/features/src/posts/module.rs")
+            .is_file()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_the_system_refuses_to_print_is_said_once_and_ends_with_1() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in ["info", "--version"] {
+        let full = std::fs::File::options()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_nestrs"))
+            .arg(args)
+            .current_dir(dir.path())
+            .stdout(full)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args}: {said}");
+        assert_eq!(said.matches("cannot write to stdout").count(), 1, "{said}");
     }
 }

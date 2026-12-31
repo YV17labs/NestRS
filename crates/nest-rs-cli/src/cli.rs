@@ -311,6 +311,11 @@ pub enum GenerateCommand {
 }
 
 pub fn run(cli: Cli) -> CliResult<()> {
+    dispatch(cli)?;
+    crate::print::unless_refused()
+}
+
+fn dispatch(cli: Cli) -> CliResult<()> {
     match cli.command {
         Command::New {
             name,

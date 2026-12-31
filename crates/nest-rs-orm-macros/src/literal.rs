@@ -6,6 +6,8 @@ use quote::quote;
 use syn::parse::{ParseStream, Parser};
 use syn::{Expr, LitStr, Token, Type};
 
+use crate::entity::RESERVED;
+
 /// The words that open a query, outside quotes.
 const QUERIES: [&str; 4] = ["select", "table", "values", "with"];
 
@@ -212,6 +214,11 @@ fn named(name: &str) -> Result<(), Refused> {
             "`t1` is the select's own name of a table: write a column in a slot, `{User::name}`",
         ));
     }
+    if lower.starts_with(RESERVED) {
+        return Err(Refused::Text(
+            "a name starting with `nestrs_` is the statement's own, of what it puts beside a row",
+        ));
+    }
     if QUERYING.iter().any(|start| lower.starts_with(start)) || QUERYING_NAMES.contains(&&*lower) {
         return Err(Refused::Query(name.to_owned()));
     }
@@ -275,6 +282,9 @@ mod tests {
             "\"t1\".hidden = 'h'",
             "t1.* IS NOT NULL",
             "id = t12 . id",
+            "nestrs_v = 1",
+            "\"nestrs_v\" = 1",
+            "NESTRS_MET.id = 1",
             "name = 'a\0b'",
         ] {
             assert!(cut(text).is_err(), "{text}");
@@ -296,6 +306,7 @@ mod tests {
             "similarity(name, 'x') > 0.3",
             "CASE WHEN votes > 3 THEN 'hot' ELSE 'cold' END = 'hot'",
             "name = 't1'",
+            "name = 'nestrs_v' AND nestrs > 1 AND my_nestrs_v = 1",
             "\"t1\u{e9}\" = t AND t1_id = st1",
         ] {
             assert_eq!(cut(text), Ok((vec![text.to_owned()], vec![])), "{text}");

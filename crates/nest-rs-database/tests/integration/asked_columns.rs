@@ -286,6 +286,98 @@ fn a_text_asks_for_the_columns_it_names_by_hand() {
     }
 }
 
+/// A name the rows of a select or of a relation have no column by is the row's around them, as the
+/// server reads it.
+#[test]
+fn a_text_asks_the_rows_around_for_what_its_own_have_not() {
+    let said = |caller: bool, condition: Condition<Comment>| {
+        let comments = match caller {
+            true => Repo::<Comment>::scoped(Read).filter(condition),
+            false => Repo::<Comment>::unscoped().filter(condition),
+        };
+        comments.select(Comment::id)
+    };
+    let by_hand = || condition!("title = 'a' AND body = 'b'");
+    for (condition, by_a_caller, by_everyone) in [
+        (
+            Post::id.is_in(said(true, by_hand())),
+            &["comment.body", "comment.id", "post.id", "post.title"][..],
+            &["comment.body", "comment.id"][..],
+        ),
+        // Everyone's rows inside, and still the caller's around.
+        (
+            Post::id.is_in(said(false, by_hand())),
+            &["post.id", "post.title"],
+            &[],
+        ),
+        (
+            Post::comments.has(by_hand()),
+            &["comment.body", "comment.post_id", "post.id", "post.title"],
+            &[],
+        ),
+        (
+            Post::comments.filter(by_hand()).exists(),
+            &["comment.body", "comment.post_id", "post.id", "post.title"],
+            &[],
+        ),
+        // The nearest alone, through as many as there are: an author has no title, and a name.
+        (
+            Post::comments.has(Comment::post.has(Post::author.has(condition!("name = body")))),
+            &[
+                "author.id",
+                "author.name",
+                "comment.body",
+                "comment.post_id",
+                "post.author_id",
+                "post.id",
+            ],
+            &[],
+        ),
+        (
+            Post::author.has(condition!("id = 1")),
+            &["author.id", "post.author_id"],
+            &[],
+        ),
+    ] {
+        let mut asked = Criteria::new();
+        asked.filter(condition);
+        let mut by = [
+            named(&AskedColumns::of(Post::info(), &asked)),
+            named(&AskedColumns::of_everyones().asking(Post::info(), &asked)),
+        ];
+        by.iter_mut().for_each(|by| by.sort());
+        assert_eq!(by[0], by_a_caller);
+        assert_eq!(by[1], by_everyone);
+    }
+    // Of a row joined to its own too, at any depth, and of none read apart.
+    fn beside<E: Entity>(member: impl Lengthens<E, E>, by_hand: Condition<E>) -> Vec<String> {
+        let mut asked = Criteria::new();
+        drop(member.lengthen(ReadAs::new(E::read), &mut asked));
+        asked.filter(by_hand);
+        let asked = named(&AskedColumns::of(E::info(), &asked)).into_iter();
+        let by_hand = |name: &String| ["post.title", "author.name"].contains(&&**name);
+        asked.filter(by_hand).collect()
+    }
+    let both = || condition!("title = name");
+    assert_eq!(beside(Comment::post, both()), ["post.title"]);
+    let authored = beside(Comment::post.with(Post::author), both());
+    assert_eq!(authored, ["post.title", "author.name"]);
+    let apart = beside(Author::posts, condition!("title = name"));
+    assert_eq!(apart, ["author.name"]);
+    // And a value told of them, and what a write sets.
+    let counted = said(true, condition!("votes > 1"));
+    let mut changes = Changeset::default();
+    let counted = Repo::<Comment>::scoped(Read)
+        .filter(Comment::id.is_in(counted))
+        .count();
+    changes.set_if_some::<Post, Post, _, _>(
+        Post::title,
+        Some::<Expression<Post, String>>(expression!("{counted}::text" as String)),
+    );
+    let asked = AskedColumns::of(Post::info(), &Criteria::new()).and(Post::info(), &changes);
+    assert_eq!(named(&asked), ["comment.id", "post.votes"]);
+}
+
 #[test]
 fn an_order_asks_for_what_it_goes_by() {
     let rank = expression!("rank() OVER (PARTITION BY {Post::author_id} ORDER BY votes)" as i64);

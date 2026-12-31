@@ -1,5 +1,6 @@
 //! A name of the database holds letters, digits and `_`, 63 bytes at most, a derived one
-//! included, and names one column. Every refusal of one entity is said in one build.
+//! included, names one column, and is none of those a statement gives. Every refusal of one entity
+//! is said in one build.
 
 use nest_rs_orm_macros::entity;
 
@@ -10,6 +11,7 @@ pub struct Post {
     pub title: String,
     #[column(name = "")]
     pub body: String,
+    pub nestrs_v: i64,
 }
 
 #[entity(table = "app.billing.invoice")]

@@ -136,7 +136,7 @@ impl Expr {
             Self::Caseless(held) => held.asks(entity, columns),
             Self::Literal(held) => {
                 if let Self::Written(texts, _) = &**held {
-                    texts.iter().for_each(|text| columns.named(entity, text));
+                    texts.iter().for_each(|text| columns.named(text));
                 }
                 held.asks(entity, columns);
             }
@@ -167,8 +167,8 @@ impl Expr {
             Self::Caseless(held) => {
                 let (before, after) = if matches!(*held, Self::Value(Value::List(..))) {
                     (
-                        "ARRAY(SELECT pg_catalog.lower(v) FROM pg_catalog.unnest(",
-                        ") WITH ORDINALITY AS u(v, n) ORDER BY n)",
+                        "ARRAY(SELECT pg_catalog.lower(nestrs_v) FROM pg_catalog.unnest(",
+                        ") WITH ORDINALITY AS nestrs_u (nestrs_v, nestrs_n) ORDER BY nestrs_n)",
                     )
                 } else {
                     ("pg_catalog.lower(", ")")

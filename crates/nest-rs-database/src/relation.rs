@@ -304,8 +304,10 @@ impl Related {
         let target = target();
         columns.add(entity, *near);
         columns.add(target, *far);
-        asked.asks(target, columns);
-        test.iter().for_each(|test| test.asks(target, columns));
+        columns.reached(target, |columns| {
+            asked.asks(target, columns);
+            test.iter().for_each(|test| test.asks(target, columns));
+        });
     }
 
     /// Whether a statement of its own reads them beside a row: a list, or the first of one, would

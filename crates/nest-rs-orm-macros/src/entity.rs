@@ -57,6 +57,10 @@ const MOST_KEYS: usize = 4;
 /// What `generated` takes, where the table keeps nothing of what it computes.
 const VIRTUAL: &str = "virtual";
 
+/// What a statement's own names start with, those of what it puts beside a row: a column of an app's
+/// that a text names by hand is never one of these.
+pub(crate) const RESERVED: &str = "nestrs_";
+
 pub(crate) fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(args, input).unwrap_or_else(|refusal| refusal.to_compile_error())
 }
@@ -614,6 +618,15 @@ impl Column {
                 format!(
                     "{}: `{name}` is not a column's name — letters, digits and `_`, \
                      {LONGEST_NAME} bytes at most",
+                    site("column", Some("name"))
+                ),
+            ));
+        } else if name.to_lowercase().starts_with(RESERVED) {
+            refusals.push(syn::Error::new(
+                at,
+                format!(
+                    "{}: `{name}` starts with `{RESERVED}`, as what a statement puts beside a row \
+                     does — give the column another name",
                     site("column", Some("name"))
                 ),
             ));

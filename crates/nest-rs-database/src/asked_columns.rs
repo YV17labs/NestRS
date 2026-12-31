@@ -15,6 +15,9 @@ use crate::subquery::Subquery;
 #[derive(Default)]
 pub struct AskedColumns {
     asked: Vec<(&'static EntityInfo, Vec<ColumnName>)>,
+    /// The entities whose rows what is said now stands among, the nearest last, and whether these are
+    /// everyone's.
+    around: Vec<(&'static EntityInfo, bool)>,
     /// Whether what is said now is asked of everyone's rows, which tells no caller of theirs.
     everyones: bool,
 }
@@ -35,7 +38,7 @@ impl AskedColumns {
 
     /// And those `asked` asks of the rows of `entity`.
     pub fn asking(mut self, entity: &'static EntityInfo, asked: &Criteria) -> Self {
-        asked.asks(entity, &mut self);
+        self.reached(entity, |columns| asked.asks(entity, columns));
         self
     }
 
@@ -50,7 +53,7 @@ impl AskedColumns {
 
     /// And those `changes` computes a value of `entity` from.
     pub fn and(mut self, entity: &'static EntityInfo, changes: &Changeset) -> Self {
-        changes.asks(entity, &mut self);
+        self.reached(entity, |columns| changes.asks(entity, columns));
         self
     }
 
@@ -67,41 +70,80 @@ impl AskedColumns {
         caller: bool,
         asks: impl FnOnce(&mut Self),
     ) {
-        let around = mem::replace(&mut self.everyones, !caller);
-        self.columns(entity);
+        if caller {
+            self.columns(entity);
+        }
+        self.within(entity, !caller, asks);
+    }
+
+    /// And those `asks` says of the rows of `entity`, which are whose those around them are.
+    pub(crate) fn reached(&mut self, entity: &'static EntityInfo, asks: impl FnOnce(&mut Self)) {
+        self.within(entity, self.everyones, asks);
+    }
+
+    /// And those `asks` says, beside whose row its statement reads one of each of `joined`.
+    pub(crate) fn beside(
+        &mut self,
+        joined: Vec<&'static EntityInfo>,
+        asks: impl FnOnce(&mut Self),
+    ) {
+        let (around, everyones) = (self.around.len(), self.everyones);
+        let joined = joined.into_iter().map(|entity| (entity, everyones));
+        self.around.extend(joined);
         asks(self);
+        self.around.truncate(around);
+    }
+
+    fn within(
+        &mut self,
+        entity: &'static EntityInfo,
+        everyones: bool,
+        asks: impl FnOnce(&mut Self),
+    ) {
+        let around = mem::replace(&mut self.everyones, everyones);
+        self.around.push((entity, everyones));
+        asks(self);
+        self.around.pop();
         self.everyones = around;
     }
 
     pub(crate) fn add(&mut self, entity: &'static EntityInfo, column: ColumnName) {
-        if let Some(columns) = self.columns(entity)
-            && !columns.contains(&column)
-        {
+        if !self.everyones {
+            self.add_of_caller(entity, column);
+        }
+    }
+
+    fn add_of_caller(&mut self, entity: &'static EntityInfo, column: ColumnName) {
+        let columns = self.columns(entity);
+        if !columns.contains(&column) {
             columns.push(column);
         }
     }
 
-    /// Those it asks of the rows of `entity`, whose caller is asked for from here on; none of
-    /// everyone's.
-    fn columns(&mut self, entity: &'static EntityInfo) -> Option<&mut Vec<ColumnName>> {
-        if self.everyones {
-            return None;
-        }
+    /// Those it asks of its caller's rows of `entity`, whom it asks for from here on.
+    fn columns(&mut self, entity: &'static EntityInfo) -> &mut Vec<ColumnName> {
         let found = self.asked.iter().position(|(of, _)| of.id == entity.id);
         let place = found.unwrap_or_else(|| {
             self.asked.push((entity, Vec::new()));
             self.asked.len() - 1
         });
-        self.asked.get_mut(place).map(|(_, columns)| columns)
+        &mut self.asked[place].1
     }
 
-    /// And those of `entity` that `text`, SQL an app wrote, names by hand: each word of it that is
-    /// one's name, whatever its case and between quotes or not.
-    pub(crate) fn named(&mut self, entity: &'static EntityInfo, text: &str) {
+    /// And those that `text`, SQL an app wrote, names by hand: each word of it that is one's name,
+    /// whatever its case and between quotes or not, of the nearest row that has one, as SQL reads it.
+    pub(crate) fn named(&mut self, text: &str) {
         for word in words(text) {
-            let mut columns = entity.columns.iter().map(|column| column.name);
-            if let Some(column) = columns.find(|name| name.reads_as(word)) {
-                self.add(entity, column);
+            let found = self.around.iter().rev().find_map(|(entity, everyones)| {
+                let mut columns = entity.columns.iter().map(|column| column.name);
+                Some((
+                    *entity,
+                    *everyones,
+                    columns.find(|name| name.reads_as(word))?,
+                ))
+            });
+            if let Some((entity, false, column)) = found {
+                self.add_of_caller(entity, column);
             }
         }
     }

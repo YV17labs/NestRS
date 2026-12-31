@@ -224,14 +224,14 @@ async fn many_rows_are_changed_by_one_statement_that_counts_those_it_may_not_lea
     assert_eq!(
         sent,
         format!(
-            r#"WITH nestrs_left (kept) AS ({set}1::text, "updated_at" = $2::timestamptz WHERE {LIVE} AND t1."org_id" = $3::int8 AND t1."id" > $4::int8 RETURNING (t1."org_id" = $5::int8) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT kept) FROM nestrs_left"#
+            r#"WITH nestrs_left (nestrs_kept) AS ({set}1::text, "updated_at" = $2::timestamptz WHERE {LIVE} AND t1."org_id" = $3::int8 AND t1."id" > $4::int8 RETURNING (t1."org_id" = $5::int8) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT nestrs_kept) FROM nestrs_left"#
         )
     );
     let sent = many(own(), first).await;
     assert_eq!(
         sent,
         format!(
-            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."org_id" = $1::int8 AND t1."id" > $2::int8 ORDER BY t1."id" DESC LIMIT $3::int8 FOR NO KEY UPDATE), nestrs_left (kept) AS ({set}4::text, "updated_at" = $5::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met."id" RETURNING (t1."org_id" = $6::int8) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT kept) FROM nestrs_left"#
+            r#"WITH nestrs_met (nestrs_k0) AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."org_id" = $1::int8 AND t1."id" > $2::int8 ORDER BY t1."id" DESC LIMIT $3::int8 FOR NO KEY UPDATE), nestrs_left (nestrs_kept) AS ({set}4::text, "updated_at" = $5::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met.nestrs_k0 RETURNING (t1."org_id" = $6::int8) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT nestrs_kept) FROM nestrs_left"#
         )
     );
     let every = || {
@@ -246,7 +246,7 @@ async fn many_rows_are_changed_by_one_statement_that_counts_those_it_may_not_lea
     assert_eq!(
         sent,
         format!(
-            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."id" > $1::int8 LIMIT $2::int8 FOR NO KEY UPDATE) {set}3::text, "updated_at" = $4::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met."id""#
+            r#"WITH nestrs_met (nestrs_k0) AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."id" > $1::int8 LIMIT $2::int8 FOR NO KEY UPDATE) {set}3::text, "updated_at" = $4::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met.nestrs_k0"#
         )
     );
 }

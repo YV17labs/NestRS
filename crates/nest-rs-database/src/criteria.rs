@@ -402,17 +402,33 @@ impl Criteria {
             walks: _,
             lock: _,
         } = self;
-        conditions
-            .iter()
-            .for_each(|node| node.asks(entity, columns));
-        let orders = orders.iter().chain(closing);
-        orders.for_each(|order| order.by.asks(entity, columns));
-        for member in members {
-            match member {
-                Member::Related(related) => related.asks(entity, columns),
-                Member::Value(by, _) => by.asks(entity, columns),
+        columns.beside(self.joined(), |columns| {
+            conditions
+                .iter()
+                .for_each(|node| node.asks(entity, columns));
+            let orders = orders.iter().chain(closing);
+            orders.for_each(|order| order.by.asks(entity, columns));
+            for member in members {
+                match member {
+                    Member::Related(related) => related.asks(entity, columns),
+                    Member::Value(by, _) => by.asks(entity, columns),
+                }
             }
-        }
+        });
+    }
+
+    /// The entities a row of each is joined to one of its own.
+    fn joined(&self) -> Vec<&'static EntityInfo> {
+        let related = self.members.iter().filter_map(|member| match member {
+            Member::Related(related) if !related.is_apart() => Some(related),
+            _ => None,
+        });
+        let entities = related.flat_map(|related| {
+            let mut entities = related.asked.joined();
+            entities.push((related.target)());
+            entities
+        });
+        entities.collect()
     }
 
     /// Whether the rows it asks for are put in an order, or counted off.

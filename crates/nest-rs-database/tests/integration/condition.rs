@@ -227,7 +227,7 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::title.ignore_case().is_in(["A", "b"]),
-            r#"lower(t1."title") = ANY(ARRAY(SELECT lower(v) FROM unnest($1::text[]) WITH ORDINALITY AS u(v, n) ORDER BY n))"#,
+            r#"lower(t1."title") = ANY(ARRAY(SELECT lower(nestrs_v) FROM unnest($1::text[]) WITH ORDINALITY AS nestrs_u (nestrs_v, nestrs_n) ORDER BY nestrs_n))"#,
             vec![texts(&["A", "b"])],
         ),
         (
@@ -451,7 +451,7 @@ fn a_select_in_a_condition_is_written_as_a_server_joins_it() {
     let [key, null] = [r#"t1."id""#, r#"t1."likes""#];
     let exists = |held: &str| {
         format!(
-            r#"EXISTS (SELECT 1 FROM (SELECT t3."id" FROM "post" AS t3 WHERE t3."votes" > $1::int8) AS t2 (v) WHERE t2."v" = {held})"#
+            r#"EXISTS (SELECT 1 FROM (SELECT t3."id" FROM "post" AS t3 WHERE t3."votes" > $1::int8) AS t2 (nestrs_v) WHERE t2."nestrs_v" = {held})"#
         )
     };
     let is_in = written(posts().filter(Post::id.is_in(voted().select(Post::id))));
@@ -459,10 +459,10 @@ fn a_select_in_a_condition_is_written_as_a_server_joins_it() {
     let not_in = written(posts().filter(Post::id.not_in(voted().select(Post::id))));
     assert_eq!(not_in, format!("NOT ({})", exists(key)));
     let is_in = written(posts().filter(Post::likes.is_in(voted().select(Post::id))));
-    let any = r#"t1."likes" = ANY (SELECT t2."v" FROM (SELECT t3."id" FROM "post" AS t3 WHERE t3."votes" > $1::int8) AS t2 (v) WHERE t2."v" IS NOT NULL)"#;
+    let any = r#"t1."likes" = ANY (SELECT t2."nestrs_v" FROM (SELECT t3."id" FROM "post" AS t3 WHERE t3."votes" > $1::int8) AS t2 (nestrs_v) WHERE t2."nestrs_v" IS NOT NULL)"#;
     assert_eq!(is_in, any);
     let none = |exists: String| {
-        let several = r#"EXISTS (SELECT 1 FROM (SELECT t5."id" FROM "post" AS t5 WHERE t5."votes" > $2::int8) AS t4 (v) WHERE t4."v" IS NOT NULL)"#;
+        let several = r#"EXISTS (SELECT 1 FROM (SELECT t5."id" FROM "post" AS t5 WHERE t5."votes" > $2::int8) AS t4 (nestrs_v) WHERE t4."nestrs_v" IS NOT NULL)"#;
         format!(r#"(NOT ({exists}) AND (t1."likes" IS NOT NULL OR NOT ({several}) OR NULL))"#)
     };
     let not_in = written(posts().filter(Post::likes.not_in(voted().select(Post::id))));
@@ -493,7 +493,7 @@ fn a_select_in_a_condition_is_written_as_a_server_joins_it() {
     let failing = unqualified(failing.statement().unwrap().text());
     let shield = r#"CASE WHEN t1."deleted_at" IS NULL THEN EXISTS (SELECT 1 FROM ("#;
     assert!(failing.contains(shield), "{failing}");
-    let fence = r#" > $1::int8 OFFSET 0) AS t2 (v)"#;
+    let fence = r#" > $1::int8 OFFSET 0) AS t2 (nestrs_v)"#;
     assert!(failing.contains(fence), "{failing}");
 }
 

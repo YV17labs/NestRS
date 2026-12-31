@@ -74,7 +74,11 @@ one reads.
   aggregate and a `having`; those a relation adds, at every depth, and the two it goes by; those a
   write computes a value from; and the key an upsert meets a row by.
 - A column that a text of `condition!` or `expression!` names by hand is asked for as one in its
-  slots.
+  slots, and of the row the server reads it off: the nearest around that has one of that name. Inside a
+  select or a relation, `has(condition!("slug = 'a'"))` reads the outer row where the inner has no `slug`.
+- What a statement names beside a row starts with `nestrs_`, which no column does and no text may name: a
+  column an app called `v` was read as the value of a select around it, and a delete took three rows
+  for one.
 - Not asked for are the columns of a row answered whole, which are the edge's to mask, a policy's own
   conditions, `.given()`, and a document of which a write sets a place.
 - A write that asks for a column of its row past the key reaches only the rows its caller may `Read`

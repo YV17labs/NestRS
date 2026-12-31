@@ -277,8 +277,10 @@ impl Node {
                     keyed,
                     related,
                 } = &**origin;
-                keyed.asks(entity(), columns);
-                related.asks(entity(), columns);
+                columns.reached(entity(), |columns| {
+                    keyed.asks(entity(), columns);
+                    related.asks(entity(), columns);
+                });
             }
             // A key is anyone's to ask who reads the row.
             Self::After { .. } => {}

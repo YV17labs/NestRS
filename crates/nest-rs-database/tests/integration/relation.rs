@@ -462,9 +462,9 @@ fn what_a_relation_reaches_from_every_row_is_one_statement() {
     assert_eq!(
         plain(&first),
         concat!(
-            r#"SELECT nestrs_rows.*, nestrs_from.key FROM ROWS FROM (unnest($1::text[])) AS nestrs_from (key) "#,
+            r#"SELECT nestrs_rows.*, nestrs_from.nestrs_key FROM ROWS FROM (unnest($1::text[])) AS nestrs_from (nestrs_key) "#,
             r#"CROSS JOIN LATERAL (SELECT t1."id", t1."price", t1."seller_code", t1."deleted_at" "#,
-            r#"FROM "offer" AS t1 WHERE t1."seller_code" = nestrs_from.key "#,
+            r#"FROM "offer" AS t1 WHERE t1."seller_code" = nestrs_from.nestrs_key "#,
             r#"AND t1."deleted_at" IS NULL AND t1."price" > $2::int4 "#,
             r#"ORDER BY t1."price" ASC, t1."id" ASC LIMIT $3::int8) AS nestrs_rows"#,
         )

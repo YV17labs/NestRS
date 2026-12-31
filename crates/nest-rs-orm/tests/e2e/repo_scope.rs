@@ -1720,6 +1720,19 @@ const WAYS: &[Way] = &[
         SLUG,
     ),
     (
+        "a text on a row it points to",
+        |every| all_of(rows(every).filter(Post::author.has(condition!("slug = 'p1'")))),
+        SLUG,
+    ),
+    (
+        "a text on everyone's rows in a select",
+        |every| {
+            let named = Repo::<Author>::unscoped().filter(condition!("slug = 'p1'"));
+            all_of(rows(every).filter(Post::author_id.is_in(named.select(Author::id))))
+        },
+        SLUG,
+    ),
+    (
         "chosen values",
         |every| all_of(rows::<Post>(every).select((Post::id, Post::slug))),
         SLUG,

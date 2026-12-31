@@ -48,7 +48,9 @@ struct Texts {
     delete: String,
     /// The columns of its key.
     key: String,
-    /// Whether a row is one of those locked under the name `nestrs_met`.
+    /// What those locked under the name `nestrs_met` call theirs.
+    met_key: String,
+    /// Whether a row is one of them.
     met: String,
 }
 
@@ -91,13 +93,10 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
         let columns: Vec<String> = columns.collect();
         let table = quoted(entity.table.name);
         let key = entity.key.iter().map(|place| entity.columns[*place].name);
-        let (key, met): (Vec<String>, Vec<String>) = key
-            .map(|name| {
-                let key = format!("{ROW}.\"{name}\"");
-                let same = operator!("=");
-                (key.clone(), format!("{key}{same}nestrs_met.\"{name}\""))
-            })
-            .unzip();
+        let key: Vec<String> = key.map(|name| format!("{ROW}.\"{name}\"")).collect();
+        let met_key: Vec<String> = (0..key.len()).map(|at| format!("nestrs_k{at}")).collect();
+        let met = key.iter().zip(&met_key);
+        let met = met.map(|(key, met)| format!("{key}{}nestrs_met.{met}", operator!("=")));
         Texts {
             columns: columns.join(", "),
             from: format!(" FROM {table} AS {ROW}"),
@@ -107,7 +106,8 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
             update: format!("UPDATE {table} AS {ROW} SET "),
             delete: format!("DELETE FROM {table} AS {ROW}"),
             key: key.join(", "),
-            met: met.join(" AND "),
+            met: met.collect::<Vec<_>>().join(" AND "),
+            met_key: met_key.join(", "),
             table,
         }
     })
@@ -157,10 +157,10 @@ impl Statement {
             Kind::Read,
             entity,
             entity.table.name,
-            "SELECT nestrs_rows.*, nestrs_from.key FROM ",
+            "SELECT nestrs_rows.*, nestrs_from.nestrs_key FROM ",
         );
         unnested([Value::List(&column.sql, keys)], &mut sql);
-        sql.push(" AS nestrs_from (key) CROSS JOIN LATERAL (SELECT ");
+        sql.push(" AS nestrs_from (nestrs_key) CROSS JOIN LATERAL (SELECT ");
         let joins = selecting(entity, &filter, &mut asked, &mut sql);
         sql.push(&texts(entity).from);
         finding(entity, &filter, (joins, Some(far)), asked, &mut sql);
@@ -326,7 +326,7 @@ impl Statement {
 }
 
 /// That a row holds the key it is reached from.
-const OF_KEY: &str = concat!(operator!("="), "nestrs_from.key");
+const OF_KEY: &str = concat!(operator!("="), "nestrs_from.nestrs_key");
 
 /// Write what is answered of a row of `entity`: its columns, unless `asked` chooses values in their
 /// place, then each member it asks for. It answers the rows of other entities read beside it, each
@@ -505,14 +505,14 @@ fn inside(select: Subquery, sql: &mut Sql) {
 }
 
 /// What the value of a select a condition looks in is called.
-const V: ColumnName = ColumnName::new("v");
+const V: ColumnName = ColumnName::new("nestrs_v");
 
 /// Write that what is read is each value `select` answers, under the name of `row`, and then which.
 fn each(select: Subquery, row: Row, sql: &mut Sql) {
     sql.push(" FROM ");
     inside(select, sql);
     sql.called(")", row);
-    sql.push(" (v) WHERE ");
+    sql.push(" (nestrs_v) WHERE ");
 }
 
 /// Write whether `held`, which may be null where `nullable`, is one of the values `select` answers:
@@ -864,12 +864,17 @@ pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
         let holds = |sql: &mut Sql| sql.off(row, |sql| sql.column(far));
         return stands(entity, &filter, (near, holds), keyed, "", sql);
     }
-    // An `EXISTS` of its own would choose them again for each row read.
-    sql.push("EXISTS (SELECT 1 FROM ");
-    let from = sql.table(&texts(entity).table);
-    sql.push(" CROSS JOIN LATERAL ");
     let conditions = mem::take(&mut asked.conditions);
     let again = sql.locks().then(|| conditions.clone());
+    // An `EXISTS` of its own would choose them again for each row read.
+    sql.push(if again.is_some() {
+        "(EXISTS ("
+    } else {
+        "EXISTS ("
+    });
+    sql.push("SELECT 1 FROM ");
+    let from = sql.table(&texts(entity).table);
+    sql.push(" CROSS JOIN LATERAL ");
     let holds = |sql: &mut Sql| sql.off(from, |sql| sql.column(near));
     let filtered = reachable(target, sql);
     let chosen = chosen(target, &filtered, (far, holds), conditions, asked, sql);
@@ -884,17 +889,21 @@ pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
     }
     sql.off(from, |sql| held(entity, &filter, keyed, joint, sql));
     // The key says it was chosen, and a row that changed while it was waited for keeps its key.
-    if let Some(again) = again {
+    if again.is_some() {
         sql.push(joint);
         sql.column(far);
         sql.push(operator!("="));
         sql.off(from, |sql| sql.column(near));
-        for condition in again {
-            sql.push(joint);
-            condition.write(sql);
-        }
     }
     closed(sql);
+    // Beside them, a column they name by hand would be one of those chosen.
+    if let Some(again) = again {
+        for condition in again {
+            sql.push(" AND ");
+            condition.write(sql);
+        }
+        sql.push(")");
+    }
 }
 
 /// Write the rows of `entity` that `filter` reaches, that hold in a column what is written beside
@@ -1002,9 +1011,9 @@ fn asking_each(references: Vec<(Reference, Vec<Value>)>, mut joint: &'static str
         sql.writes(Some(reference.place));
         unnested([keys], sql);
         sql.writes(None);
-        sql.push(" AS nestrs_from (key) WHERE NOT ");
+        sql.push(" AS nestrs_from (nestrs_key) WHERE NOT ");
         let key = (reference.by.1.found_by().name, |sql: &mut Sql| {
-            sql.push("nestrs_from.key");
+            sql.push("nestrs_from.nestrs_key");
         });
         let lock = locking(&reference);
         stands(
@@ -1124,7 +1133,13 @@ impl Statement {
             given_by_lists(entity, columns, &mut sql);
             sql.push(")");
         }
-        answering(entity, ", nestrs_new.place", filter.split().1, "MERGE", sql)
+        answering(
+            entity,
+            ", nestrs_new.nestrs_place",
+            filter.split().1,
+            "MERGE",
+            sql,
+        )
     }
 
     /// The same, and nothing where a live row holds what it gives `key`.
@@ -1208,14 +1223,14 @@ impl Statement {
         sql.reads(entity);
         sql.push(&texts.columns);
         sql.answers(SqlType::BigInt);
-        sql.push(", nestrs_met.place FROM ");
+        sql.push(", nestrs_met.nestrs_place FROM ");
         let places = Some(places(rows.len()));
         let list = |(at, column): (usize, &ColumnName)| {
             let held = rows.iter().map(|given| given[at].clone()).collect();
             Value::List(&entity.columns[entity.place(*column)].sql, held)
         };
         let lists = key.iter().enumerate().map(list).collect();
-        let names = (0..key.len()).map(|at| ("k", at)).collect();
+        let names = (0..key.len()).map(|at| ("nestrs_k", at)).collect();
         sourced(" AS nestrs_met", places, lists, names, &mut sql);
         sql.push(" JOIN ");
         sql.push(&texts.table);
@@ -1226,7 +1241,7 @@ impl Statement {
             sql.push(joint);
             sql.column(*column);
             sql.push(operator!("="));
-            sql.numbered("nestrs_met.k", at);
+            sql.numbered("nestrs_met.nestrs_k", at);
             joint = " AND ";
         }
         held(entity, filter, Vec::new(), " WHERE ", &mut sql);
@@ -1364,13 +1379,13 @@ impl Statement {
             Value::List(&SqlType::Timestamp, since),
         ];
         unnested(undone, &mut sql);
-        sql.push(" AS nestrs_undone (key, since) WHERE ");
+        sql.push(" AS nestrs_undone (nestrs_key, nestrs_since) WHERE ");
         sql.column(key.name);
-        sql.push(concat!(operator!("="), "nestrs_undone.key"));
+        sql.push(concat!(operator!("="), "nestrs_undone.nestrs_key"));
         if let Some(deleted) = entity.deleted_at {
             sql.push(" AND ");
             sql.column(entity.columns[deleted].name);
-            sql.push(concat!(operator!("="), "nestrs_undone.since"));
+            sql.push(concat!(operator!("="), "nestrs_undone.nestrs_since"));
         }
         restored(entity, pointed, sql)
     }
@@ -1389,15 +1404,15 @@ impl Statement {
         if let Some(deleted) = entity.deleted_at {
             sql.name(entity.columns[deleted].name);
         }
-        sql.push(" = nestrs_over.since FROM (SELECT ");
+        sql.push(" = nestrs_over.nestrs_since FROM (SELECT ");
         sql.name(relation.found_by().name);
         sql.push(", ");
         sql.name(deleted);
         sql.push(" FROM ");
         sql.table(&texts(target).table);
-        sql.push(") AS nestrs_over (key, since) WHERE nestrs_over.since IS NOT NULL AND ");
+        sql.push(") AS nestrs_over (nestrs_key, nestrs_since) WHERE nestrs_over.nestrs_since IS NOT NULL AND ");
         sql.column(from.columns[relation.key].name);
-        sql.push(concat!(operator!("="), "nestrs_over.key"));
+        sql.push(concat!(operator!("="), "nestrs_over.nestrs_key"));
         live_among(entity, keys, " AND ", &mut sql);
         sql.ended("UPDATE")
     }
@@ -1492,7 +1507,9 @@ fn found(
     let mut apart = None;
     if let Some(lock) = lock {
         let texts = texts(entity);
-        sql.push("WITH nestrs_met AS MATERIALIZED (SELECT ");
+        sql.push("WITH nestrs_met (");
+        sql.push(&texts.met_key);
+        sql.push(") AS MATERIALIZED (SELECT ");
         sql.push(&texts.key);
         sql.push(&texts.from);
         let next = asking(references, " WHERE ", sql);
@@ -1506,7 +1523,7 @@ fn found(
     }
     if tallied {
         sql.push(joint);
-        sql.push("nestrs_left (kept) AS (");
+        sql.push("nestrs_left (nestrs_kept) AS (");
     } else if apart.is_none() {
         sql.push(" ");
     }
@@ -1515,7 +1532,7 @@ fn found(
 
 /// Answer how many rows were written, and how many of them are not kept.
 fn tally(sql: &mut Sql) {
-    sql.push(") SELECT pg_catalog.count(*), pg_catalog.count(*) FILTER (WHERE NOT kept)");
+    sql.push(") SELECT pg_catalog.count(*), pg_catalog.count(*) FILTER (WHERE NOT nestrs_kept)");
     sql.push(" FROM nestrs_left");
     sql.answers(SqlType::BigInt);
     sql.answers(SqlType::BigInt);
@@ -1753,14 +1770,14 @@ fn listed(entity: &'static EntityInfo, rows: &[&Changeset]) -> Lists {
         let items = match column.sql {
             SqlType::Array(item) => {
                 let (items, first, last) = flat(held);
-                for (name, bounds) in [("f", first), ("l", last)] {
+                for (name, bounds) in [("nestrs_f", first), ("nestrs_l", last)] {
                     names.push((name, place));
                     lists.push(Value::List(&SqlType::Int, bounds));
                 }
                 Some(Value::List(as_bound(item), items))
             }
             _ => {
-                names.push(("c", place));
+                names.push(("nestrs_c", place));
                 lists.push(Value::List(&column.sql, held));
                 None
             }
@@ -1794,7 +1811,7 @@ fn sourced(
     unnested(placed.into_iter().chain(lists), sql);
     sql.push(source);
     if place {
-        sql.push(" (place");
+        sql.push(" (nestrs_place");
         joint = ", ";
     }
     for (name, place) in names {
@@ -1832,12 +1849,12 @@ fn given_by_lists(entity: &EntityInfo, lists: Vec<(usize, Option<Value>)>, sql: 
         sql.push(joint);
         sql.writes(Some(place));
         match items {
-            None => sql.numbered("nestrs_new.c", place),
+            None => sql.numbered("nestrs_new.nestrs_c", place),
             Some(items) => {
                 sql.push("(");
                 sql.bind(items);
-                sql.numbered(")[nestrs_new.f", place);
-                sql.numbered(":nestrs_new.l", place);
+                sql.numbered(")[nestrs_new.nestrs_f", place);
+                sql.numbered(":nestrs_new.nestrs_l", place);
                 sql.push("]");
                 let array = entity.columns[place].sql;
                 if !array.cast().is_empty() {

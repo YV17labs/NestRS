@@ -1,4 +1,4 @@
-error[E0080]: evaluation panicked: #[file] `accept` takes types a file's bytes show, and one of these is none of them: text of any kind, CSV and JSON among them, shows as `text/plain`, and HTML, XML and SVG, which carry scripts, are never taken. It takes: application/gzip application/ogg application/pdf application/zip audio/flac audio/mp4 audio/mpeg audio/wav image/avif image/gif image/heic image/jpeg image/png image/webp text/plain video/mp4 video/quicktime video/webm
+error[E0080]: evaluation panicked: #[file] `accept` takes types a file's bytes show, and one of these is none of them: text of any kind, CSV and JSON among them, shows as `text/plain`, and one starting with `<`, as HTML, XML and SVG do, is never taken, since it may carry scripts. It takes: application/gzip application/ogg application/pdf application/zip audio/flac audio/mp4 audio/mpeg audio/wav image/avif image/gif image/heic image/jpeg image/png image/webp text/plain video/mp4 video/quicktime video/webm
  --> tests/integration/diagnostics/http/upload_file_of_a_type_no_bytes_show.rs:8:5
   |
 8 |     #[file(max_bytes = 1024, accept = ["image/svg+xml"])]

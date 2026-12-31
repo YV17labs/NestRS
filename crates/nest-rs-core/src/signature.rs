@@ -7,27 +7,6 @@ use crate::operation_log::__private::str_eq;
 /// after it.
 pub const SIGNATURE_LEN: usize = 1445;
 
-/// What a page a browser runs scripts from starts with.
-const HTML: [&[u8]; 17] = [
-    b"<!DOCTYPE HTML",
-    b"<HTML",
-    b"<HEAD",
-    b"<SCRIPT",
-    b"<IFRAME",
-    b"<H1",
-    b"<DIV",
-    b"<FONT",
-    b"<TABLE",
-    b"<A",
-    b"<STYLE",
-    b"<TITLE",
-    b"<B",
-    b"<BODY",
-    b"<BR",
-    b"<P",
-    b"<!--",
-];
-
 const PREFIXES: [(&[u8], &str); 10] = [
     (b"%PDF-", "application/pdf"),
     (b"\xFE\xFF", "text/plain"),
@@ -42,20 +21,15 @@ const PREFIXES: [(&[u8], &str); 10] = [
 ];
 
 /// The type of the file starting with `head`, its first [`SIGNATURE_LEN`] bytes or all it holds;
-/// `None` for an empty file, for one no signature says, and for one carrying scripts.
+/// `None` for an empty file, for one no signature says, and for one that may carry scripts.
 pub(crate) fn content_type_of(head: &[u8]) -> Option<&'static str> {
-    let written = head.trim_ascii_start();
-    if HTML.iter().any(|opening| opens(written, opening))
-        || written.starts_with(b"<?xml")
-        || head.starts_with(b"%!PS-Adobe-")
-    {
+    if may_be_markup(head) || head.starts_with(b"%!PS-Adobe-") {
         return None;
     }
     if let Some((_, shown)) = PREFIXES.iter().find(|(prefix, _)| head.starts_with(prefix)) {
         return Some(shown);
     }
     match head {
-        [] => None,
         [b'R', b'I', b'F', b'F', _, _, _, _, form @ ..] if form.starts_with(b"WEBPVP") => {
             Some("image/webp")
         }
@@ -71,13 +45,24 @@ pub(crate) fn content_type_of(head: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Whether `written` starts with `opening`, in any case, and ends that tag there.
-fn opens(written: &[u8], opening: &[u8]) -> bool {
-    written
-        .split_at_checked(opening.len())
-        .is_some_and(|(start, rest)| {
-            start.eq_ignore_ascii_case(opening) && matches!(rest, [b' ' | b'>', ..])
-        })
+/// Whether `head`, read past its byte order mark and its blanks, starts with the `<` a page and an
+/// XML file open on, or has not started yet.
+fn may_be_markup(head: &[u8]) -> bool {
+    let first = match head {
+        [0xFE, 0xFF, text @ ..] => first_written(text, u16::from_be_bytes),
+        [0xFF, 0xFE, text @ ..] => first_written(text, u16::from_le_bytes),
+        _ => {
+            let text = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+            text.trim_ascii_start().first().copied().map(u16::from)
+        }
+    };
+    first.is_none_or(|first| first == u16::from(b'<'))
+}
+
+/// The first unit of a UTF-16 `text` that is no blank.
+fn first_written(text: &[u8], unit: fn([u8; 2]) -> u16) -> Option<u16> {
+    let mut units = text.as_chunks().0.iter().map(|pair| unit(*pair));
+    units.find(|unit| !matches!(unit, 0x09 | 0x0A | 0x0C | 0x0D | 0x20))
 }
 
 /// A byte no text holds.
@@ -103,7 +88,9 @@ fn iso_media(head: &[u8]) -> Option<&'static str> {
         b"mif1" if names(b"heic") => Some("image/heic"),
         b"qt  " => Some("video/quicktime"),
         b"M4A " => Some("audio/mp4"),
-        _ => (major.starts_with(b"mp4") || names(b"mp4")).then_some("video/mp4"),
+        b"M4V " => Some("video/mp4"),
+        _ => (major.starts_with(b"iso") || major.starts_with(b"mp4") || names(b"mp4"))
+            .then_some("video/mp4"),
     }
 }
 
@@ -157,8 +144,9 @@ macro_rules! acceptable {
         /// Why any other is refused.
         const NOT_ACCEPTABLE: &str = concat!(
             "#[file] `accept` takes types a file's bytes show, and one of these is none of them: ",
-            "text of any kind, CSV and JSON among them, shows as `text/plain`, and HTML, XML and ",
-            "SVG, which carry scripts, are never taken. It takes:",
+            "text of any kind, CSV and JSON among them, shows as `text/plain`, and one starting ",
+            "with `<`, as HTML, XML and SVG do, is never taken, since it may carry scripts. ",
+            "It takes:",
             $(" ", $media),*
         );
     };
@@ -226,7 +214,7 @@ mod tests {
     #[test]
     fn a_file_is_the_type_its_first_bytes_show() {
         let two_frames = [mp3_frame(), mp3_frame()].concat();
-        let rows: [(&[u8], &str); 34] = [
+        let rows: [(&[u8], &str); 36] = [
             (b"%PDF-1.7", "application/pdf"),
             (b"\xFE\xFF\0h\0i", "text/plain"),
             (b"\xFF\xFEh\0i\0", "text/plain"),
@@ -246,6 +234,8 @@ mod tests {
             (&ftyp(b"M4A \0\0\0\0mp42"), "audio/mp4"),
             (&ftyp(b"mp42\0\0\0\0"), "video/mp4"),
             (&ftyp(b"isom\0\0\x02\0isomiso2avc1mp41"), "video/mp4"),
+            (&ftyp(b"iso5\0\0\x02\0iso6dash"), "video/mp4"),
+            (&ftyp(b"M4V \0\0\0\x01isom"), "video/mp4"),
             (b"ID3\x04\0\0", "audio/mpeg"),
             (&two_frames, "audio/mpeg"),
             (b"OggS\0\x02", "application/ogg"),
@@ -261,7 +251,7 @@ mod tests {
             (b"BMI,weight", "text/plain"),
             (b"ID3,name", "text/plain"),
             (b"GIF88a", "text/plain"),
-            (b"<html5>", "text/plain"),
+            (b"a <b> tag", "text/plain"),
         ];
         for (head, shown) in rows {
             assert_eq!(content_type_of(head), Some(shown), "{head:?}");
@@ -270,12 +260,17 @@ mod tests {
     }
 
     #[test]
-    fn what_carries_scripts_shows_no_type() {
+    fn what_may_carry_scripts_shows_no_type() {
         for head in [
             &b" \n\t<!doctype html>\n%PDF-1.7"[..],
             b"<ScRiPt >alert(1)</script>",
-            b"<!-- %PDF- -->",
+            b"<script\n>alert(1)</script>",
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+            b"<img src=x onerror=alert(1)>",
             b"<?xml version=\"1.0\"?><svg/>",
+            b"\xEF\xBB\xBF\n<html>",
+            b"\xFE\xFF\0\n\0<\0p",
+            b"\xFF\xFE \0<\0p\0",
             b"%!PS-Adobe-3.0",
         ] {
             assert_eq!(content_type_of(head), None, "{head:?}");
@@ -292,7 +287,7 @@ mod tests {
             &one_frame,
             b"RIFF\x24\0\0\0AVI LIST",
             b"\0\0\0\x20ftypmp42 cut",
-            &ftyp(b"isom\0\0\x02\0isomiso2"),
+            b" \n\t",
             &ftyp(b"mif1\0\0\0\0miaf"),
             &ebml(b"\x88matroska"),
             b"ID3\x01\0",

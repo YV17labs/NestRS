@@ -177,6 +177,9 @@ impl<E: Entity, A, K> RowRuleSpec<'_, E, A, K> {
     /// It says which rows are reached, so it is asked of any row of the table: one written in SQL
     /// that fails on a single row, `condition!("1 / {Post::votes} > 0")` on a zero, fails every
     /// statement its ability holds.
+    ///
+    /// A select in it reads everyone's rows, `Repo::<Member>::unscoped()`: one of its caller's would
+    /// ask of them the rules it is a part of, and is refused.
     pub fn when(mut self, condition: Condition<E>) -> Self {
         let held = std::mem::replace(&mut self.rule.when, ErasedCondition::always());
         self.rule.when = ErasedCondition::all(vec![held, condition.into()]);

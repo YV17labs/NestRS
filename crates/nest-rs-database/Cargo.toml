@@ -120,6 +120,8 @@ tempfile.workspace = true
 # to apps.
 nest-rs-orm-macros = { path = "../nest-rs-orm-macros" }
 nest-rs-orm = { path = "../nest-rs-orm", features = ["test-support"] }
+# The action a select of a caller's rows says. Path-only, as above.
+nest-rs-authz = { path = "../nest-rs-authz" }
 # An instant's text in a body.
 serde_json.workspace = true
 

@@ -1,0 +1,47 @@
+error: relation `author`: `author_id` is computed each time it is read, and the database indexes no such column — have its table keep it, `#[column(generated)]`
+  --> tests/integration/diagnostics/database/generated_column_its_table_does_not_keep.rs:16:9
+   |
+16 |     pub author: BelongsTo<Author>,
+   |         ^^^^^^
+
+error: `unique`: `twice` is computed each time it is read, and the database indexes no such column — have its table keep it, `#[column(generated)]`
+  --> tests/integration/diagnostics/database/generated_column_its_table_does_not_keep.rs:10:35
+   |
+10 |     #[column(generated = virtual, unique)]
+   |                                   ^^^^^^
+
+error: `index`: `thrice` is computed each time it is read, and the database indexes no such column — have its table keep it, `#[column(generated)]`
+  --> tests/integration/diagnostics/database/generated_column_its_table_does_not_keep.rs:12:35
+   |
+12 |     #[column(generated = virtual, index)]
+   |                                   ^^^^^
+
+error: `unique(votes, twice)`: `twice` is computed each time it is read, and the database indexes no such column — have its table keep it, `#[column(generated)]`
+ --> tests/integration/diagnostics/database/generated_column_its_table_does_not_keep.rs:6:10
+  |
+6 | #[entity(unique(votes, twice), index(thrice, votes))]
+  |          ^^^^^^
+
+error: `index(thrice, votes)`: `thrice` is computed each time it is read, and the database indexes no such column — have its table keep it, `#[column(generated)]`
+ --> tests/integration/diagnostics/database/generated_column_its_table_does_not_keep.rs:6:32
+  |
+6 | #[entity(unique(votes, twice), index(thrice, votes))]
+  |                                ^^^^^
+
+error: the key of `Author`: `id` is computed each time it is read, and the database indexes no such column — have its table keep it, `#[column(generated)]`
+  --> tests/integration/diagnostics/database/generated_column_its_table_does_not_keep.rs:22:9
+   |
+22 |     pub id: i64,
+   |         ^^
+
+error: #[column] `generated`: the insert, or the database, writes `id` already — take it off
+  --> tests/integration/diagnostics/database/generated_column_its_table_does_not_keep.rs:21:14
+   |
+21 |     #[column(generated = virtual)]
+   |              ^^^^^^^^^
+
+error: relation `posts`: `shown` is computed each time it is read, and the database indexes no such column — have its table keep it, `#[column(generated)]`
+  --> tests/integration/diagnostics/database/generated_column_its_table_does_not_keep.rs:28:9
+   |
+28 |     pub posts: HasMany<Post>,
+   |         ^^^^^

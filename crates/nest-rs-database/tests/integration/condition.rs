@@ -1,8 +1,11 @@
 //! What each condition writes, always one operand, and the values bound beside it.
 
+use nest_rs_authz::Read;
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Condition, Date, Entity, SqlType, Timestamp, Value};
-use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
+use nest_rs_database::__private::{
+    Compared, Condition, Date, Entity, Expr, SqlType, Timestamp, Value,
+};
+use nest_rs_orm::__private::{Repo, RepoAggregate, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::__private::{assert_linear, thread_cpu_time};
 
@@ -18,7 +21,7 @@ struct Post {
     labels: Vec<String>,
     notes: Option<Vec<String>>,
     digest: Vec<u8>,
-    #[column(generated)]
+    #[column(generated = virtual)]
     score: i64,
 }
 
@@ -72,6 +75,9 @@ fn a_filter_that_is_none_keeps_every_row() {
         sent(posts().filter(titled(None)).filter(titled(Some("rust")))),
         of_rust
     );
+    // Nor is it one of a select inside another, which every row then answers.
+    let within = |of: RepoSelect<Post>| sent(posts().filter(Post::id.not_in(of.select(Post::id))));
+    assert_eq!(within(posts().filter(titled(None))), within(posts()));
 }
 
 /// The server would fail on the texts it follows up to there, and on them alone.
@@ -171,7 +177,7 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::votes.not_in(vec![1]),
-            r#"t1."votes" <> ALL($1::int8[])"#,
+            r#"NOT (t1."votes" = ANY($1::int8[]))"#,
             vec![ones],
         ),
         (
@@ -221,7 +227,7 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::title.ignore_case().is_in(["A", "b"]),
-            r#"lower(t1."title") = ANY(ARRAY(SELECT lower(v) FROM unnest($1::text[]) WITH ORDINALITY AS u(v, n) ORDER BY n))"#,
+            r#"lower(t1."title") = ANY(ARRAY(SELECT lower(nestrs_v) FROM unnest($1::text[]) WITH ORDINALITY AS nestrs_u (nestrs_v, nestrs_n) ORDER BY nestrs_n))"#,
             vec![texts(&["A", "b"])],
         ),
         (
@@ -429,4 +435,80 @@ fn a_condition_said_in_thousands_of_calls_costs_no_more_for_each() {
         cost
     };
     assert_linear(4_096, cost);
+}
+
+/// Which plan a server takes of it no answer tells: it joins an `EXISTS`, and an `= ANY`.
+#[test]
+fn a_select_in_a_condition_is_written_as_a_server_joins_it() {
+    let written = |select: RepoSelect<Post>| {
+        let statement = select.statement().unwrap();
+        let text = unqualified(statement.text());
+        let (_, asked) = text.split_once(" WHERE ").expect("a condition");
+        asked.to_owned()
+    };
+    let posts = || Repo::<Post>::unscoped().limit(None);
+    let voted = || posts().filter(Post::votes.gt(1));
+    let [key, null] = [r#"t1."id""#, r#"t1."likes""#];
+    let exists = |held: &str| {
+        format!(
+            r#"EXISTS (SELECT 1 FROM (SELECT t3."id" FROM "post" AS t3 WHERE t3."votes" > $1::int8) AS t2 (nestrs_v) WHERE t2."nestrs_v" = {held})"#
+        )
+    };
+    let is_in = written(posts().filter(Post::id.is_in(voted().select(Post::id))));
+    assert_eq!(is_in, exists(key));
+    let not_in = written(posts().filter(Post::id.not_in(voted().select(Post::id))));
+    assert_eq!(not_in, format!("NOT ({})", exists(key)));
+    let is_in = written(posts().filter(Post::likes.is_in(voted().select(Post::id))));
+    let any = r#"t1."likes" = ANY (SELECT t2."nestrs_v" FROM (SELECT t3."id" FROM "post" AS t3 WHERE t3."votes" > $1::int8) AS t2 (nestrs_v) WHERE t2."nestrs_v" IS NOT NULL)"#;
+    assert_eq!(is_in, any);
+    let none = |exists: String| {
+        let several = r#"EXISTS (SELECT 1 FROM (SELECT t5."id" FROM "post" AS t5 WHERE t5."votes" > $2::int8) AS t4 (nestrs_v) WHERE t4."nestrs_v" IS NOT NULL)"#;
+        format!(r#"(NOT ({exists}) AND (t1."likes" IS NOT NULL OR NOT ({several}) OR NULL))"#)
+    };
+    let not_in = written(posts().filter(Post::likes.not_in(voted().select(Post::id))));
+    assert_eq!(not_in, none(exists(null)));
+
+    // Joined to nothing, an `ANY` is every value read for each row, past what the server hashes.
+    let held = posts().filter(Post::likes.is_in(voted().select(Post::id)));
+    let held = unqualified(held.for_update().statement().unwrap().text());
+    let (_, held) = held.split_once(" WHERE ").expect("a condition");
+    let asked = none(format!("{} IS TRUE", exists(null)));
+    assert_eq!(
+        held,
+        format!(r#"NOT {asked} ORDER BY t1."id" ASC FOR NO KEY UPDATE"#)
+    );
+
+    // An order is written where a bound follows it, and nowhere else.
+    let last = || voted().order_by(Post::votes.desc());
+    let every = written(posts().filter(Post::id.is_in(last().select(Post::id))));
+    assert_eq!(every, exists(key));
+    let few = written(posts().filter(Post::id.is_in(last().limit(2).select(Post::id))));
+    assert!(
+        few.contains(r#" ORDER BY t3."votes" DESC, t3."id" DESC LIMIT "#),
+        "{few}"
+    );
+    // What may fail is computed of the rows it keeps alone, and asked of the rows its statement does.
+    let failing = Comment::id.is_in(voted().select(Post::score));
+    let failing = Repo::<Comment>::unscoped().limit(None).filter(failing);
+    let failing = unqualified(failing.statement().unwrap().text());
+    let shield = r#"CASE WHEN t1."deleted_at" IS NULL THEN EXISTS (SELECT 1 FROM ("#;
+    assert!(failing.contains(shield), "{failing}");
+    let fence = r#" > $1::int8 OFFSET 0) AS t2 (nestrs_v)"#;
+    assert!(failing.contains(fence), "{failing}");
+}
+
+/// A value a group is told by stands for one that is the same: of the same rows, by the same caller.
+#[test]
+fn two_selects_are_one_where_their_caller_is() {
+    let of = |posts: RepoSelect<Post>| {
+        let last = posts.aggregate(Post::id.max());
+        <RepoAggregate<Option<i64>> as Compared<Post, i64>>::compared(last)
+    };
+    let own = Repo::<Post>::scoped(Read);
+    let every = || Repo::<Post>::unscoped().limit(None);
+    assert!(of(every()) == of(every()));
+    assert!(of(every()) != of(own.clone()));
+    assert!(of(every()) != of(every().filter(Post::votes.gt(1))));
+    let last: Expr = Compared::<Post, i64>::compared(own.aggregate(Post::id.max()));
+    assert!(last.clone() == last);
 }

@@ -10,7 +10,7 @@ use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
 use crate::criteria::Criteria;
 use crate::declared::Declared;
-use crate::entity::{Entity, EntityInfo};
+use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
 use crate::relation_kind::{RelationKind, ToMany};
@@ -135,7 +135,7 @@ impl<E, K: RelationKind> Relation<E, K> {
     ///
     /// A rule asks it of rows whosever they are, and, where it bars what it finds, under a denial
     /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it. One that
-    /// chooses its rows is refused there, since deleting the row it chose would choose another.
+    /// chooses its rows is refused in a rule, since deleting the row it chose would choose another.
     pub fn has(&self, condition: Condition<K::To>) -> Condition<E> {
         let mut related = self.clone().related();
         if related.asked.counts_off() {
@@ -169,12 +169,11 @@ impl<E, K: RelationKind, R> Clone for Relation<E, K, R> {
 }
 
 impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
-    /// Of the rows it reaches, those that meet `condition` too; `None` for all of them. A row left
-    /// with none stays: a select drops it where it asks [`exists`](Self::exists).
+    /// Of the rows it reaches, those that meet `condition` too; `None` for all of them, but where a
+    /// write of many finds its rows by it, which is refused. A row left with none stays: a select
+    /// drops it where it asks [`exists`](Self::exists).
     pub fn filter(mut self, condition: impl RowCondition<K::To>) -> Self {
-        if let Some(condition) = condition.condition() {
-            self.asked.filter(condition);
-        }
+        self.asked.filter_if(condition.condition());
         self
     }
 
@@ -304,8 +303,21 @@ impl Related {
         let target = target();
         columns.add(entity, *near);
         columns.add(target, *far);
-        asked.asks(target, columns);
-        test.iter().for_each(|test| test.asks(target, columns));
+        columns.reached(target, |columns| {
+            asked.asks(target, columns);
+            test.iter().for_each(|test| test.asks(target, columns));
+        });
+    }
+
+    /// Whether a statement of its own reads them beside a row: a list, or the first of one, would
+    /// answer it once for each. Nor is one joined that its table does not keep whole: the server
+    /// computes the rest before it asks who may read it.
+    pub(crate) fn is_apart(&self) -> bool {
+        let computed = |column: &ColumnInfo| !column.stored;
+        self.many
+            || self.asked.is_ordered()
+            || self.asked.is_of_each_key()
+            || (self.target)().columns.iter().any(computed)
     }
 
     /// Whether asking them of a row may fail.

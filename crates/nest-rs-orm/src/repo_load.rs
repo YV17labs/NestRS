@@ -3,7 +3,7 @@
 use std::pin::Pin;
 
 use nest_rs_database::__private::{
-    AskedColumns, Entity, Loadable, Loading, Relation, RelationKind, Statement, UnitTurn,
+    Entity, Loadable, Loading, Relation, RelationKind, Statement, UnitTurn,
 };
 
 use crate::error::RepoError;
@@ -62,7 +62,7 @@ where
     }
 
     fn loading(self) -> Result<Loading<L, K::Added<R>>, RepoError> {
-        let asked = AskedColumns::through(&self.relation);
+        let asked = self.scope.asked().through(&self.relation);
         let filter = self.scope.reaching(<K::To as Entity>::info(), &asked)?;
         Ok(Loading::new(self.rows, self.relation, filter))
     }

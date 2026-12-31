@@ -36,14 +36,14 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
     // It is locked first, so that no row pointing to it is written meanwhile.
     let met = |asked: &str, order: &str| {
         format!(
-            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {asked}{own}1::int8 AND t1."id" > $2::int8{order} FOR UPDATE)"#
+            r#"WITH nestrs_met (nestrs_k0) AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {asked}{own}1::int8 AND t1."id" > $2::int8{order} FOR UPDATE)"#
         )
     };
     let stamped = sent(seven(), Repo::soft_delete_many(posts.clone())).await;
     let live = met(&format!("{LIVE} AND "), "");
     let set =
         r#"UPDATE "post" AS t1 SET "updated_at" = $3::timestamptz, "deleted_at" = $4::timestamptz"#;
-    let by_met = r#"FROM nestrs_met WHERE t1."id" = nestrs_met."id""#;
+    let by_met = r#"FROM nestrs_met WHERE t1."id" = nestrs_met.nestrs_k0"#;
     assert_eq!(
         stamped,
         format!(r#"{live} {set} {by_met} RETURNING t1."id""#)
@@ -54,7 +54,7 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
     assert_eq!(
         first,
         format!(
-            r#"{ordered} DELETE FROM "post" AS t1 USING nestrs_met WHERE t1."id" = nestrs_met."id""#
+            r#"{ordered} DELETE FROM "post" AS t1 USING nestrs_met WHERE t1."id" = nestrs_met.nestrs_k0"#
         )
     );
     let back = sent(seven(), Repo::restore_many(posts)).await;
@@ -69,7 +69,7 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
     assert_eq!(
         sent(For::Job, votes).await,
         format!(
-            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."post_id", t1."author_id" FROM "vote" AS t1 WHERE {LIVE} AND t1."post_id" = $1::int8 FOR UPDATE) UPDATE "vote" AS t1 SET "deleted_at" = $2::timestamptz FROM nestrs_met WHERE t1."post_id" = nestrs_met."post_id" AND t1."author_id" = nestrs_met."author_id""#
+            r#"WITH nestrs_met (nestrs_k0, nestrs_k1) AS MATERIALIZED (SELECT t1."post_id", t1."author_id" FROM "vote" AS t1 WHERE {LIVE} AND t1."post_id" = $1::int8 FOR UPDATE) UPDATE "vote" AS t1 SET "deleted_at" = $2::timestamptz FROM nestrs_met WHERE t1."post_id" = nestrs_met.nestrs_k0 AND t1."author_id" = nestrs_met.nestrs_k1"#
         )
     );
 }

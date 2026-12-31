@@ -183,6 +183,8 @@ pub struct FieldInfo {
     pub nullable: bool,
     /// Whether the database computes it.
     pub generated: bool,
+    /// Whether its table keeps it, rather than computes it as it is read.
+    pub stored: bool,
     /// Whether what its caller is granted fills it.
     pub granted: bool,
     /// Whether an insert leaves it to the database.
@@ -216,6 +218,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
         size: None,
         nullable: false,
         generated: false,
+        stored: true,
         granted: false,
         filled: false,
         given: false,
@@ -258,6 +261,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
                 },
                 nullable: field.nullable || nullable,
                 generated: field.generated,
+                stored: field.stored,
                 granted: field.granted,
                 filled: field.filled,
                 given: field.given,

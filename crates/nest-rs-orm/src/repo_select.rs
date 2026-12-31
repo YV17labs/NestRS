@@ -3,9 +3,9 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Criteria, Entity, Groupable, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs, Relation,
-    RelationKind, RowCondition, RowCount, RowLock, Rows, Selectable, SoftDeletable, Statement,
-    Writable, keyed,
+    Condition, Criteria, Entity, Expr, Groupable, Lengthens, Listed, NullsSaid, OfSelect, OneValue,
+    OrderBy, ReadAs, Relation, RelationKind, RowCondition, RowCount, RowLock, Rows, Selectable,
+    SoftDeletable, Statement, Subquery, UnionRow, Values, Writable, keyed,
 };
 
 use crate::error::RepoError;
@@ -15,6 +15,7 @@ use crate::repo_group_by::RepoGroupBy;
 use crate::repo_lock::RepoLock;
 use crate::repo_rows::{RepoRows, Told};
 use crate::repo_scope::RepoScope;
+use crate::repo_union::{RepoUnion, UnionSide};
 
 /// The rows of `E` that [`Repo`](crate::repo::Repo) lets through, narrowed, put in an order and
 /// counted off by its own methods. Whose they are is read off the unit it runs in, when it runs.
@@ -76,6 +77,9 @@ impl<E: Entity> RepoSelect<E> {
     /// `values` of each row, in the place of the row: a column, an `expression!`, or a tuple of two to
     /// eight of them. All else stands, the order, the bounds and what `with` adds, after the values.
     ///
+    /// One value of each is what a condition of another select looks in, by `is_in` and `not_in`: the
+    /// rows of this one's own caller, whoever asks the other.
+    ///
     /// ```
     /// use nest_rs_orm::__private::{Repo, RepoError};
     /// use nest_rs_orm_macros::entity;
@@ -87,9 +91,18 @@ impl<E: Entity> RepoSelect<E> {
     ///     body: String,
     /// }
     ///
+    /// #[entity]
+    /// struct Comment {
+    ///     id: i64,
+    ///     post_id: i64,
+    /// }
+    ///
     /// # async fn read() -> Result<(), RepoError> {
     /// let list = Repo::<Post>::unscoped().select((Post::id, Post::title));
     /// let list: Vec<(i64, String)> = list.order_by(Post::id.desc()).limit(20).all().await?;
+    ///
+    /// let untitled = Repo::<Post>::unscoped().filter(Post::title.eq("")).select(Post::id);
+    /// let of_them = Repo::<Comment>::unscoped().filter(Comment::post_id.is_in(untitled));
     /// # Ok(())
     /// # }
     /// ```
@@ -258,7 +271,8 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     }
 
     /// The rows that meet `condition` too, whatever the filters before it; `None` for all of them,
-    /// which is a filter a request leaves out.
+    /// which is a filter a request leaves out. A write of many that finds its rows by one of these
+    /// selects is refused.
     ///
     /// ```
     /// use nest_rs_orm::__private::{Repo, RepoError};
@@ -278,9 +292,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// # }
     /// ```
     pub fn filter(mut self, condition: impl RowCondition<E>) -> Self {
-        if let Some(condition) = condition.condition() {
-            self.rows.asked.filter(condition);
-        }
+        self.rows.asked.filter_if(condition.condition());
         self
     }
 
@@ -348,6 +360,22 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     pub fn exists(mut self) -> RepoAggregate<bool> {
         self.rows.asked.bare();
         RepoAggregate::exists(self.rows)
+    }
+
+    /// The rows it answers and those `other` does, two alike among them all being one.
+    pub fn union(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+    where
+        R: UnionRow,
+    {
+        RepoUnion::of(self.rows.subquery(None), self.read).union(other)
+    }
+
+    /// The rows it answers and those `other` does, each of them.
+    pub fn union_all(self, other: impl UnionSide<R>) -> RepoUnion<E, R>
+    where
+        R: UnionRow,
+    {
+        RepoUnion::of(self.rows.subquery(None), self.read).union_all(other)
     }
 
     /// The same rows in the order of the key, `size` at a time, each `next` answering some: what
@@ -495,5 +523,19 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         Ok(lease
             .one(statement, E::info(), |row| self.read.read(row))
             .await?)
+    }
+}
+
+impl<F: Entity, R> UnionSide<R> for RepoSelect<F, R> {
+    fn side(self) -> Subquery {
+        self.rows.subquery(None)
+    }
+}
+
+/// What a condition looks in: the values it answers, the nulls of them being none.
+#[diagnostic::do_not_recommend]
+impl<F: Entity, T: Listed, R: OneValue<T>> Values<T> for RepoSelect<F, R> {
+    fn hold<E>(self, held: Expr, nullable: bool) -> Condition<E> {
+        self.rows.subquery(None).holds(held, nullable)
     }
 }

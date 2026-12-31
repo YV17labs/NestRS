@@ -618,7 +618,8 @@ What a statement asks of its rows goes to `RepoScope` as its `Criteria`, held to
 may read: a new field of one does not compile until `asks` answers for it. A group is written by
 `by_group` alone, and a select inside a statement by `inner` alone, each of which fences what a row can
 fail (`.claude/decisions/the-orm-selects-values.md`); a new place for a select answers `asks` for it, and
-ends its `EXISTS` by `closed`.
+ends its `EXISTS` by `closed`. Whose rows a relation reaches is said by the statement that starts,
+`Sql::starting`, or by the select inside it, `inner`, and by nothing in between.
 What a delete takes with it is `RepoDeletion`'s alone. The types hold the filter; review holds that
 a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`. Outside `Repo` and the
 migrations, `nest-rs-orm` sends three things alone, and none answers a row of an entity: an advisory

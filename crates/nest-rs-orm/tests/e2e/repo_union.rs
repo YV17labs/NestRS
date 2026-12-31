@@ -109,10 +109,13 @@ async fn a_union_answers_what_its_sides_do() {
             };
             assert_eq!(read, rows, "{sides:?}");
             assert_eq!(united(sides).count().await?, rows.len() as u64, "{sides:?}");
-            for order in 0..3 {
+            for order in 0..4 {
                 let ordered = || match order {
                     0 => united(sides).order_by(Post::title.desc()),
                     1 => united(sides).order_by(Post::author_id.asc().nulls_first()),
+                    2 => united(sides)
+                        .order_by(Post::author_id.gt(2).desc())
+                        .order_by(Post::title.asc()),
                     // By what is computed of a value they answer.
                     _ => united(sides)
                         .order_by(longer().asc())
@@ -121,6 +124,7 @@ async fn a_union_answers_what_its_sides_do() {
                 match order {
                     0 => rows.sort_by_key(|row| Reverse((row.1.clone(), author(row)))),
                     1 => rows.sort(),
+                    2 => rows.sort_by_key(|row| (row.0 <= Some(2), row.1.clone(), author(row))),
                     _ => rows.sort_by_key(|row| (row.1.clone(), Reverse(row.0))),
                 }
                 let said = format!("{sides:?}, by {order}");

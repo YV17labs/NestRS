@@ -89,13 +89,14 @@ impl<'r> RowReader<'r> {
 
     /// The row the next relation reaches, as `read` reads it, where there is one.
     pub(crate) fn one<R: 'static>(&mut self, read: &ReadAs<R>) -> Result<Option<R>, EngineError> {
-        let Some(RelatedAt::Joined { values, within }) = self.bound.related.get(self.related)
-        else {
+        let related = self.bound.related.get(self.related);
+        let Some(&RelatedAt::Joined { by, values, within }) = related else {
             return Ok(self.apart(read, true)?.pop());
         };
         self.related += 1;
-        // Its key is never null, which it was found by.
-        if self.passes_nulls(*values) {
+        // Null where no row is joined, while a value computed beside it may not be.
+        if matches!(self.held(by), Some(Value::Null(_))) {
+            self.place += values;
             self.related += within;
             return Ok(None);
         }

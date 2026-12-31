@@ -173,8 +173,9 @@ impl<E: Entity> RepoSelect<E> {
 impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// Each row, and beside it what `member` adds to it: the one row a relation reaches, as an
     /// `Option`, or a `Vec` of those one reaches, each a row or a row and what was added to it in
-    /// its turn; or the value an `expression!` computes of it, which a window computes over the rows
-    /// the others ask for, their bounds left out.
+    /// its turn; or a value of it, which a window computes over the rows the others ask for, their bounds
+    /// left out: an `expression!`, what the rows of a relation add up to, `Author::posts.count()`, or
+    /// whether it meets a condition.
     ///
     /// The rows, their number and their order are the same with it and without: a related row that is
     /// deleted, that its caller may not read or that is not there is `None`, or is not in the list,

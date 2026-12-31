@@ -8,15 +8,18 @@ use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
-use crate::criteria::Criteria;
+use crate::criteria::{Criteria, Member};
 use crate::declared::Declared;
 use crate::entity::{ColumnInfo, Entity, EntityInfo};
+use crate::expression::{Expr, Expression};
 use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
-use crate::relation_kind::{RelationKind, ToMany};
+use crate::relation_kind::{RelationKind, ToMany, ToOne};
 use crate::row_condition::RowCondition;
 use crate::row_count::RowCount;
 use crate::row_with::Lengthens;
+use crate::rows::Rows;
+use crate::selectable::Selectable;
 use crate::value::{ColumnType, Listed, Value};
 
 /// A key a column holding a `T` finds.
@@ -142,6 +145,7 @@ impl<E, K: RelationKind> Relation<E, K> {
             related.test = Some(condition.node);
         } else {
             related.asked.filter(condition);
+            related.asked.unordered();
         }
         Condition::new(Node::Related(Box::new(related)))
     }
@@ -151,6 +155,128 @@ impl<E, K: RelationKind> Relation<E, K> {
         let mut related = self.clone().related();
         related.asked.any();
         Condition::new(Node::Related(Box::new(related)))
+    }
+
+    /// How many rows it reaches from each of `E`, its bounds counted in: those a select of them would
+    /// answer, live and ones their reader may read.
+    ///
+    /// It goes wherever a value of the row does, and a rule asks for none.
+    ///
+    /// ```
+    /// use nest_rs_database::__private::{BelongsTo, HasMany};
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Customer {
+    ///     id: i64,
+    ///     orders: HasMany<Order>,
+    /// }
+    ///
+    /// #[entity]
+    /// struct Order {
+    ///     id: i64,
+    ///     customer_id: i64,
+    ///     customer: BelongsTo<Customer>,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let orders = Customer::orders.count();
+    /// let best = Repo::<Customer>::unscoped().with(orders.clone()).order_by(orders.desc());
+    /// let best: Vec<(Customer, i64)> = best.limit(10).all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn count(&self) -> Expression<E, i64>
+    where
+        K: ToMany,
+    {
+        let mut related = self.clone().related();
+        related.asked.members = Criteria::counting().members;
+        related.valued()
+    }
+
+    /// What the rows it reaches from each of `E` add up to, as [`count`](Self::count) says which: one
+    /// aggregate, which answers what one of a select of them does, `None` for the sum of no row.
+    ///
+    /// ```
+    /// use nest_rs_database::__private::{BelongsTo, Decimal, HasMany};
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Customer {
+    ///     id: i64,
+    ///     orders: HasMany<Order>,
+    /// }
+    ///
+    /// #[entity]
+    /// struct Order {
+    ///     id: i64,
+    ///     total: Decimal,
+    ///     paid: bool,
+    ///     customer_id: i64,
+    ///     customer: BelongsTo<Customer>,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let paid = Customer::orders.filter(Order::paid.eq(true)).aggregate(Order::total.sum());
+    /// let customers = Repo::<Customer>::unscoped().select((Customer::id, paid));
+    /// let customers: Vec<(i64, Option<Decimal>)> = customers.all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn aggregate<A>(&self, one: A) -> Expression<E, A::Value>
+    where
+        K: ToMany,
+        A: Selectable<Rows<K::To>, Value: ColumnType>,
+    {
+        let mut related = self.clone().related();
+        one.chosen(&mut related.asked);
+        related.valued()
+    }
+
+    /// A value of the one row it reaches from each of `E`: `None` where it reaches none, whether that one
+    /// is missing, deleted or out of its reader's reach, as where it holds a null.
+    ///
+    /// The rows whose own meets a condition are found by [`has`](Self::has), which goes by the index of
+    /// the one reached; comparing a value of it asks for that value row by row.
+    ///
+    /// ```
+    /// use nest_rs_database::__private::{BelongsTo, HasMany};
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Customer {
+    ///     id: i64,
+    ///     name: String,
+    ///     orders: HasMany<Order>,
+    /// }
+    ///
+    /// #[entity]
+    /// struct Order {
+    ///     id: i64,
+    ///     customer_id: i64,
+    ///     customer: BelongsTo<Customer>,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let customer = Order::customer.select(Customer::name);
+    /// let orders = Repo::<Order>::unscoped().select((Order::id, customer.clone()));
+    /// let orders = orders.order_by(customer.asc().nulls_last()).limit(20);
+    /// let orders: Vec<(i64, Option<String>)> = orders.all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn select<V>(&self, one: V) -> Expression<E, Option<<V::Value as ColumnType>::Scalar>>
+    where
+        K: ToOne,
+        V: Selectable<K::To, Value: ColumnType>,
+    {
+        let mut related = self.clone().related();
+        one.chosen(&mut related.asked);
+        related.valued()
     }
 }
 
@@ -259,7 +385,7 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
 
 /// The rows of another entity that hold what a row does, and what is asked of them.
 #[derive(Clone)]
-pub(crate) struct Related {
+pub struct Related {
     /// The column of the row they are related to.
     pub(crate) near: ColumnName,
     /// The one of theirs that holds the same.
@@ -274,7 +400,7 @@ pub(crate) struct Related {
 
 /// One row, and the rows a relation reaches from it.
 #[derive(Clone)]
-pub(crate) struct Origin {
+pub struct Origin {
     pub(crate) entity: fn() -> &'static EntityInfo,
     /// That it is that one.
     pub(crate) keyed: Node,
@@ -289,6 +415,12 @@ impl PartialEq for Origin {
 }
 
 impl Related {
+    /// The value it asks of the rows it reaches.
+    fn valued<E, T>(mut self) -> Expression<E, T> {
+        self.asked.unordered();
+        Expression::new(Expr::Related(Box::new(self)))
+    }
+
     /// Say in `columns` the two it goes by, that of a row of `entity` and that of the ones it
     /// reaches, and all else it asks of these.
     pub(crate) fn asks(&self, entity: &'static EntityInfo, columns: &mut AskedColumns) {
@@ -322,7 +454,10 @@ impl Related {
 
     /// Whether asking them of a row may fail.
     pub(crate) fn can_fail(&self) -> bool {
-        self.asked.can_fail() || self.test.as_ref().is_some_and(Node::can_fail)
+        let casts = |member: &Member| member.value().is_some_and(Expr::casts);
+        self.asked.can_fail()
+            || self.asked.members.iter().any(casts)
+            || self.test.as_ref().is_some_and(Node::can_fail)
     }
 }
 

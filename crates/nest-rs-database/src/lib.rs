@@ -326,7 +326,7 @@ pub mod __private {
         reference::Reference,
         relation::{Finds, FoundBy, OfSelect, Relation, found, pointed, pointing, target},
         relation_info::{InverseInfo, RelationInfo},
-        relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
+        relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany, ToOne},
         row_condition::RowCondition,
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},

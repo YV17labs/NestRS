@@ -52,8 +52,21 @@ kinds!(BelongsTo false Option one, HasOne false Option one, HasMany true Vec man
 /// A relation to many rows, which an order and a bound are said of.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is one row, never a list",
-    note = "`order_by`, `limit` and `offset` are a `HasMany`'s; the order of a `HasOne` is said where it is declared"
+    note = "`order_by`, `limit` and `offset` are a `HasMany`'s; the order of a `HasOne` is said where it is declared",
+    note = "a value of the one row is `.select(Author::name)`, and whether there is one `.exists()`"
 )]
 pub trait ToMany: RelationKind {}
 
 impl<T: Entity> ToMany for HasMany<T> {}
+
+/// A relation to one row at most, which a value is read off.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` reaches several rows, and `select` reads a value off one",
+    label = "reaches several rows",
+    note = "what they add up to is a value, `.count()` or `.aggregate(Post::votes.max())`; the first of them in an order is a `HasOne`, which says it where it is declared, `#[relation(order_by = Post::created_at.desc())]`"
+)]
+pub trait ToOne: RelationKind {}
+
+impl<T: Entity> ToOne for BelongsTo<T> {}
+
+impl<T: Entity> ToOne for HasOne<T> {}

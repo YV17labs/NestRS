@@ -292,13 +292,13 @@ async fn what_is_computed_of_an_aggregate_is_missing_where_it_is() {
     read.await.expect("their sales");
 }
 
-/// What makes a server read a few rows by each of its plans, in parallel last.
+/// What makes a server read a few rows by each of its plans, in parallel first.
 pub(crate) const PLANS: [&str; 6] = [
-    "enable_hashjoin = off",
-    "enable_nestloop = off",
     "parallel_setup_cost = 0",
     "parallel_tuple_cost = 0",
     "min_parallel_table_scan_size = 0",
+    "enable_hashjoin = off",
+    "enable_nestloop = off",
     "debug_parallel_query = on",
 ];
 

@@ -24,6 +24,10 @@ use crate::value::{ColumnType, Equal, Numeric, Ranked, Scalar};
 /// select each is an `Option`, since there may be no row. A count is never one.
 pub struct Rows<E>(PhantomData<fn() -> E>);
 
+/// What is written around integers for their sum: the server adds them up past an `i64`, and fails as it
+/// casts the sum to one.
+pub(crate) const SUM_OF_INTEGERS: &[&str] = &["pg_catalog.sum(", ")::pg_catalog.int8"];
+
 /// A number the database adds up.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is not added up",
@@ -42,22 +46,23 @@ pub trait Summed: Numeric {
 }
 
 macro_rules! summed {
-    ($($($rust:ty),+ => $sum:ty, $average:ty, $after:literal, $passes:literal;)+) => {$($(
+    ($($($rust:ty),+ => $sum:ty, $average:ty, $written:expr, $passes:literal;)+) => {$($(
         impl Summed for $rust {
             type Sum = $sum;
             type Average = $average;
-            const SUM: &'static [&'static str] = &["pg_catalog.sum(", $after];
+            const SUM: &'static [&'static str] = $written;
             const PASSES: bool = $passes;
         }
     )+)+};
 }
 
-// The server adds `bigint`s up in a `numeric`.
+const SUM: &[&str] = &["pg_catalog.sum(", ")"];
+
 summed! {
-    i8, i16, i32, i64 => i64, Decimal, ")::pg_catalog.int8", false;
-    Decimal => Decimal, Decimal, ")", false;
-    f32 => f32, f64, ")", true;
-    f64 => f64, f64, ")", true;
+    i8, i16, i32, i64 => i64, Decimal, SUM_OF_INTEGERS, false;
+    Decimal => Decimal, Decimal, SUM, false;
+    f32 => f32, f64, SUM, true;
+    f64 => f64, f64, SUM, true;
 }
 
 #[diagnostic::do_not_recommend]

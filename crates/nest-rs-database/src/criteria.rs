@@ -70,8 +70,8 @@ pub(crate) const LEFT_OUT: &str = "a `None` left a filter out of what this write
                                    put `Condition::always()` in place of the `None` to find every \
                                    one";
 
-const NOT_ANSWERED: &str = "an order of a union goes by a value its first side answers: add it to its \
-                            `.select(…)`";
+pub(crate) const NOT_ANSWERED: &str = "an order of a union goes by a value its first side \
+                                       answers: add it to its `.select(…)`";
 
 const NOT_OF_THE_KEYS: &str = "an order of groups goes by one of their keys as `.group_by(…)` \
                                takes it, by what is computed of columns that are keys, or by what \
@@ -177,7 +177,14 @@ impl Criteria {
     pub fn order_groups<E, G: Grouped<E>, N: NullsSaid>(&mut self, order: OrderBy<G, N>) {
         let mut order = Order::from(order);
         if G::ROW && !are_of(self.keys(), &order.by) {
-            order.by = Expr::Value(Value::Refused(SqlType::Int, NOT_OF_THE_KEYS));
+            let placed = |held: &Expr| self.keys().any(|key| key == held);
+            order.by = match order.by {
+                // Each row of a group holds its key, whose place is then the least of theirs.
+                Expr::Position(list, held) if placed(&held) => {
+                    Expr::Sure(&["pg_catalog.min(", ")"], vec![Expr::Position(list, held)])
+                }
+                _ => Expr::Value(Value::Refused(SqlType::Int, NOT_OF_THE_KEYS)),
+            };
         }
         self.orders.push(order);
     }
@@ -187,8 +194,13 @@ impl Criteria {
     pub fn order_union<G, N: NullsSaid>(&mut self, first: &Subquery, order: OrderBy<G, N>) {
         let mut order = Order::from(order);
         let answered = first.answered();
-        if let Some(place) = values(&answered).position(|by| *by == order.by) {
-            order.by = Expr::Column(names(&answered)[place]);
+        // What goes by the place of a value in a list goes by that value.
+        let by = match &mut order.by {
+            Expr::Position(_, held) => &mut **held,
+            by => by,
+        };
+        if let Some(place) = values(&answered).position(|value| value == by) {
+            *by = Expr::Column(names(&answered)[place]);
         } else if !are_of(values(&answered), &order.by) {
             order.by = Expr::Value(Value::Refused(SqlType::Int, NOT_ANSWERED));
         }
@@ -528,7 +540,7 @@ fn are_of<'e>(values: impl Iterator<Item = &'e Expr>, by: &Expr) -> bool {
 
 impl Member {
     /// The value it is, where it is one.
-    fn value(&self) -> Option<&Expr> {
+    pub(crate) fn value(&self) -> Option<&Expr> {
         match self {
             Self::Value(by, _) => Some(by),
             Self::Related(_) => None,

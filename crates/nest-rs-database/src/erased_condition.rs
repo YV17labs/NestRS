@@ -140,7 +140,7 @@ impl Node {
         }
     }
 
-    fn columns(&self, columns: &mut Vec<ColumnName>) {
+    pub(crate) fn columns(&self, columns: &mut Vec<ColumnName>) {
         match self {
             Self::Compare(left, _, right) | Self::Distinct(left, right) => {
                 left.columns(columns);

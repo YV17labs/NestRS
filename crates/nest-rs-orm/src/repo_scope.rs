@@ -342,14 +342,23 @@ fn readable_by_each(entity: &'static EntityInfo) -> Vec<ErasedCondition> {
     each.unwrap_or_else(|| vec![ErasedCondition::never()])
 }
 
+/// What a job is called in the sentence that refuses it.
+fn job() -> &'static str {
+    #[cfg(feature = "seed")]
+    if crate::seed::seeds() {
+        return "a seeder";
+    }
+    "a job"
+}
+
 /// What the caller of the unit running here may do, none where nothing says who they are. A job
 /// has none, and is refused.
 fn caller(entity: &EntityInfo) -> Result<Option<Arc<Ability>>, RepoError> {
     let ability = current_ability();
     if ability.is_none() && current_executor_scope() == Some(ExecutorScope::Job) {
-        let name = entity.name;
+        let (job, name) = (job(), entity.name);
         return Err(RepoError::other(format!(
-            "a job works for no one, so nothing says which rows it reaches: ask \
+            "{job} works for no one, so nothing says which rows it reaches: ask \
              `Repo::<{name}>::unscoped()`, or run it under `with_ability`"
         )));
     }

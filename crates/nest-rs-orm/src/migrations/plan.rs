@@ -246,6 +246,7 @@ mod tests {
     const fn one(name: &'static str, down: Down) -> Migration {
         Migration {
             name,
+            unfinished: false,
             outside: false,
             replaces: &[],
             up: part(name),
@@ -262,6 +263,7 @@ mod tests {
             },
         ),
         Migration {
+            unfinished: false,
             outside: true,
             ..one("c", Down::Sql(part("undo")))
         },

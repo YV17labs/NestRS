@@ -1,5 +1,6 @@
 //! Customers, each of a country they name by its code, which is not its key.
 
+use nest_rs_core::module;
 use nest_rs_database::__private::BelongsTo;
 use nest_rs_orm_macros::entity;
 
@@ -18,6 +19,10 @@ pub(crate) struct Customer {
     #[relation(key = country_code, to = code)]
     pub(crate) country: BelongsTo<Country>,
 }
+
+/// Its app boots once these two are the tables it finds.
+#[module]
+pub(crate) struct CountriesModule;
 
 pub(crate) const COUNTRIES: &str = "\
 CREATE TABLE country (

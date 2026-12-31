@@ -37,6 +37,8 @@ mod repo_update_many;
 mod repo_write;
 mod retry;
 mod scratch_database;
+#[cfg(feature = "seed")]
+mod seed;
 mod slug;
 #[cfg(feature = "test-support")]
 mod testing;
@@ -48,7 +50,9 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::advisory_lock::{advisory_lock, try_advisory_lock};
-    pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft};
+    pub use crate::draft::{
+        Answer, Draft, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft,
+    };
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
     pub use crate::insertion::Insertion;
@@ -73,10 +77,14 @@ pub mod __private {
     pub use crate::repo_update_many::RepoUpdateMany;
     pub use crate::retry::retry_on_conflict;
     pub use crate::scratch_database::ScratchDatabase;
+    #[cfg(feature = "seed")]
+    pub use crate::seed::{LinkedSeeder, Seeder, run_seed, seed};
     pub use crate::slug::resolve_unique_slug;
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
     pub use nest_rs_database::__private::{RowCondition, RowCount};
     pub use nest_rs_orm_macros::migrations;
+    #[cfg(feature = "seed")]
+    pub use nest_rs_orm_macros::seeder;
 }

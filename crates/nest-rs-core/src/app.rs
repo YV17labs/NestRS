@@ -14,8 +14,9 @@ use tokio::time::Instant;
 
 use crate::access::{
     Composition, LinkedDeclarations, ModuleDescriptor, ModuleFolders, ProviderOrder,
-    ReachableProviders, dependency_order, provider_order, reachable_descriptors,
-    reachable_provider_ids, scoped_cycle, singleton_cycle, validate_access_graph,
+    ReachableProviders, dependency_order, provider_order, provider_order_imports_first,
+    reachable_descriptors, reachable_provider_ids, scoped_cycle, singleton_cycle,
+    validate_access_graph,
 };
 use crate::app_identity::AppIdentity;
 use crate::app_lifecycle::{AppLifecycle, StopCause};
@@ -1201,7 +1202,8 @@ fn seal(
     );
     Ok(Sealed {
         reachable: ReachableProviders::new(reachable_provider_ids(&order, global)),
-        order: ProviderOrder::new(order),
+        order: ProviderOrder::new(order)
+            .imports_first(provider_order_imports_first(descriptors, &ids)),
         composition: Composition::from_descriptors(
             descriptors,
             roots,

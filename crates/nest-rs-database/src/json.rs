@@ -4,6 +4,8 @@ use std::borrow::Cow;
 use std::ops::Deref;
 
 use nest_rs_core::__private::reveal_secrets;
+use nest_rs_core::__private::rules::{Rules, Through};
+use nest_rs_core::__private::validator::ValidationErrors;
 use nest_rs_core::DecodeError;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::DeserializeOwned;
@@ -90,6 +92,14 @@ impl<T> Deref for Json<T> {
     }
 }
 
+/// Held to the rules of the value it keeps.
+#[diagnostic::do_not_recommend]
+impl<T: Rules<Reach>, Reach> Rules<Through<Reach>> for Json<T> {
+    fn check(&self) -> Result<(), ValidationErrors> {
+        <T as Rules<Reach>>::check(&self.0)
+    }
+}
+
 // By hand: a derive would carry this rustdoc into every document.
 impl<T: JsonSchema> JsonSchema for Json<T> {
     fn inline_schema() -> bool {
@@ -145,6 +155,8 @@ impl<S: StoredAs<As: Document>> Document for S {}
 
 #[cfg(test)]
 mod tests {
+    use nest_rs_core::__private::rules::{HeldRules, HeldRun as _};
+    use nest_rs_core::__private::validator::Validate;
     use nest_rs_core::Secret;
 
     use super::*;
@@ -171,6 +183,25 @@ mod tests {
         assert_eq!(Scalar::into_value(Json(held)), refused);
         let whole = r#"{"url":"https://a.b","key":null}"#;
         assert_eq!(Scalar::into_value(Json(none)), Value::Json(whole.into()));
+    }
+
+    #[test]
+    fn a_document_is_held_to_the_rules_of_the_value_it_keeps() {
+        struct Country(&'static str);
+        impl Validate for Country {
+            fn validate(&self) -> Result<(), ValidationErrors> {
+                match self.0.len() {
+                    2 => Ok(()),
+                    _ => Err(ValidationErrors::new()),
+                }
+            }
+        }
+        let held = |country| {
+            let kept = Json(Some(Country(country)));
+            (&HeldRules::<_, true, false>(&kept)).__nestrs_run()
+        };
+        assert!(held("FRA").is_err());
+        assert!(held("FR").is_ok());
     }
 
     #[test]

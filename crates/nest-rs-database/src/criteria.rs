@@ -67,7 +67,8 @@ const COMPUTED: [ColumnName; 8] = [
 /// Why a write of many goes by no rows a `None` said nothing of.
 pub(crate) const LEFT_OUT: &str = "a `None` left a filter out of what this write finds its rows by, \
                                    which may find more than was meant: say what it is to find, or \
-                                   every one, `.filter(Condition::always())`";
+                                   put `Condition::always()` in place of the `None` to find every \
+                                   one";
 
 pub(crate) const NOT_ANSWERED: &str = "an order of a union goes by a value its first side \
                                        answers: add it to its `.select(…)`";

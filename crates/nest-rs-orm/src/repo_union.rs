@@ -96,6 +96,10 @@ impl<E, R: UnionRow> RepoUnion<E, R> {
     /// The rows in `order`, by a value the first side answers, those it leaves equal in the orders after
     /// it, then by each other value. An `expression!` is typed first, as for the groups of a
     /// [`RepoGroupBy`](crate::repo_group_by::RepoGroupBy).
+    ///
+    /// Texts sort as the database does. A filter that takes up a page by the last one compares as its
+    /// column does: where that has a collation of its own, write
+    /// `expression!("{Song::title} COLLATE \"default\"" as String).gt(last)`.
     pub fn order_by<G: Grouped<E>, N: NullsSaid>(mut self, order: OrderBy<G, N>) -> Self {
         self.asked.order_union(&self.sides[0].1, order);
         self

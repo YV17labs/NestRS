@@ -105,7 +105,7 @@ impl fmt::Display for Outcome {
     }
 }
 
-/// What stays, the tables on one line, and what drops one of it.
+/// What stays, the tables on one line, and what drops one of it or keeps it for good.
 fn stays(f: &mut fmt::Formatter<'_>, kept: &[Kept]) -> fmt::Result {
     let (tables, others): (Vec<_>, Vec<_>) = kept
         .iter()
@@ -127,6 +127,8 @@ fn stays(f: &mut fmt::Formatter<'_>, kept: &[Kept]) -> fmt::Result {
     let drop = typed(&[Answer::Drop(first.name.clone())]);
     write!(
         f,
-        "\nto drop one, once no release still running reads it: nestrs g migration <name> {drop}"
+        "\nto drop one, once no release still running reads it: nestrs g migration <name> {drop}\n\
+         to keep one for good: .keeping([{:?}]) in crates/seed/src/bin/draft.rs",
+        first.name
     )
 }

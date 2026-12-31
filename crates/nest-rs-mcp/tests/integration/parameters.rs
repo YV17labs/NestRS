@@ -17,6 +17,18 @@ struct ChargeArgs {
     amount: u64,
 }
 
+#[input]
+struct Address {
+    #[validate(length(equal = 2))]
+    country: String,
+}
+
+#[input]
+struct ShipArgs {
+    to: Address,
+    or: Vec<Option<Address>>,
+}
+
 #[mcp(path = "/mcp/charges")]
 #[derive(Clone, Default)]
 struct ChargeTool;
@@ -28,6 +40,13 @@ impl ChargeTool {
     #[public]
     async fn charge(&self, Parameters(args): Parameters<ChargeArgs>) -> Result<String, McpError> {
         Ok(args.amount.to_string())
+    }
+
+    /// Ship to an address.
+    #[tool]
+    #[public]
+    async fn ship(&self, Parameters(args): Parameters<ShipArgs>) -> Result<String, McpError> {
+        Ok(args.to.country)
     }
 
     /// Draft a receipt for an amount.
@@ -81,6 +100,29 @@ async fn a_tool_s_arguments_that_do_not_decode_are_refused_without_their_value()
 
     let body = call_tool_with(app.http(), PATH, "charge", None, json!({ "amount": 7 })).await;
     assert_eq!(result(&body)["result"]["content"][0]["text"], json!("7"));
+}
+
+#[tokio::test]
+async fn a_field_of_a_tool_s_arguments_is_held_to_the_rules_of_its_type() {
+    let app = boot().await;
+    let ship = |country: &str| {
+        let to = json!({ "country": country });
+        let arguments = json!({ "to": to, "or": [null, to] });
+        async { call_tool_with(app.http(), PATH, "ship", None, arguments).await }
+    };
+    let body = ship("FRA").await;
+    let refused = result(&body);
+    let far = json!({ "country": [{ "code": "length", "message": "length must be 2" }] });
+    assert_eq!(refused["error"]["message"], "validation failed", "{body}");
+    assert_eq!(
+        refused["error"]["data"]["errors"],
+        json!({ "to": far, "or": { "1": far } }),
+        "{body}"
+    );
+    assert_eq!(
+        result(&ship("FR").await)["result"]["content"][0]["text"],
+        json!("FR")
+    );
 }
 
 #[tokio::test]

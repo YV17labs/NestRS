@@ -3065,6 +3065,7 @@ dependencies = [
  "sea-orm",
  "serde",
  "serde_json",
+ "signal-hook",
  "thiserror 2.0.24",
  "tokio",
  "tokio-util",
@@ -3091,6 +3092,7 @@ version = "7.0.0"
 dependencies = [
  "futures-util",
  "nest-rs-core",
+ "pin-project-lite",
  "tokio",
  "tracing",
  "uuid",
@@ -5415,6 +5417,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e172ce136889b21a5488cfe8601c0a2c97cff11816705e9ab91943b4778efb07"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
 
 [[package]]
 name = "signal-hook-registry"

@@ -1447,6 +1447,19 @@ A developer runs it on their own machine, like every other provider
 
 ### Security
 
+- **An input runs the rules of all it holds.** A type's rules ran where it was an argument, and
+  nowhere where it was a field, until `#[validate(nested)]` was written on it: leaving it out
+  compiled, and let in what the type refuses. An `#[input]`, a `#[config]` and an `#[expose]`d
+  entity's inputs now run them at any depth, through an `Option`, a list, a map, a pointer and a
+  tuple, and `#[validate(skip)]` is the line that says they do not. A `Box` or a `Secret`
+  around one value is held to its rules as an argument too. What would run no rule and say
+  nothing does not compile: a value written where nothing reaches it, such as an address in a
+  tuple beside a date, as a field or as an argument, and a `context`. A `schema` judges the
+  whole once every field passed, where it ran before what they hold and could read a value its
+  own rules refuse.
+  ([Validating a body](https://nestrs.dev/main/pipes/#validating-a-body))
+  **Breaking**: what a client sent and was let in is refused, `nested` is a compile error, and
+  a refusal names the field `r#type` as `type` (upgrading, step 51).
 - **A sign-in's cookie is encrypted for your app alone.** It was a token signed with the key
   that signs access tokens, under the same issuer and audience: whoever held it read the
   flow's `state` and PKCE verifier, and a verifier that skips a token's `typ`, as RFC 8725
@@ -1850,18 +1863,27 @@ A developer runs it on their own machine, like every other provider
   its `ROLLBACK TO` is retried, as after any other statement, where it was dead-lettered.
   Also fixed in 7.2.0.
 - A `#[resilient]` method, a call by hand and a request `ResilienceMiddleware` runs are not
-  sent again over a commit in doubt either, SeaORM's or our own ORM's, which only a version
-  holding a resilience policy needs: 7.2.0 has neither.
+  sent again over a commit in doubt either, SeaORM's or our own ORM's, though the policy's own
+  timeout cut the attempt as it committed: the run ends on `ResilienceError::InDoubt`, an opaque
+  `500` no fallback answers. Only a version holding a resilience policy needs it: 7.2.0 has none.
+  ([What counts as a failure](https://nestrs.dev/main/resilience/#what-counts-as-a-failure))
 - A commit in doubt is seen beneath what hides a failure's cause from a client: a
   `ServiceError::internal_because`, an `.opaque()` on HTTP or WebSocket, a `ReqwestError`. A job
   answering one was run again, and wrote twice. Also fixed on 7.x after 7.2.0, but for
   `ReqwestError`, which 7.x has not.
-- An `atomic` block on the pool whose caller is cut once its `COMMIT` was answered, while what
-  the block held runs, or that sent no statement at all, is no longer told in doubt: its job is
-  retried, where it was dead-lettered. Also fixed on 7.x after 7.2.0.
+- An `atomic` block on the pool whose `COMMIT` was answered answers it as its caller's time ends,
+  while what it held runs on: a `transactional = false` job that ends on it succeeds, where a slow
+  listener had it dead-lettered in doubt, and a safe request answers in place of a `503`. One that
+  goes on past its block, or runs a call beside it, is in doubt there: dead-lettered, or a `500`. A
+  block that sent no statement and held no work leaves nothing in doubt. Also fixed on 7.x after 7.2.0. **Breaking** for a database driver of your own: `run_unit` reads no
+  `UnhonouredError::IN_DOUBT` off a failed unit's settle, but an `UnseenCommit` its driver held
+  (upgrading, step 5).
 - A commit in doubt inside a unit on the pool files one `error` line, where the unit repeated
   the commit's own. A dead-lettered job's says `its commit was not confirmed`, where `did not
   answer in time` was untrue of a connection lost at once. Also fixed on 7.x after 7.2.0.
+- Under timeouts shorter than a dial, the pool of our own ORM fills: a dial goes on for the pool
+  one second after its caller is cut, where each caller dialled again and left nothing. What
+  refuses a dial nobody waits for is said at `warn`. SeaORM's pool is sqlx's, and is as it was.
 - What a factory opened closes before all it declared it reads, and what a listed provider
   opened before all it injects, whatever the order of `imports`: a client could find its pool
   closed.
@@ -1920,6 +1942,11 @@ A developer runs it on their own machine, like every other provider
   is answered the opaque `500`, its unit of work rolled back and the refusal
   filed at `error`, where hyper wrote a bare `500` over it on HTTP/1, hung the
   stream on HTTP/2, and the unit committed.
+  ([Fixing the status on the route](https://nestrs.dev/main/http/#fixing-the-status-on-the-route))
+- A `204`, a `205` and a `304` hold no body, whatever their route wrote. Over HTTP/2 the body went
+  out with its `Content-Length`: a client such as curl refused the stream of a `#[http_code(204)]`
+  route returning a value, though its unit of work had committed. HTTP/1 sent the body of a `205`.
+  The access line counts `0` for each. Also fixed on 7.x after 7.2.0.
   ([Fixing the status on the route](https://nestrs.dev/main/http/#fixing-the-status-on-the-route))
 - A text redacted against the chain it was built from no longer says a
   driver's sentence twice: where a `SafeLink`'s sentence goes on from its
@@ -2026,6 +2053,9 @@ A developer runs it on their own machine, like every other provider
 - A module named for a Rust keyword is spelled `r#match` and stands in `match.rs`. An
   entity over the table `match` was declared `pub mod match;`, which does not compile, and
   a generator looked for a port's `mod r#match;` in `r#match.rs`.
+- Ctrl-C on `nestrs run` leaves the shell's prompt to the command it runs, and a signal sent to
+  `nestrs` alone reaches it: on Unix the command takes the place of `nestrs`, its code included.
+- `nestrs info | head -3`, and any other command whose reader leaves, is done whole: it panicked.
 - A generator refuses to join a `mod` or an import a test build alone reads, under
   `#[cfg(test)]` or `#[cfg(all(test, …))]`, where it took it for one every build reads.
 - The architecture rules a scaffold writes say that the process's variables, never a
@@ -2086,3 +2116,5 @@ A developer runs it on their own machine, like every other provider
 - `EphemeralDatabase` never drops a database whose test still runs, where a test past five
   minutes lost its own to the next one that opened; what a killed run left still goes then.
   ([Booting on a throwaway database](https://nestrs.dev/main/testing/#booting-on-a-throwaway-database))
+- A `#[config]` its `schema(function = "…")` refuses names its namespace,
+  `<PREFIX>_HTTP__*`, where the boot error named a variable `__ALL__` nothing reads.

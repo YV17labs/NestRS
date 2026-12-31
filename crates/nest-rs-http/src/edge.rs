@@ -419,7 +419,7 @@ impl<E: Endpoint> Endpoint for EdgeEndpoint<E> {
             span,
             log,
             outcome,
-            resp,
+            response_body::without_content(resp),
             &self.drain,
         ))
     }

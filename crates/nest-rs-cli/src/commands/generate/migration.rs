@@ -18,6 +18,7 @@ use super::cargo::{Dep, OUTBOX, SCHEDULE_CLAIMS, ensure_workspace_deps, migratio
 use super::draft::{self, Answers};
 use super::squash::squash;
 use super::support::{finish, list_dir};
+use super::taken_back::take_back;
 use crate::column::{ModelColumns, Table, read_model, table_name};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
@@ -28,7 +29,8 @@ use crate::scaffold::{Renderer, Scaffold, Transform, ensure_decl, rel};
 use crate::templates::{migration, workspace};
 
 pub(crate) struct MigrationOptions {
-    pub name: String,
+    /// None where the list is only checked.
+    pub name: Option<String>,
     pub path: Option<PathBuf>,
     pub dry_run: bool,
     pub answers: Answers,
@@ -36,6 +38,15 @@ pub(crate) struct MigrationOptions {
     pub empty: bool,
     /// Write one file in place of them all.
     pub squash: bool,
+    /// Take back the one of that name, and each one after it.
+    pub remove: bool,
+}
+
+impl MigrationOptions {
+    /// Whether it asks nothing of a list of SQL files alone.
+    fn is_plain(&self) -> bool {
+        !self.empty && !self.squash && !self.remove && self.answers.are_none()
+    }
 }
 
 /// The prefix of the framework's tables and of the names `g migration`
@@ -213,20 +224,33 @@ pub(crate) fn run(opts: MigrationOptions) -> CliResult<()> {
     let ctx = Context::detect(&resolve_start(opts.path.clone()))?;
     let ws = ctx.workspace.ok_or(CliError::NotNestrsWorkspace)?;
 
-    crate::naming::validate_feature_name(&opts.name).map_err(CliError::InvalidFeatureName)?;
-    let names = Names::parse(&opts.name);
+    let name = opts.name.as_deref();
+    if let Some(name) = name
+        && !opts.remove
+    {
+        crate::naming::validate_feature_name(name).map_err(CliError::InvalidFeatureName)?;
+    }
     let lib = ws.migrations_lib();
     let source = read_if_exists(&lib)?.unwrap_or_default();
     let shown = lib.trim_prefix(&ws.root);
-    if let Some(list) = MigrationList::read(&source, shown)? {
-        return in_sql(&ws, &list, &names.snake, &opts);
-    }
-    if opts.empty || opts.squash || !opts.answers.are_none() {
-        return Err(CliError::NoMigrationList {
-            path: shown.to_path_buf(),
-        });
-    }
-    let subject = crate::naming::migration_subject(&opts.name);
+    let list = MigrationList::read(&source, shown)?;
+    let name = match (name, list) {
+        (None, Some(_)) => return draft::check(&ws),
+        // Said as it was typed: it may be dated.
+        (Some(name), Some(list)) if opts.remove => {
+            return take_back(&ws, &list, name, opts.dry_run);
+        }
+        (Some(name), Some(list)) => {
+            return in_sql(&ws, &list, &Names::parse(name).snake, &opts);
+        }
+        (Some(name), None) if opts.is_plain() => name,
+        (_, None) => {
+            return Err(CliError::NoMigrationList {
+                path: shown.to_path_buf(),
+            });
+        }
+    };
+    let (names, subject) = (Names::parse(name), crate::naming::migration_subject(name));
     match framework_named(&names.snake, &subject.snake)? {
         Some(framework) => register(&ws, framework, opts.dry_run),
         None => generate(&ws, &names, &subject, opts.dry_run),
@@ -252,6 +276,7 @@ fn in_sql(
         return Err(CliError::MigrationExists {
             name: name.to_owned(),
             path: path.trim_prefix(&ws.root).to_path_buf(),
+            or: format!(", or take that one back: nestrs g migration {name} --remove"),
         });
     }
     match opts.empty {
@@ -287,6 +312,7 @@ fn generate(ws: &NestrsWorkspace, names: &Names, subject: &Names, dry_run: bool)
         None => CliError::MigrationExists {
             name: names.snake.clone(),
             path: repeated.path,
+            or: String::new(),
         },
     };
     let stem = queue_migration(&mut s, ws, names, body, &mut deps, refuse)?;

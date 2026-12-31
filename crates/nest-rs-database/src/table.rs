@@ -459,7 +459,7 @@ fn one_collation<'v>(
             sql.push(joint);
             sql.column(*name);
             if member.sql() == SqlType::Text {
-                sql.push("::pg_catalog.text COLLATE pg_catalog.\"default\"");
+                sql.push(" COLLATE pg_catalog.\"default\"");
             }
             joint = ", ";
         }
@@ -552,7 +552,7 @@ fn each(select: Subquery, row: Row, sql: &mut Sql) {
 /// Write whether `held`, which may be null where `nullable`, is one of the values `select` answers:
 /// what it is of a list of them, the nulls of which are none.
 pub(crate) fn among(mut held: Expr, nullable: bool, select: Subquery, sql: &mut Sql) {
-    if nullable && sql.locks() {
+    if nullable && sql.locks() && !sql.is_of_a_group() {
         // Joined to nothing, an `ANY` reads every value for each row, past what the server hashes.
         sql.push("NOT ");
         return sql.negated(|sql| outside(held, select, sql));
@@ -617,14 +617,15 @@ fn grouped(keys: &[Expr], mut groups: Criteria, sql: &mut Sql) {
         write(key.clone(), sql);
         joint = ", ";
     }
-    sql.groups();
-    let mut joint = " HAVING ";
-    for condition in mem::take(&mut groups.conditions) {
-        sql.push(joint);
-        condition.write(sql);
-        joint = " AND ";
-    }
-    groups.write_order(keys.iter().cloned(), sql, write);
+    sql.groups(|sql| {
+        let mut joint = " HAVING ";
+        for condition in mem::take(&mut groups.conditions) {
+            sql.push(joint);
+            condition.write(sql);
+            joint = " AND ";
+        }
+        groups.write_order(keys.iter().cloned(), sql, write);
+    });
 }
 
 /// Bring in `joins`, keep to the rows that `filter` reaches and `asked` asks for, and that hold in
@@ -1626,6 +1627,7 @@ fn found(
 fn tally(sql: &mut Sql) {
     sql.push(") SELECT pg_catalog.count(*), pg_catalog.count(*) FILTER (WHERE NOT nestrs_kept)");
     sql.push(" FROM nestrs_left");
+    sql.tallied();
     sql.answers(SqlType::BigInt);
     sql.answers(SqlType::BigInt);
 }

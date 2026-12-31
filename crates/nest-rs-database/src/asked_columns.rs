@@ -1,6 +1,6 @@
 //! [`AskedColumns`] — which columns a statement asks of the rows it reads.
 
-use std::mem;
+use std::{iter, mem};
 
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
@@ -15,11 +15,19 @@ use crate::subquery::Subquery;
 #[derive(Default)]
 pub struct AskedColumns {
     asked: Vec<(&'static EntityInfo, Vec<ColumnName>)>,
-    /// The entities whose rows what is said now stands among, the nearest last, and whether these are
-    /// everyone's.
-    around: Vec<(&'static EntityInfo, bool)>,
+    /// The rows what is said now stands among, the nearest last.
+    around: Vec<Around>,
     /// Whether what is said now is asked of everyone's rows, which tells no caller of theirs.
     everyones: bool,
+}
+
+/// The rows of an entity that what is said stands among.
+#[derive(Clone, Copy)]
+struct Around {
+    entity: &'static EntityInfo,
+    everyones: bool,
+    /// Whether they are read beside the row it is said of, which a lock reads apart.
+    joined: bool,
 }
 
 impl AskedColumns {
@@ -88,8 +96,11 @@ impl AskedColumns {
         asks: impl FnOnce(&mut Self),
     ) {
         let (around, everyones) = (self.around.len(), self.everyones);
-        let joined = joined.into_iter().map(|entity| (entity, everyones));
-        self.around.extend(joined);
+        self.around.extend(joined.into_iter().map(|entity| Around {
+            entity,
+            everyones,
+            joined: true,
+        }));
         asks(self);
         self.around.truncate(around);
     }
@@ -101,7 +112,11 @@ impl AskedColumns {
         asks: impl FnOnce(&mut Self),
     ) {
         let around = mem::replace(&mut self.everyones, everyones);
-        self.around.push((entity, everyones));
+        self.around.push(Around {
+            entity,
+            everyones,
+            joined: false,
+        });
         asks(self);
         self.around.pop();
         self.everyones = around;
@@ -131,19 +146,22 @@ impl AskedColumns {
     }
 
     /// And those that `text`, SQL an app wrote, names by hand: each word of it that is one's name,
-    /// whatever its case and between quotes or not, of the nearest row that has one, as SQL reads it.
+    /// whatever its case and between quotes or not, of the nearest row that has one, as SQL reads it,
+    /// and of each joined to that one or nearer.
     pub(crate) fn named(&mut self, text: &str) {
         for word in words(text) {
-            let found = self.around.iter().rev().find_map(|(entity, everyones)| {
-                let mut columns = entity.columns.iter().map(|column| column.name);
-                Some((
-                    *entity,
-                    *everyones,
-                    columns.find(|name| name.reads_as(word))?,
-                ))
-            });
-            if let Some((entity, false, column)) = found {
-                self.add_of_caller(entity, column);
+            for place in (0..self.around.len()).rev() {
+                let around = self.around[place];
+                let mut columns = around.entity.columns.iter().map(|column| column.name);
+                let Some(column) = columns.find(|name| name.reads_as(word)) else {
+                    continue;
+                };
+                if !around.everyones {
+                    self.add_of_caller(around.entity, column);
+                }
+                if !around.joined {
+                    break;
+                }
             }
         }
     }
@@ -162,7 +180,36 @@ impl AskedColumns {
     }
 }
 
-/// Each word of `text`, SQL an app wrote.
+/// Each name in `text`, SQL an app wrote: what stands between single quotes holds none, nor is one the
+/// type a `::` turns a value into.
 pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|letter: char| letter.is_ascii() && !letter.is_ascii_alphanumeric() && letter != '_')
+    let mut rest = text;
+    iter::from_fn(move || {
+        loop {
+            if let Some(quoted) = rest.strip_prefix('\'') {
+                rest = quoted.split_once('\'').map_or("", |(_, after)| after);
+            } else if let Some(typed) = rest.strip_prefix("::") {
+                let typed = typed.trim_start();
+                rest = name(typed).map_or(typed, |(_, after)| after);
+            } else if let Some((name, after)) = name(rest) {
+                rest = after;
+                return Some(name);
+            } else {
+                let mut letters = rest.chars();
+                letters.next()?;
+                rest = letters.as_str();
+            }
+        }
+    })
+}
+
+/// The name `text` starts with, out of its quotes, and what follows it.
+fn name(text: &str) -> Option<(&str, &str)> {
+    if let Some(quoted) = text.strip_prefix('"') {
+        return quoted.split_once('"');
+    }
+    let starts = |letter: char| letter == '_' || letter.is_ascii_alphabetic() || !letter.is_ascii();
+    let end = text.find(|letter| !starts(letter) && !letter.is_ascii_digit());
+    let named = text.starts_with(starts);
+    named.then(|| text.split_at(end.unwrap_or(text.len())))
 }

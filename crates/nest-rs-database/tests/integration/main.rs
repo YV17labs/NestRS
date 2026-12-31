@@ -31,6 +31,7 @@ mod order;
 mod outbox;
 mod pool;
 mod postgres_peer;
+mod queue;
 mod reference;
 mod relation;
 mod resilience;

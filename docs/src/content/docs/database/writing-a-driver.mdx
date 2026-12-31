@@ -142,29 +142,34 @@ cuts a `COMMIT`:
 let task = TaskContext::capture(Continuation::Commit).carry(async move {
     let settled = nest_rs_core::panic::contain(async move {
         let (outcome, held) = lazy.answer(ok).await;
-        // The edge may have stopped listening; the settle goes on regardless.
-        let _unheard = answer.send(classify(outcome, ok, transport, observe_conflicts));
+        let in_doubt = matches!(outcome, FinalizeOutcome::InDoubt);
+        // The caller may have stopped listening; the settle goes on regardless.
+        let _unheard = answer.send((read(outcome), in_doubt));
         held.run().await;
     })
     .await;
     // …
 });
 let finished = settles.spawn(task);
-Box::pin(told(ok, transport, net, deadline, answered, async move {
-    drop(finished.await);
-}))
+Box::pin(told(ok, transport, net, deadline, answered, finished))
 ```
 
 What your binding owes:
 
 - **Settle on the outcome you are handed.** `Settlement::Unhonoured` turns a
-  success you could not keep into the edge's failure; a failure stands unless
-  you answer it `UnhonouredError::IN_DOUBT`.
+  success you could not keep into the edge's failure; a failure stands,
+  whatever you answer.
+- **Hold an `UnseenCommit` for each commit a caller waits for**, a unit's or a
+  block's, from its `COMMIT` sent: `answered()` once it was made or refused,
+  `lost()` once nothing will say. Dropped before either, its caller was cut, and
+  the port tells the unit, and each policy's attempt around it, that they are in doubt.
 - **Answer within `settle_net`.** Past it with no answer to a commit, or on an
   error that does not say it was refused, answer `UnhonouredError::IN_DOUBT`: the commit may have landed, so the unit is never
   retried.
-- **Wait for the held work until the unit's deadline**, then answer and let it
-  run on: a slow listener never fails a committed unit.
+- **Wait for the held work with `wait_for_held_work`**, a unit's and a block's:
+  it ends as their caller's time does and lets that work run on, so a slow
+  listener never fails a committed unit. A caller that goes on once its time is
+  over is in doubt.
 - **Fail closed on an escaped handle.** `settle` is called once the body and its
   executor are dropped, so a handle still alive was carried off by a spawned
   task: answer `Settlement::Unhonoured` on a success.
@@ -220,8 +225,8 @@ A block owes, worst first when it is missing:
 4. Nothing is sent before the block's first statement.
 5. A block on a pool unit commits on your settle task, which then runs what it
    held. A commit nothing confirmed is `AtomicError::Database` with
-   `UnhonouredError::IN_DOUBT` in its chain, and the unit answers the same when it
-   fails before it saw that commit confirmed.
+   `UnhonouredError::IN_DOUBT` in its chain, and one its caller stopped waiting for
+   is an `UnseenCommit` dropped.
 
 `crates/nest-rs-seaorm/src/savepoint.rs` and `turn.rs` are the reference shape.
 

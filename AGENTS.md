@@ -91,8 +91,8 @@ mounts the repository at `/workspaces/nestrs`. An agent on the host runs
 `docker exec -w <checkout> nestrs-dev-1 sh -c '<command>'`: `<checkout>` is the
 tree under test, `/workspaces/nestrs` or a worktree kept under
 `.claude/worktrees/` so the mount reaches it, and `sh -c` keeps the `PATH` a
-login shell resets. Each checkout builds into its own `target/` (`testing.md`);
-scratch goes to the container's `/tmp`, removed once read.
+login shell resets. Each checkout builds into its own target directory
+(`testing.md`); scratch goes to the container's `/tmp`, removed once read.
 
 ## How we work
 

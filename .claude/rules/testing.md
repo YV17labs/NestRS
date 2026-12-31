@@ -252,12 +252,16 @@ one Postgres, one Redis and one store. Isolation is declared, never hoped for.
   `target/scaffold-check` and serialize on its `scaffold.lock`; per-test target
   directories are not the fix, each would rebuild the tree. Two builds writing
   one directory show as a linker error on an unrelated crate.
-- **Each checkout builds into its own `target/`**, cargo's default, so a
-  worktree's build leaves with the worktree; no environment sets a
-  `CARGO_TARGET_DIR` checkouts share. Sharing one, cargo reuses the other
-  checkout's test binaries, whose `CARGO_MANIFEST_DIR` still points there, so
-  every test reading the tree reads the wrong one. `cargo clean -p <crate>`
-  recovers.
+- **Each checkout builds into its own target directory, and the container's
+  stay in the container**, so a Linux build never mixes with the host's and
+  leaves with the container. On the host it is cargo's default, `target/`. In
+  the container the main checkout's is `/home/vscode/target`, which
+  `compose/base.yml` sets as `CARGO_TARGET_DIR`; a worktree sets its own before
+  its first build, `export CARGO_TARGET_DIR=/home/vscode/target-<worktree>`, as
+  `/feature` does, and removes it with the worktree. Sharing one, cargo reuses
+  the other checkout's test binaries, whose `CARGO_MANIFEST_DIR` still points
+  there, so every test reading the tree reads the wrong one. `cargo clean -p
+  <crate>` recovers.
 - **trybuild and doctests compile the sources on disk when they run**: a file
   edited during a run voids it. Re-run rather than read its failures.
 

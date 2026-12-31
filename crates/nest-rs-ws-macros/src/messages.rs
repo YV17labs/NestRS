@@ -513,7 +513,8 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                     },
                 };
                 // The decoded payload, before a pipe runs over it.
-                let validated = validate_argument(&quote!(::nest_rs_ws), &quote!(&__deser));
+                let validated =
+                    validate_argument(&quote!(::nest_rs_ws), &deser_ty, &quote!(&__deser));
                 quote! {
                     let __deser: #deser_ty = match ::nest_rs_ws::__private::decode_payload::<#deser_ty>(#event, &__data) {
                         ::core::result::Result::Ok(__p) => __p,

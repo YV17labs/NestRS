@@ -18,15 +18,16 @@
   `{"1": {...}}`; validator's own `Display` still writes `_tmp_validator[1].name`
   in a log line. A set's or a map's failing item is said under an index no
   client can map back to what it sent (a map's key is lost).
-- **Our side** — `validation_details` reads the key as a list only when it is the
-  sole entry and holds a `List`, and answers by position
-  (`crates/nest-rs-pipes/src/validate.rs`, `UNNAMED_LIST`). The shape, and the
+- **Our side** — `said` reads the key as a list only when it is the sole entry and
+  holds a `List` (`UNNAMED_LIST`, `crates/nest-rs-core/src/rules.rs`, whose walks
+  write it), for `validation_details` and for a config's boot error alike, which
+  answer by position. The shape, and the
   set's and map's index as a limit, are on
   `docs/src/content/docs/pipes/index.mdx`.
 - **Canary** — `nest-rs-pipes`' unit test
   `validate::tests::upstream_validator_still_files_a_list_validated_as_a_value_under_a_made_up_key`.
 - **Upstream** — not filed.
-- **When fixed** — delete `UNNAMED_LIST` and `unnamed_list`; the list tests in
+- **When fixed** — delete `UNNAMED_LIST` and `Said::Items`; the list tests in
   `validate.rs` then pin the position-keyed shape on validator's own value. Under
   an hour.
 - **Ticket** —

@@ -494,11 +494,11 @@ fn pipe_binding(job_ty: &Type) -> (Type, TokenStream2) {
             ::nest_rs_queue::JobError::abort(__msg).with_details(__e.problem().__recorded_errors())
         }
     };
-    let validated = validate_argument(&quote!(::nest_rs_queue), &quote!(&__deser));
     let (deser_ty, job) = match piped_input(job_ty) {
         Some(input) => (input, quote!(<#job_ty>::apply(__deser).map_err(#box_err)?)),
         None => (job_ty.clone(), quote!(__deser)),
     };
+    let validated = validate_argument(&quote!(::nest_rs_queue), &deser_ty, &quote!(&__deser));
     (
         deser_ty,
         quote! {

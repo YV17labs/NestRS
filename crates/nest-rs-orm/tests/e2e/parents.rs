@@ -14,12 +14,12 @@ use crate::press::{
 
 /// A row of each table points to rows of its own org alone.
 const ONE_TENANT: &str = "NOT EXISTS (
-    SELECT FROM post p JOIN \"user\" u ON u.id = p.author_id WHERE u.org_id <> p.org_id)
+    SELECT FROM press.post p JOIN press.user u ON u.id = p.author_id WHERE u.org_id <> p.org_id)
  AND NOT EXISTS (
-    SELECT FROM comment c JOIN post p ON p.id = c.post_id JOIN \"user\" u ON u.id = c.by_id
+    SELECT FROM press.comment c JOIN press.post p ON p.id = c.post_id JOIN press.user u ON u.id = c.by_id
     WHERE p.org_id <> c.org_id OR u.org_id <> c.org_id)
  AND NOT EXISTS (
-    SELECT FROM attachment a JOIN post p ON p.id = a.post_id JOIN \"user\" u ON u.id = a.sent_by
+    SELECT FROM press.attachment a JOIN press.post p ON p.id = a.post_id JOIN press.user u ON u.id = a.sent_by
     WHERE p.org_id <> u.org_id)";
 
 impl Lab {
@@ -27,17 +27,18 @@ impl Lab {
     async fn press_holds(&mut self) -> [i64; 4] {
         assert!(self.is(ONE_TENANT).await, "a row points to another org's");
         let held = self.rows::<(i64, i64, i64, i64)>(
-            "SELECT (SELECT count(*) FROM org), (SELECT count(*) FROM \"user\"), \
-             (SELECT count(*) FROM post), (SELECT count(*) FROM comment)",
+            "SELECT (SELECT count(*) FROM press.org), (SELECT count(*) FROM press.user), \
+             (SELECT count(*) FROM press.post), (SELECT count(*) FROM press.comment)",
         );
         let (orgs, users, posts, comments) = held.await[0];
         [orgs, users, posts, comments]
     }
 
-    /// In SQL: this binary holds another `Post`, whose relations `soft_delete` would walk too.
+    /// In SQL: `soft_delete` goes on to each entity linked that points to a post, and one of another
+    /// test has no table here.
     pub(crate) async fn delete_post(&mut self, id: Uuid) {
         self.execute(&format!(
-            "UPDATE post SET deleted_at = now() WHERE id = '{id}'"
+            "UPDATE press.post SET deleted_at = now() WHERE id = '{id}'"
         ))
         .await;
     }
@@ -75,7 +76,7 @@ async fn a_row_comes_with_its_parents_in_one_tenant() {
     // Those a definition reads are those its row points to.
     assert!(
         lab.is(
-            "NOT EXISTS (SELECT FROM comment c JOIN \"user\" u ON u.id = c.by_id \
+            "NOT EXISTS (SELECT FROM press.comment c JOIN press.user u ON u.id = c.by_id \
                 WHERE NOT starts_with(c.body, u.name))"
         )
         .await
@@ -125,9 +126,9 @@ async fn a_parent_is_given_or_found_by_its_key_or_made_as_told() {
     assert_eq!(
         refused.await.expect("each is refused"),
         [
-            "`author_id` points to no live row of `user`",
-            "`post_id` points to no live row of `post`",
-            "`org_id` points to no live row of `org`",
+            "`author_id` points to no live row of `press.user`",
+            "`post_id` points to no live row of `press.post`",
+            "`org_id` points to no live row of `press.org`",
         ]
     );
 }
@@ -447,7 +448,7 @@ impl RoomFactory {
 async fn a_tenant_may_be_of_a_tenant() {
     let mut lab = Lab::holding(press()).await;
     lab.execute(
-        "CREATE TABLE site (id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES org);
+        "CREATE TABLE site (id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES press.org);
          CREATE TABLE room (id uuid PRIMARY KEY, site_id uuid NOT NULL REFERENCES site)",
     )
     .await;
@@ -460,5 +461,5 @@ async fn a_tenant_may_be_of_a_tenant() {
         Ok(())
     });
     made.await.expect("they are made");
-    assert!(lab.is("(SELECT count(*) FROM org) = 2").await);
+    assert!(lab.is("(SELECT count(*) FROM press.org) = 2").await);
 }

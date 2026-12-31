@@ -58,7 +58,9 @@ async fn a_factory_makes_the_rows_its_definition_says() {
     let one = one.expect("a label");
     assert_eq!(one.color, None);
     assert!(one.slug.ends_with("-1000000"), "{}", one.slug);
-    let held = lab.rows::<(i64,)>("SELECT id FROM label ORDER BY id").await;
+    let held = lab
+        .rows::<(i64,)>("SELECT id FROM press.label ORDER BY id")
+        .await;
     let made = labels.iter().chain([&one]).map(|label| (label.id,));
     assert_eq!(held, made.collect::<Vec<_>>());
 }
@@ -81,7 +83,7 @@ async fn a_row_refused_is_told_by_its_place_and_none_is_kept() {
         matches!(refused, RepoError::UniqueViolation(_)),
         "{refused:?}"
     );
-    assert!(lab.is("NOT EXISTS (SELECT FROM label)").await);
+    assert!(lab.is("NOT EXISTS (SELECT FROM press.label)").await);
 
     let none = lab.made(LabelFactory::new().insert_many(0)).await;
     assert!(none.expect("nothing to make").is_empty());

@@ -438,9 +438,9 @@ fn piped_args(sig: &Signature) -> Vec<PipedArg> {
 }
 
 /// Each decoded argument `args` binds, held to the rules of every value it carries
-/// and refused as a field error: every typed argument but a borrow (the
-/// `Context`, a provider) and the names `skip`. On the wrapper's signature a
-/// pipe's argument is still its wire value.
+/// and refused as a field error naming the type the schema gives it: every typed
+/// argument but a borrow (the `Context`, a provider) and the names `skip`. On the
+/// wrapper's signature a pipe's argument is still its wire value.
 fn validate_args<'a>(
     args: impl IntoIterator<Item = &'a FnArg>,
     skip: &[&Ident],
@@ -457,7 +457,7 @@ fn validate_args<'a>(
             let ident = &pi.ident;
             let check = validate_argument(&quote!(::nest_rs_graphql), &pt.ty, &quote!(&#ident));
             Some(quote! {
-                #check.map_err(::nest_rs_graphql::__private::FieldFailure::from)?;
+                #check.map_err(::nest_rs_graphql::__private::refused_argument(&#ident))?;
             })
         })
         .collect()

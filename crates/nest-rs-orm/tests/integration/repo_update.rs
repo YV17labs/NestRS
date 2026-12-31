@@ -9,7 +9,7 @@ use nest_rs_orm::__private::{Repo, RepoError, RepoUpdate, RepoUpdateMany, Set, u
 use nest_rs_orm_macros::expression;
 use nest_rs_testing::LogCapture;
 
-use crate::blog::{Author, Failed, For, Post, PostStatus, ability};
+use crate::blog::{Author, Failed, For, Post, PostStatus, PostTag, Tag, ability};
 use crate::unserved;
 
 /// One of org 7, `rules` being those of its people.
@@ -265,7 +265,7 @@ fn refusals(statement: &Statement) -> Vec<&'static str> {
 #[tokio::test]
 async fn a_write_of_many_goes_by_no_filter_left_out() {
     type Asked = fn(Option<Condition<Author>>) -> Condition<Post>;
-    let ways: [(&str, Asked); 15] = [
+    let ways: [(&str, Asked); 20] = [
         ("one of", |named| {
             let authors = Repo::<Author>::scoped(Read).filter(named);
             Post::author_id.is_in(authors.select(Author::id))
@@ -323,8 +323,30 @@ async fn a_write_of_many_goes_by_no_filter_left_out() {
                 Repo::<Post>::scoped(Read).select(Post::author.filter(named).select(Author::id));
             Post::author_id.is_in(ids)
         }),
+        ("what is linked", |named| {
+            let named = named.map(|_| Condition::<Tag>::always());
+            Post::tags.filter(named).exists()
+        }),
+        ("the links", |named| {
+            let named = named.map(|_| Condition::<PostTag>::always());
+            !Post::tags.filter(named).has(Tag::name.eq("a"))
+        }),
+        ("how many links", |named| {
+            let named = named.map(|_| Condition::<Tag>::always());
+            Post::tags.filter(named).limit(2).count().eq(0)
+        }),
+        ("one of what is linked", |named| {
+            let named = named.map(|_| Condition::<Tag>::always());
+            let tags = Repo::<Tag>::scoped(Read).of(Post::tags.filter(named), 1);
+            Post::id.is_in(tags.select(Tag::id))
+        }),
+        ("one of what links reach", |named| {
+            let named = named.map(|_| Condition::<PostTag>::always());
+            let tags = Repo::<Tag>::scoped(Read).of(Post::tags.filter(named), 1);
+            Post::id.is_in(tags.select(Tag::id))
+        }),
     ];
-    let own = || of_seven(|rules| rules.tenant(7).can(Manage, (Post, Author)));
+    let own = || of_seven(|rules| rules.tenant(7).can(Manage, (Post, Author, Tag, PostTag)));
     for (said, asked) in ways {
         for (named, left_out) in [(None, true), (Some(Condition::always()), false)] {
             let asked = || asked(named.clone());

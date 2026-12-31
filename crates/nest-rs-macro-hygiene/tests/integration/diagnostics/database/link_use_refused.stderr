@@ -1,0 +1,145 @@
+error[E0277]: a `nest_rs::database::__private::BelongsToMany<Tag, PostTag>` is asked nothing of `Comment`
+  --> tests/integration/diagnostics/database/link_use_refused.rs:44:35
+   |
+44 |     posts().filter(Post::tags.has(Comment::id.eq(1)));
+   |                               --- ^^^^^^^^^^^^^^^^^ of another entity
+   |                               |
+   |                               required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::AskedBy<Comment, _>` is not implemented for `nest_rs::database::__private::BelongsToMany<Tag, PostTag>`
+   = note: what is asked of a relation goes by the entity it reaches, or by the link of a `BelongsToMany`
+help: `nest_rs::database::__private::BelongsToMany<T, L>` implements trait `nest_rs::database::__private::AskedBy<X, By>`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_kind.rs
+   |
+   | impl<T: Entity, L: Entity> AskedBy<T, ByRow> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<T, nest_rs::database::__private::ByRow>`
+...
+   | impl<T: Entity, L: Entity> AskedBy<L, ByLink> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<L, nest_rs::database::__private::ByLink>`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::has`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind> Relation<E, K> {
+...
+   |     pub fn has<X, By>(&self, condition: Condition<X>) -> Condition<E>
+   |     where
+   |         K: AskedBy<X, By>,
+   |            ^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K>::has`
+
+error[E0277]: a `nest_rs::database::__private::BelongsToMany<Tag, PostTag>` is asked nothing of `Post`
+  --> tests/integration/diagnostics/database/link_use_refused.rs:45:29
+   |
+45 |     posts().with(Post::tags.filter(Post::title.eq("a")));
+   |                             ^^^^^^ of another entity
+   |
+   = help: the trait `nest_rs::database::__private::AskedBy<Post, _>` is not implemented for `nest_rs::database::__private::BelongsToMany<Tag, PostTag>`
+   = note: what is asked of a relation goes by the entity it reaches, or by the link of a `BelongsToMany`
+help: `nest_rs::database::__private::BelongsToMany<T, L>` implements trait `nest_rs::database::__private::AskedBy<X, By>`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_kind.rs
+   |
+   | impl<T: Entity, L: Entity> AskedBy<T, ByRow> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<T, nest_rs::database::__private::ByRow>`
+...
+   | impl<T: Entity, L: Entity> AskedBy<L, ByLink> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<L, nest_rs::database::__private::ByLink>`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>::filter`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
+...
+   |     pub fn filter<X, By>(mut self, condition: impl RowCondition<X>) -> Self
+   |     where
+   |         K: AskedBy<X, By>,
+   |            ^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K, R>::filter`
+
+error[E0277]: a `nest_rs::database::__private::BelongsToMany<Tag, PostTag>` is asked nothing of `Comment`
+  --> tests/integration/diagnostics/database/link_use_refused.rs:46:38
+   |
+46 |     posts().with(Post::tags.order_by(Comment::id.asc()));
+   |                             -------- ^^^^^^^^^^^^^^^^^ of another entity
+   |                             |
+   |                             required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::AskedBy<Comment, _>` is not implemented for `nest_rs::database::__private::BelongsToMany<Tag, PostTag>`
+   = note: what is asked of a relation goes by the entity it reaches, or by the link of a `BelongsToMany`
+help: `nest_rs::database::__private::BelongsToMany<T, L>` implements trait `nest_rs::database::__private::AskedBy<X, By>`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation_kind.rs
+   |
+   | impl<T: Entity, L: Entity> AskedBy<T, ByRow> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<T, nest_rs::database::__private::ByRow>`
+...
+   | impl<T: Entity, L: Entity> AskedBy<L, ByLink> for BelongsToMany<T, L> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nest_rs::database::__private::AskedBy<L, nest_rs::database::__private::ByLink>`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>::order_by`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
+...
+   |     pub fn order_by<X, By, N: NullsSaid>(mut self, order: OrderBy<X, N>) -> Self
+   |     where
+   |         K: ToMany + AskedBy<X, By>,
+   |                     ^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K, R>::order_by`
+
+error[E0277]: a `nest_rs::database::__private::BelongsToMany<Tag, PostTag>` reaches several rows, and `select` reads a value off one
+  --> tests/integration/diagnostics/database/link_use_refused.rs:47:29
+   |
+47 |     posts().with(Post::tags.select(Tag::name));
+   |                             ^^^^^^ reaches several rows
+   |
+   = help: the trait `nest_rs::database::__private::ToOne` is not implemented for `nest_rs::database::__private::BelongsToMany<Tag, PostTag>`
+   = note: what they add up to is a value, `.count()` or `.aggregate(Post::votes.max())`; the first of them in an order is a `HasOne`, which says it where it is declared, `#[relation(order_by = Post::created_at.desc())]`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::select`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind> Relation<E, K> {
+...
+   |     pub fn select<V>(&self, one: V) -> Expression<E, Option<<V::Value as ColumnType>::Scalar>>
+   |     where
+   |         K: ToOne,
+   |            ^^^^^ required by this bound in `Relation::<E, K>::select`
+
+error[E0277]: a `nest_rs::database::__private::Expression<nest_rs::database::__private::Rows<Tag>, nest_rs::database::__private::OfRows<i64>>` is no value of `nest_rs::database::__private::Rows<PostTag>`
+  --> tests/integration/diagnostics/database/link_use_refused.rs:48:39
+   |
+48 |     posts().with(Post::tags.aggregate(Tag::score.max()));
+   |                             --------- ^^^^^^^^^^^^^^^^ no value of `nest_rs::database::__private::Rows<PostTag>`
+   |                             |
+   |                             required by a bound introduced by this call
+   |
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
+help: the trait `Selectable<Rows<PostTag>>` is not implemented for `nest_rs::database::__private::Expression<nest_rs::database::__private::Rows<Tag>, nest_rs::database::__private::OfRows<i64>>`
+      but trait `Selectable<Rows<Tag>>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   |
+   | impl<E, T: ColumnType> Selectable<E> for Expression<E, T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Tag`, found `PostTag`
+note: required by a bound in `nest_rs::database::__private::Relation::<E, K>::aggregate`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<E, K: RelationKind> Relation<E, K> {
+...
+   |     pub fn aggregate<A>(&self, one: A) -> Expression<E, A::Value>
+...
+   |         A: Selectable<Rows<K::Found>, Value: ColumnType>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Relation::<E, K>::aggregate`
+
+error[E0277]: a `nest_rs::database::__private::Column<PostTag, i64>` adds nothing to rows of `Tag`
+  --> tests/integration/diagnostics/database/link_use_refused.rs:49:29
+   |
+49 |     posts().with(Post::tags.with(PostTag::position));
+   |                             ^^^^ adds nothing here
+   |
+   = help: the trait `nest_rs::database::__private::Adds<Tag>` is not implemented for `nest_rs::database::__private::Column<PostTag, i64>`
+   = note: `with` takes a relation `Tag` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among
+   = note: required for `nest_rs::database::__private::Column<PostTag, i64>` to implement `nest_rs::database::__private::Lengthens<Tag, Tag>`
+
+error[E0277]: a `nest_rs::database::__private::Subject<Comment>` adds nothing to rows of `Tag`
+  --> tests/integration/diagnostics/database/link_use_refused.rs:50:29
+   |
+50 |     posts().with(Post::tags.with(Comment));
+   |                             ^^^^ adds nothing here
+   |
+   = help: the trait `nest_rs::database::__private::Adds<Tag>` is not implemented for `nest_rs::database::__private::Subject<Comment>`
+   = note: `with` takes a relation `Tag` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among
+   = note: required for `nest_rs::database::__private::Subject<Comment>` to implement `nest_rs::database::__private::Lengthens<Tag, Tag>`

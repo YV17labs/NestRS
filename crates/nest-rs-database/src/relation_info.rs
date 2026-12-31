@@ -32,8 +32,19 @@ pub struct InverseInfo {
     pub to: usize,
     /// Whether one row does at most, no order saying which.
     pub one: bool,
+    /// What each of them points to beside, where they link rows of it to one of this.
+    pub link: Option<LinkInfo>,
     /// What it asks of them more.
     pub declared: fn() -> Option<&'static Declared>,
+}
+
+/// What a link to a row points to beside it.
+#[derive(Debug)]
+pub struct LinkInfo {
+    /// The column it does by.
+    pub key: ColumnName,
+    /// The entity it is one of.
+    pub target: fn() -> &'static EntityInfo,
 }
 
 impl RelationInfo {

@@ -689,7 +689,11 @@ impl Join {
             ..
         } = &self.related;
         let entity = target();
-        sql.push(" LEFT JOIN ");
+        sql.push(if self.related.needed {
+            " JOIN "
+        } else {
+            " LEFT JOIN "
+        });
         sql.called(&texts(entity).table, self.row);
         sql.push(" ON ");
         if !entity.is_unique(&[*far]) {
@@ -909,7 +913,7 @@ pub(crate) fn valued(mut related: Related, sql: &mut Sql) {
         target,
         many,
         mut asked,
-        test: _,
+        ..
     } = related;
     let (entity, points, bounded) = (target(), sql.row(), asked.counts_off());
     let several = !many && !bounded && !entity.is_unique(&[far]);

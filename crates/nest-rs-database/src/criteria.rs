@@ -1,6 +1,7 @@
 //! [`Criteria`] — what a caller asks of the rows a statement finds.
 
 use std::borrow::Cow;
+use std::mem;
 
 use crate::asked_columns::AskedColumns;
 use crate::changeset::Changeset;
@@ -138,13 +139,54 @@ impl Criteria {
 
     /// The rows in `order`, those it leaves equal in the orders after it, then by the key.
     pub fn order_by<E, N: NullsSaid>(&mut self, order: OrderBy<E, N>) {
-        self.orders.push(order.into());
+        self.ordered(order.into());
+    }
+
+    pub(crate) fn ordered(&mut self, order: Order) {
+        self.orders.push(order);
     }
 
     /// The rows that `relation` reaches from the one whose key is `parent` too, in the order it says
     /// them where no other is said.
     pub fn of<P: Entity, K: RelationKind>(&mut self, relation: Relation<P, K>, parent: P::Key) {
-        let mut related = relation.related();
+        let keyed = keyed::<P>(parent).node;
+        let (mut found, reached) = relation.halves();
+        let Some(mut reached) = reached else {
+            return self.reached_from(P::info, keyed, found);
+        };
+        if found.asked.counts_off() {
+            let stands = Node::Related(Box::new(reached.clone()));
+            found.asked.conditions.push(stands);
+        }
+        // The row read here is the one that a link of that row points to.
+        let (near, link) = (reached.far, (found.target, reached.near));
+        let mut links = Self::new();
+        links.reached_from(P::info, keyed, found);
+        for mut order in mem::take(&mut links.closing) {
+            order.by = match order.by {
+                Expr::Related(value) if value.goes_as(&reached) => value.asked.only(),
+                by => {
+                    let mut asked = links.clone();
+                    asked.one();
+                    Related::one(near, link, asked).value(by)
+                }
+            };
+            self.closing.push(order);
+        }
+        self.left_out |= links.left_out || reached.asked.left_out;
+        self.conditions.append(&mut reached.asked.conditions);
+        self.conditions
+            .push(Node::Related(Box::new(Related::one(near, link, links))));
+    }
+
+    /// The rows that `related` reaches from the one of `entity` that is `keyed` too, in the order it says
+    /// them where no other is said.
+    fn reached_from(
+        &mut self,
+        entity: fn() -> &'static EntityInfo,
+        keyed: Node,
+        mut related: Related,
+    ) {
         let asked = &mut related.asked;
         self.left_out |= asked.left_out;
         self.closing.extend(asked.orders.iter().cloned());
@@ -152,8 +194,8 @@ impl Criteria {
             self.conditions.append(&mut asked.conditions);
         }
         self.conditions.push(Node::ReachedFrom(Box::new(Origin {
-            entity: P::info,
-            keyed: keyed::<P>(parent).node,
+            entity,
+            keyed,
             related,
         })));
     }
@@ -367,6 +409,19 @@ impl Criteria {
         self.chosen = false;
     }
 
+    /// Whether it asks nothing of the rows but values.
+    pub(crate) fn is_bare(&self) -> bool {
+        self.conditions.is_empty() && !self.is_ordered()
+    }
+
+    /// The one value it answers.
+    pub(crate) fn only(mut self) -> Expr {
+        match self.members.pop() {
+            Some(Member::Value(by, _)) => by,
+            _ => Expr::Value(Value::Null(SqlType::Bool)),
+        }
+    }
+
     /// The same rows, whose order is asked where they are counted off alone.
     pub(crate) fn unordered(&mut self) {
         if !self.counts_off() {
@@ -396,7 +451,10 @@ impl Criteria {
     /// Whether it is of the rows one key finds, told from those of another: they are counted off, or
     /// a value beside each is computed, which may be one of them all.
     pub(crate) fn is_of_each_key(&self) -> bool {
-        let computed = |member: &Member| matches!(member, Member::Value(by, _) if by.can_fail());
+        let computed = |member: &Member| match member {
+            Member::Value(by, _) => by.can_fail(),
+            Member::Related(related) => related.needed && related.asked.is_of_each_key(),
+        };
         self.counts_off() || self.members.iter().any(computed)
     }
 

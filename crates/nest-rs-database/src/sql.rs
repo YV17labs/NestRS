@@ -367,7 +367,9 @@ impl Sql {
 
     /// The row that `related` reaches from the one read here, where it is joined to it.
     pub(crate) fn joining(&self, related: &Related) -> Option<Row> {
-        let same = |join: &&Join| join.near == self.row && join.related == *related;
+        // One that is needed meets what is asked of it: a value of it asks no more.
+        let same = |by: &Related| by == related || by.needed && related.goes_as(by);
+        let same = |join: &&Join| join.near == self.row && same(&join.related);
         self.joined.iter().find(same).map(|join| join.row)
     }
 

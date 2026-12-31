@@ -173,6 +173,8 @@ mod reference;
 #[cfg(feature = "postgres")]
 mod relation;
 #[cfg(feature = "postgres")]
+mod relation_criteria;
+#[cfg(feature = "postgres")]
 mod relation_info;
 #[cfg(feature = "postgres")]
 mod relation_kind;
@@ -321,14 +323,18 @@ pub mod __private {
         read_as::ReadAs,
         reference::Reference,
         relation::{Finds, FoundBy, OfSelect, Relation, found, pointed, pointing, target},
-        relation_info::{InverseInfo, RelationInfo},
-        relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany, ToOne},
+        relation_criteria::RelationCriteria,
+        relation_info::{InverseInfo, LinkInfo, RelationInfo},
+        relation_kind::{
+            AskedBy, BelongsTo, BelongsToMany, ByLink, ByRow, HasMany, HasOne, RelationKind,
+            ToMany, ToOne,
+        },
         row_condition::RowCondition,
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_lock::{IfHeld, RowLock},
         row_reader::RowReader,
-        row_with::{Adds, Lengthens, RowWith},
+        row_with::{Adds, Lengthens, LengthensRelated, RowWith},
         rows::{Extreme, Rows, Summed},
         selectable::{Aggregated, Answered, Groupable, Grouped, Selectable},
         settable::{Granted, InGroup, Inserting, Kept, OfRows, Settable, Whose},

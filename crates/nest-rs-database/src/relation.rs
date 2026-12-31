@@ -8,19 +8,20 @@ use crate::asked_columns::AskedColumns;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
-use crate::criteria::Criteria;
+use crate::criteria::{Criteria, Member};
 use crate::declared::Declared;
 use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::expression::{Expr, Expression};
 use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
-use crate::relation_kind::{RelationKind, ToMany, ToOne};
+use crate::relation_criteria::RelationCriteria;
+use crate::relation_kind::{AskedBy, RelationKind, ToMany, ToOne};
 use crate::row_condition::RowCondition;
 use crate::row_count::RowCount;
-use crate::row_with::Lengthens;
+use crate::row_with::LengthensRelated;
 use crate::rows::Rows;
 use crate::selectable::Selectable;
-use crate::value::{ColumnType, Listed, Value};
+use crate::value::{ColumnType, Listed, SqlType, Value};
 
 /// A key a column holding a `T` finds.
 #[diagnostic::on_unimplemented(
@@ -62,9 +63,9 @@ where
     pointing::<K>()
 }
 
-/// What `K` reaches, by a column of its own that [`pointed`] or [`found`] checks.
+/// What `K` finds, by a column of its own that [`pointed`] or [`found`] checks.
 pub const fn pointing<K: RelationKind>() -> fn() -> &'static EntityInfo {
-    <K::To as Entity>::info
+    <K::Found as Entity>::info
 }
 
 /// The column `to` of what `K` points to, once its key, a column of type `T`, is known to find it.
@@ -77,8 +78,8 @@ where
     to.name
 }
 
-/// The column `key` of what points here through `K`, once it is known to find a row by an `N`.
-pub const fn found<K: RelationKind, N, F: ColumnType>(key: Column<K::To, F>) -> ColumnName
+/// The column `key` of the rows `K` finds, once it is known to find a row by an `N`.
+pub const fn found<K: RelationKind, N, F: ColumnType>(key: Column<K::Found, F>) -> ColumnName
 where
     F::Scalar: Finds<N>,
 {
@@ -94,10 +95,10 @@ pub struct Relation<E, K: RelationKind, R = <K as RelationKind>::To> {
     near: ColumnName,
     /// What a row of `E` holds in it.
     held: fn(&E) -> Value,
-    /// The one it goes by of the entity it reaches: its key, where none is said.
+    /// The one it goes by of the rows it finds: their key, where none is said.
     far: Option<ColumnName>,
     declared: Option<&'static Declared>,
-    asked: Criteria,
+    asked: RelationCriteria,
     /// What each of its rows is read as, where one adds it to its own.
     read: ReadAs<R>,
     of: PhantomData<fn() -> (E, K)>,
@@ -105,12 +106,14 @@ pub struct Relation<E, K: RelationKind, R = <K as RelationKind>::To> {
 
 impl<E, K: RelationKind> Relation<E, K> {
     /// The one through the columns `near`, which `held` reads off a row, and `far`, of whose rows
-    /// `declared` asks more: `#[entity]` alone writes it, having checked them.
+    /// `declared` asks more, and `link`, by which one that is a link points to the row it reaches:
+    /// `#[entity]` alone writes it, having checked them.
     #[doc(hidden)]
     pub const fn __nestrs_named(
         near: &'static str,
         held: fn(&E) -> Value,
         far: Option<ColumnName>,
+        link: Option<ColumnName>,
         declared: Option<&'static Declared>,
     ) -> Self {
         Self {
@@ -118,7 +121,7 @@ impl<E, K: RelationKind> Relation<E, K> {
             held,
             far,
             declared,
-            asked: Criteria::new(),
+            asked: RelationCriteria::new(link),
             read: ReadAs::new(<K::To as Entity>::read),
             of: PhantomData,
         }
@@ -139,12 +142,15 @@ impl<E, K: RelationKind> Relation<E, K> {
     /// A rule asks it of rows whosever they are, and, where it bars what it finds, under a denial
     /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it. One that
     /// chooses its rows is refused in a rule, since deleting the row it chose would choose another.
-    pub fn has(&self, condition: Condition<K::To>) -> Condition<E> {
+    pub fn has<X, By>(&self, condition: Condition<X>) -> Condition<E>
+    where
+        K: AskedBy<X, By>,
+    {
         let mut related = self.clone().related();
         if related.asked.counts_off() {
-            related.test = Some(condition.node);
+            related.test = Some(self.asked.node::<K, X, By>(condition));
         } else {
-            related.asked.filter(condition);
+            related = self.clone().filter(condition).related();
             related.asked.unordered();
         }
         Condition::new(Node::Related(Box::new(related)))
@@ -197,7 +203,9 @@ impl<E, K: RelationKind> Relation<E, K> {
     }
 
     /// What the rows it reaches from each of `E` add up to, as [`count`](Self::count) says which: one
-    /// aggregate, which answers what one of a select of them does, `None` for the sum of no row.
+    /// aggregate, which answers what one of a select of them does, `None` for the sum of no row. A
+    /// [`BelongsToMany`](crate::relation_kind::BelongsToMany) adds up its links, and a value of the rows they
+    /// reach by the links' own relation, `Post::tags.aggregate(PostTag::tag.select(Tag::votes).max())`.
     ///
     /// ```
     /// use nest_rs_database::__private::{BelongsTo, Decimal, HasMany};
@@ -229,7 +237,7 @@ impl<E, K: RelationKind> Relation<E, K> {
     pub fn aggregate<A>(&self, one: A) -> Expression<E, A::Value>
     where
         K: ToMany,
-        A: Selectable<Rows<K::To>, Value: ColumnType>,
+        A: Selectable<Rows<K::Found>, Value: ColumnType>,
     {
         let mut related = self.clone().related();
         one.chosen(&mut related.asked);
@@ -298,18 +306,21 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     /// Of the rows it reaches, those that meet `condition` too; `None` for all of them, but where a
     /// write of many finds its rows by it, which is refused. A row left with none stays: a select
     /// drops it where it asks [`exists`](Self::exists).
-    pub fn filter(mut self, condition: impl RowCondition<K::To>) -> Self {
-        self.asked.filter_if(condition.condition());
+    pub fn filter<X, By>(mut self, condition: impl RowCondition<X>) -> Self
+    where
+        K: AskedBy<X, By>,
+    {
+        self.asked.filter_if::<K, X, By>(condition.condition());
         self
     }
 
     /// Its rows in `order`, those it leaves equal in the orders after it, then in the one its
     /// declaration says, then by the key.
-    pub fn order_by<N: NullsSaid>(mut self, order: OrderBy<K::To, N>) -> Self
+    pub fn order_by<X, By, N: NullsSaid>(mut self, order: OrderBy<X, N>) -> Self
     where
-        K: ToMany,
+        K: ToMany + AskedBy<X, By>,
     {
-        self.asked.order_by(order);
+        self.asked.order_by::<K, X, By, N>(order);
         self
     }
 
@@ -318,7 +329,7 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     where
         K: ToMany,
     {
-        self.asked.limit(limit.rows());
+        self.asked.found.limit(limit.rows());
         self
     }
 
@@ -327,14 +338,18 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     where
         K: ToMany,
     {
-        self.asked.offset(offset.rows());
+        self.asked.found.offset(offset.rows());
         self
     }
 
-    /// Each of its rows, and beside it what `member` adds to it: a relation of theirs, or a value
-    /// computed over those reached from one row of `E`.
-    pub fn with<M: Lengthens<K::To, R>>(mut self, member: M) -> Relation<E, K, M::Row> {
-        let read = member.lengthen(self.read, &mut self.asked);
+    /// Each of its rows, and beside it what `member` adds to it: a relation of theirs, a value
+    /// computed over those reached from one row of `E`, or, by the entity's own name, the link to it of a
+    /// `BelongsToMany`.
+    pub fn with<M, By>(mut self, member: M) -> Relation<E, K, M::Row>
+    where
+        M: LengthensRelated<K, R, By>,
+    {
+        let read = member.lengthen(self.read, self.asked.of_reached());
         Relation {
             near: self.near,
             held: self.held,
@@ -354,33 +369,69 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     /// What it asks for, and how each of its rows is read.
     pub(crate) fn parted(self) -> (Related, ReadAs<R>) {
         let read = self.read.clone();
-        (self.related(), read)
+        let (mut found, reached) = self.halves();
+        if let Some(mut reached) = reached {
+            reached.needed = true;
+            found.asked.members.push(Member::Related(Box::new(reached)));
+        }
+        (found, read)
     }
 
-    /// What it goes by, and all it asks of the rows it reaches: what its declaration does, then what
-    /// its use does.
+    /// What it goes by, and all it asks of the rows it finds, of which a link stands where the row it points
+    /// to does.
     pub(crate) fn related(self) -> Related {
-        let mut asked = Criteria::new();
+        let (mut found, reached) = self.halves();
+        if let Some(reached) = reached {
+            found
+                .asked
+                .conditions
+                .push(Node::Related(Box::new(reached)));
+        }
+        found
+    }
+
+    /// All it asks: what its declaration does, then what its use does.
+    fn asking(&self) -> RelationCriteria {
+        let mut asked = RelationCriteria::new(self.asked.link);
         if let Some(declared) = self.declared {
             declared.ask(&mut asked);
         }
-        let first = !K::MANY && asked.is_ordered();
-        asked.at_use(self.asked);
+        let first = !K::MANY && asked.found.is_ordered();
+        asked.at_use(self.asked.clone());
         if first {
-            asked.one();
+            asked.found.one();
         }
-        Related {
-            near: self.near,
-            far: self.far.unwrap_or_else(|| {
-                let target = <K::To as Entity>::info();
-                target.columns[target.key[0]].name
-            }),
-            target: <K::To as Entity>::info,
-            many: K::MANY,
-            asked,
-            test: None,
-        }
+        asked
     }
+
+    /// What it goes by, and what it asks of the rows it finds. Beside it the same of the row each of these
+    /// points to, where they are links.
+    pub(crate) fn halves(self) -> (Related, Option<Related>) {
+        let RelationCriteria {
+            found,
+            link,
+            reached,
+        } = self.asking();
+        let found = Related {
+            near: self.near,
+            far: self.far.unwrap_or_else(key_of::<K::To>),
+            target: <K::Found as Entity>::info,
+            many: K::MANY,
+            asked: found,
+            test: None,
+            needed: false,
+        };
+        (
+            found,
+            link.map(|link| Related::linked::<K::To>(link, reached)),
+        )
+    }
+}
+
+/// The column a row of `E` is found by.
+fn key_of<E: Entity>() -> ColumnName {
+    let entity = E::info();
+    entity.columns[entity.key[0]].name
 }
 
 /// The rows of another entity that hold what a row does, and what is asked of them.
@@ -396,6 +447,8 @@ pub struct Related {
     pub(crate) asked: Criteria,
     /// What is asked of those a bound of `asked` chose.
     pub(crate) test: Option<Node>,
+    /// Whether a row that reaches none is left out, where it is read beside it.
+    pub(crate) needed: bool,
 }
 
 /// One row, and the rows a relation reaches from it.
@@ -415,6 +468,42 @@ impl PartialEq for Origin {
 }
 
 impl Related {
+    /// The row of `T` that a link points to by `link`, and what is `asked` of it.
+    pub(crate) fn linked<T: Entity>(link: ColumnName, asked: Criteria) -> Self {
+        Self::one(link, (T::info, key_of::<T>()), asked)
+    }
+
+    /// The row that holds in `far` what the one it is beside does in `near`, and what is `asked` of it.
+    pub(crate) fn one(
+        near: ColumnName,
+        (target, far): (fn() -> &'static EntityInfo, ColumnName),
+        asked: Criteria,
+    ) -> Self {
+        Self {
+            near,
+            far,
+            target,
+            many: false,
+            asked,
+            test: None,
+            needed: false,
+        }
+    }
+
+    /// What `by` is of the row it reaches.
+    pub(crate) fn value(mut self, by: Expr) -> Expr {
+        // Read into nothing: an order goes by it.
+        self.asked.members = vec![Member::Value(by, SqlType::Bool)];
+        self.asked.chosen = true;
+        Expr::Related(Box::new(self))
+    }
+
+    /// Whether it goes to the row `other` does, and asks nothing of it but values.
+    pub(crate) fn goes_as(&self, other: &Self) -> bool {
+        let to = |one: &Self| (one.near, one.far, one.many, (one.target)().id);
+        to(self) == to(other) && self.asked.is_bare() && self.test.is_none()
+    }
+
     /// The value it asks of the rows it reaches.
     fn valued<E, T>(mut self) -> Expression<E, T> {
         self.asked.unordered();
@@ -431,6 +520,7 @@ impl Related {
             many: _,
             asked,
             test,
+            needed: _,
         } = self;
         let target = target();
         columns.add(entity, *near);
@@ -446,10 +536,11 @@ impl Related {
     /// computes the rest before it asks who may read it.
     pub(crate) fn is_apart(&self) -> bool {
         let computed = |column: &ColumnInfo| !column.stored;
-        self.many
+        let apart = self.many
             || self.asked.is_ordered()
             || self.asked.is_of_each_key()
-            || (self.target)().columns.iter().any(computed)
+            || (self.target)().columns.iter().any(computed);
+        apart && !self.needed
     }
 
     /// Whether asking them of a row may fail.
@@ -475,8 +566,9 @@ impl PartialEq for Related {
             many,
             asked,
             test,
+            needed,
         } = other;
-        let by = (self.near, self.far, self.many) == (*near, *far, *many)
+        let by = (self.near, self.far, self.many, self.needed) == (*near, *far, *many, *needed)
             && (self.target)().id == target().id;
         by && self.asked == *asked && self.test == *test
     }

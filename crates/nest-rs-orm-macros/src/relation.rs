@@ -9,8 +9,9 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::ParseStream;
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned as _;
-use syn::{Expr, Field, Fields, ItemStruct, Token, Type, Visibility};
+use syn::{Expr, Field, Fields, ItemStruct, Token, Type, Visibility, token};
 
 use crate::entity::{Column, place, quiet, stays, taken};
 
@@ -28,6 +29,7 @@ pub(crate) enum Kind {
     BelongsTo,
     HasMany,
     HasOne,
+    BelongsToMany,
 }
 
 impl Kind {
@@ -37,6 +39,7 @@ impl Kind {
             (Self::BelongsTo, "BelongsTo"),
             (Self::HasMany, "HasMany"),
             (Self::HasOne, "HasOne"),
+            (Self::BelongsToMany, "BelongsToMany"),
         ];
         let mut kinds = kinds.into_iter();
         kinds.find_map(|(kind, word)| Some((kind, nth_generic_type(ungrouped_type(ty), word, 0)?)))
@@ -46,7 +49,7 @@ impl Kind {
     fn may_be_none(self) -> &'static str {
         match self {
             Self::BelongsTo => "its key says that it may point to no row, by being an `Option`",
-            Self::HasMany => "it answers an empty list where there is none",
+            Self::HasMany | Self::BelongsToMany => "it answers an empty list where there is none",
             Self::HasOne => "it answers `None` where there is none",
         }
     }
@@ -88,10 +91,31 @@ fn column_name(input: ParseStream<'_>, argument: &str, example: &str) -> syn::Re
     })
 }
 
+/// The two columns `input` names between parentheses, as those of a link.
+fn two_columns(input: ParseStream<'_>) -> syn::Result<Vec<Ident>> {
+    let (within, at) = (
+        input.fork().parse::<TokenStream>().unwrap_or_default(),
+        input.span(),
+    );
+    let names;
+    syn::parenthesized!(names in input);
+    let names = Punctuated::<Ident, Token![,]>::parse_terminated_with(&names, Ident::parse_any);
+    let names: Vec<Ident> = names.into_iter().flatten().collect();
+    if !matches!(&*names, [near, far] if near != far) {
+        let at = within.into_iter().next().map_or(at, |first| first.span());
+        let takes = takes_value("relation", Some("key"), "the two columns of a link");
+        let why =
+            format!("{takes}, the one that points here first — write `key = (post_id, tag_id)`");
+        return Err(syn::Error::new(at, why));
+    }
+    Ok(names)
+}
+
 /// What `#[relation(…)]` says, each argument where it is written.
 #[derive(Default)]
 pub(crate) struct Arguments {
-    pub(crate) key: Option<Ident>,
+    /// One column, or the two of a link.
+    pub(crate) key: Vec<Ident>,
     pub(crate) to: Option<Ident>,
     pub(crate) filter: Option<(Span, Expr)>,
     pub(crate) order_by: Option<(Span, Expr)>,
@@ -108,13 +132,20 @@ impl Arguments {
                     let at = arg.ident().span();
                     match arg.key() {
                         key @ ("key" | "to") => {
-                            let (example, of) = match key {
-                                "key" => ("author_id", &mut said.key),
-                                _ => ("code", &mut said.to),
-                            };
-                            let name = column_name(arg.value()?, key, example);
+                            let (input, by) = (arg.value()?, key == "key");
+                            if by && input.peek(token::Paren) {
+                                let names = two_columns(input);
+                                named &= names.is_ok();
+                                said.key = names?;
+                                return Ok(());
+                            }
+                            let name =
+                                column_name(input, key, if by { "author_id" } else { "code" });
                             named &= name.is_ok();
-                            *of = Some(name?);
+                            match by {
+                                true => said.key = vec![name?],
+                                false => said.to = Some(name?),
+                            }
                         }
                         "filter" => said.filter = Some((at, arg.expr()?)),
                         "order_by" => said.order_by = Some((at, arg.expr()?)),
@@ -215,6 +246,21 @@ impl Relation {
         // One that was not read is refused already, and names no column to look for.
         let said = Arguments::read(&mut field, refusals)?;
         let (_, target) = Kind::of(&field.ty)?;
+        let pair = kind == Kind::BelongsToMany;
+        if let Some(key) = said.key.first().filter(|_| pair != (said.key.len() == 2)) {
+            let why = match pair {
+                true => {
+                    "goes by the two columns of its link, the one that points here first — write \
+                         `key = (post_id, tag_id)`"
+                }
+                false => "goes by one column — write `key = author_id`",
+            };
+            refusals.push(syn::Error::new(
+                key.span(),
+                format!("relation `{name}` {why}"),
+            ));
+            return None;
+        }
         let (key, named, info) = match kind {
             Kind::BelongsTo => {
                 let (key, named, info) = pointing(&field, target, said, of, before, refusals)?;
@@ -276,7 +322,7 @@ fn pointing(
         );
         refusals.push(syn::Error::new(at, why));
     }
-    let key = said.key;
+    let key = said.key.into_iter().next();
     let key = key.unwrap_or_else(|| format_ident!("{name}_id", span = ident.span()));
     let key = of.place(&key, &name, "key", refusals)?;
     columns[key].found_by(&format!("relation `{name}`"), ident.span(), refusals);
@@ -322,7 +368,8 @@ fn pointing(
         _ => quote!(OnDelete::Restrict),
     };
     let near = columns[key].near(at);
-    let named = quote_spanned!(at=> #near, #to, ::core::option::Option::None);
+    let none = quote_spanned!(at=> ::core::option::Option::None);
+    let named = quote_spanned!(at=> #near, #to, #none, #none);
     let info = quote!(::nest_rs_database::__private::RelationInfo {
         key: ::nest_rs_database::__private::place(FIELDS, #key),
         target: #points,

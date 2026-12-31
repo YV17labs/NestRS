@@ -29,6 +29,7 @@ mod ended;
 mod lab;
 mod migrations;
 mod relation;
+mod relation_criteria;
 mod relay;
 mod repo_aggregate;
 mod repo_chunks;

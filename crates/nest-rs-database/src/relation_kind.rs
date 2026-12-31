@@ -16,14 +16,20 @@ pub struct HasOne<T>(PhantomData<fn() -> T>);
 /// The field of an entity to a row of which rows of `T` point.
 pub struct HasMany<T>(PhantomData<fn() -> T>);
 
+/// The field of an entity to the rows of `T` that it is linked to, each by a row of `L`, which points to
+/// one of either.
+pub struct BelongsToMany<T, L>(PhantomData<fn() -> (T, L)>);
+
 /// What the field of a relation is.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no relation",
-    note = "the field of a relation is a `BelongsTo` of the entity it points to, or a `HasMany` or a `HasOne` of the one that points here"
+    note = "the field of a relation is a `BelongsTo` of the entity it points to, a `HasMany` or a `HasOne` of the one that points here, or a `BelongsToMany` of one that a third links to it"
 )]
 pub trait RelationKind: 'static {
     /// The entity it reaches.
     type To: Entity;
+    /// The one whose rows it finds: the same, or the link to it.
+    type Found: Entity;
     /// What it adds to a row, each it reaches being read as an `R`.
     type Added<R: Send + 'static>: Send + 'static;
     /// Whether it reaches as many rows as there are.
@@ -37,6 +43,7 @@ macro_rules! kinds {
     ($($kind:ident $many:literal $added:ident $reads:ident),+) => {$(
         impl<T: Entity> RelationKind for $kind<T> {
             type To = T;
+            type Found = T;
             type Added<R: Send + 'static> = $added<R>;
             const MANY: bool = $many;
 
@@ -49,6 +56,18 @@ macro_rules! kinds {
 
 kinds!(BelongsTo false Option one, HasOne false Option one, HasMany true Vec many);
 
+impl<T: Entity, L: Entity> RelationKind for BelongsToMany<T, L> {
+    type To = T;
+    type Found = L;
+    type Added<R: Send + 'static> = Vec<R>;
+    const MANY: bool = true;
+
+    fn added<R: Send + 'static>(read: ReadAs<R>) -> ReadAs<Vec<R>> {
+        let linked = ReadAs::built(move |row| row.linked::<L, R>(&read));
+        ReadAs::built(move |row| row.many(&linked))
+    }
+}
+
 /// A relation to many rows, which an order and a bound are said of.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is one row, never a list",
@@ -58,6 +77,8 @@ kinds!(BelongsTo false Option one, HasOne false Option one, HasMany true Vec man
 pub trait ToMany: RelationKind {}
 
 impl<T: Entity> ToMany for HasMany<T> {}
+
+impl<T: Entity, L: Entity> ToMany for BelongsToMany<T, L> {}
 
 /// A relation to one row at most, which a value is read off.
 #[diagnostic::on_unimplemented(
@@ -70,3 +91,41 @@ pub trait ToOne: RelationKind {}
 impl<T: Entity> ToOne for BelongsTo<T> {}
 
 impl<T: Entity> ToOne for HasOne<T> {}
+
+/// What a relation is asked goes by the rows it reaches.
+pub struct ByRow;
+
+/// What a relation is asked goes by the links to the rows it reaches.
+pub struct ByLink;
+
+/// What a relation is asked goes by an `X`: the entity it reaches, or the link to it. `By` says which, and
+/// is never written.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` is asked nothing of `{X}`",
+    label = "of another entity",
+    note = "what is asked of a relation goes by the entity it reaches, or by the link of a `BelongsToMany`"
+)]
+pub trait AskedBy<X, By>: RelationKind {
+    /// Whether it is the link.
+    const LINK: bool;
+}
+
+impl<T: Entity> AskedBy<T, ByRow> for BelongsTo<T> {
+    const LINK: bool = false;
+}
+
+impl<T: Entity> AskedBy<T, ByRow> for HasOne<T> {
+    const LINK: bool = false;
+}
+
+impl<T: Entity> AskedBy<T, ByRow> for HasMany<T> {
+    const LINK: bool = false;
+}
+
+impl<T: Entity, L: Entity> AskedBy<T, ByRow> for BelongsToMany<T, L> {
+    const LINK: bool = false;
+}
+
+impl<T: Entity, L: Entity> AskedBy<L, ByLink> for BelongsToMany<T, L> {
+    const LINK: bool = true;
+}

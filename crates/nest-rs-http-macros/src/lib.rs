@@ -87,9 +87,10 @@ pub fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
 /// carry no schema unless `#[api(response = T)]` names one. The request's
 /// parameters and body, unlike its answer, are read off the extractor's
 /// spelling — `Json<T>`, `Form<T>`, `Query<T>`, `Header<T>`, `Path<…>`,
-/// `Multipart`, bare or inside `Piped` — so one behind an alias or a renamed
-/// import still extracts but is left out of the document; an extractor
-/// reading a body of its own type documents it by that type.
+/// `Multipart`, bare or inside `Piped` or a `Result` — so one behind an alias
+/// or a renamed import still extracts but is left out of the document; an
+/// extractor reading a body of its own type documents it by that type. Two
+/// parameters reading the body do not compile.
 ///
 /// # Expands to
 ///

@@ -1145,6 +1145,7 @@
               }
             }
           },
+          "description": "`file` is sent last, after every other field.",
           "required": true
         },
         "responses": {

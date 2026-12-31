@@ -1,5 +1,6 @@
 //! [`Fake`] — what a factory makes up of a row.
 
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr};
 use std::ops::RangeInclusive;
 use std::time::{Duration, SystemTime};
@@ -14,6 +15,7 @@ use ::fake::faker::lorem::en::{Sentence, Sentences, Word};
 use ::fake::faker::name::en::{FirstName, LastName};
 use ::fake::rand::rngs::ChaCha8Rng;
 use ::fake::rand::{Rng as _, RngExt as _, SeedableRng as _};
+use aws_lc_rs::digest::{SHA256, digest};
 use nest_rs_database::__private::{Date, Decimal, LocalDateTime, Time, Timestamp};
 use uuid::{Builder, Uuid};
 
@@ -22,7 +24,8 @@ use super::row_seed::RowSeed;
 /// Values made up for one row, the same ones each time the same test or the same seeder makes it.
 ///
 /// No two rows of one test, nor of one command, have the same `email`, `user_name` or `slug`: each ends
-/// by the number of its row, after the name of its seeder in one, `jane.doe.posts.0@example.com`.
+/// by the number of its row, after the name of its seeder in one, `jane.doe.posts.0@example.com`: one of
+/// more than 32 letters is cut, and ends by a digest of it whole.
 /// Nothing made up reaches anyone: a mail goes to `example.com`, a telephone is of the range kept for
 /// fiction, an address of those kept for documentation. A range that goes down is its start alone.
 ///
@@ -37,6 +40,9 @@ pub struct Fake {
 
 /// How many letters of a mail's address stand before its `@` at most (RFC 5321, 4.5.3.1.1).
 const LONGEST: usize = 64;
+
+/// How many of them the name of a seeder takes, which leaves room for the row's number.
+const LONGEST_SEEDER: usize = 32;
 
 /// The three ranges kept for documentation (RFC 5737).
 const NETWORKS: [[u8; 3]; 3] = [[192, 0, 2], [198, 51, 100], [203, 0, 113]];
@@ -248,7 +254,7 @@ impl Fake {
     fn marked(&self, words: &[String], between: char) -> String {
         let mark = match self.seeder {
             Some(seeder) => {
-                let seeder = seeder.replace('_', &between.to_string());
+                let seeder = shortened(seeder).replace('_', &between.to_string());
                 format!("{between}{seeder}{between}{}", self.serial)
             }
             None => format!("{between}{}", self.serial),
@@ -264,6 +270,19 @@ impl Fake {
         said.truncate(LONGEST.saturating_sub(mark.len()));
         said + &mark
     }
+}
+
+/// The name of a `seeder`, or the start of one that a mail does not hold and a digest of it whole.
+fn shortened(seeder: &str) -> Cow<'_, str> {
+    if seeder.is_ascii() && seeder.len() <= LONGEST_SEEDER {
+        return seeder.into();
+    }
+    let whole = digest(&SHA256, seeder.as_bytes());
+    let mut said: String = seeder.chars().filter(char::is_ascii).take(19).collect();
+    said.truncate(said.trim_end_matches('_').len());
+    said.push('_');
+    said.extend(whole.as_ref()[..6].iter().map(|byte| format!("{byte:02x}")));
+    said.into()
 }
 
 #[cfg(test)]
@@ -315,6 +334,26 @@ mod tests {
         assert!(email.ends_with(".blog.posts.7@example.com"), "{email}");
         assert!(fake.user_name().ends_with("_blog_posts_7"));
         assert!(fake.slug().ends_with("-blog-posts-7"));
+    }
+
+    #[tokio::test]
+    async fn a_long_name_of_a_seeder_is_shortened_and_still_its_own() {
+        let long = "posts_of_the_blog_that_every_one_of_the_editors_of_the_press_reads";
+        let longer = "posts_of_the_blog_that_every_one_of_the_editors_of_the_press_reads_twice";
+        let accented = "fêtes";
+        let mut held = HashSet::new();
+        for seeder in [long, longer, accented, long] {
+            let call = with_ambient(Arc::new(Seeding::of(seeder)), async { Call::on("user") });
+            let mut fake = Fake::of(&call.await.row(999_999));
+            for said in [fake.email(), fake.user_name(), fake.slug()] {
+                let letters = said.strip_suffix("@example.com").unwrap_or(&said);
+                assert!(letters.len() <= LONGEST && letters.is_ascii(), "{said}");
+                assert!(letters.ends_with("999999"), "{said}");
+                assert!(!["..", "__", "--"].iter().any(|twice| said.contains(twice)));
+                held.insert(said);
+            }
+        }
+        assert_eq!(held.len(), 3 * 3, "the same again for the same: {held:?}");
     }
 
     #[test]

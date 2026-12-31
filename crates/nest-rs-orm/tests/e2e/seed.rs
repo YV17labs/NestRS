@@ -90,6 +90,22 @@ impl Seeder for RepeatingSeeder {
 #[module(imports = [ItalyModule, PortModule], providers = [FranceSeeder, RepeatingSeeder])]
 pub(crate) struct RepeatingModule;
 
+/// Gives one key twice in a call, whatever is there.
+#[seeder]
+struct TwinsSeeder;
+
+impl Seeder for TwinsSeeder {
+    async fn seed(&self) -> anyhow::Result<()> {
+        let twins = ["Spain", "Espagne"].map(|name| country("es", name));
+        let twins = Repo::<Country>::unscoped().insert_many(twins);
+        twins.or_update(Country::code).await?;
+        Ok(())
+    }
+}
+
+#[module(providers = [TwinsSeeder])]
+struct TwinsModule;
+
 #[seeder]
 struct PanickingSeeder;
 
@@ -316,6 +332,7 @@ async fn command(module: &str, words: &[String]) -> u8 {
     match module {
         "shop" => run_seed::<ShopModule>(words, waits).await,
         "repeating" => run_seed::<RepeatingModule>(words, waits).await,
+        "twins" => run_seed::<TwinsModule>(words, waits).await,
         "panicking" => run_seed::<PanickingModule>(words, waits).await,
         "counted" => run_seed::<CountedModule>(words, waits).await,
         "numbered" => run_seed::<NumberedModule>(words, waits).await,
@@ -479,6 +496,12 @@ async fn a_seeder_that_fails_is_undone_alone_and_the_last() {
     for said in ["port opened", "port closed"] {
         assert_eq!(events(&printed, said).len(), 1, "{said}: {printed}");
     }
+
+    // No run before wrote either row, and it says itself what to write.
+    let end = last_event(&seed.run("twins", 1));
+    let error = end["error"].as_str().expect("why");
+    assert!(error.contains("give each key once"), "{error}");
+    assert_eq!(end["remedy"], Value::Null);
 
     let printed = seed.run("panicking", 1);
     assert_eq!(lab.codes().await, ["it", "fr"]);

@@ -108,11 +108,17 @@ impl http_body::Body for Capped {
                 }
                 Poll::Ready(Some(Ok(frame)))
             }
+            // Held as the cap's and the gap's failures are, which tells this body's
+            // from any other a handler reads (`crate::error::body_refusal`).
+            Poll::Ready(Some(Err(failed))) => Poll::Ready(Some(Err(io::Error::new(
+                failed.kind(),
+                BodyError::Io(failed),
+            )))),
             Poll::Pending => this
                 .gap
                 .poll_elapsed(cx)
                 .map(|()| Some(Err(this.stop(Overrun::Gap(this.gap.bound()))))),
-            ended => ended,
+            Poll::Ready(None) => Poll::Ready(None),
         }
     }
 

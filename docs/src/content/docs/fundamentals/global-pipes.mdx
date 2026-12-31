@@ -12,36 +12,44 @@ A global pipe shapes input across the whole app at once: register it in
 before anything decodes its input. It reads the raw JSON through one method,
 `transform`, which is handed the unit's context and the kind of input it holds.
 
-```rust title="crates/features/src/pipes/trim_strings.rs"
+```rust title="crates/features/src/pipes/no_nul.rs"
 use nest_rs::core::{Layer, UnitContext, injectable};
 use nest_rs::pipes::{ArgumentKind, GlobalPipe, PipeError};
 use serde_json::Value;
 
 #[injectable]
 #[derive(Layer)]
-pub struct TrimStrings;
+pub struct NoNulPipe;
 
-impl GlobalPipe for TrimStrings {
+impl GlobalPipe for NoNulPipe {
     fn transform(
         &self,
         _cx: &UnitContext<'_>,
-        argument: ArgumentKind,
+        _argument: ArgumentKind,
         input: &mut Value,
     ) -> Result<(), PipeError> {
-        if argument != ArgumentKind::Body {
-            return Ok(());
-        }
-        if let Some(fields) = input.as_object_mut() {
-            for field in fields.values_mut() {
-                if let Value::String(text) = field {
-                    *text = text.trim().to_owned();
-                }
-            }
+        if holds_nul(input) {
+            return Err(PipeError::new("a text holds U+0000"));
         }
         Ok(())
     }
 }
+
+fn holds_nul(input: &Value) -> bool {
+    match input {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, value)| name.contains('\0') || holds_nul(value)),
+        _ => false,
+    }
+}
 ```
+
+A Postgres `text` cannot hold U+0000, so the pipe refuses one at any depth, and
+it alters nothing. A global pipe reads every field, a password among them:
+rewrite a value with a [pipe on the argument](/fundamentals/pipes/) that wants it.
 
 ## Install
 
@@ -59,12 +67,12 @@ it once, and the pool registers it unless the app already does:
 
 ```rust title="apps/blog/src/module.rs"
 use nest_rs::pipes::GlobalPipes;
-use features::pipes::TrimStrings;
+use features::pipes::NoNulPipe;
 use nest_rs::core::module;
 
 #[module(
     imports = [/* … */],
-    providers = [GlobalPipes<(TrimStrings,)>],
+    providers = [GlobalPipes<(NoNulPipe,)>],
 )]
 pub struct BlogModule;
 ```

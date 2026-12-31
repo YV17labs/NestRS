@@ -253,8 +253,8 @@ where
         session_cap: SessionCap {
             sessions,
             legacy: config.legacy_session_mode,
-            max_request_body_bytes: config.max_request_body_bytes,
         },
+        max_request_body_bytes: config.max_request_body_bytes,
         service,
     })
 }
@@ -263,6 +263,8 @@ where
 /// what its operations re-install on rmcp's own tasks.
 struct SessionEndpoint<H: ServerHandler> {
     session_cap: SessionCap,
+    /// What a message is read to.
+    max_request_body_bytes: usize,
     service: StreamableHttpService<PropagatingHandler<H>, BoundedSessions>,
 }
 
@@ -293,39 +295,29 @@ struct SessionCap {
     sessions: Arc<BoundedSessions>,
     /// Off, rmcp opens no session at all.
     legacy: bool,
-    /// What the body is read to, as rmcp would.
-    max_request_body_bytes: usize,
 }
 
 impl SessionCap {
-    /// The answer refusing `req`, when it would open a session past the cap —
-    /// the body read and handed back otherwise. A principal `correlation`
-    /// names that no session could be bound to is told why instead, never to
-    /// retry.
+    /// The answer refusing `req`, whose body is `body`, when it would open a
+    /// session past the cap. A principal `correlation` names that no session
+    /// could be bound to is told why instead, never to retry.
     ///
-    /// Only a full mount reads the body, and only of a `POST` naming no session:
-    /// an `initialize` is the one message that opens a session, and a stateless
-    /// request is served at the cap. A creation racing past this check, or a
-    /// session restored from the app's store past the cap, is refused by
-    /// [`BoundedSessions`] itself, and answered [`refused`](Self::refused) too.
-    async fn refusal(&self, req: &mut Request, correlation: &Correlation) -> Option<Response> {
+    /// Only a `POST` naming no session is asked: an `initialize` is the one
+    /// message that opens a session, and a stateless request is served at the
+    /// cap. A creation racing past this check, or a session restored from the
+    /// app's store past the cap, is refused by [`BoundedSessions`] itself, and
+    /// answered [`refused`](Self::refused) too.
+    async fn refusal(
+        &self,
+        req: &Request,
+        body: &[u8],
+        correlation: &Correlation,
+    ) -> Option<Response> {
         if !self.legacy
-            || req.method() != Method::POST
             || req.headers().contains_key(HEADER_SESSION_ID)
             || !self.sessions.is_full().await
+            || !opens_a_session(body)
         {
-            return None;
-        }
-        let body = match req
-            .take_body()
-            .into_bytes_limit(self.max_request_body_bytes)
-            .await
-        {
-            Ok(body) => body,
-            Err(unread) => return Some(unread.as_response()),
-        };
-        if !opens_a_session(&body) {
-            req.set_body(body);
             return None;
         }
         if !self.sessions.binds(&Principal::of(correlation)) {
@@ -437,8 +429,17 @@ where
         // Read once: two reads would mint two ids for one operation.
         let correlation = nest_rs_core::__private::current_correlation()
             .unwrap_or_else(|| Correlation::minted(None));
-        if let Some(refused) = self.session_cap.refusal(&mut req, &correlation).await {
-            return Ok(refused);
+        if req.method() == Method::POST {
+            // Read here: rmcp answers `500` to a body its client cut.
+            let limit = self.max_request_body_bytes;
+            let body = match req.take_body().into_bytes_limit(limit).await {
+                Ok(body) => body,
+                Err(unread) => return Ok(unread.as_response()),
+            };
+            if let Some(refused) = self.session_cap.refusal(&req, &body, &correlation).await {
+                return Ok(refused);
+            }
+            req.set_body(body);
         }
 
         // Past the request's guards, so what they and its layers made ambient

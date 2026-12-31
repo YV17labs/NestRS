@@ -181,6 +181,13 @@ an unknown error's alike:
 A client reads the `code` and nothing else, whichever part answered, so an
 opaque failure is not identifiable by its shape.
 
+One failure stays the client's under `.opaque()`: the request's own body, streamed
+into a store and cut on the way, stalled, past the cap or impossible to decompress. It
+answers `400`, `408` or `413` as an extractor does, and files no line. So does an
+`anyhow` chain holding it, and an error of yours whose `to_problem` answers `None`.
+A status you write stands, and a body you read from another service is a failure of
+yours: the opaque `500`, with its line.
+
 Reach for it on a failure that is none of the caller's business. A validation
 rejection or an authorization denial is the opposite case: those exist to be
 read, and travel as themselves. The same seam reads identically on

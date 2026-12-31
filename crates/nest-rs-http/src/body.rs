@@ -367,7 +367,7 @@ impl<B: http_body::Body + Send> http_body::Body for Exclusive<B> {
 /// The data frames read so far: one frame is kept as is, several are copied
 /// once into one buffer.
 #[derive(Default)]
-struct Collected {
+pub(crate) struct Collected {
     first: Option<Bytes>,
     rest: Option<BytesMut>,
 }
@@ -381,7 +381,7 @@ impl Collected {
         }
     }
 
-    fn push(&mut self, data: Bytes) {
+    pub(crate) fn push(&mut self, data: Bytes) {
         if data.is_empty() {
             return;
         }
@@ -397,7 +397,7 @@ impl Collected {
         }
     }
 
-    fn into_bytes(self) -> Bytes {
+    pub(crate) fn into_bytes(self) -> Bytes {
         match (self.first, self.rest) {
             (_, Some(rest)) => rest.freeze(),
             (Some(first), None) => first,

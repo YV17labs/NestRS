@@ -597,6 +597,55 @@ async fn a_job_whose_type_declares_rules_is_refused_before_the_handler() {
     assert_never_quoted(&logs, "sk_live");
 }
 
+/// Signups sent at once.
+#[nest_rs_core::input]
+#[derive(Clone)]
+struct TeamSignup {
+    members: std::collections::BTreeMap<String, Signup>,
+}
+
+#[queue(name = "team-signups", job = TeamSignup)]
+struct TeamSignupsQueue;
+
+struct TeamSignupProcessor;
+
+impl nest_rs_core::ProviderResidency for TeamSignupProcessor {
+    const SINGLETON: bool = true;
+}
+
+#[processor]
+impl TeamSignupProcessor {
+    #[process(queue = TeamSignupsQueue)]
+    async fn sign_up(&self, _team: TeamSignup) -> anyhow::Result<()> {
+        panic!("a member breaks the rule of its type");
+    }
+}
+
+#[tokio::test]
+async fn a_jobs_fields_are_held_to_the_rules_of_their_types() {
+    let team = json!({ "members": { "ada": { "password": "short" } } });
+    let mut delivery = Delivery::new(
+        &BARE,
+        QueueName::new("team-signups").expect("a valid name"),
+        json!({ "v": WIRE_FORMAT_VERSION, "payload": team }),
+    );
+    let container = Container::builder().provide(TeamSignupProcessor).build();
+
+    let outcome = consume::attempt(
+        method("TeamSignupProcessor::sign_up"),
+        &mut delivery,
+        container.expect("the container builds"),
+        None,
+    )
+    .await;
+
+    let AttemptOutcome::DeadLetter(error) = outcome else {
+        panic!("a refusal repeats on every attempt, so it dead-letters: {outcome:?}");
+    };
+    let recorded = nest_rs_core::error_message(&error);
+    assert!(recorded.contains("validation failed"), "{recorded}");
+}
+
 /// A unit of work that reports it could not honour the attempt, carrying the
 /// classification a driver reaches from the database's own error.
 struct Unsettleable(nest_rs_database::UnhonouredError);

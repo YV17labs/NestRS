@@ -82,7 +82,9 @@ guard, filter or interceptor loop of its own.
 4. **Its tail and rendering arm.** The tail holds each argument it decoded
    to the rules of every value it carries — with no wrapper, through
    `nest_rs_codegen`'s one `validate_argument`, over the shapes
-   `nest-rs-pipes`' `rules` module reaches, a pipe's input checked
+   `nest-rs-core`'s `rules` module reaches, as a field of an `#[input]` or of a
+   `#[config]` is through `held_rules`, a value whose rules nothing would run
+   refused where its type is written, a pipe's input checked
    before the pipe runs — then runs the per-argument pipes, all after the
    gate: a refused caller never pays for validation, and a validation
    message is never an existence oracle; a rejection is the edge's native

@@ -172,7 +172,7 @@ pub mod __private {
     pub use crate::queue_name::is_valid_queue_name;
 
     pub use nest_rs_database;
-    pub use nest_rs_pipes::__private::{DeclaredRules, NoRules, ValidateProbe};
+    pub use nest_rs_pipes::__private::{PipeError, rules};
     pub use serde_json;
 }
 

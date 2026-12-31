@@ -374,7 +374,7 @@ fn parameters(generics: &Generics) -> HashSet<String> {
 }
 
 /// Whether `tokens` name one of `params`, at any depth.
-fn names_a_parameter(tokens: TokenStream2, params: &HashSet<String>) -> bool {
+pub(crate) fn names_a_parameter(tokens: TokenStream2, params: &HashSet<String>) -> bool {
     tokens.into_iter().any(|token| match token {
         TokenTree::Ident(ident) => params.contains(&ident.to_string()),
         TokenTree::Group(group) => names_a_parameter(group.stream(), params),

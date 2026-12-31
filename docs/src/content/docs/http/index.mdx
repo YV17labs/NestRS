@@ -462,7 +462,8 @@ async fn create_cover(&self, cover: CoverDto) -> Result<Json<Cover>> {
 ```
 
 A text field takes what an [`#[input]`](/pipes/#validating-a-body) field takes, and a form
-breaking its rules answers `400` before the file is read. The form sends the file under the
+breaking its rules answers `400` before the file is read. A list, `tags: Vec<String>`, is always
+a `400`: read that form [by hand](#reading-a-form-by-hand). The form sends the file under the
 field's name, after the texts; `Option<UploadedFile>` lets it do without.
 
 What the declaration refuses, and when:
@@ -470,7 +471,7 @@ What the declaration refuses, and when:
 | The client sends | The answer |
 |---|---|
 | no file, or a file input left empty | `400`, naming the part |
-| a file of another type than `accept`, whatever type it claims | `415`, the handler never called |
+| a file of another type than `accept`, whatever type it claims, or an empty one | `415`, the handler never called |
 | more than `max_bytes` | `413`, once the byte past it is read |
 | a part after the file | `400`, once the file is read |
 
@@ -480,13 +481,14 @@ The type is read off the file's first bytes, so a page named `cover.png` and sen
 | Kind | Types |
 |---|---|
 | Images | `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `image/heic` |
-| Audio | `audio/mpeg`, `audio/wav`, `audio/flac`, `audio/ogg`, `audio/mp4` |
+| Audio | `audio/mpeg`, `audio/wav`, `audio/flac`, `application/ogg`, `audio/mp4` |
 | Video | `video/mp4`, `video/webm`, `video/quicktime` |
 | Documents and archives | `application/pdf`, `application/zip`, `application/gzip`, `text/plain` |
 
 A text file shows as `text/plain`, CSV and JSON included, and an Office document as
-`application/zip`. HTML, XML and SVG are never taken, since a browser runs the scripts they
-carry.
+`application/zip`. A text starting with `<`, as HTML, XML and SVG do, is never taken, since a
+browser runs the scripts one carries. An MP4 holding sound alone may show as `video/mp4`: a route
+taking them accepts both types.
 
 ### Streaming the file into storage
 

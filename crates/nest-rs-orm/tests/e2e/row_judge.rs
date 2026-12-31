@@ -12,13 +12,16 @@ use nest_rs_core::__private::as_pushed;
 use nest_rs_core::{Continuation, RequestContinuation};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{DatabasePool, Entity, InstalledSavepoint};
-use nest_rs_database::atomic;
+use nest_rs_database::{TransactionPolicy, atomic};
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, Upsertion};
 use nest_rs_orm_macros::condition;
 use nest_rs_testing::LogCapture;
+use tokio::sync::Notify;
 
 use crate::BLOG;
-use crate::blog::{Author, Comment, For, NewPost, Post, PostStatus, Vote, ability, unit};
+use crate::blog::{
+    Author, Comment, For, NewPost, Post, PostStatus, Vote, ability, unit, unit_under,
+};
 use crate::lab::{Lab, run};
 use crate::repo_chunks::WAITS_FOR_A_LOCK;
 
@@ -617,6 +620,104 @@ async fn a_block_kept_takes_back_no_refusal_heard_after_what_it_read() {
         Ok(())
     });
     read.await.expect("a post");
+}
+
+async fn found() -> Result<Option<Post>, RepoError> {
+    Repo::<Post>::scoped(Update).find_by_id(110).await
+}
+
+/// The post, once its author is banned.
+async fn closes() -> Result<Post, RepoError> {
+    let author = Repo::<Author>::unscoped().update(1);
+    author.set(Author::banned, true).await?;
+    let closed = found().await?.expect("one of the org");
+    assert!(!shown(&closed), "where it was closed");
+    Ok(closed)
+}
+
+/// A read beside a block that closed a row finds it as it stood, on the pool or by a loader's batch, and
+/// shows nothing of what the block did.
+#[tokio::test]
+async fn a_read_beside_a_block_shows_no_row_the_block_closed() {
+    let lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    // By a batch of the unit, whose transaction stands open, then by one of the block inside it.
+    for in_a_block in [false, true] {
+        let answered = unit(lab.pool(), For::Caller(ability(rules)), async {
+            let work = async {
+                let closed = closes().await?;
+                let batch = RequestContinuation::capture(Continuation::Batch);
+                batch.expect("a unit runs").scope(found()).await?;
+                assert!(!shown(&closed), "in a block: {in_a_block}");
+                Ok::<_, RepoError>(closed)
+            };
+            let closed = match in_a_block {
+                true => atomic(work).await?,
+                false => work.await?,
+            };
+            assert!(!shown(&closed), "in a block: {in_a_block}, once it ended");
+            Err::<(), _>(RepoError::NotFound)
+        });
+        answered.await.expect_err("nothing is kept");
+    }
+}
+
+/// Nor does the unit it runs in, whose statements are on the pool.
+#[tokio::test]
+async fn a_unit_on_the_pool_shows_no_row_beside_the_block_that_closed_it() {
+    let lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    let person = For::Caller(ability(rules));
+    let answered = unit_under(TransactionPolicy::Pool, lab.pool(), person, async {
+        let (closed, read) = (Notify::new(), Notify::new());
+        let block = atomic(async {
+            let row = closes().await?;
+            closed.notify_one();
+            read.notified().await;
+            assert!(!shown(&row), "in the block");
+            Ok::<_, RepoError>(row)
+        });
+        let beside = async {
+            closed.notified().await;
+            let row = found().await;
+            read.notify_one();
+            row
+        };
+        let (row, beside) = tokio::join!(block, beside);
+        let (row, beside) = (row?, beside?.expect("one of the org"));
+        assert_eq!((shown(&row), shown(&beside)), (false, false));
+        Ok(())
+    });
+    answered.await.expect("the block is kept");
+}
+
+/// What is read beside a block stands, whatever becomes of the block.
+#[tokio::test]
+async fn a_row_read_beside_a_block_is_shown_though_the_block_is_undone() {
+    let lab = Lab::holding(BLOG).await;
+    let (_, rules) = BANNED[0];
+    let found = || Repo::<Post>::scoped(Read).find_by_id(110);
+    let person = For::Caller(ability(rules));
+    let answered = unit_under(TransactionPolicy::Pool, lab.pool(), person, async {
+        let (first, read) = (Notify::new(), Notify::new());
+        let undone = atomic(async {
+            found().await?;
+            first.notify_one();
+            read.notified().await;
+            Err::<(), _>(RepoError::NotFound)
+        });
+        let beside = async {
+            first.notified().await;
+            let row = found().await;
+            read.notify_one();
+            row
+        };
+        let (undone, row) = tokio::join!(undone, beside);
+        undone.expect_err("it is undone");
+        assert!(shown(&row?.expect("one they may read")));
+        Ok(())
+    });
+    answered.await.expect("a post");
 }
 
 /// A unit keeps 65,536 of them past the statement that read them, one of a block too, and each of those

@@ -13,7 +13,8 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 `stored_row.rs`; `nest-rs-database/src/`: `wire_type.rs`, `wire_id.rs`, `wire_scalar.rs`):
 
 - `ExposedPost` holds the fields marked `#[expose]` and no other. A column a migration adds is out of
-  it until someone marks it.
+  it until someone marks it, but a field goes out whole: a member added to an exposed `#[column_group]`,
+  or to the struct of an exposed `Json<T>`, goes out at once.
 - A stored row serializes nowhere, is read from no body, publishes no schema and is no GraphQL type,
   whether its entity exposes something or not, and whatever holds it.
 - `.expose()` alone makes an exposed row. It has no public constructor, and nothing reads one back.
@@ -44,9 +45,9 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 - What the database said is kept beside the unit (`readable_rows.rs`), under the row's key and the
   columns the rules read: a new title changes nothing of it, a new author makes another row. What it
   said last counts. A row it was not asked of, by `unscoped()`, in a job, off a bus or built by hand,
-  is withheld, which one line says at `warn`, once for an entity; and it is shown where the same row,
-  its key and those columns alike, was said readable in this answer already, though another version of
-  it was.
+  is withheld, and the line that says so says how it is shown; and it is shown where the same row, its
+  key and those columns alike, was said readable in this answer already, though another version of it
+  was.
 - Where the row surely meets a grant, it shows what those it meets give; where it surely meets none,
   what all those left open agree on.
 - It is known to the ability it was said for, and wherever that unit goes on: a block, a streamed
@@ -54,9 +55,9 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   each answer knows its own: an operation of a graphql-ws socket, a subscription's opening and each of
   its items, each event of an `#[sse]` stream. A pushed row follows the same rule.
 - One set of notes for one answer, whatever units, `atomic` blocks and attempts of a policy it opens.
-  Each row there says since when it may be read. What is not kept, undone or dropped before it ends,
-  forgets the rows that became readable since it opened, and takes back no refusal. An answer keeps
-  65,536 rows past the statement that read them, and past that forgets them all.
+  Each says of a row what each of those heard, as `mask-provenance.md` has it (2026-12-31): a refusal
+  is known at once and outlives what heard it, and a yes is known beside it once it is kept. An answer
+  keeps 65,536 rows past the statement that read them, and past that forgets them all.
 - An exposed row answers the one it was judged for. Kept, sent to other connections, or answered in
   another unit, it is refused, and `Debug` prints the name of a refused one alone.
 - Each embedded row is judged on its own entity's rules. A relation to one row is `null` where there
@@ -83,12 +84,10 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   once for a statement, and a policy that goes by a column sends what it sent. Wrong, it asks for
   nothing or withholds, and never shows.
 - **Each answer of a unit that lives on learns its own.** Security: a yes would hold for hours.
-- **What is not kept forgets what became readable since it opened, and nothing else.** Security: a yes
-  said of what it undid would show a row no committed state opens, while a refusal may come of another's
-  commit. Elegance: one set of notes and one moment, where a block that learnt in notes of its own, over
-  its unit's, needed the two put in one order as it settled. It withholds a row it need not have, and
-  shows one beside a block alone (*Known limits*). SeaORM's refusals are kept there too
-  (`mask-provenance.md`).
+- **A yes is of the block that heard it, and a refusal is everyone's.** Security: a yes said of what is
+  undone would show a row no committed state opens, and one read beside a block that closed the row
+  would show it by what stood before, while a refusal may come of another's commit. Elegance: one set
+  of notes for both ORMs, where a set for each block needed two put in one order as it settled.
 - **The GraphQL object is a private struct lent the row, and the row asks whom it answers before
   it.** Correctness: async-graphql's derive answers `__typename` and an app's own fields with no
   guard, and an `ObjectType` written by hand drifts at each of its versions.
@@ -152,20 +151,18 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 - A task handed on by `TaskContext`, and a body an app streams by hand, are one answer however long
   they last.
 - A row refused in a block that is undone stays refused until it is read again, though the block's own
-  write may be what refused it: the database does not say which it was. One first read beside a block,
-  as it runs, is withheld too once that block is undone.
-- What a block opened is known beside it as it runs: a row that another branch of the same service
-  exposes meanwhile, in a `join!`, is shown though the block is then undone. Closing it: notes of its
-  own for each block.
+  write may be what refused it: the database does not say which it was.
+- A row read in a unit is known beside it once that is kept: a query of an HTTP batch that hands one to
+  another, by a state the app shares, may see it refused there while the first runs.
 - A row said readable in this answer, then read again by `unscoped()`, is shown as it stands then,
   whoever closed it since. Closing it would refuse a row read for its caller because a helper looked at
   it.
 - A linked row embedded in one read by `unscoped()` is judged by its own rules, and its link by none:
   that read asks nothing of the link, and a list of rows does not hold it. Closing it: the links read
   beside, `.with(Post::tags.with(PostTag))`, and judged with them.
+- An embedded row that is withheld is not there, and no line says why, a relation to rows its reader may
+  not read being no refusal: one nobody asked the database of, under `unscoped()`, is as silent.
 - A value `.select(…)` chose of a row it locks is not a row, and is not asked again.
-- What is read on the pool beside an open transaction is of before it, and counts last: a row the
-  transaction closed to its reader is shown by it. Closing it takes an order the server does not give.
 - A refused row leaves its place in what a service answered: a list says at which index, and so how many
   there are, and an app's own union or interface answers their `__typename` too, which async-graphql
   does before any member. Closing the first is the service's, which reads by `scoped(Read)`; the second,

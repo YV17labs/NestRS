@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use crate::block_notes::BlockNotes;
+use crate::block::{OpenBlock, undoable};
 use crate::error::AtomicError;
 use crate::executor::{Executor, atomic_block, with_executor};
 
@@ -104,15 +104,13 @@ enum Atomic<'a, F, T, E> {
     /// cancelled block drops it, with every handle it took on the block, before
     /// the block itself.
     Running {
-        work: Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>,
+        work: Pin<Box<dyn Future<Output = Worked<T, E>> + Send + 'a>>,
         block: Arc<dyn AtomicBlock>,
-        notes: BlockNotes,
     },
     /// The work ended; the block settles before its result is handed back.
     Settling {
         settle: Pin<Box<dyn Future<Output = Result<(), AtomicError>> + Send>>,
         ended: Ended<T, E>,
-        notes: BlockNotes,
     },
     Done,
 }
@@ -121,9 +119,12 @@ enum Atomic<'a, F, T, E> {
 // poll, so the future stays movable whatever `work` is.
 impl<F, T, E> Unpin for Atomic<'_, F, T, E> {}
 
+/// What the work returned, and what it ran in, undone unless it is settled as kept.
+type Worked<T, E> = (Result<T, E>, OpenBlock);
+
 /// How the block's work ended.
 enum Ended<T, E> {
-    Returned(Result<T, E>),
+    Returned(Worked<T, E>),
     Panicked(Box<dyn Any + Send>),
 }
 
@@ -145,54 +146,39 @@ where
                     };
                     let installed: Arc<dyn Executor> = block.clone();
                     *this = Atomic::Running {
-                        work: Box::pin(with_executor(installed, work)),
+                        work: Box::pin(undoable(with_executor(installed, work))),
                         block,
-                        notes: BlockNotes::open(),
                     };
                 }
-                Atomic::Running {
-                    mut work,
-                    block,
-                    notes,
-                } => {
+                Atomic::Running { mut work, block } => {
                     // Caught to settle the block, then resumed as it was: a
                     // unit around this one still contains and reports it.
                     let ended = match catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx))) {
                         Ok(Poll::Pending) => {
-                            *this = Atomic::Running { work, block, notes };
+                            *this = Atomic::Running { work, block };
                             return Poll::Pending;
                         }
-                        Ok(Poll::Ready(result)) => Ended::Returned(result),
+                        Ok(Poll::Ready(worked)) => Ended::Returned(worked),
                         Err(payload) => Ended::Panicked(payload),
                     };
                     drop(work);
-                    let ok = matches!(ended, Ended::Returned(Ok(_)));
+                    let ok = matches!(ended, Ended::Returned((Ok(_), _)));
                     *this = Atomic::Settling {
                         settle: block.settle(ok),
                         ended,
-                        notes,
                     };
                 }
-                Atomic::Settling {
-                    mut settle,
-                    ended,
-                    mut notes,
-                } => {
+                Atomic::Settling { mut settle, ended } => {
                     let Poll::Ready(settled) = settle.as_mut().poll(cx) else {
-                        *this = Atomic::Settling {
-                            settle,
-                            ended,
-                            notes,
-                        };
+                        *this = Atomic::Settling { settle, ended };
                         return Poll::Pending;
                     };
-                    notes.settle(settled.is_ok() && matches!(ended, Ended::Returned(Ok(_))));
                     return match ended {
                         Ended::Panicked(payload) => resume_unwind(payload),
-                        Ended::Returned(result) => Poll::Ready(match settled {
-                            Ok(()) => result,
-                            Err(err) => Err(err.into()),
-                        }),
+                        Ended::Returned((result, opened)) => {
+                            opened.settle(settled.is_ok() && result.is_ok());
+                            Poll::Ready(settled.map_err(E::from).and(result))
+                        }
                     };
                 }
                 Atomic::Done => return Poll::Pending,
@@ -203,11 +189,13 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::any::TypeId;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
     use crate::executor::{current_executor, with_job_executor, with_request_executor};
+    use crate::readable_rows::{AskedRow, readable_rows};
     use crate::{
         Deferred, ExecutorScope, HeldPool, HeldTransaction, Holds, Outbox, OutboxKept,
         current_executor_scope,
@@ -463,6 +451,44 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(settlements.seen(), [true]);
+    }
+
+    /// A refusal is known at once, however the block ends, and a grant no one else's until it is kept.
+    #[tokio::test]
+    async fn a_refusal_heard_in_a_block_is_known_at_once_and_a_grant_once_it_is_kept() {
+        let asked = |key: &str| AskedRow {
+            ability: 1,
+            entity: TypeId::of::<()>(),
+            key: key.to_owned(),
+        };
+        let learnt = || readable_rows().expect("a unit runs here");
+        for (answer, result, kept) in [
+            (settles as fn() -> _, Ok(()), true),
+            (settles, Err(Failure::Work), false),
+            (refuses, Ok(()), false),
+        ] {
+            let (unit, _) = Unit::new(answer);
+            with_request_executor(unit, async {
+                let unit = learnt();
+                unit.keep_asked(asked("opened"), false);
+                let block = atomic(async {
+                    learnt().keep_asked(asked("opened"), true);
+                    learnt().keep_asked(asked("closed"), false);
+                    assert!(!learnt().refuses(&asked("opened")));
+                    assert!(unit.refuses(&asked("opened")));
+                    assert!(learnt().refuses(&asked("closed")));
+                    assert!(unit.refuses(&asked("closed")));
+                    // Read beside the block, as the row stood before it.
+                    unit.keep_asked(asked("closed"), true);
+                    assert!(learnt().refuses(&asked("closed")));
+                    result
+                });
+                assert_eq!(block.await.is_ok(), kept);
+                assert_eq!(unit.refuses(&asked("opened")), !kept);
+                assert!(unit.refuses(&asked("closed")));
+            })
+            .await;
+        }
     }
 
     #[tokio::test]

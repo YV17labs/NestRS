@@ -3,21 +3,25 @@
 //! says so, and a rule they decide costs no statement. A reply of `#[crud]` is asked once its
 //! service wrote all it writes beside the row, and what a block that is undone wrote is forgotten.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nest_rs_authz::{
-    Ability, AbilityBuilder, AbilityFactory, Action, AuthzGuard, Predicate, with_ability,
+    Ability, AbilityBuilder, AbilityFactory, Action, AuthzGuard, Predicate, Update, with_ability,
 };
 use nest_rs_core::{TaskContext, async_trait, code, injectable, module};
 use nest_rs_database::atomic;
-use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
+use nest_rs_graphql::{
+    DataLoader, GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
+};
 use nest_rs_http::{EndpointGuards, controller};
 use nest_rs_seaorm::__private::written_for_replies;
 use nest_rs_seaorm::{
     Access, Creatable, CreateModel, CrudService, Repo, RepoError, SeaOrmDatabaseModule, Updatable,
     UpdateModel, expose,
 };
+use nest_rs_testing::ws::{WsFrame, WsSocket};
 use nest_rs_testing::{EphemeralDatabase, TestApp};
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::Condition;
@@ -26,6 +30,7 @@ use sea_orm::{
     Set,
 };
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::Anyone;
 use crate::always_authenticated::AlwaysAuthenticated;
@@ -644,6 +649,58 @@ async fn a_row_a_block_was_refused_stays_so_until_it_is_read_again() {
     }
 }
 
+/// A statement beside a block that runs still says nothing of what the block did: one it opened is
+/// refused beside it, and one it closed is refused whatever is read of it as it stood.
+#[tokio::test]
+async fn a_row_is_shown_by_no_block_beside_the_one_that_was_refused_it() {
+    let (_own, conn) = database().await;
+    let [ability, _] = by_folder();
+    let (open, shown_ones) = seed(&conn, true, 1).await;
+    let (closed, refused) = seed(&conn, false, 1).await;
+    under(&conn, ability, async {
+        for (id, to, kept) in [
+            (refused[0], open, false),
+            (refused[0], open, true),
+            (shown_ones[0], closed, true),
+        ] {
+            let row = reached(0, id).await.expect("a read").expect("the paper");
+            let (moved, read) = (Notify::new(), Notify::new());
+            let mut written = None;
+            let block = atomic(async {
+                let paper = paper::ActiveModel {
+                    id: Set(id),
+                    folder_id: Set(to),
+                    ..Default::default()
+                };
+                let paper = Repo::<paper::Entity>::update(paper).await?;
+                assert_eq!(shown(&paper), to == open, "in the block");
+                written = Some(paper);
+                moved.notify_one();
+                read.notified().await;
+                match kept {
+                    true => Ok(()),
+                    false => Err(RepoError::NotFound),
+                }
+            });
+            let beside = async {
+                moved.notified().await;
+                if to == open {
+                    assert!(!shown(&row), "what an open block opened");
+                }
+                let stands = Repo::<paper::Entity>::find_by_id(id).await;
+                let stands = stands.expect("a read").is_some();
+                assert_eq!(stands, to == closed, "as it stood");
+                read.notify_one();
+            };
+            let (block, ()) = tokio::join!(block, beside);
+            assert_eq!(block.is_ok(), kept);
+            let written = written.expect("the block ran");
+            assert_eq!(shown(&written), to == open && kept);
+        }
+    })
+    .await;
+}
+
 /// A row read in a block can be answered though the block is undone, and so can one read in a
 /// unit be answered by the task that unit spawns.
 #[tokio::test]
@@ -725,6 +782,55 @@ struct PapersResolver {
 #[nest_rs_graphql::crud(service = PapersService, ops = [create, get, update])]
 impl PapersResolver {}
 
+#[dataloader]
+impl PapersService {
+    async fn folders(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, Uuid>, RepoError> {
+        let papers = Repo::<paper::Entity>::scoped(Action::Read);
+        let papers = papers.filter(paper::Column::Id.is_in(ids.to_vec()));
+        let papers = papers.all().await?;
+        Ok((papers.iter().map(|paper| (paper.id, paper.folder_id))).collect())
+    }
+}
+
+/// That a paper is moved, and that it was read since.
+#[injectable]
+#[derive(Default)]
+struct Moves {
+    moved: Notify,
+    read: Notify,
+}
+
+#[resolver]
+struct MovesResolver {
+    #[inject]
+    moves: Arc<Moves>,
+}
+
+#[operations]
+impl MovesResolver {
+    /// Answers the paper it moves, once it was read as it stood: by its own loader, or by another
+    /// operation.
+    #[mutation]
+    #[authorize(Update, paper::Entity)]
+    async fn move_paper(
+        &self,
+        id: Uuid,
+        folder_id: Uuid,
+        loads: bool,
+        folders: &DataLoader<PapersServiceFolders>,
+    ) -> Result<paper::Paper, RepoError> {
+        let paper = moved(id, folder_id, true).await;
+        if loads {
+            let stood = folders.load_one(id).await?;
+            assert!(stood.is_some_and(|stood| stood != folder_id));
+        } else {
+            self.moves.moved.notify_one();
+            self.moves.read.notified().await;
+        }
+        Ok(paper::Paper::from(&paper))
+    }
+}
+
 #[module(
     imports = [
         SeaOrmDatabaseModule,
@@ -738,6 +844,8 @@ impl PapersResolver {}
         EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<PapersPolicy>)>,
         PapersController,
         PapersResolver,
+        Moves,
+        MovesResolver,
     ],
 )]
 struct PapersModule;
@@ -831,5 +939,64 @@ async fn a_creation_answers_who_may_read_the_row_and_refuses_any_other() {
             let refused = &body["errors"][0]["extensions"]["code"];
             assert_eq!(refused, code::FORBIDDEN.as_str(), "{body}");
         }
+    }
+}
+
+/// The next message of the protocol on `socket`.
+async fn next(socket: &mut WsSocket) -> Value {
+    match socket.next_frame().await {
+        Some(WsFrame::Text(text)) => serde_json::from_str(&text).expect("a message"),
+        other => panic!("a message of the protocol: {other:?}"),
+    }
+}
+
+/// A read beside a mutation finds the row as it stood before it, and says nothing of what it answers:
+/// one of its own loader, on the pool, or one the caller sends on the same socket.
+#[tokio::test]
+async fn a_read_beside_a_mutation_shows_no_row_it_took_from_its_caller() {
+    let app = TestApp::builder().module::<PapersModule>();
+    let app = app.ephemeral_database::<ProbeMigrator<Papers>>();
+    let app = app.build_ws().await.expect("boots");
+    let conn = app.container().get::<DatabaseConnection>();
+    let conn = conn.expect("a pool");
+    let moves = app.container().get::<Moves>().expect("the moves");
+    let (closed, _) = seed(&conn, false, 0).await;
+    let (open, papers) = seed(&conn, true, 2).await;
+
+    let socket = app.socket("/graphql");
+    let socket = socket.header("sec-websocket-protocol", "graphql-transport-ws");
+    let mut socket = socket.connect().await;
+    let init = json!({ "type": "connection_init" });
+    socket.send_text(init.to_string()).await;
+    assert_eq!(next(&mut socket).await["type"], "connection_ack");
+    for (paper, loads) in papers.into_iter().zip([true, false]) {
+        let ask = |id: &str, query: String| {
+            let payload = json!({ "query": query });
+            json!({ "id": id, "type": "subscribe", "payload": payload }).to_string()
+        };
+        let query = format!(
+            r#"mutation {{ movePaper(id: "{paper}", folderId: "{closed}", loads: {loads}) {{ title }} }}"#
+        );
+        socket.send_text(ask("move", query)).await;
+        if !loads {
+            moves.moved.notified().await;
+            let read = format!(r#"{{ paper(id: "{paper}") {{ title }} }}"#);
+            socket.send_text(ask("read", read)).await;
+            let read = next(&mut socket).await;
+            assert_eq!(read["payload"]["data"]["paper"]["title"], "first", "{read}");
+            assert_eq!(next(&mut socket).await["type"], "complete");
+            moves.read.notify_one();
+        }
+        let answer = next(&mut socket).await;
+        let refused = &answer["payload"]["errors"][0]["extensions"]["code"];
+        assert_eq!(
+            refused,
+            code::FORBIDDEN.as_str(),
+            "loads: {loads}, {answer}"
+        );
+        assert_eq!(next(&mut socket).await["type"], "complete");
+        let stands = paper::Entity::find_by_id(paper).one(&*conn).await;
+        let stands = stands.expect("a read").expect("the paper");
+        assert_eq!(stands.folder_id, open, "nothing is kept");
     }
 }

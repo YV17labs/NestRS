@@ -5,11 +5,11 @@ use std::any::TypeId;
 use std::collections::HashMap;
 #[cfg(feature = "postgres")]
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use nest_rs_core::{AmbientValue, Continuation};
+use nest_rs_core::{AmbientValue, Continuation, ambient};
 
+use crate::block::Within;
 #[cfg(feature = "postgres")]
 use crate::changeset::Changeset;
 #[cfg(feature = "postgres")]
@@ -23,20 +23,56 @@ use crate::statement::ReadFor;
 #[cfg(feature = "postgres")]
 use crate::value::Value;
 
-/// The rows read for one answer, by the units and the blocks it opens, and what the database said of
-/// each. Of all that was said of one, the last counts; and what is undone takes back that a row may be
-/// read, where it is since that opened, and no refusal.
+/// What the database said of the rows read for one answer, by the units and the blocks it opens.
 #[derive(Default)]
-pub struct ReadableRows {
+pub(crate) struct RowNotes {
     #[cfg(feature = "postgres")]
     said: Mutex<HashMap<Whose, Said>>,
-    /// Those of SeaORM it refused once, no other being withheld: so none is forgotten, and the answers
+    /// Of those of SeaORM it refused once, no other being withheld: so none is forgotten, and the answers
     /// of one unit share them.
-    asked: Arc<Mutex<HashMap<AskedRow, Since>>>,
+    asked: Arc<Mutex<HashMap<AskedRow, Heard>>>,
 }
 
-/// Since when its reader may read a row: none where the last said is that they may not.
-type Since = Option<u64>;
+/// What it said of one: the blocks a "no" was heard in, and each "yes" since the last.
+#[derive(Default)]
+struct Heard {
+    no: Vec<Within>,
+    yes: Vec<Yes>,
+}
+
+struct Yes {
+    by: Within,
+    /// The blocks that ran beside it, of each "no" before it, which it takes nothing back of.
+    beside: Vec<Within>,
+}
+
+impl Heard {
+    /// A "yes" is known in the block it was heard in, and beside it once that is kept; a "no" everywhere, at
+    /// once, but by a "yes" its block ran beside, as long as it does.
+    fn is_readable(&self, here: &Within) -> bool {
+        self.yes.iter().any(|yes| {
+            let known = !yes.by.is_undone() && yes.by.beside(here).is_none();
+            known && (yes.beside.iter()).all(|no| no.stays_beside(&yes.by, here))
+        })
+    }
+
+    fn hear(&mut self, here: &Within, readable: bool) {
+        if !readable {
+            self.no.retain(|no| no.beside(here).is_some());
+            self.no.push(here.clone());
+            self.yes.clear();
+        } else if !self.is_readable(here) {
+            let yes = Yes {
+                by: here.clone(),
+                beside: self.no.iter().filter_map(|no| no.beside(here)).collect(),
+            };
+            self.yes.retain(|yes| !yes.by.is_undone());
+            // One for most rows, and an answer keeps many.
+            self.yes.reserve_exact(1);
+            self.yes.push(yes);
+        }
+    }
+}
 
 /// Who reads a row, an ability by its id, and its entity.
 #[cfg(feature = "postgres")]
@@ -47,7 +83,7 @@ type Whose = (u64, TypeId);
 struct Said {
     /// The columns their rules read.
     columns: Vec<ColumnName>,
-    rows: HashMap<Held, Since>,
+    rows: HashMap<Held, Heard>,
 }
 
 /// What a row holds in its key, then in each of these columns: one an app changed there, or built, is
@@ -73,20 +109,46 @@ const KEPT: usize = 1 << 16;
 
 /// Known wherever the unit goes on, as its caller's rules are: a reply is not always built where its
 /// rows are read. Each unit of a connection learns its own, and a job answers no one.
-impl AmbientValue for ReadableRows {
+impl AmbientValue for RowNotes {
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
         (!matches!(into, Continuation::Connection | Continuation::Envelope)).then_some(self)
     }
 }
 
-/// Those of the answer made here, which outside a unit is nobody's.
-pub fn readable_rows() -> Option<Arc<ReadableRows>> {
-    nest_rs_core::ambient::<ReadableRows>()
+impl RowNotes {
+    /// Those of the answer made here, or of one that starts here.
+    pub(crate) fn here() -> Arc<Self> {
+        ambient().unwrap_or_default()
+    }
+
+    /// Those of an answer of its own, inside the unit running here.
+    pub(crate) fn apart() -> Arc<Self> {
+        Arc::new(Self {
+            #[cfg(feature = "postgres")]
+            said: Mutex::default(),
+            asked: Arc::clone(&Self::here().asked),
+        })
+    }
 }
 
 /// Run `fut` as part of the answer it runs in, or as one of its own where it runs in none.
 pub(crate) fn learning<F: Future>(fut: F) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(|| readable_rows().unwrap_or_default(), fut)
+    nest_rs_core::__private::with_ambient_from(RowNotes::here, fut)
+}
+
+/// The rows read for the answer made here, as the block running here knows them.
+#[derive(Default)]
+pub struct ReadableRows {
+    notes: Arc<RowNotes>,
+    here: Within,
+}
+
+/// Those of the answer made here, which outside a unit is nobody's.
+pub fn readable_rows() -> Option<ReadableRows> {
+    ambient().map(|notes| ReadableRows {
+        notes,
+        here: Within::here(),
+    })
 }
 
 /// Whether the database last said, in the unit running here, that `reader`, an ability by its id, may
@@ -98,51 +160,26 @@ pub fn readable<E: Entity>(reader: u64, row: &E) -> Option<bool> {
     readable_rows()?.readable((reader, E::info().id), &held)
 }
 
-/// A moment later than each it answered before.
-pub(crate) fn now() -> u64 {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    LAST.fetch_add(1, Ordering::Relaxed) + 1
-}
-
 impl ReadableRows {
-    /// Those of an answer of its own, inside the unit running here.
-    pub(crate) fn apart() -> Arc<Self> {
-        let asked = readable_rows().map(|rows| Arc::clone(&rows.asked));
-        Arc::new(Self {
-            asked: asked.unwrap_or_default(),
-            #[cfg(feature = "postgres")]
-            said: Mutex::default(),
-        })
-    }
-
-    /// Forget that each may be read which may since `opened`: what opened then is undone.
-    pub(crate) fn undo(&self, opened: u64) {
-        let forget = |since: &mut Since| *since = since.filter(|since| *since < opened);
-        held(&self.asked).values_mut().for_each(forget);
-        #[cfg(feature = "postgres")]
-        for said in held(&self.said).values_mut() {
-            said.rows.values_mut().for_each(forget);
-        }
-    }
-
     /// That the database said whether `row` may be read. One it never refused is shown unasked.
     pub fn keep_asked(&self, row: AskedRow, readable: bool) {
-        let mut asked = held(&self.asked);
+        let mut asked = held(&self.notes.asked);
         if !readable {
-            asked.insert(row, None);
-        } else if let Some(since) = asked.get_mut(&row) {
-            since.get_or_insert_with(now);
+            asked.entry(row).or_default().hear(&self.here, false);
+        } else if let Some(heard) = asked.get_mut(&row) {
+            heard.hear(&self.here, true);
         }
     }
 
     /// Whether it last said that `row` may not be read.
     pub fn refuses(&self, row: &AskedRow) -> bool {
-        held(&self.asked).get(row).is_some_and(Option::is_none)
+        let asked = held(&self.notes.asked);
+        (asked.get(row)).is_some_and(|heard| !heard.is_readable(&self.here))
     }
 
     /// Whether it never refused one, as most units end.
     pub fn refused_none(&self) -> bool {
-        held(&self.asked).is_empty()
+        held(&self.notes.asked).is_empty()
     }
 }
 
@@ -161,26 +198,27 @@ impl ReadableRows {
     }
 
     fn hear(&self, whose: Whose, columns: &[ColumnName], row: Held, readable: bool) {
-        let mut said = held(&self.said);
+        let mut said = held(&self.notes.said);
         let said = said.entry(whose).or_insert_with(|| Said {
             columns: columns.to_vec(),
             rows: HashMap::new(),
         });
-        let since = said.rows.entry(row).or_default();
-        *since = readable.then(|| since.unwrap_or_else(now));
+        let heard = said.rows.entry(row).or_default();
+        heard.hear(&self.here, readable);
     }
 
     /// Whether it last said that they may read the one `row` makes out in the columns their rules
     /// read.
     fn readable(&self, whose: Whose, row: &dyn Fn(&[ColumnName]) -> Option<Held>) -> Option<bool> {
-        let said = held(&self.said);
+        let said = held(&self.notes.said);
         let said = said.get(&whose)?;
-        said.rows.get(&row(&said.columns)?).map(Option::is_some)
+        let heard = said.rows.get(&row(&said.columns)?)?;
+        Some(heard.is_readable(&self.here))
     }
 
     /// Make room for the rows of one more statement.
     pub(crate) fn make_room(&self) {
-        let mut said = held(&self.said);
+        let mut said = held(&self.notes.said);
         if said.values().map(|said| said.rows.len()).sum::<usize>() > KEPT {
             said.clear();
         }
@@ -252,42 +290,141 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn what_is_undone_takes_back_the_row_it_opened_and_no_refusal() {
-        for (before, since, known) in [
-            (&[][..], &[][..], None),
-            (&[], &[true], Some(false)),
-            (&[], &[true, false], Some(false)),
-            (&[true], &[], Some(true)),
-            (&[true], &[true], Some(true)),
-            (&[true], &[false], Some(false)),
-            (&[true], &[false, true], Some(false)),
-            (&[false], &[], Some(false)),
-            (&[false], &[true], Some(false)),
-            (&[false, true], &[true], Some(true)),
-        ] {
-            let rows = ReadableRows::default();
-            let told = |says: &bool| {
-                rows.told(0, *says);
-                rows.keep_asked(asked(), *says);
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        /// What the database says of the row to the block at this place.
+        Says(usize, bool),
+        /// That it ends, and whether it is kept.
+        Ends(usize, bool),
+    }
+
+    /// What a row is by all the `steps` taken, at each of three places and the blocks around each, the
+    /// innermost first.
+    struct Told<'a> {
+        steps: &'a [Step],
+        around: [&'a [usize]; 3],
+    }
+
+    impl Told<'_> {
+        fn ended(&self, block: usize, by: usize) -> Option<bool> {
+            self.steps[..by].iter().find_map(|step| match step {
+                Step::Ends(ended, kept) if *ended == block => Some(*kept),
+                _ => None,
+            })
+        }
+
+        /// The blocks `heard` is in and `here` is not, of those that ran still `by` that step.
+        fn beside(&self, heard: usize, here: usize, by: usize) -> impl Iterator<Item = &usize> {
+            let blocks = self.around[heard].iter();
+            let runs = move |block: &&usize| self.ended(**block, by).is_none();
+            (blocks.filter(runs)).filter(move |block| !self.around[here].contains(block))
+        }
+
+        /// A "yes" shows it but beside a block that runs, or where one was undone, until the next "no". It
+        /// answers no "no" a block beside it heard: that block knows it, and everyone once one ended.
+        fn is_shown(&self, here: usize) -> bool {
+            let refused = |steps: &[Step], heard: &dyn Fn(usize) -> bool| {
+                let no = |step: &Step| matches!(step, Step::Says(at, false) if heard(*at));
+                steps.iter().any(no)
             };
-            before.iter().for_each(told);
-            let opened = now();
-            since.iter().for_each(told);
-            let last = since.last().or(before.last()).copied();
-            // One of SeaORM's nobody refused is shown, whatever is known of it.
-            let refused = !(before.iter().chain(since)).all(|says| *says);
-            assert_eq!(rows.refused_none(), !refused);
-            for known in [last, known] {
-                assert_eq!(rows.known(0), known, "{before:?}, then {since:?}");
-                let refuses = refused && known == Some(false);
-                assert_eq!(
-                    rows.refuses(&asked()),
-                    refuses,
-                    "{before:?}, then {since:?}"
-                );
-                rows.undo(opened);
+            let now = self.steps.len();
+            self.steps.iter().enumerate().any(|(when, step)| {
+                let Step::Says(at, true) = *step else {
+                    return false;
+                };
+                let undone = |block: &usize| self.ended(*block, now) == Some(false);
+                let known = |block: &usize| {
+                    self.ended(*block, now).is_some() || self.around[here].contains(block)
+                };
+                !self.around[at].iter().any(undone)
+                    && self.beside(at, here, now).next().is_none()
+                    && !refused(&self.steps[when..], &|_| true)
+                    && !refused(&self.steps[..when], &|no| {
+                        self.beside(no, at, when).any(known)
+                    })
+            })
+        }
+    }
+
+    /// Whatever is said, and whatever is kept, in up to `DEEP` steps: by a unit, a block of it, and
+    /// another in that block, beside it, or outside every one as a batch is.
+    #[test]
+    fn a_row_is_shown_by_a_yes_known_where_it_is_shown_that_answers_each_no() {
+        const DEEP: usize = 5;
+        for around in [
+            [&[0][..], &[1, 0], &[2, 1, 0]],
+            [&[0], &[1, 0], &[2, 0]],
+            [&[0], &[1, 0], &[]],
+        ] {
+            let mut runs = vec![Vec::new()];
+            while let Some(steps) = runs.pop() {
+                let told = Told {
+                    steps: &steps,
+                    around,
+                };
+                holds(&told);
+                if steps.len() == DEEP {
+                    continue;
+                }
+                let runs_still = |block: &usize| told.ended(*block, steps.len()).is_none();
+                for at in (0..3).filter(|at| around[*at].iter().all(runs_still)) {
+                    let says = [Step::Says(at, true), Step::Says(at, false)];
+                    let ends = [Step::Ends(at, true), Step::Ends(at, false)];
+                    // The unit ends last, and a block after each it holds.
+                    let holds =
+                        (at + 1..3).any(|in_it| around[in_it].contains(&at) && runs_still(&in_it));
+                    let ends = ends
+                        .into_iter()
+                        .filter(|_| !holds && around[at].contains(&at));
+                    runs.extend(says.into_iter().chain(ends).map(|step| {
+                        let mut steps = steps.clone();
+                        steps.push(step);
+                        steps
+                    }));
+                }
             }
+        }
+    }
+
+    /// That the notes of both ORMs say of the row what `told` does.
+    fn holds(told: &Told<'_>) {
+        let (unit, a_unit) = Within::default().opening();
+        let (block, a_block) = unit.opening();
+        let (last, another) = match told.around[2] {
+            [_, 1, ..] => block.opening(),
+            _ => unit.opening(),
+        };
+        let last = match told.around[2] {
+            [] => Within::default(),
+            _ => last,
+        };
+        let blocks = [a_unit, a_block, another];
+        let notes = Arc::<RowNotes>::default();
+        let rows = [unit, block, last].map(|here| ReadableRows {
+            notes: Arc::clone(&notes),
+            here,
+        });
+        let mut refused = false;
+        for step in told.steps {
+            match *step {
+                Step::Says(at, readable) => {
+                    refused |= !readable;
+                    rows[at].told(0, readable);
+                    rows[at].keep_asked(asked(), readable);
+                }
+                Step::Ends(at, kept) => blocks[at].settle(kept),
+            }
+        }
+        let said = |step: &Step| matches!(step, Step::Says(..));
+        let said = told.steps.iter().any(said);
+        for (here, rows) in rows.iter().enumerate() {
+            let shown = told.is_shown(here);
+            let steps = told.steps;
+            assert_eq!(rows.known(0), said.then_some(shown), "{here}, {steps:?}");
+            // One of SeaORM's nobody refused is shown, whatever is known of it.
+            let refuses = refused && !shown;
+            assert_eq!(rows.refuses(&asked()), refuses, "{here}, {steps:?}");
+            assert_eq!(rows.refused_none(), !refused);
         }
     }
 

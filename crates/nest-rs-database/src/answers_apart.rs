@@ -5,11 +5,11 @@ use std::task::Poll;
 
 use nest_rs_core::__private::ExtendedContext;
 
-use crate::readable_rows::ReadableRows;
+use crate::readable_rows::RowNotes;
 
 /// Run `fut`, an answer of its own.
 pub fn answered_apart<F: Future>(fut: F) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(ReadableRows::apart, fut)
+    nest_rs_core::__private::with_ambient_from(RowNotes::apart, fut)
 }
 
 /// The items of a stream a unit answers with, each an answer of its own: what the next one is made
@@ -22,7 +22,7 @@ pub struct AnswersApart {
 impl AnswersApart {
     /// Run `step` as part of the next one.
     pub fn enter<R>(&mut self, step: impl FnOnce() -> R) -> R {
-        let apart = || ExtendedContext::with(ReadableRows::apart());
+        let apart = || ExtendedContext::with(RowNotes::apart());
         self.next.get_or_insert_with(apart).enter(step)
     }
 
@@ -60,7 +60,7 @@ mod tests {
             let rows = readable_rows().expect("a unit runs");
             rows.keep_asked(row(key), false);
         };
-        let unit = with_ambient(Arc::<ReadableRows>::default(), async {
+        let unit = with_ambient(Arc::<RowNotes>::default(), async {
             refuse("handler");
             let mut events = AnswersApart::default();
             let known = events.poll(|| {

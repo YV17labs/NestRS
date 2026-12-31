@@ -8,7 +8,7 @@ use nest_rs_core::__private::ExtendedContext;
 use nest_rs_core::{AmbientValue, Continuation};
 
 use crate::atomic::AtomicBlock;
-use crate::block_notes::BlockNotes;
+use crate::block::OpenBlock;
 use crate::outbox::{Outbox, OutboxKept};
 use crate::readable_rows::learning;
 use crate::unit::Bound;
@@ -419,7 +419,7 @@ pub fn with_executor<F: Future>(
 /// move under an install.
 pub struct InstalledSavepoint {
     context: ExtendedContext,
-    notes: BlockNotes,
+    opened: OpenBlock,
 }
 
 impl InstalledSavepoint {
@@ -434,13 +434,12 @@ impl InstalledSavepoint {
             Holds::Transaction(transaction) => transaction.savepoint(),
             Holds::Pool(_) => return None,
         };
-        let context = ExtendedContext::with(Arc::new(AmbientExecutor {
+        let (context, opened) = OpenBlock::with(Arc::new(AmbientExecutor {
             executor: Handle::Block(block),
             scope: running.scope,
             bound: running.bound.clone(),
         }));
-        let notes = BlockNotes::open();
-        Some(Self { context, notes })
+        Some(Self { context, opened })
     }
 
     /// Run `poll` with the savepoint as the ambient executor: synchronous, for
@@ -453,7 +452,7 @@ impl InstalledSavepoint {
     /// it is gone by then: the context goes first, so a handle on the block
     /// still held past here is one that escaped.
     pub fn settle(self, keep: bool) -> SettlingSavepoint {
-        let Self { context, notes } = self;
+        let Self { context, opened } = self;
         let installed = context.get::<AmbientExecutor>();
         let block = installed.and_then(|installed| match &installed.executor {
             Handle::Block(block) => Some(Arc::clone(block)),
@@ -466,7 +465,7 @@ impl InstalledSavepoint {
         SettlingSavepoint {
             settle: block.settle(keep),
             keep,
-            notes,
+            opened,
         }
     }
 }
@@ -475,7 +474,7 @@ impl InstalledSavepoint {
 pub struct SettlingSavepoint {
     settle: Pin<Box<dyn Future<Output = Result<(), crate::AtomicError>> + Send>>,
     keep: bool,
-    notes: BlockNotes,
+    opened: OpenBlock,
 }
 
 impl Future for SettlingSavepoint {
@@ -484,7 +483,7 @@ impl Future for SettlingSavepoint {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let settled = ready!(self.settle.as_mut().poll(cx));
         let kept = self.keep && settled.is_ok();
-        self.notes.settle(kept);
+        self.opened.settle(kept);
         Poll::Ready(settled)
     }
 }

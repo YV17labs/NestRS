@@ -312,7 +312,7 @@ pub(crate) fn asked(key: &str) -> AskedRow {
 }
 
 /// The rows the running unit keeps what it learnt of in.
-fn learnt() -> Arc<ReadableRows> {
+fn learnt() -> ReadableRows {
     readable_rows().expect("a unit runs here")
 }
 

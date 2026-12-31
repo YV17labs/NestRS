@@ -73,7 +73,7 @@ mod arithmetic;
 #[cfg(feature = "postgres")]
 mod asked_columns;
 mod atomic;
-mod block_notes;
+mod block;
 #[cfg(feature = "postgres")]
 mod changeset;
 #[cfg(feature = "postgres")]

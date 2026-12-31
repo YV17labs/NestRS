@@ -793,15 +793,17 @@ them. The last statement that reached a row is believed: a read held to `Read` s
   the keys answered are compared whole.
 - **Inside `Repo`**, by every way a row is reached: a check in `#[crud]`'s handler would leave each
   service its own.
-- **One set of notes for both ORMs** (`readable_rows.rs`): what a block learns is known at once
-  wherever the unit goes on, and one that is undone takes back each "yes" said since it opened, and no
-  "no". A row read or written in a block can leave it, undone as a dry run is, dropped, or judged by a
-  task while it commits. The cost fails closed: a readable row that an undone block had hidden is
-  refused until read again.
+- **One set of notes for both ORMs** (`readable_rows.rs`), each answer of the server's kept with the
+  unit or the block that heard it (`block.rs`). A "no" is known at once wherever the unit goes on, and
+  outlives its block: a row read or written in one can leave it, undone as a dry run is, dropped, or
+  judged by a task while it commits. A "yes" is known in its block, and beside it once that is kept. The
+  cost fails closed: a readable row that an undone block had hidden is refused until read again.
 - **A "no" is the whole unit's**, whatever answers it holds: an event of a stream may show the row its
   handler, or the event before, was refused.
-- **The last said counts, whoever said it**: a block that found the row readable, then kept, takes back
-  no "no" said after it by a write beside it that hid the row.
+- **A "yes" takes back no "no" of a block that runs beside it**, what it read being of before that
+  block: a loader's batch, on the pool, another operation of the same socket, the other branch of a
+  `join!`. It shows the row where it was heard, until that block ends. Any other "yes" answers each "no"
+  before it, and none after.
 - **A task takes the notes and no executor**: it opens a unit of its own, as before.
 - **`#[crud]`'s create and update ask once the service returned**, never at the `INSERT` alone: the
   common shape creates a row and then adds the membership its reading goes by. One added later, by a
@@ -834,14 +836,10 @@ them. The last statement that reached a row is believed: a read held to `Read` s
   kept, a job's, and one of an entity with no primary key, which no statement can name.
 - **A narrower ability is another**: a "no" heard under one is not known inside `with_ability`.
   Narrowing only refuses more, so knowing it there would be right; it takes notes kept by rule set.
-- **A read begun before an update that hides the row, and ended after**, takes the "no" back. It
-  needs two statements at once, on the pool: a `join!`, a batch, a graphql-ws socket.
+- **A read begun before an update that hides the row, and ended after**, takes the "no" back where one
+  unit on the pool sends both at once, in a `join!`, or where the update's own unit ended meanwhile.
 - **The operations of one batch or one socket share their "no"s**, each refusing another's `unscoped`
   row until `Repo` reads it again. It fails closed.
-- **A "yes" said in a block is known beside it as it runs**, though the block be undone after, and one
-  read on the pool beside an open transaction counts last. Each takes a `join!` of two branches in one
-  service, over one row refused before. Closing the first takes notes of its own for each block, put in
-  one order with its unit's as it settles; the second, an order the server does not give.
 - **A `Read` rule binding some 65,000 values** passes a read and fails once the keys are added,
   PostgreSQL taking 65,535: the statement errors, and nothing is shown.
 - **A hand-written `#[ComplexObject]`, `Debug` and `__typename`** ask no judgement. Closing them

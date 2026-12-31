@@ -12,7 +12,7 @@ use nest_rs_core::operation_log::Unit;
 use nest_rs_core::{Container, ContainerBuilder, Edge, FactoryInputs};
 use tokio::time::Instant;
 
-use crate::block_notes::noted;
+use crate::block::undoable;
 use crate::error::UnhonouredError;
 use crate::executor::{Executor, ExecutorScope, install_unit};
 use crate::target::ORM;
@@ -370,9 +370,9 @@ where
     };
     let (unit, deadline) = (spec.unit, spec.deadline);
     let ran = Watched::new(install_unit(open.executor(), spec.scope, bound, body));
-    Either::Right(noted(ran).then(move |(ran, mut notes)| async move {
+    Either::Right(undoable(ran).then(move |(ran, block)| async move {
         let settled = settle(open, unit, ran, ok, unhonoured, deadline).await;
-        notes.settle(ok(&settled));
+        block.settle(ok(&settled));
         settled
     }))
 }

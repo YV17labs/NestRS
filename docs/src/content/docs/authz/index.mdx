@@ -1693,7 +1693,7 @@ rule, never in a guard — and the route declares it:
 // …
 #[http_code(202)]
 async fn transcode(&self, Json(body): Json<TranscodeDto>) -> Result<()> {
-    self.svc.enqueue_transcode(body.file).await.opaque()?;
+    self.svc.enqueue_transcode(body.file).await?;
     Ok(())
 }
 ```

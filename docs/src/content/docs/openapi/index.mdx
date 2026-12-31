@@ -129,7 +129,7 @@ impl UsersController {}
 | `description` | its long form |
 | `tags(...)` | [its group](#grouping-operations-with-tags) |
 | `response = Type` | [the payload a built `Response` sends](#declaring-the-payload-a-handler-builds) |
-| `multipart = Type` | [the parts of an upload form](#describing-a-body-that-is-not-json) |
+| `multipart = Type` | [the parts of a form read by hand](#describing-a-body-that-is-not-json) |
 | `response_content_type = "type/subtype"` | [the media type of a streamed answer](#describing-a-body-that-is-not-json) |
 | `error(status = Type)` | [an error body of your own](#declaring-an-error-body-of-your-own) |
 | `deprecated = "YYYY-MM-DD"` | [the date the route was deprecated](#deprecating-a-route) |
@@ -177,12 +177,12 @@ Text or bytes need nothing: the media type is read off the return type, and two
 keys describe what no type states:
 
 ```rust title="crates/features/src/audio/http/controller.rs"
-#[post("/uploads/direct")]
+#[post("/imports")]
 #[api(
-    summary = "Upload an audio file directly as multipart/form-data",
-    multipart = DirectUploadDto,
+    summary = "Import recordings, several files in one form",
+    multipart = ImportDto,
 )]
-async fn upload_direct(&self, upload: UploadedAudio) -> Result<Json<PresignedUrlDto>> { /* ... */ }
+async fn import(&self, form: Multipart) -> Result<()> { /* ... */ }
 
 #[get("/download")]
 #[http_code(200)]
@@ -200,12 +200,13 @@ async fn download(&self, Query(query): Query<TranscodeDto>) -> Result<Response> 
 | returns a `Body` | `*/*` |
 | sets `#[response_header("content-type", "…")]` | that type |
 | takes `RawBody` or `Body` | an optional binary `*/*` request |
+| takes an [`#[upload]`](/http/#accepting-a-file-upload) | `multipart/form-data`: its texts, its file as `format: binary` with its `maxLength`, and the types it accepts as the part's `encoding` |
 | takes `Multipart` and declares nothing | `multipart/form-data`, a free-form object |
 | takes `Form<T>` on a `#[get]` | `T`'s fields as `in: query` |
 
-The type `multipart` names documents the form and reads no request: the extractor
-taking the parts is written apart, so a part renamed in one is renamed in the
-other. An [`#[sse]`](/http/#sending-server-sent-events) route needs no key, and
+The type `multipart` names documents a form read by hand and reads no request, so a
+part renamed in one is renamed in the other. An
+[`#[sse]`](/http/#sending-server-sent-events) route needs no key, and
 `response_content_type` there is a compile error.
 
 ### Documenting header parameters

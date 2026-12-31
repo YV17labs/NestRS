@@ -321,7 +321,9 @@ pub struct HttpConfig {
     /// Transport-wide cap on the request body size, for every reader — an
     /// extractor, a guard, a global pipe — counted as the body is read, after
     /// routing and the guards: the edge reads nothing, and refuses only a
-    /// declared `Content-Length` past it. A per-route
+    /// declared `Content-Length` past it. The file of an
+    /// [`#[upload]`](macro@crate::upload) alone is read past it, up to its own
+    /// `max_bytes`, which a declared length is then allowed. A per-route
     /// [`RawBody::extract_with_limit`](crate::RawBody::extract_with_limit) can
     /// pin a tighter one. Defaults to 2 MiB ([`RawBody::DEFAULT_LIMIT`]); there
     /// is no off. Read from `<PREFIX>_HTTP__MAX_BODY_BYTES`, from 1 to a

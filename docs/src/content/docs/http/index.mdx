@@ -432,84 +432,108 @@ async fn replace_summary(&self, id: Path<Uuid>, body: Body) -> Result<()> {
 
 ### Accepting a file upload
 
-The demo reads a `multipart/form-data` form in an extractor of its own, so the
-handler delegates:
+`#[upload]` declares a `multipart/form-data` form as a struct, its text fields first and its
+file last:
 
-```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)" {3, 6}
-#[post("/uploads/direct")]
-// … #[meta(…)], #[api(…, multipart = DirectUploadDto, …)]
-async fn upload_direct(&self, upload: UploadedAudio) -> Result<Json<PresignedUrlDto>> {
-    Ok(Json(
-        self.svc
-            .store_upload(upload.part.into_byte_stream())
-            .await
-            .opaque()?,
-    ))
+```rust title="crates/features/src/posts/dtos/cover.rs"
+use nest_rs::http::{UploadedFile, upload};
+use nest_rs::pipes::Trim;
+
+#[upload]
+pub struct CoverDto {
+    #[pipe(Trim)]
+    #[validate(length(min = 1, max = 120))]
+    pub caption: String,
+    #[file(max_bytes = 5 * 1024 * 1024, accept = ["image/png", "image/jpeg"])]
+    pub file: UploadedFile,
 }
 ```
 
-`UploadedAudio` walks the form to its `file` part:
+The struct is the handler's parameter, with no extractor around it:
 
-```rust title="crates/features/src/audio/http/uploaded_audio.rs (from the demo)"
-pub struct UploadedAudio {
-    pub part: Field,
-}
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Json, Result};
 
-impl<'a> FromRequest<'a> for UploadedAudio {
-    async fn from_request(req: &'a Request, body: &mut RequestBody) -> Result<Self> {
-        let mut form = Multipart::from_request(req, body).await?;
-        while let Some(part) = form.next_field().await? {
-            if part.name() == Some("file") {
-                return Ok(Self { part });
-            }
-        }
-        Err(HttpError::from(
-            ProblemDetails::bad_request().with_detail(t!("audio.no_file")),
-        ))
-    }
+#[post("/covers")]
+#[authorize(Create, PostEntity)]
+async fn create_cover(&self, cover: CoverDto) -> Result<Json<Cover>> {
+    Ok(Json(self.svc.store_cover(cover.caption, cover.file).await?))
 }
 ```
 
-The part's filename is the client's, so it never becomes an object key, a log
-field or a reply: the service mints the key, a UUID, and every later call parses
-it as one. A direct upload is one round trip through the server; a presigned one
-sends the bytes straight to storage ([Uploading](/storage/#uploading)).
+A text field takes what an [`#[input]`](/pipes/#validating-a-body) field takes, and a form
+breaking its rules answers `400` before the file is read. The form sends the file under the
+field's name, after the texts; `Option<UploadedFile>` lets it do without.
 
-### Streaming the part into storage
+What the declaration refuses, and when:
 
-`into_byte_stream()` hands the part on as it arrives, in the shape `put_stream`
-consumes:
+| The client sends | The answer |
+|---|---|
+| no file, or a file input left empty | `400`, naming the part |
+| a file of another type than `accept`, whatever type it claims | `415`, the handler never called |
+| more than `max_bytes` | `413`, once the byte past it is read |
+| a part after the file | `400`, once the file is read |
+
+The type is read off the file's first bytes, so a page named `cover.png` and sent as
+`image/png` is refused. `accept` takes these types, and another does not compile:
+
+| Kind | Types |
+|---|---|
+| Images | `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `image/heic` |
+| Audio | `audio/mpeg`, `audio/wav`, `audio/flac`, `audio/ogg`, `audio/mp4` |
+| Video | `video/mp4`, `video/webm`, `video/quicktime` |
+| Documents and archives | `application/pdf`, `application/zip`, `application/gzip`, `text/plain` |
+
+A text file shows as `text/plain`, CSV and JSON included, and an Office document as
+`application/zip`. HTML, XML and SVG are never taken, since a browser runs the scripts they
+carry.
+
+### Streaming the file into storage
+
+`UploadedFile` is a stream of the file's bytes, which `put_stream` takes as it is:
 
 ```rust title="crates/features/src/audio/service.rs (from the demo, abridged)"
-pub async fn store_upload(
-    &self,
-    part: impl Stream<Item = std::io::Result<Bytes>> + Send,
-) -> Result<PresignedUrlDto, AudioError> {
+pub async fn store_upload(&self, file: UploadedFile) -> Result<PresignedUrlDto, AudioError> {
     let key = Uuid::now_v7().to_string();
     self.storage
-        .put_stream(&key, &Put::new(AUDIO_CONTENT_TYPE), part)
+        .put_stream(&key, &Put::new(file.content_type()), file)
         .await?;
     // …
 }
 ```
 
-Peak memory is one multipart chunk and one object-store part, whatever the file's
-size, where `field.bytes()` would hold the whole part. The form's parts are
-declared for the document by a type of their own:
+`content_type()` is the type the bytes show. `file_name()` is the client's word: show it, and
+never make a key or a path of it. A direct upload is one round trip through the server; a
+presigned one sends the bytes [straight to storage](/storage/#uploading).
 
-```rust title="crates/features/src/audio/dtos/direct_upload.rs (from the demo)"
-use schemars::JsonSchema;
+<Aside type="caution">
+The size is counted as the file is read, so a file too large, or a part after it, is an error of
+the stream. `put_stream` stores nothing then, and `?` answers the client its `413` or `400`. A loop
+on `while let Some(Ok(chunk))` takes that error for the end and keeps a file cut short.
+</Aside>
 
-#[derive(Debug, Clone, JsonSchema)]
-pub struct DirectUploadDto {
-    #[schemars(extend("format" = "binary"))]
-    pub file: String,
+`file.bytes()` holds the whole file in memory, for one that is small.
+
+### Reading a form by hand
+
+A form no struct declares, several files among them, is read part by part through `Multipart`:
+
+```rust title="crates/features/src/posts/http/controller.rs"
+use nest_rs::http::{Multipart, Result};
+
+#[post("/import")]
+#[authorize(Create, PostEntity)]
+async fn import(&self, mut form: Multipart) -> Result<()> {
+    while let Some(part) = form.next_field().await? {
+        self.svc.import(part.bytes().await?).await?;
+    }
+    Ok(())
 }
 ```
 
-`#[api(multipart = DirectUploadDto)]` files it under `multipart/form-data`, and
-`format: binary` gives Swagger UI a file picker
-([OpenAPI](/openapi/#describing-a-body-that-is-not-json)).
+Nothing holds a part to a type or a size but the
+[body cap](#capping-the-request-body), and `part.content_type()` is what the client claims.
+`#[api(multipart = …)]` [documents the form](/openapi/#describing-a-body-that-is-not-json).
 
 ### Reading the client address
 
@@ -1030,8 +1054,9 @@ sign the export", err)` answers that `500` whatever `err` holds.
 
 One failure stays the client's under `.opaque()`: the request's own body, streamed
 into a store and cut on the way, stalled, past the cap or impossible to decompress. It
-answers `400`, `408` or `413` as an extractor does, and files no line. So does an
-`anyhow` chain holding it, and an error of yours whose `to_problem` answers `None`.
+answers `400`, `408` or `413` as an extractor does, and files no line, and so does a file its
+[`#[upload]`](#accepting-a-file-upload) refuses as it is read. An `anyhow` chain holding it
+answers the same, and an error of yours whose `to_problem` answers `None`.
 A status you write other than `500` stands, and a body you read from another service
 is a failure of yours: the opaque `500`, with its line.
 
@@ -1471,6 +1496,11 @@ A declared `Content-Length` past the cap is refused unread, and a read past it
 answers `413` whatever the reader made of it; a route needing less reads its body
 [under its own cap](#reading-the-raw-body).
 
+A route taking [a declared file](#accepting-a-file-upload) needs no higher cap: its file is
+read up to its own `max_bytes`, and what stands beside it, like every other route's body, up
+to `MAX_BODY_BYTES`. The declared length refused unread is then past the cap and the largest
+file a route takes together.
+
 ### Bounding a request
 
 `REQUEST_TIMEOUT_SECS` bounds one request from its arrival, 20 seconds by default,
@@ -1819,10 +1849,13 @@ pins: its bare `HttpModule` reads the same variables, and the app runs one serve
 - **A computed status or a streamed body documents less.** A `Response` or a
   `(StatusCode, B)` pair documents the `2XX` range, and a streamed body a media type
   with no schema.
-- **Streaming bounds memory, not the request.** An upload is still read under
-  `MAX_BODY_BYTES` and the request budget, so a large file over a slow link raises
-  both or turns the budget off; no route has a budget of its own yet, and a presigned
-  upload avoids the server at all.
+- **Streaming bounds memory, not the request.** An upload is still read under the request
+  budget, so a large file over a slow link raises it for every route or turns it off: 50 MiB
+  in 20 seconds takes 21 Mbit/s. A presigned upload avoids the server at all.
+- **One file a form.** An `#[upload]` holding two does not compile: send a request per file,
+  or [read the form by hand](#reading-a-form-by-hand).
+- **An early refusal closes an HTTP/1 connection.** A client still sending its file may see the
+  connection reset before it reads the `415` or the `413`; over HTTP/2 the stream alone ends.
 - **A multipart request's type is read strictly.** Another media type answers `415`,
   and a `boundary` missing, repeated or outside RFC 2046's 1 to 70 characters `400`,
   saying which and never the value.

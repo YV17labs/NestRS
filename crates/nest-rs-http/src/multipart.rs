@@ -2,7 +2,8 @@
 //! buffered or streamed as it arrives; the parser is multer's.
 //!
 //! The request body stays capped at [`HttpConfig.max_body_bytes`](crate::HttpConfig):
-//! streaming bounds memory, not the request.
+//! streaming bounds memory, not the request. A form a struct declares is an
+//! [`#[upload]`](macro@crate::upload)'s, read through this one.
 #![expect(
     clippy::disallowed_types,
     reason = "multer is the multipart parser this file wraps, and the one that names it"

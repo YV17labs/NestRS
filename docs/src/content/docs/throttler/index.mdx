@@ -29,7 +29,7 @@ impl AudioController {
     #[meta(Throttle::per_minute(20))]
     // … #[api(…)]
     async fn create_upload(&self) -> Result<Json<PresignedUrlDto>> {
-        Ok(Json(self.svc.presign_upload().await.opaque()?))
+        Ok(Json(self.svc.presign_upload().await?))
     }
     // …
 }
@@ -313,7 +313,7 @@ async fn audio_transcode_rate_limit_answers_429_with_retry_after() {
     let app = boot().await;
     let bearer = sign(&app, ORG_ID, Role::Admin);
 
-    let file = Uuid::now_v7();
+    let file = stored(&app, SONG).await;
     for _ in 0..20 {
         app.http()
             .post("/audio/transcode")
@@ -332,6 +332,7 @@ async fn audio_transcode_rate_limit_answers_429_with_retry_after() {
         .await;
     denied.assert_status(StatusCode::TOO_MANY_REQUESTS);
     denied.assert_header_exist("retry-after");
+    // …
 }
 ```
 

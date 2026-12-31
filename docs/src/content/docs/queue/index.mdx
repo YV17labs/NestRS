@@ -366,6 +366,7 @@ pub struct AudioService {
 impl AudioService {
     // …
     pub async fn enqueue_transcode(&self, file: Uuid) -> Result<(), AudioError> {
+        // …
         self.jobs
             .push(AudioQueue, TranscodeCommand { file })
             .await?;
@@ -411,7 +412,7 @@ impl AudioController {
     // … #[api(…)]
     #[http_code(202)]
     async fn transcode(&self, Json(body): Json<TranscodeDto>) -> Result<()> {
-        self.svc.enqueue_transcode(body.file).await.opaque()?;
+        self.svc.enqueue_transcode(body.file).await?;
         Ok(())
     }
 }
